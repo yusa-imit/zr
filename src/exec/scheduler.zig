@@ -39,7 +39,7 @@ pub const SchedulerError = error{
     InvalidToolchainSpec,
     UnknownToolchainKind,
     InvalidVersionFormat,
-} || std.mem.Allocator.Error;
+} || std.mem.Allocator.Error || std.Io.Cancelable;
 
 /// Sanitize task name for use as env var suffix: uppercase, hyphens/dots → underscores (v1.87.0).
 pub fn sanitizeTaskNameForEnv(allocator: std.mem.Allocator, name: []const u8) ![]u8 {

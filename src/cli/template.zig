@@ -241,7 +241,7 @@ pub fn applyTemplate(io: std.Io, allocator: std.mem.Allocator, args: []const []c
         return 1;
     };
 
-    var stdin_mut = std.Io.File.stdin();
+    const stdin: fs_util.Source = .{ .io = io, .file = std.Io.File.stdin() };
 
     // Collect parameter values interactively
     var params = std.ArrayList([2][]const u8).empty;
@@ -263,7 +263,7 @@ pub fn applyTemplate(io: std.Io, allocator: std.mem.Allocator, args: []const []c
 
             // Read parameter value from stdin line by line, bounded by `line_buf`.
             var line_buf: [line_input.line_bytes_max]u8 = undefined;
-            const value = switch (try readReply(&stdin_mut, &line_buf)) {
+            const value = switch (try readReply(&stdin, &line_buf)) {
                 .text => |text| text,
                 .eof => {
                     try err_w.interface.print("\nError: unexpected end of input\n", .{});
@@ -304,7 +304,7 @@ pub fn applyTemplate(io: std.Io, allocator: std.mem.Allocator, args: []const []c
     try out_w.interface.flush();
 
     var confirm_buf: [line_input.line_bytes_max]u8 = undefined;
-    const confirm = switch (try readReply(&stdin_mut, &confirm_buf)) {
+    const confirm = switch (try readReply(&stdin, &confirm_buf)) {
         .text => |text| text,
         .eof, .too_long => {
             try out_w.interface.print("Cancelled.\n", .{});
@@ -521,7 +521,7 @@ pub fn addBuiltinTemplate(io: std.Io, allocator: std.mem.Allocator, args: []cons
         }
     }
 
-    template_cmd.addTemplate(allocator, &out_w.interface, template_name, variables, output_path) catch |err| {
+    template_cmd.addTemplate(io, allocator, &out_w.interface, template_name, variables, output_path) catch |err| {
         if (err == error.TemplateNotFound or err == error.MissingRequiredVariable) {
             return 1;
         }

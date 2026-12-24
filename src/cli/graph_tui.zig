@@ -79,7 +79,7 @@ fn freeTreeNode(allocator: std.mem.Allocator, node: *const stui.widgets.TreeNode
 }
 
 /// Raw terminal mode helpers (POSIX only)
-fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
+fn enterRawMode(io: std.Io) !if (IS_POSIX) std.posix.termios else void {
     if (comptime !IS_POSIX) return;
 
     const stdin = std.Io.File.stdin();
@@ -87,7 +87,7 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
     // Check if stdin is a terminal before calling tcgetattr.
     // On closed/invalid fd (EBADF), tcgetattr would panic with unreachable.
     // isatty safely returns false for any error including closed fd.
-    if (!std.posix.isatty(stdin.handle)) {
+    if (!fs_util.isTty(io, stdin)) {
         return error.NotATerminal;
     }
 
@@ -200,7 +200,7 @@ pub fn graphTui(
     }
 
     // Terminal state
-    const original = try enterRawMode();
+    const original = try enterRawMode(io);
     defer leaveRawMode(original);
 
     // Enable mouse tracking (click + drag mode)
@@ -210,7 +210,7 @@ pub fn graphTui(
     // Initialize performance profiler (disabled by default, enable via ZR_PROFILE=1)
     const enable_profiling = environ.has("ZR_PROFILE");
     var profiler: ?TuiProfiler = if (enable_profiling)
-        try TuiProfiler.init(allocator)
+        try TuiProfiler.init(io, allocator)
     else
         null;
     defer if (profiler) |*p| p.deinit();

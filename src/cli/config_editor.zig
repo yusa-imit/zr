@@ -70,7 +70,7 @@ pub const ConfigEditor = struct {
         try w.print("\n=== {s} ===\n\n", .{title});
         try w.flush();
 
-        const stdin = std.Io.File.stdin();
+        const stdin: fs_util.Source = .{ .io = io, .file = std.Io.File.stdin() };
 
         // Collect input for each field
         for (self.fields.items) |*field| {

@@ -61,9 +61,9 @@ pub const EnvPlugin = struct {
             }
             // Set the env var via POSIX setenv(3). No-op on Windows.
             if (comptime native_os == .windows) continue;
-            const key_z = try allocator.dupeZ(u8, key);
+            const key_z = try allocator.dupeSentinel(u8, key, 0);
             defer allocator.free(key_z);
-            const val_z = try allocator.dupeZ(u8, val);
+            const val_z = try allocator.dupeSentinel(u8, val, 0);
             defer allocator.free(val_z);
             posixSetenv(key_z, val_z, overwrite);
         }

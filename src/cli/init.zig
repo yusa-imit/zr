@@ -222,10 +222,11 @@ pub fn cmdInit(
 
         // Check if source file exists
         var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const source_path = dir.realpath(source_file, &path_buf) catch |err| {
+        const source_path_len = dir.realPathFile(io, source_file, &path_buf) catch |err| {
             try color.printError(err_writer, use_color, "init: {s} not found: {s}\n\n  Hint: Run this command from a directory containing {s}\n", .{ source_file, @errorName(err), source_file });
             return 1;
         };
+        const source_path = path_buf[0..source_path_len];
 
         try color.printInfo(w, use_color, "Migrating from {s}...\n", .{source_file});
 

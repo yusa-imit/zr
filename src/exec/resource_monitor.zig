@@ -88,10 +88,10 @@ pub const ResourceMonitor = struct {
     pub fn init(allocator: Allocator, max_buffer_size: usize) !Self {
         return Self{
             .allocator = allocator,
-            .metrics_buffer = .{},
+            .metrics_buffer = .empty,
             .max_buffer_size = max_buffer_size,
             .is_monitoring = false,
-            .cpu_snapshots = .{},
+            .cpu_snapshots = .empty,
         };
     }
 

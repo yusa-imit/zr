@@ -43,7 +43,7 @@ pub fn cmdConformance(
 
     // Get workspace root
     var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const cwd = try std.posix.getcwd(&cwd_buf);
+    const cwd = cwd_buf[0..try std.process.currentPath(io, &cwd_buf)];
 
     // Load config
     const cfg_path = config_path orelse "zr.toml";

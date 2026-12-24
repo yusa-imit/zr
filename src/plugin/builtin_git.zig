@@ -6,6 +6,7 @@
 //! results are owned by the caller; the temporary output buffer is freed before returning.
 
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const subprocess = @import("../util/subprocess.zig");
 
 /// Upper bound on the stdout of one git invocation. Far above any branch name or message and
@@ -147,11 +148,12 @@ fn collectStdout(
     child: *std.process.Child,
     output: *std.ArrayList(u8),
 ) CollectError!void {
-    std.debug.assert(child.stdout_behavior == .Pipe);
+    std.debug.assert(child.stdout != null);
     std.debug.assert(output.items.len == 0);
     const pipe = child.stdout orelse return;
-    readBounded(pipe, gpa, output, output_bytes_max) catch |err| {
-        _ = child.kill(io) catch {};
+    const source: fs_util.Source = .{ .io = io, .file = pipe };
+    readBounded(source, gpa, output, output_bytes_max) catch |err| {
+        child.kill(io);
         return err;
     };
 }

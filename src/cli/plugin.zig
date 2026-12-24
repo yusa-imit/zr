@@ -317,7 +317,7 @@ pub fn cmdPlugin(
 
         if (is_remote) {
             // Remote registry search.
-            const remote_results = try plugin_loader.searchRemotePlugins(allocator, query, null);
+            const remote_results = try plugin_loader.searchRemotePlugins(io, allocator, query, null);
             defer {
                 for (remote_results) |*r| {
                     var rc = r.*;

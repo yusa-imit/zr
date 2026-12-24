@@ -118,7 +118,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, makefile_path: []
         if (std.mem.indexOf(u8, line, ":") != null and line[0] != '\t' and line[0] != ' ') {
             // Save previous target if exists
             if (current_target) |target| {
-                try writeTaskWithMetadata(allocator, &writer, target, current_deps.items, current_commands.items, &current_metadata);
+                try writeTaskWithMetadata(allocator, writer, target, current_deps.items, current_commands.items, &current_metadata);
                 allocator.free(target);
                 for (current_deps.items) |dep| allocator.free(dep);
                 current_deps.clearRetainingCapacity();
@@ -164,7 +164,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, makefile_path: []
 
     // Write last target
     if (current_target) |target| {
-        try writeTaskWithMetadata(allocator, &writer, target, current_deps.items, current_commands.items, &current_metadata);
+        try writeTaskWithMetadata(allocator, writer, target, current_deps.items, current_commands.items, &current_metadata);
         allocator.free(target);
         for (current_deps.items) |dep| allocator.free(dep);
         for (current_commands.items) |cmd| allocator.free(cmd);

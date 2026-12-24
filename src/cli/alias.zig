@@ -4,6 +4,7 @@ const AliasConfig = @import("../config/aliases.zig").AliasConfig;
 const color = @import("../output/color.zig");
 
 pub fn cmdAlias(
+    io: std.Io,
     allocator: Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -18,25 +19,25 @@ pub fn cmdAlias(
     const subcmd = args[0];
 
     if (std.mem.eql(u8, subcmd, "list") or std.mem.eql(u8, subcmd, "ls")) {
-        return try cmdAliasList(allocator, w, ew, use_color);
+        return try cmdAliasList(io, allocator, w, ew, use_color);
     } else if (std.mem.eql(u8, subcmd, "add") or std.mem.eql(u8, subcmd, "set")) {
         if (args.len < 3) {
             try color.printError(ew, use_color, "✗ [alias]: Missing arguments\n\n  Hint: zr alias add <name> <command>\n", .{});
             return 1;
         }
-        return try cmdAliasAdd(allocator, args[1], args[2], w, ew, use_color);
+        return try cmdAliasAdd(io, allocator, args[1], args[2], w, ew, use_color);
     } else if (std.mem.eql(u8, subcmd, "remove") or std.mem.eql(u8, subcmd, "rm") or std.mem.eql(u8, subcmd, "delete")) {
         if (args.len < 2) {
             try color.printError(ew, use_color, "✗ [alias]: Missing alias name\n\n  Hint: zr alias remove <name>\n", .{});
             return 1;
         }
-        return try cmdAliasRemove(allocator, args[1], w, ew, use_color);
+        return try cmdAliasRemove(io, allocator, args[1], w, ew, use_color);
     } else if (std.mem.eql(u8, subcmd, "show") or std.mem.eql(u8, subcmd, "get")) {
         if (args.len < 2) {
             try color.printError(ew, use_color, "✗ [alias]: Missing alias name\n\n  Hint: zr alias show <name>\n", .{});
             return 1;
         }
-        return try cmdAliasShow(allocator, args[1], w, ew, use_color);
+        return try cmdAliasShow(io, allocator, args[1], w, ew, use_color);
     } else if (std.mem.eql(u8, subcmd, "--help") or std.mem.eql(u8, subcmd, "-h")) {
         try printHelp(w, use_color);
         return 0;
@@ -46,9 +47,9 @@ pub fn cmdAlias(
     }
 }
 
-fn cmdAliasList(allocator: Allocator, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
+fn cmdAliasList(io: std.Io, allocator: Allocator, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
     _ = ew;
-    var config = try AliasConfig.load(allocator);
+    var config = try AliasConfig.load(io, allocator);
     defer config.deinit();
 
     if (config.aliases.count() == 0) {
@@ -83,7 +84,7 @@ fn cmdAliasList(allocator: Allocator, w: *std.Io.Writer, ew: *std.Io.Writer, use
     return 0;
 }
 
-fn cmdAliasAdd(allocator: Allocator, name: []const u8, command: []const u8, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
+fn cmdAliasAdd(io: std.Io, allocator: Allocator, name: []const u8, command: []const u8, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
     // Validate name is not empty
     if (name.len == 0) {
         try color.printError(ew, use_color, "Alias name cannot be empty\n", .{});
@@ -104,12 +105,12 @@ fn cmdAliasAdd(allocator: Allocator, name: []const u8, command: []const u8, w: *
         return 1;
     }
 
-    var config = try AliasConfig.load(allocator);
+    var config = try AliasConfig.load(io, allocator);
     defer config.deinit();
 
     const existed = config.get(name) != null;
     try config.set(name, command);
-    try config.save();
+    try config.save(io);
 
     if (existed) {
         try color.printSuccess(w, use_color, "Updated alias '{s}' -> '{s}'\n", .{ name, command });
@@ -120,12 +121,12 @@ fn cmdAliasAdd(allocator: Allocator, name: []const u8, command: []const u8, w: *
     return 0;
 }
 
-fn cmdAliasRemove(allocator: Allocator, name: []const u8, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
-    var config = try AliasConfig.load(allocator);
+fn cmdAliasRemove(io: std.Io, allocator: Allocator, name: []const u8, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
+    var config = try AliasConfig.load(io, allocator);
     defer config.deinit();
 
     if (config.remove(name)) {
-        try config.save();
+        try config.save(io);
         try color.printSuccess(w, use_color, "Removed alias '{s}'\n", .{name});
         return 0;
     } else {
@@ -134,8 +135,8 @@ fn cmdAliasRemove(allocator: Allocator, name: []const u8, w: *std.Io.Writer, ew:
     }
 }
 
-fn cmdAliasShow(allocator: Allocator, name: []const u8, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
-    var config = try AliasConfig.load(allocator);
+fn cmdAliasShow(io: std.Io, allocator: Allocator, name: []const u8, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
+    var config = try AliasConfig.load(io, allocator);
     defer config.deinit();
 
     if (config.get(name)) |cmd| {
@@ -180,7 +181,7 @@ test "cmdAlias help" {
     var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{"--help"};
-    const exit_code = try cmdAlias(allocator, &args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdAlias(io, allocator, &args, &out_w.interface, &err_w.interface, false);
     try std.testing.expect(exit_code == 0);
 }
 
@@ -195,7 +196,7 @@ test "cmdAlias invalid subcommand" {
     var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{"invalid"};
-    const exit_code = try cmdAlias(allocator, &args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdAlias(io, allocator, &args, &out_w.interface, &err_w.interface, false);
     try std.testing.expect(exit_code == 1);
 }
 
@@ -211,6 +212,6 @@ test "cmdAliasAdd validation" {
 
     // Invalid name with spaces
     const args_invalid = [_][]const u8{ "add", "my alias", "run test" };
-    const exit_code = try cmdAlias(allocator, &args_invalid, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdAlias(io, allocator, &args_invalid, &out_w.interface, &err_w.interface, false);
     try std.testing.expect(exit_code == 1);
 }

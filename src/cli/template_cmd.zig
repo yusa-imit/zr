@@ -1,6 +1,5 @@
 const std = @import("std");
 const mem = std.mem;
-const fs = std.fs;
 const template_types = @import("../template/types.zig");
 const template_registry = @import("../template/registry.zig");
 const template_engine = @import("../template/engine.zig");
@@ -114,6 +113,7 @@ pub fn showTemplate(writer: anytype, name: []const u8) !void {
 
 /// Apply template to create task configuration
 pub fn addTemplate(
+    io: std.Io,
     allocator: mem.Allocator,
     writer: anytype,
     name: []const u8,
@@ -158,9 +158,9 @@ pub fn addTemplate(
 
     // Output to file or stdout
     if (output_path) |path| {
-        const file = try fs.cwd().createFile(path, .{});
-        defer file.close();
-        try file.writeAll(rendered);
+        const file = try std.Io.Dir.cwd().createFile(io, path, .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, rendered);
         try writer.print("Template '{s}' written to {s}\n", .{ template.name, path });
     } else {
         // Print to stdout with header
@@ -228,6 +228,7 @@ test "showTemplate non-existent template" {
 }
 
 test "addTemplate with all variables" {
+    const io = std.testing.io;
     const testing = std.testing;
     const allocator = testing.allocator;
 
@@ -240,7 +241,7 @@ test "addTemplate with all variables" {
     try variables.put("PROJECT_NAME", "myapp");
     try variables.put("OUTPUT_DIR", "./dist");
 
-    try addTemplate(allocator, &buf.writer, "go-build", variables, null);
+    try addTemplate(io, allocator, &buf.writer, "go-build", variables, null);
 
     const output = buf.written();
     try testing.expect(mem.indexOf(u8, output, "myapp") != null);
@@ -248,6 +249,7 @@ test "addTemplate with all variables" {
 }
 
 test "addTemplate missing required variable" {
+    const io = std.testing.io;
     const testing = std.testing;
     const allocator = testing.allocator;
 
@@ -258,6 +260,6 @@ test "addTemplate missing required variable" {
     defer variables.deinit();
     // Not providing PROJECT_NAME which is required
 
-    const result = addTemplate(allocator, &buf.writer, "go-build", variables, null);
+    const result = addTemplate(io, allocator, &buf.writer, "go-build", variables, null);
     try testing.expectError(error.MissingRequiredVariable, result);
 }

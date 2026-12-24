@@ -159,7 +159,7 @@ const LinuxBackend = if (builtin.os.tag == .linux) struct {
     fn addWatch(self: *@This(), path: []const u8) !void {
         const mask = std.os.linux.IN.CREATE | std.os.linux.IN.MODIFY | std.os.linux.IN.DELETE | std.os.linux.IN.MOVED_TO | std.os.linux.IN.MOVED_FROM;
 
-        const path_z = try self.allocator.dupeZ(u8, path);
+        const path_z = try self.allocator.dupeSentinel(u8, path, 0);
         defer self.allocator.free(path_z);
 
         const wd = try inotifyAddWatch(self.fd, path_z, mask);

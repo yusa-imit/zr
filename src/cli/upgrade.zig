@@ -51,7 +51,7 @@ fn runUpgrade(io: std.Io, allocator: std.mem.Allocator, options: types.UpgradeOp
     // Check for updates
     try w.print("Checking for updates...\n", .{});
 
-    const maybe_release = try checker.checkForUpdate(allocator, .{
+    const maybe_release = try checker.checkForUpdate(io, allocator, .{
         .include_prerelease = options.include_prerelease,
         .version = options.version,
     });

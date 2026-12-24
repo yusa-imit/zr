@@ -957,7 +957,7 @@ fn run(
         }
 
         // Try to load aliases and expand
-        var alias_config = aliases.AliasConfig.load(allocator) catch |err| {
+        var alias_config = aliases.AliasConfig.load(io, allocator) catch |err| {
             // If alias loading fails, just continue with unknown command error
             if (err != error.FileNotFound) {
                 try color.printError(ew, effective_color, "Failed to load aliases: {}\n", .{err});
@@ -2437,7 +2437,7 @@ fn run(
         return upgrade_cmd.cmdUpgrade(io, allocator, upgrade_args, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "alias")) {
         const alias_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return alias_cmd.cmdAlias(allocator, alias_args, effective_w, ew, effective_color);
+        return alias_cmd.cmdAlias(io, allocator, alias_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "estimate")) {
         if (effective_args.len < 3) {
             try color.printError(ew, effective_color, "Usage: zr estimate <task|workflow> [--limit N] [--format json]\n", .{});
@@ -2833,7 +2833,7 @@ fn run(
                 }
             }
 
-            return ci_cmd.cmdGenerate(allocator, ci_platform, ci_template_type, ci_output_path, effective_w, ew, effective_color) catch |err| {
+            return ci_cmd.cmdGenerate(io, allocator, ci_platform, ci_template_type, ci_output_path, effective_w, ew, effective_color) catch |err| {
                 if (err == error.InvalidPlatform or err == error.InvalidTemplateType or
                     err == error.PlatformNotDetected or err == error.TemplateNotFound)
                 {

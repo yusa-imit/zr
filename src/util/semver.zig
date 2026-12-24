@@ -70,14 +70,7 @@ pub const Version = struct {
     }
 
     /// Format the version as "major.minor.patch".
-    pub fn format(
-        self: Version,
-        comptime fmt: []const u8,
-        options: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
-        _ = fmt;
-        _ = options;
+    pub fn format(self: Version, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         try writer.print("{d}.{d}.{d}", .{ self.major, self.minor, self.patch });
     }
 };
@@ -181,7 +174,7 @@ test "Version.format" {
     const v = try Version.parse("1.2.3");
     var buf: [64]u8 = undefined;
     var stream: std.Io.Writer = .fixed(&buf);
-    try v.format("", .{}, &stream);
+    try v.format(&stream);
     const result = stream.buffered();
     try std.testing.expectEqualStrings("1.2.3", result);
 }

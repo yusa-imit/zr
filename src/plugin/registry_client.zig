@@ -115,6 +115,7 @@ pub const Client = struct {
     /// Search for plugins in the registry.
     pub fn search(
         self: *Client,
+        io: std.Io,
         query: []const u8,
         limit: ?usize,
         offset: ?usize,
@@ -145,7 +146,7 @@ pub const Client = struct {
         );
         defer self.allocator.free(url);
 
-        const response = try self.get(url);
+        const response = try self.get(io, url);
         defer self.allocator.free(response);
 
         return try parseSearchResponse(self.allocator, response);
@@ -154,6 +155,7 @@ pub const Client = struct {
     /// Get detailed information about a specific plugin.
     pub fn getPlugin(
         self: *Client,
+        io: std.Io,
         org: []const u8,
         name: []const u8,
     ) !PluginDetails {
@@ -164,7 +166,7 @@ pub const Client = struct {
         );
         defer self.allocator.free(url);
 
-        const response = try self.get(url);
+        const response = try self.get(io, url);
         defer self.allocator.free(response);
 
         return try parsePluginDetails(self.allocator, response);
@@ -173,6 +175,7 @@ pub const Client = struct {
     /// List all plugins with pagination.
     pub fn list(
         self: *Client,
+        io: std.Io,
         limit: ?usize,
         offset: ?usize,
     ) !SearchResult {
@@ -197,14 +200,14 @@ pub const Client = struct {
         );
         defer self.allocator.free(url);
 
-        const response = try self.get(url);
+        const response = try self.get(io, url);
         defer self.allocator.free(response);
 
         return try parseSearchResponse(self.allocator, response);
     }
 
     /// Perform a GET request to the registry.
-    fn get(self: *Client, url: []const u8) ![]const u8 {
+    fn get(self: *Client, io: std.Io, url: []const u8) ![]const u8 {
         // Parse URL to extract host and path.
         const uri = std.Uri.parse(url) catch return RegistryClientError.InvalidResponse;
 

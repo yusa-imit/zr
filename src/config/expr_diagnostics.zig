@@ -11,15 +11,7 @@ pub const StackFrame = struct {
     /// Column number in the config file (if available).
     column: ?usize = null,
 
-    pub fn format(
-        self: StackFrame,
-        comptime fmt: []const u8,
-        options: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
-        _ = fmt;
-        _ = options;
-
+    pub fn format(self: StackFrame, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         if (self.line) |l| {
             if (self.column) |c| {
                 try writer.print("  at {s} (line {d}, col {d}): {s}", .{
@@ -79,7 +71,7 @@ pub const DiagContext = struct {
         var i = self.stack.items.len;
         while (i > 0) {
             i -= 1;
-            try self.stack.items[i].format("", .{}, writer);
+            try self.stack.items[i].format(writer);
             try writer.writeByte('\n');
         }
     }
@@ -100,15 +92,7 @@ pub const DiagnosticError = struct {
     }
 
     /// Format the full diagnostic error with stack trace.
-    pub fn format(
-        self: DiagnosticError,
-        comptime fmt: []const u8,
-        options: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
-        _ = fmt;
-        _ = options;
-
+    pub fn format(self: DiagnosticError, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         try writer.print("Expression Error: {s}\n", .{self.message});
         try writer.print("Error type: {s}\n", .{@errorName(self.err)});
         try self.context.formatStackTrace(writer);
@@ -126,7 +110,7 @@ test "StackFrame formatting" {
     var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
     defer buf.deinit();
 
-    try frame1.format("", .{}, &buf.writer);
+    try frame1.format(&buf.writer);
     try std.testing.expectEqualStrings(
         "  at platform (line 42, col 10): platform == \"linux\"",
         buf.written(),

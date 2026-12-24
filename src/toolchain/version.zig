@@ -44,10 +44,7 @@ fn aliasesFor(tool_name: []const u8) []const []const u8 {
 
 fn detectVersionExact(io: std.Io, allocator: std.mem.Allocator, config: VersionDetectionConfig) !Version {
     var child_process = subprocess.spawn(io, allocator, .{
-        .argv = if (config.use_subcommand)
-            &[_][]const u8{ config.tool_name, config.version_command }
-        else
-            &[_][]const u8{ config.tool_name, config.version_command },
+        .argv = &.{ config.tool_name, config.version_command },
         .stdout = .pipe,
         .stderr = .pipe,
     }) catch |err| {
@@ -60,12 +57,7 @@ fn detectVersionExact(io: std.Io, allocator: std.mem.Allocator, config: VersionD
     const stdout = try fs_util.readToEndAlloc(io, child_process.stdout.?, allocator, 8192);
     defer allocator.free(stdout);
 
-    _ = child_process.wait(io) catch |err| {
-        return switch (err) {
-            error.FileNotFound => error.ToolNotFound,
-            else => err,
-        };
-    };
+    _ = try child_process.wait(io);
 
     return parseVersionOutput(allocator, stdout);
 }

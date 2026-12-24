@@ -48,9 +48,9 @@ pub fn readLine(source: anytype, buffer: []u8) !Line {
     var overflowed = false;
     var byte: [1]u8 = undefined;
     for (0..buffer.len + discard_bytes_max) |_| {
-        const count = source.read(&byte) catch |err| switch (err) {
-            error.NotOpenForReading => return .eof,
-            else => return err,
+        const count = source.read(&byte) catch |err| {
+            if (err == error.NotOpenForReading) return .eof;
+            return err;
         };
         if (count == 0) return .eof;
 

@@ -33,25 +33,25 @@ pub const Server = struct {
         };
     }
 
-    pub fn deinit(self: *Server) void {
+    pub fn deinit(self: *Server, io: std.Io) void {
         self.storage.deinit();
         self.server.deinit(io);
     }
 
     /// Start the server and accept connections.
-    pub fn serve(self: *Server) !void {
+    pub fn serve(self: *Server, io: std.Io) !void {
         std.debug.print("Registry server listening on {s}:{d}\n", .{ self.config.host, self.config.port });
 
         while (true) {
             const stream = try self.server.accept(io);
             // Handle request in same thread (simple implementation).
-            self.handleConnection(stream) catch |err| {
+            self.handleConnection(io, stream) catch |err| {
                 std.debug.print("Error handling connection: {}\n", .{err});
             };
         }
     }
 
-    fn handleConnection(self: *Server, stream: net.Stream) !void {
+    fn handleConnection(self: *Server, io: std.Io, stream: net.Stream) !void {
         defer stream.close(io);
 
         var buf: [4096]u8 = undefined;
@@ -66,13 +66,13 @@ pub const Server = struct {
         const path = parts.next() orelse return error.InvalidRequest;
 
         if (!std.mem.eql(u8, method, "GET")) {
-            return self.sendResponse(stream, 405, "Method Not Allowed", "text/plain");
+            return self.sendResponse(io, stream, 405, "Method Not Allowed", "text/plain");
         }
 
-        try self.handleRequest(stream, path);
+        try self.handleRequest(io, stream, path);
     }
 
-    fn handleRequest(self: *Server, stream: net.Stream, path: []const u8) !void {
+    fn handleRequest(self: *Server, io: std.Io, stream: net.Stream, path: []const u8) !void {
         // Parse path and query string.
         var path_iter = std.mem.splitScalar(u8, path, '?');
         const base_path = path_iter.next() orelse return error.InvalidRequest;
@@ -80,23 +80,23 @@ pub const Server = struct {
 
         // Route to handlers.
         if (std.mem.eql(u8, base_path, "/v1/plugins/search")) {
-            return self.handleSearch(stream, query_string);
+            return self.handleSearch(io, stream, query_string);
         } else if (std.mem.startsWith(u8, base_path, "/v1/plugins/")) {
             // Check if it's a specific plugin or list.
             const plugin_path = base_path["/v1/plugins/".len..];
             if (plugin_path.len == 0) {
-                return self.handleList(stream, query_string);
+                return self.handleList(io, stream, query_string);
             } else {
-                return self.handleGet(stream, plugin_path);
+                return self.handleGet(io, stream, plugin_path);
             }
         } else if (std.mem.eql(u8, base_path, "/health")) {
-            return self.sendResponse(stream, 200, "{\"status\":\"ok\"}", "application/json");
+            return self.sendResponse(io, stream, 200, "{\"status\":\"ok\"}", "application/json");
         } else {
-            return self.sendResponse(stream, 404, "Not Found", "text/plain");
+            return self.sendResponse(io, stream, 404, "Not Found", "text/plain");
         }
     }
 
-    fn handleSearch(self: *Server, stream: net.Stream, query_string: ?[]const u8) !void {
+    fn handleSearch(self: *Server, io: std.Io, stream: net.Stream, query_string: ?[]const u8) !void {
         const query = self.parseQueryParam(query_string, "q") orelse "";
         const limit = self.parseIntParam(query_string, "limit") orelse 50;
         const offset = self.parseIntParam(query_string, "offset") orelse 0;
@@ -124,10 +124,10 @@ pub const Server = struct {
 
         try writer.writeAll("]}");
 
-        try self.sendResponse(stream, 200, json_buf.written(), "application/json");
+        try self.sendResponse(io, stream, 200, json_buf.written(), "application/json");
     }
 
-    fn handleGet(self: *Server, stream: net.Stream, path: []const u8) !void {
+    fn handleGet(self: *Server, io: std.Io, stream: net.Stream, path: []const u8) !void {
         // Parse org/name from path.
         var path_iter = std.mem.splitScalar(u8, path, '/');
         const org = path_iter.next() orelse return error.InvalidRequest;
@@ -135,7 +135,7 @@ pub const Server = struct {
 
         const entry = self.storage.get(org, name);
         if (entry == null) {
-            return self.sendResponse(stream, 404, "{\"error\":\"Plugin not found\"}", "application/json");
+            return self.sendResponse(io, stream, 404, "{\"error\":\"Plugin not found\"}", "application/json");
         }
 
         // Build JSON response with full details.
@@ -145,10 +145,10 @@ pub const Server = struct {
 
         try self.writePluginDetailsJson(writer, entry.?);
 
-        try self.sendResponse(stream, 200, json_buf.written(), "application/json");
+        try self.sendResponse(io, stream, 200, json_buf.written(), "application/json");
     }
 
-    fn handleList(self: *Server, stream: net.Stream, query_string: ?[]const u8) !void {
+    fn handleList(self: *Server, io: std.Io, stream: net.Stream, query_string: ?[]const u8) !void {
         const limit = self.parseIntParam(query_string, "limit") orelse 50;
         const offset = self.parseIntParam(query_string, "offset") orelse 0;
 
@@ -175,7 +175,7 @@ pub const Server = struct {
 
         try writer.writeAll("]}");
 
-        try self.sendResponse(stream, 200, json_buf.written(), "application/json");
+        try self.sendResponse(io, stream, 200, json_buf.written(), "application/json");
     }
 
     fn writePluginJson(self: *Server, writer: anytype, entry: *const storage.PluginEntry) !void {
@@ -248,6 +248,7 @@ pub const Server = struct {
 
     fn sendResponse(
         self: *Server,
+        io: std.Io,
         stream: net.Stream,
         status: u16,
         body: []const u8,
@@ -299,7 +300,7 @@ test "Server: init and deinit" {
     };
 
     var server = try Server.init(io, allocator, config);
-    defer server.deinit();
+    defer server.deinit(io);
 
     try std.testing.expectEqual(@as(usize, 0), server.storage.count());
 }
@@ -315,7 +316,7 @@ test "Server: parseQueryParam" {
 
     const config = ServerConfig{ .port = 9877, .data_dir = data_dir };
     var server = try Server.init(io, allocator, config);
-    defer server.deinit();
+    defer server.deinit(io);
 
     const result = server.parseQueryParam("q=docker&limit=10", "q");
     try std.testing.expect(result != null);

@@ -23,8 +23,8 @@ pub const CURRENT_VERSION = @import("build_options").version;
 /// newest release, and only when it is newer than `CURRENT_VERSION`. With an explicit version it
 /// is that release, whether older or newer, unless it is the running version. Null means
 /// nothing to install (including every network failure).
-pub fn checkForUpdate(allocator: std.mem.Allocator, selection: Selection) !?Release {
-    var release = (try getLatestRelease(allocator, selection)) orelse return null;
+pub fn checkForUpdate(io: std.Io, allocator: std.mem.Allocator, selection: Selection) !?Release {
+    var release = (try getLatestRelease(io, allocator, selection)) orelse return null;
     errdefer release.deinit();
 
     const wanted = selection.version != null;
@@ -39,7 +39,7 @@ pub fn checkForUpdate(allocator: std.mem.Allocator, selection: Selection) !?Rele
 }
 
 /// Get the latest release from GitHub
-fn getLatestRelease(allocator: std.mem.Allocator, selection: Selection) !?Release {
+fn getLatestRelease(io: std.Io, allocator: std.mem.Allocator, selection: Selection) !?Release {
     // Parse URL to extract host and path
     const uri = std.Uri.parse(GITHUB_API_URL) catch return null;
 

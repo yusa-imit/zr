@@ -82,12 +82,12 @@ pub fn cmdAdd(
 }
 
 /// Prompt user for input with a message.
-fn prompt(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !?[]const u8 {
+fn prompt(io: std.Io, allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !?[]const u8 {
     try color.printBold(w, use_color, "{s}", .{message});
     try w.writeAll(": ");
     try w.flush(); // CRITICAL: flush before reading stdin on Windows
 
-    const stdin = std.Io.File.stdin();
+    const stdin: fs_util.Source = .{ .io = io, .file = std.Io.File.stdin() };
 
     var line_buf: [line_input.line_bytes_max]u8 = undefined;
     const read = line_input.readLine(&stdin, &line_buf) catch |err| switch (err) {
@@ -112,8 +112,8 @@ fn prompt(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool
 }
 
 /// Prompt for yes/no question.
-fn promptBool(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !bool {
-    const response = try prompt(allocator, w, ew, use_color, message);
+fn promptBool(io: std.Io, allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !bool {
+    const response = try prompt(io, allocator, w, ew, use_color, message);
     defer if (response) |r| allocator.free(r);
 
     if (response) |r| {
@@ -144,34 +144,34 @@ fn addTask(
         try w.flush(); // CRITICAL: flush after printing pre-filled value on Windows
         break :blk try allocator.dupe(u8, n);
     } else blk: {
-        const name = try prompt(allocator, w, ew, use_color, "Task name");
+        const name = try prompt(io, allocator, w, ew, use_color, "Task name");
         if (name == null) return 1;
         break :blk name.?;
     };
     defer allocator.free(task_name);
 
     // Get command
-    const has_cmd = try promptBool(allocator, w, ew, use_color, "Add command? (y/n)");
+    const has_cmd = try promptBool(io, allocator, w, ew, use_color, "Add command? (y/n)");
     const cmd = if (has_cmd) blk: {
-        const c = try prompt(allocator, w, ew, use_color, "Command");
+        const c = try prompt(io, allocator, w, ew, use_color, "Command");
         if (c == null) return 1;
         break :blk c.?;
     } else null;
     defer if (cmd) |c| allocator.free(c);
 
     // Get description
-    const has_desc = try promptBool(allocator, w, ew, use_color, "Add description? (y/n)");
+    const has_desc = try promptBool(io, allocator, w, ew, use_color, "Add description? (y/n)");
     const description = if (has_desc) blk: {
-        const d = try prompt(allocator, w, ew, use_color, "Description");
+        const d = try prompt(io, allocator, w, ew, use_color, "Description");
         if (d == null) return 1;
         break :blk d.?;
     } else null;
     defer if (description) |d| allocator.free(d);
 
     // Get dependencies
-    const has_deps = try promptBool(allocator, w, ew, use_color, "Add dependencies? (y/n)");
+    const has_deps = try promptBool(io, allocator, w, ew, use_color, "Add dependencies? (y/n)");
     const deps = if (has_deps) blk: {
-        const d = try prompt(allocator, w, ew, use_color, "Dependencies (comma-separated)");
+        const d = try prompt(io, allocator, w, ew, use_color, "Dependencies (comma-separated)");
         if (d == null) return 1;
         break :blk d.?;
     } else null;
@@ -249,16 +249,16 @@ fn addWorkflow(
         try w.flush(); // CRITICAL: flush after printing pre-filled value on Windows
         break :blk try allocator.dupe(u8, n);
     } else blk: {
-        const name = try prompt(allocator, w, ew, use_color, "Workflow name");
+        const name = try prompt(io, allocator, w, ew, use_color, "Workflow name");
         if (name == null) return 1;
         break :blk name.?;
     };
     defer allocator.free(workflow_name);
 
     // Get description
-    const has_desc = try promptBool(allocator, w, ew, use_color, "Add description? (y/n)");
+    const has_desc = try promptBool(io, allocator, w, ew, use_color, "Add description? (y/n)");
     const description = if (has_desc) blk: {
-        const d = try prompt(allocator, w, ew, use_color, "Description");
+        const d = try prompt(io, allocator, w, ew, use_color, "Description");
         if (d == null) return 1;
         break :blk d.?;
     } else null;
@@ -280,7 +280,7 @@ fn addWorkflow(
         const stage_prompt = try std.fmt.allocPrint(allocator, "Stage {d} tasks (comma-separated, or empty to finish)", .{stage_index});
         defer allocator.free(stage_prompt);
 
-        const stage_input = try prompt(allocator, w, ew, use_color, stage_prompt);
+        const stage_input = try prompt(io, allocator, w, ew, use_color, stage_prompt);
         if (stage_input == null or stage_input.?.len == 0) {
             if (stage_input) |s| allocator.free(s);
             break;
@@ -361,14 +361,14 @@ fn addProfile(
         try w.flush(); // CRITICAL: flush after printing pre-filled value on Windows
         break :blk try allocator.dupe(u8, n);
     } else blk: {
-        const name = try prompt(allocator, w, ew, use_color, "Profile name");
+        const name = try prompt(io, allocator, w, ew, use_color, "Profile name");
         if (name == null) return 1;
         break :blk name.?;
     };
     defer allocator.free(profile_name);
 
     // Get environment variables
-    const has_env = try promptBool(allocator, w, ew, use_color, "Add environment variables? (y/n)");
+    const has_env = try promptBool(io, allocator, w, ew, use_color, "Add environment variables? (y/n)");
     var env_vars = std.ArrayList(struct { key: []const u8, value: []const u8 }).empty;
     defer {
         for (env_vars.items) |item| {
@@ -382,7 +382,7 @@ fn addProfile(
         try color.printBold(w, use_color, "Add environment variables (one per line, format: KEY=VALUE, empty line to finish)\n", .{});
         try w.flush(); // CRITICAL: flush before prompts on Windows
         while (true) {
-            const env_input = try prompt(allocator, w, ew, use_color, "Environment variable");
+            const env_input = try prompt(io, allocator, w, ew, use_color, "Environment variable");
             if (env_input == null or env_input.?.len == 0) {
                 if (env_input) |s| allocator.free(s);
                 break;

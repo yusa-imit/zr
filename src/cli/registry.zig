@@ -93,9 +93,9 @@ fn cmdServe(
     try color.printDim(w, use_color, "  Data directory: {s}\n\n", .{data_dir});
 
     var server = try registry_server.Server.init(io, allocator, config);
-    defer server.deinit();
+    defer server.deinit(io);
 
-    try server.serve();
+    try server.serve(io);
 }
 
 fn printHelp(w: anytype, use_color: bool) !void {

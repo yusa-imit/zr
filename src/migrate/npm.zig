@@ -52,7 +52,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, package_json_path
     );
 
     // Collect scripts and analyze dependencies
-    var scripts = std.StringArrayHashMap(Script).init(allocator);
+    var scripts: std.StringArrayHashMapUnmanaged(Script) = .empty;
     defer {
         var it = scripts.iterator();
         while (it.next()) |entry| {
@@ -62,7 +62,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, package_json_path
             }
             entry.value_ptr.*.deps.deinit(allocator);
         }
-        scripts.deinit();
+        scripts.deinit(allocator);
     }
 
     var scripts_it = scripts_obj.object.iterator();
@@ -86,7 +86,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, package_json_path
         // Detect dependencies from command patterns
         try analyzeCommandDeps(allocator, &script, command);
 
-        try scripts.put(name, script);
+        try scripts.put(allocator, name, script);
     }
 
     // Add pre/post hooks as dependencies
@@ -109,7 +109,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, package_json_path
                         .command = try allocator.dupe(u8, cmd_value.string),
                         .deps = std.ArrayList([]const u8).empty,
                     };
-                    try scripts.put(hook_name, hook_script);
+                    try scripts.put(allocator, hook_name, hook_script);
                 }
             }
         } else if (std.mem.startsWith(u8, hook_name, "post")) {
@@ -130,7 +130,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, package_json_path
                     };
                     // Post hooks depend on the main task
                     try post_hook_script.deps.append(allocator, try allocator.dupe(u8, main_name));
-                    try scripts.put(hook_name, post_hook_script);
+                    try scripts.put(allocator, hook_name, post_hook_script);
                 }
             }
         }

@@ -38,14 +38,7 @@ pub const ResourceUsage = struct {
     /// CPU usage percent (0-100 per core, so >100 possible)
     cpu_percent: f64 = 0.0,
 
-    pub fn format(
-        self: ResourceUsage,
-        comptime fmt: []const u8,
-        options: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
-        _ = fmt;
-        _ = options;
+    pub fn format(self: ResourceUsage, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         try writer.print("RSS: {} MB, CPU: {d:.1}%", .{
             self.rss_bytes / 1_048_576,
             self.cpu_percent,
@@ -314,7 +307,7 @@ pub const HardLimitHandle = switch (builtin.os.tag) {
         pub fn deinit(self: *@This(), io: std.Io) void {
             if (self.cgroup_path) |path| {
                 // Best-effort cleanup: remove cgroup directory
-                std.Io.Dir.cwd().deleteTree(io, path) catch {};
+                fs_util.deleteTreeAbsolute(io, path) catch {};
                 self.allocator.free(path);
             }
         }
@@ -410,7 +403,7 @@ fn createCgroupV2(io: std.Io, allocator: std.mem.Allocator, config: HardLimitCon
 
         const file = std.Io.Dir.openFileAbsolute(io, memory_max_path, .{ .mode = .write_only }) catch |err| {
             // Clean up cgroup on failure
-            std.Io.Dir.cwd().deleteTree(io, cgroup_path) catch {};
+            fs_util.deleteTreeAbsolute(io, cgroup_path) catch {};
             allocator.free(cgroup_path);
             if (err == error.AccessDenied) {
                 return HardLimitHandle{ .cgroup_path = null, .allocator = allocator };
@@ -420,7 +413,7 @@ fn createCgroupV2(io: std.Io, allocator: std.mem.Allocator, config: HardLimitCon
         defer file.close(io);
 
         file.writeStreamingAll(io, limit_str) catch |err| {
-            std.Io.Dir.cwd().deleteTree(io, cgroup_path) catch {};
+            fs_util.deleteTreeAbsolute(io, cgroup_path) catch {};
             allocator.free(cgroup_path);
             return err;
         };
@@ -438,7 +431,7 @@ fn createCgroupV2(io: std.Io, allocator: std.mem.Allocator, config: HardLimitCon
         defer allocator.free(limit_str);
 
         const file = std.Io.Dir.openFileAbsolute(io, cpu_max_path, .{ .mode = .write_only }) catch |err| {
-            std.Io.Dir.cwd().deleteTree(io, cgroup_path) catch {};
+            fs_util.deleteTreeAbsolute(io, cgroup_path) catch {};
             allocator.free(cgroup_path);
             if (err == error.AccessDenied) {
                 return HardLimitHandle{ .cgroup_path = null, .allocator = allocator };
@@ -448,7 +441,7 @@ fn createCgroupV2(io: std.Io, allocator: std.mem.Allocator, config: HardLimitCon
         defer file.close(io);
 
         file.writeStreamingAll(io, limit_str) catch |err| {
-            std.Io.Dir.cwd().deleteTree(io, cgroup_path) catch {};
+            fs_util.deleteTreeAbsolute(io, cgroup_path) catch {};
             allocator.free(cgroup_path);
             return err;
         };

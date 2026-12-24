@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const types = @import("types.zig");
 const downloader = @import("downloader.zig");
 const ToolKind = types.ToolKind;
@@ -168,7 +169,7 @@ pub fn uninstall(io: std.Io, allocator: std.mem.Allocator, kind: ToolKind, versi
     const tool_dir = try getToolDir(allocator, kind, version);
     defer allocator.free(tool_dir);
 
-    try std.Io.Dir.cwd().deleteTree(io, tool_dir);
+    try fs_util.deleteTreeAbsolute(io, tool_dir);
 }
 
 /// Find the best matching installed version for a requirement.

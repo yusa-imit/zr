@@ -6,6 +6,7 @@
 //! Allocation: output buffers grow on the caller's `allocator` and are freed by the caller.
 
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const subprocess = @import("../util/subprocess.zig");
 const types = @import("../config/types.zig");
 
@@ -586,17 +587,19 @@ fn collectPipes(
     stdout_list: *std.ArrayListUnmanaged(u8),
     stderr_list: *std.ArrayListUnmanaged(u8),
 ) RemoteExecutorError!void {
-    std.debug.assert(child.stdout_behavior == .Pipe);
-    std.debug.assert(child.stderr_behavior == .Pipe);
+    std.debug.assert(child.stdout != null);
+    std.debug.assert(child.stderr != null);
     if (child.stdout) |pipe| {
-        readBounded(pipe, gpa, stdout_list, output_bytes_max) catch |err| {
-            _ = child.kill(io) catch {};
+        const source: fs_util.Source = .{ .io = io, .file = pipe };
+        readBounded(source, gpa, stdout_list, output_bytes_max) catch |err| {
+            child.kill(io);
             return err;
         };
     }
     if (child.stderr) |pipe| {
-        readBounded(pipe, gpa, stderr_list, output_bytes_max) catch |err| {
-            _ = child.kill(io) catch {};
+        const source: fs_util.Source = .{ .io = io, .file = pipe };
+        readBounded(source, gpa, stderr_list, output_bytes_max) catch |err| {
+            child.kill(io);
             return err;
         };
     }

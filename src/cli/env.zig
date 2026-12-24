@@ -180,18 +180,18 @@ fn displayTaskEnv(
     defer system_env.deinit();
 
     // Build merged environment (system + task-specific)
-    var merged_env = std.StringArrayHashMap([]const u8).init(allocator);
-    defer merged_env.deinit();
+    var merged_env: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    defer merged_env.deinit(allocator);
 
     // Layer 1: System environment
     var sys_it = system_env.iterator();
     while (sys_it.next()) |entry| {
-        try merged_env.put(entry.key_ptr.*, entry.value_ptr.*);
+        try merged_env.put(allocator, entry.key_ptr.*, entry.value_ptr.*);
     }
 
     // Layer 2: Task-specific overrides
     for (task.env) |pair| {
-        try merged_env.put(pair[0], pair[1]);
+        try merged_env.put(allocator, pair[0], pair[1]);
     }
 
     // Handle --resolve flag for specific variable
@@ -559,12 +559,12 @@ test "env display with task overrides" {
     const testing = std.testing;
 
     // Create test environment map
-    var env_map = std.StringArrayHashMap([]const u8).init(testing.allocator);
-    defer env_map.deinit();
+    var env_map: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    defer env_map.deinit(testing.allocator);
 
-    try env_map.put("PATH", "/usr/bin");
-    try env_map.put("HOME", "/home/user");
-    try env_map.put("NODE_ENV", "development");
+    try env_map.put(testing.allocator, "PATH", "/usr/bin");
+    try env_map.put(testing.allocator, "HOME", "/home/user");
+    try env_map.put(testing.allocator, "NODE_ENV", "development");
 
     // Simulate task overrides
     const task_env = [_][2][]const u8{
@@ -573,18 +573,18 @@ test "env display with task overrides" {
     };
 
     // Build merged environment
-    var merged = std.StringArrayHashMap([]const u8).init(testing.allocator);
-    defer merged.deinit();
+    var merged: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    defer merged.deinit(testing.allocator);
 
     // Add system vars
     var it = env_map.iterator();
     while (it.next()) |entry| {
-        try merged.put(entry.key_ptr.*, entry.value_ptr.*);
+        try merged.put(testing.allocator, entry.key_ptr.*, entry.value_ptr.*);
     }
 
     // Apply task overrides
     for (task_env) |pair| {
-        try merged.put(pair[0], pair[1]);
+        try merged.put(testing.allocator, pair[0], pair[1]);
     }
 
     // Verify NODE_ENV was overridden

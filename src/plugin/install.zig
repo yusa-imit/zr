@@ -246,7 +246,9 @@ pub fn installLocalPlugin(
         defer src_file.close(io);
         var dst_file = try dest.createFile(io, entry.name, .{});
         defer dst_file.close(io);
-        _ = try copyBounded(&src_file, &dst_file, file_bytes_max);
+        const source: fs_util.Source = .{ .io = io, .file = src_file };
+        var sink = dst_file.writerStreaming(io, &.{});
+        _ = try copyBounded(source, &sink.interface, file_bytes_max);
     }
 
     return dest_dir;
@@ -281,7 +283,7 @@ pub fn removePlugin(io: std.Io, allocator: std.mem.Allocator, plugin_name: []con
     const plugin_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/plugins/{s}", .{ home, plugin_name });
     defer allocator.free(plugin_dir);
 
-    std.Io.Dir.cwd().deleteTree(io, plugin_dir) catch |err| switch (err) {
+    fs_util.deleteTreeAbsolute(io, plugin_dir) catch |err| switch (err) {
         error.FileNotFound => return error.PluginNotFound,
         else => return err,
     };
@@ -307,7 +309,7 @@ pub fn updateLocalPlugin(
     std.Io.Dir.accessAbsolute(io, src_path, .{}) catch return InstallError.SourceNotFound;
 
     // Remove existing installation.
-    std.Io.Dir.cwd().deleteTree(io, plugin_dir) catch |err| switch (err) {
+    fs_util.deleteTreeAbsolute(io, plugin_dir) catch |err| switch (err) {
         error.FileNotFound => {},
         else => return err,
     };

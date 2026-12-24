@@ -254,6 +254,7 @@ pub const RemoteSearchResult = struct {
 /// Returns matching RemoteSearchResult entries (caller must deinit each and free the slice).
 /// Falls back to empty result if registry is unreachable.
 pub fn searchRemotePlugins(
+    io: std.Io,
     allocator: std.mem.Allocator,
     query: []const u8,
     registry_url: ?[]const u8,
@@ -265,7 +266,7 @@ pub fn searchRemotePlugins(
     var client = registry_client.Client.init(allocator, config);
 
     // Attempt to search the registry.
-    const search_result = client.search(query, 50, 0) catch |err| {
+    const search_result = client.search(io, query, 50, 0) catch |err| {
         // If the registry is unreachable, return an empty result.
         // This allows zr to continue working even if the registry is down.
         switch (err) {
@@ -313,9 +314,10 @@ pub fn searchRemotePlugins(
 }
 
 test "searchRemotePlugins: unreachable registry returns empty" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // Use an invalid URL to simulate network error.
-    const results = try searchRemotePlugins(allocator, "docker", "http://invalid.local:9999");
+    const results = try searchRemotePlugins(io, allocator, "docker", "http://invalid.local:9999");
     defer {
         for (results) |*r| {
             var rc = r.*;

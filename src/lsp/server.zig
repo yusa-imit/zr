@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const jsonrpc_types = @import("../jsonrpc/types.zig");
 const jsonrpc_parser = @import("../jsonrpc/parser.zig");
 const document_mod = @import("document.zig");
@@ -28,7 +29,7 @@ pub const Server = struct {
 
     /// Main server loop - read from stdin, write to stdout
     pub fn run(self: *Server, io: std.Io) !void {
-        var stdin = std.Io.File.stdin();
+        var stdin: fs_util.Source = .{ .io = io, .file = std.Io.File.stdin() };
         const stdout = std.Io.File.stdout();
 
         var reader: message_reader.MessageReader = .{};

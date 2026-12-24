@@ -44,7 +44,7 @@ pub const ErrorCode = enum(u16) {
     system_permission_denied = 501,
     system_out_of_memory = 502,
 
-    pub fn format(code: ErrorCode, comptime _: []const u8, _: std.fmt.FormatOptions, writer: anytype) !void {
+    pub fn format(code: ErrorCode, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         try writer.print("E{d:0>3}", .{@backingInt(code)});
     }
 };

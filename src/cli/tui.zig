@@ -369,7 +369,7 @@ fn cmdInteractiveInner(
     // Initialize performance profiler (disabled by default, enable via ZR_PROFILE=1)
     const enable_profiling = environ.has("ZR_PROFILE");
     var profiler: ?TuiProfiler = if (enable_profiling)
-        try TuiProfiler.init(allocator)
+        try TuiProfiler.init(io, allocator)
     else
         null;
     defer if (profiler) |*p| p.deinit();

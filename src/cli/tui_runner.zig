@@ -87,17 +87,17 @@ pub const TuiRunner = struct {
     should_quit: std.atomic.Value(bool),
     profiler: ?TuiProfiler,
 
-    pub fn init(allocator: std.mem.Allocator) TuiRunner {
+    pub fn init(io: std.Io, allocator: std.mem.Allocator) TuiRunner {
         const enable_profiling = environ.has("ZR_PROFILE");
         return .{
             .allocator = allocator,
             .tasks = .empty,
             .selected_task = 0,
             .scroll_offset = 0,
-            .mutex = .{},
+            .mutex = .init,
             .should_quit = std.atomic.Value(bool).init(false),
             .profiler = if (enable_profiling)
-                TuiProfiler.init(allocator) catch null
+                TuiProfiler.init(io, allocator) catch null
             else
                 null,
         };
@@ -537,7 +537,7 @@ fn inputThread(io: std.Io, runner: *TuiRunner) void {
 /// Start the TUI runner with background input handling.
 pub fn start(io: std.Io, allocator: std.mem.Allocator) !*TuiRunner {
     const runner = try allocator.create(TuiRunner);
-    runner.* = TuiRunner.init(allocator);
+    runner.* = TuiRunner.init(io, allocator);
 
     const thread = try std.Thread.spawn(.{}, inputThread, .{ io, runner });
     thread.detach();
@@ -558,9 +558,10 @@ pub fn stop(io: std.Io, runner: *TuiRunner, allocator: std.mem.Allocator) void {
 // ---------------------------------------------------------------------------
 
 test "TuiRunner: init and deinit" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), runner.tasks.items.len);
@@ -571,7 +572,7 @@ test "TuiRunner: add task and update status" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try runner.addTask(io, "build");
@@ -591,7 +592,7 @@ test "TuiRunner: append logs" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try runner.addTask(io, "compile");
@@ -607,7 +608,7 @@ test "TuiRunner: LogEntry has timestamp and correct level" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try runner.addTask(io, "svc");
@@ -630,7 +631,7 @@ test "TuiRunner: render output includes log level tags" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try runner.addTask(io, "deploy");
@@ -641,7 +642,7 @@ test "TuiRunner: render output includes log level tags" {
     var fbs: std.Io.Writer = .fixed(&out_buf);
     const w = &fbs;
 
-    try runner.render(io, &w, false, 24);
+    try runner.render(io, w, false, 24);
 
     const output = fbs.buffered();
     // LogViewer shows level tags — stdout lines get [INFO], stderr gets [ERR]
@@ -655,7 +656,7 @@ test "TuiRunner: scroll_offset past end does not blank the log pane" {
     // Before the fix, setting scroll_offset beyond log_count caused an empty pane.
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try runner.addTask(io, "svc");
@@ -669,7 +670,7 @@ test "TuiRunner: scroll_offset past end does not blank the log pane" {
     var fbs: std.Io.Writer = .fixed(&out_buf);
     const w = &fbs;
 
-    try runner.render(io, &w, false, 24);
+    try runner.render(io, w, false, 24);
 
     const output = fbs.buffered();
     // Both lines must still appear (clamped scroll_offset = 0)
@@ -681,7 +682,7 @@ test "TuiRunner: log buffer limit" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try runner.addTask(io, "spam");
@@ -700,14 +701,14 @@ test "TuiRunner: render with no tasks" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     var out_buf: [16384]u8 = undefined;
     var fbs: std.Io.Writer = .fixed(&out_buf);
     const w = &fbs;
 
-    try runner.render(io, &w, false, 24);
+    try runner.render(io, w, false, 24);
 
     const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "zr Live Execution") != null);
@@ -718,7 +719,7 @@ test "TuiRunner: render with tasks" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try runner.addTask(io, "build");
@@ -730,7 +731,7 @@ test "TuiRunner: render with tasks" {
     var fbs: std.Io.Writer = .fixed(&out_buf);
     const w = &fbs;
 
-    try runner.render(io, &w, false, 24);
+    try runner.render(io, w, false, 24);
 
     const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "build") != null);
@@ -743,9 +744,10 @@ test "TuiRunner: render with tasks" {
 const MockTerminal = stui.test_utils.MockTerminal;
 
 test "TuiRunner: MockTerminal snapshot - empty runner" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     var mock = try MockTerminal.init(allocator, 80, 24);
@@ -784,7 +786,7 @@ test "TuiRunner: MockTerminal snapshot - single running task" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try runner.addTask(io, "build");
@@ -826,7 +828,7 @@ test "TuiRunner: MockTerminal snapshot - multiple tasks with different states" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try runner.addTask(io, "lint");

@@ -80,21 +80,22 @@ pub const TuiProfiler = struct {
     const Self = @This();
 
     /// Initialize TUI profiler with default thresholds
-    pub fn init(allocator: Allocator) !Self {
-        return initWithThresholds(allocator, 16.0, 16.0);
+    pub fn init(io: std.Io, allocator: Allocator) !Self {
+        return initWithThresholds(io, allocator, 16.0, 16.0);
     }
 
     /// Initialize TUI profiler with custom thresholds
     pub fn initWithThresholds(
+        io: std.Io,
         allocator: Allocator,
         render_threshold_ms: f64,
         event_threshold_ms: f64,
     ) !Self {
         return Self{
             .allocator = allocator,
-            .render_profiler = try sailor.profiler.Profiler.init(allocator, render_threshold_ms),
-            .memory_tracker = try sailor.profiler.MemoryTracker.init(allocator),
-            .event_profiler = try sailor.profiler.EventLoopProfiler.init(allocator, event_threshold_ms),
+            .render_profiler = try sailor.profiler.Profiler.init(allocator, io, render_threshold_ms),
+            .memory_tracker = try sailor.profiler.MemoryTracker.init(allocator, io),
+            .event_profiler = try sailor.profiler.EventLoopProfiler.init(allocator, io, event_threshold_ms),
             .enabled = true,
             .render_threshold_ms = render_threshold_ms,
             .event_threshold_ms = event_threshold_ms,
@@ -340,8 +341,9 @@ pub const TuiProfiler = struct {
 const testing = std.testing;
 
 test "TuiProfiler init and deinit" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     try testing.expect(profiler.enabled);
@@ -350,8 +352,9 @@ test "TuiProfiler init and deinit" {
 }
 
 test "TuiProfiler custom thresholds" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, 8.0, 10.0);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, 8.0, 10.0);
     defer profiler.deinit();
 
     try testing.expectEqual(@as(f64, 8.0), profiler.render_profiler.threshold_ms);
@@ -361,7 +364,7 @@ test "TuiProfiler custom thresholds" {
 test "TuiProfiler nested scope tracking" {
     const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     // Nested render scopes: render -> widgets -> buffer_flush
@@ -387,8 +390,9 @@ test "TuiProfiler nested scope tracking" {
 }
 
 test "TuiProfiler memory allocation tracking" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     // Simulate allocations at different locations
@@ -414,7 +418,7 @@ test "TuiProfiler memory allocation tracking" {
 test "TuiProfiler event latency tracking" {
     const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     // Simulate event processing
@@ -443,8 +447,9 @@ test "TuiProfiler event latency tracking" {
 }
 
 test "TuiProfiler report generation with empty profile" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     var report = try profiler.generateReport();
@@ -463,7 +468,7 @@ test "TuiProfiler report generation with empty profile" {
 test "TuiProfiler report generation with single sample" {
     const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     // Single scope
@@ -493,7 +498,7 @@ test "TuiProfiler report generation with single sample" {
 test "TuiProfiler report with deep nesting" {
     const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     // Deep nesting: level1 -> level2 -> level3 -> level4 -> level5
@@ -519,8 +524,9 @@ test "TuiProfiler report with deep nesting" {
 }
 
 test "TuiProfiler flame graph export format" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     try profiler.beginScope("root");
@@ -544,8 +550,9 @@ test "TuiProfiler flame graph export format" {
 }
 
 test "TuiProfiler flame graph export with empty profile" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     const json = try profiler.exportFlameGraph(allocator);
@@ -558,7 +565,7 @@ test "TuiProfiler flame graph export with empty profile" {
 test "TuiProfiler event percentile calculation" {
     const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     // Record 100 events with latencies 0ms to 99ms
@@ -585,7 +592,7 @@ test "TuiProfiler event percentile calculation" {
 test "TuiProfiler slow event detection" {
     const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, 16.0, 5.0); // 5ms event threshold
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, 16.0, 5.0); // 5ms event threshold
     defer profiler.deinit();
 
     // Fast event (minimal sleep to avoid threshold)
@@ -615,8 +622,9 @@ test "TuiProfiler slow event detection" {
 }
 
 test "TuiProfiler reset clears all data" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     // Add some data
@@ -640,8 +648,9 @@ test "TuiProfiler reset clears all data" {
 }
 
 test "TuiProfiler enable/disable toggles all profilers" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     // Add data while enabled
@@ -660,8 +669,9 @@ test "TuiProfiler enable/disable toggles all profilers" {
 }
 
 test "TuiProfiler memory free tracking" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     try profiler.trackMemory("buffer", 1000);
@@ -679,7 +689,7 @@ test "TuiProfiler memory free tracking" {
 test "TuiProfiler scope stats accuracy" {
     const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     try profiler.beginScope("parent");
@@ -711,7 +721,7 @@ test "TuiProfiler scope stats accuracy" {
 test "TuiProfiler multiple event types statistics" {
     const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     // Multiple key events
@@ -764,7 +774,7 @@ test "TuiProfiler multiple event types statistics" {
 test "TuiProfiler flame graph with sibling scopes" {
     const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.init(allocator);
+    var profiler = try TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     try profiler.beginScope("root");

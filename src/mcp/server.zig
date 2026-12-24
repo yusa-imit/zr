@@ -4,6 +4,7 @@
 // Phase 10A — MCP Server implementation
 
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const jsonrpc = @import("../jsonrpc/types.zig");
 const parser = @import("../jsonrpc/parser.zig");
 const writer = @import("../jsonrpc/writer.zig");
@@ -57,7 +58,7 @@ pub fn serve(io: std.Io, allocator: std.mem.Allocator) !u8 {
     // to avoid Zig 0.15 reader/writer type conversion complexity.
     // The protocol is simple: newline-delimited JSON-RPC messages.
 
-    const stdin_file = std.Io.File.stdin();
+    const stdin: fs_util.Source = .{ .io = io, .file = std.Io.File.stdin() };
     const stdout_file = std.Io.File.stdout();
 
     var state = ServerState.uninitialized;
@@ -68,7 +69,7 @@ pub fn serve(io: std.Io, allocator: std.mem.Allocator) !u8 {
 
     // Main server loop
     while (true) {
-        const json_text = switch (next_request_line(&stdin_file, line_buf) catch |err| {
+        const json_text = switch (next_request_line(&stdin, line_buf) catch |err| {
             std.debug.print("MCP server: read error: {s}\n", .{@errorName(err)});
             return 1;
         }) {

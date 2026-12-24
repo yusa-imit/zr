@@ -76,7 +76,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, justfile_path: []
         if (std.mem.indexOf(u8, line, ":") != null and line[0] != ' ' and line[0] != '\t') {
             // Save previous recipe if exists
             if (current_recipe) |recipe| {
-                try writeTaskWithMetadata(allocator, &writer, recipe, current_deps.items, current_commands.items, &current_metadata);
+                try writeTaskWithMetadata(allocator, writer, recipe, current_deps.items, current_commands.items, &current_metadata);
                 allocator.free(recipe);
                 for (current_deps.items) |dep| allocator.free(dep);
                 current_deps.clearRetainingCapacity();
@@ -121,7 +121,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, justfile_path: []
 
     // Write last recipe
     if (current_recipe) |recipe| {
-        try writeTaskWithMetadata(allocator, &writer, recipe, current_deps.items, current_commands.items, &current_metadata);
+        try writeTaskWithMetadata(allocator, writer, recipe, current_deps.items, current_commands.items, &current_metadata);
         allocator.free(recipe);
         for (current_deps.items) |dep| allocator.free(dep);
         for (current_commands.items) |cmd| allocator.free(cmd);

@@ -12,7 +12,7 @@ pub fn installRelease(
     release: Release,
     verbose: bool,
 ) !void {
-    const exe_path = try std.fs.selfExePathAlloc(allocator);
+    const exe_path = try std.process.executablePathAlloc(io, allocator);
     defer allocator.free(exe_path);
 
     if (verbose) {
@@ -127,7 +127,7 @@ fn replaceBinary(io: std.Io, current_path: []const u8, new_path: []const u8) !vo
         defer file.close(io);
 
         if (builtin.os.tag != .windows) {
-            try file.chmod(0o755);
+            try file.setPermissions(io, .fromMode(0o755));
         }
     }
 }
@@ -206,7 +206,7 @@ test "replaceBinary makes file executable on Unix" {
     defer target_file_obj.close(io);
 
     const stat = try target_file_obj.stat(io);
-    const mode = stat.mode & 0o777;
+    const mode = stat.permissions.toMode() & 0o777;
 
     // Check for execute permission (at least user execute bit should be set)
     try std.testing.expect((mode & 0o100) != 0);

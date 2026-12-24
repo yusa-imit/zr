@@ -1,6 +1,6 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const environ = @import("../util/environ.zig");
-const fs = std.fs;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 
@@ -37,23 +37,23 @@ pub const AliasConfig = struct {
     }
 
     /// Load aliases from ~/.zr/aliases.toml
-    pub fn load(allocator: Allocator) !AliasConfig {
+    pub fn load(io: std.Io, allocator: Allocator) !AliasConfig {
         var config = AliasConfig.init(allocator);
         errdefer config.deinit();
 
         const path = try getAliasFilePath(allocator);
         defer allocator.free(path);
 
-        const file = fs.openFileAbsolute(path, .{}) catch |err| {
+        const file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch |err| {
             if (err == error.FileNotFound) {
                 // No aliases file yet, return empty config
                 return config;
             }
             return err;
         };
-        defer file.close();
+        defer file.close(io);
 
-        const content = try file.readToEndAlloc(allocator, 1024 * 1024);
+        const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024);
         defer allocator.free(content);
 
         try parseAliasToml(&config, content);
@@ -61,30 +61,30 @@ pub const AliasConfig = struct {
     }
 
     /// Save aliases to ~/.zr/aliases.toml
-    pub fn save(self: *AliasConfig) !void {
+    pub fn save(self: *AliasConfig, io: std.Io) !void {
         const path = try getAliasFilePath(self.allocator);
         defer self.allocator.free(path);
 
         // Ensure ~/.zr/ directory exists
         const home = try getHomeDir(self.allocator);
         defer self.allocator.free(home);
-        const zr_dir = try fs.path.join(self.allocator, &[_][]const u8{ home, ".zr" });
+        const zr_dir = try std.fs.path.join(self.allocator, &[_][]const u8{ home, ".zr" });
         defer self.allocator.free(zr_dir);
-        fs.makeDirAbsolute(zr_dir) catch |err| {
+        std.Io.Dir.createDirAbsolute(io, zr_dir, .default_dir) catch |err| {
             if (err != error.PathAlreadyExists) return err;
         };
 
-        const file = try fs.createFileAbsolute(path, .{});
-        defer file.close();
+        const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
+        defer file.close(io);
 
-        try file.writeAll("# zr aliases - auto-generated\n");
-        try file.writeAll("# Format: name = \"command\"\n\n");
+        try file.writeStreamingAll(io, "# zr aliases - auto-generated\n");
+        try file.writeStreamingAll(io, "# Format: name = \"command\"\n\n");
 
         var it = self.aliases.iterator();
         while (it.next()) |entry| {
             const line = try std.fmt.allocPrint(self.allocator, "{s} = \"{s}\"\n", .{ entry.key_ptr.*, entry.value_ptr.* });
             defer self.allocator.free(line);
-            try file.writeAll(line);
+            try file.writeStreamingAll(io, line);
         }
     }
 
@@ -145,7 +145,7 @@ pub const AliasConfig = struct {
 fn getAliasFilePath(allocator: Allocator) ![]const u8 {
     const home = try getHomeDir(allocator);
     defer allocator.free(home);
-    return fs.path.join(allocator, &[_][]const u8{ home, ".zr", "aliases.toml" });
+    return std.fs.path.join(allocator, &[_][]const u8{ home, ".zr", "aliases.toml" });
 }
 
 /// Get the user's home directory

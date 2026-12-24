@@ -86,7 +86,7 @@ pub fn cmdLive(
     }
 
     // Create TUI runner
-    var runner = tui_runner.TuiRunner.init(allocator);
+    var runner = tui_runner.TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     // Add all tasks to TUI

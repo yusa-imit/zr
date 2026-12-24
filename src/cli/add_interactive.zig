@@ -14,12 +14,12 @@ pub fn isTty(io: std.Io) bool {
 }
 
 /// Prompt user for input with a message.
-fn prompt(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !?[]const u8 {
+fn prompt(io: std.Io, allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !?[]const u8 {
     try color.printBold(w, use_color, "{s}", .{message});
     try w.writeAll(": ");
     try w.flush();
 
-    const stdin = std.Io.File.stdin();
+    const stdin: fs_util.Source = .{ .io = io, .file = std.Io.File.stdin() };
 
     var line_buf: [line_input.line_bytes_max]u8 = undefined;
     const read = line_input.readLine(&stdin, &line_buf) catch |err| switch (err) {
@@ -108,7 +108,7 @@ pub fn addTaskInteractive(
             try w.flush();
             break :blk try allocator.dupe(u8, n);
         } else blk: {
-            const n = try prompt(allocator, w, ew, use_color, "Task name");
+            const n = try prompt(io, allocator, w, ew, use_color, "Task name");
             if (n == null) {
                 try color.printError(ew, use_color, "Task name is required\n", .{});
                 continue;
@@ -140,7 +140,7 @@ pub fn addTaskInteractive(
 
     var cmd_loop = true;
     while (cmd_loop) {
-        const c = try prompt(allocator, w, ew, use_color, "Command");
+        const c = try prompt(io, allocator, w, ew, use_color, "Command");
         if (c == null or c.?.len == 0) {
             try color.printError(ew, use_color, "Command is required\n", .{});
             if (c) |cmd_ptr| allocator.free(cmd_ptr);
@@ -156,7 +156,7 @@ pub fn addTaskInteractive(
 
     var deps_loop = true;
     while (deps_loop) {
-        const d = try prompt(allocator, w, ew, use_color, "Dependencies (comma-separated, or empty)");
+        const d = try prompt(io, allocator, w, ew, use_color, "Dependencies (comma-separated, or empty)");
         if (d == null) {
             deps = null;
             deps_loop = false;
@@ -190,7 +190,7 @@ pub fn addTaskInteractive(
 
     var cond_loop = true;
     while (cond_loop) {
-        const c = try prompt(allocator, w, ew, use_color, "Condition/Expression (or empty)");
+        const c = try prompt(io, allocator, w, ew, use_color, "Condition/Expression (or empty)");
         if (c == null or c.?.len == 0) {
             if (c) |cond_ptr| allocator.free(cond_ptr);
             condition = null;
@@ -248,7 +248,7 @@ pub fn addTaskInteractive(
     try w.flush();
 
     // Ask for confirmation
-    const should_save = try promptBool(allocator, w, ew, use_color, "Save task?");
+    const should_save = try promptBool(io, allocator, w, ew, use_color, "Save task?");
     if (!should_save) {
         try color.printError(ew, use_color, "Task not saved\n", .{});
         return 1;
@@ -290,8 +290,8 @@ pub fn addTaskInteractive(
 }
 
 /// Prompt for yes/no question.
-fn promptBool(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !bool {
-    const response = try prompt(allocator, w, ew, use_color, message);
+fn promptBool(io: std.Io, allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !bool {
+    const response = try prompt(io, allocator, w, ew, use_color, message);
     defer if (response) |r| allocator.free(r);
 
     if (response) |r| {
@@ -348,7 +348,7 @@ pub fn addWorkflowInteractive(
             try w.flush();
             break :blk try allocator.dupe(u8, n);
         } else blk: {
-            const n = try prompt(allocator, w, ew, use_color, "Workflow name");
+            const n = try prompt(io, allocator, w, ew, use_color, "Workflow name");
             if (n == null) {
                 try color.printError(ew, use_color, "Workflow name is required\n", .{});
                 continue;
@@ -384,7 +384,7 @@ pub fn addWorkflowInteractive(
         const stage_prompt = try std.fmt.allocPrint(allocator, "Stage {d} tasks (comma-separated, or empty to finish)", .{stage_index});
         defer allocator.free(stage_prompt);
 
-        const stage_input = try prompt(allocator, w, ew, use_color, stage_prompt);
+        const stage_input = try prompt(io, allocator, w, ew, use_color, stage_prompt);
         if (stage_input == null or stage_input.?.len == 0) {
             if (stage_input) |s| allocator.free(s);
             break;
@@ -442,7 +442,7 @@ pub fn addWorkflowInteractive(
     try w.flush();
 
     // Ask for confirmation
-    const should_save = try promptBool(allocator, w, ew, use_color, "Save workflow?");
+    const should_save = try promptBool(io, allocator, w, ew, use_color, "Save workflow?");
     if (!should_save) {
         try color.printError(ew, use_color, "Workflow not saved\n", .{});
         return 1;

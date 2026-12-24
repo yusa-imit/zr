@@ -55,7 +55,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, taskfile_path: []
         if (indent == 2 and std.mem.endsWith(u8, trimmed, ":")) {
             // Save previous task
             if (current_task) |task| {
-                try writeTask(allocator, &writer, task, current_deps.items, current_cmds.items, current_desc);
+                try writeTask(allocator, writer, task, current_deps.items, current_cmds.items, current_desc);
                 allocator.free(task);
                 for (current_deps.items) |dep| allocator.free(dep);
                 current_deps.clearRetainingCapacity();
@@ -107,7 +107,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, taskfile_path: []
 
     // Write last task
     if (current_task) |task| {
-        try writeTask(allocator, &writer, task, current_deps.items, current_cmds.items, current_desc);
+        try writeTask(allocator, writer, task, current_deps.items, current_cmds.items, current_desc);
         allocator.free(task);
         for (current_deps.items) |dep| allocator.free(dep);
         for (current_cmds.items) |cmd| allocator.free(cmd);

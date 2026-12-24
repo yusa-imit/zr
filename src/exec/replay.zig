@@ -80,7 +80,7 @@ pub const FailureContext = struct {
         if (self.timeline_events.len > 0) {
             try writer.writeAll("\nTimeline:\n");
             for (self.timeline_events) |event| {
-                try event.format("", .{}, writer);
+                try event.format(writer);
                 try writer.writeByte('\n');
             }
         }

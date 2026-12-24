@@ -627,16 +627,19 @@ pub fn cmdShow(
             if (pager_cmd) |cmd| {
                 var child = try pager.spawnPager(io, allocator, cmd);
                 defer {
-                    _ = child.wait() catch {};
+                    _ = child.wait(io) catch {};
                 }
 
                 // Pipe file contents to pager stdin
                 if (child.stdin) |pager_stdin| {
-                    defer pager_stdin.close(io);
+                    defer {
+                        pager_stdin.close(io);
+                        child.stdin = null; // Closed: wait() must not close it again.
+                    }
 
-                    // Stream file to pager with filters using deprecated writer API
-                    const pager_writer = pager_stdin.deprecatedWriter();
-                    try streamProcessOutput(io, allocator, file, output_opts, pager_writer, use_color);
+                    // Stream file to pager with filters, unbuffered
+                    var pager_writer = pager_stdin.writerStreaming(io, &.{});
+                    try streamProcessOutput(io, allocator, file, output_opts, &pager_writer.interface, use_color);
                 }
 
                 return 0;
@@ -829,7 +832,7 @@ test "processOutput with search pattern" {
     const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .search_pattern = "ERROR" };
-    try processOutput(allocator, contents, opts, &writer_iface, false);
+    try processOutput(allocator, contents, opts, writer_iface, false);
 
     const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "line 1 ERROR") != null);
@@ -846,7 +849,7 @@ test "processOutput with head limit" {
     const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .head_lines = 2 };
-    try processOutput(allocator, contents, opts, &writer_iface, false);
+    try processOutput(allocator, contents, opts, writer_iface, false);
 
     const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "line 1") != null);
@@ -863,7 +866,7 @@ test "processOutput with tail limit" {
     const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .tail_lines = 2 };
-    try processOutput(allocator, contents, opts, &writer_iface, false);
+    try processOutput(allocator, contents, opts, writer_iface, false);
 
     const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "line 4") != null);
@@ -880,7 +883,7 @@ test "highlightMatches highlights all occurrences" {
     var fbs: std.Io.Writer = .fixed(&out_buf);
     const writer_iface = &fbs;
 
-    try highlightMatches(line, "ERROR", &writer_iface, false);
+    try highlightMatches(line, "ERROR", writer_iface, false);
 
     const output = fbs.buffered();
     try std.testing.expectEqualStrings(line, output);
@@ -1098,7 +1101,7 @@ test "streamProcessOutput filters lines while streaming" {
     const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .search_pattern = "ERROR" };
-    try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, false);
+    try streamProcessOutput(io, allocator, test_file, opts, writer_iface, false);
 
     const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "ERROR: line 1") != null);
@@ -1128,7 +1131,7 @@ test "streamProcessOutput stops after head limit reached" {
     const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .head_lines = 3 };
-    try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, false);
+    try streamProcessOutput(io, allocator, test_file, opts, writer_iface, false);
 
     const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "Line 0") != null);
@@ -1161,7 +1164,7 @@ test "streamProcessOutput keeps only last N lines for tail" {
     const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .tail_lines = 3 };
-    try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, false);
+    try streamProcessOutput(io, allocator, test_file, opts, writer_iface, false);
 
     const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "Line 997") != null);
@@ -1199,7 +1202,7 @@ test "streamProcessOutput combines search and head filters" {
         .search_pattern = "MATCH",
         .head_lines = 2,
     };
-    try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, false);
+    try streamProcessOutput(io, allocator, test_file, opts, writer_iface, false);
 
     const output = fbs.buffered();
 
@@ -1229,7 +1232,7 @@ test "streamProcessOutput preserves search highlighting" {
     const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .search_pattern = "ERROR" };
-    try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, true);
+    try streamProcessOutput(io, allocator, test_file, opts, writer_iface, true);
 
     const output = fbs.buffered();
     // When use_color=true, output should contain ANSI escape codes
@@ -1252,7 +1255,7 @@ test "streamProcessOutput handles empty file without error" {
     const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{};
-    try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, false);
+    try streamProcessOutput(io, allocator, test_file, opts, writer_iface, false);
 
     const output = fbs.buffered();
     try std.testing.expectEqual(@as(usize, 0), output.len);

@@ -287,7 +287,7 @@ pub const BinaryReader = struct {
     /// Read value type
     pub fn readValueType(self: *BinaryReader) !ValueType {
         const byte = try self.readByte();
-        return std.enums.fromInt(ValueType, byte) catch error.InvalidModule;
+        return std.enums.fromInt(ValueType, byte) orelse error.InvalidModule;
     }
 };
 
@@ -356,7 +356,7 @@ pub const Stack = struct {
     values: std.ArrayList(Value),
 
     pub fn init(_: std.mem.Allocator) Stack {
-        return .{ .values = .{} };
+        return .{ .values = .empty };
     }
 
     pub fn deinit(self: *Stack, allocator: std.mem.Allocator) void {
@@ -435,10 +435,10 @@ pub const Instance = struct {
             .allocator = allocator,
             .memory = null,
             .functions = std.StringHashMap(FunctionSignature).init(allocator),
-            .function_codes = .{},
+            .function_codes = .empty,
             .exports = std.StringHashMap(u32).init(allocator),
             .host_functions = std.StringHashMap(HostFunction).init(allocator),
-            .types = .{},
+            .types = .empty,
         };
     }
 
@@ -543,7 +543,7 @@ pub const Instance = struct {
             const opcode_byte = bytecode[pc];
             pc += 1;
 
-            const opcode = std.enums.fromInt(Opcode, opcode_byte) catch return error.UnsupportedInstruction;
+            const opcode = std.enums.fromInt(Opcode, opcode_byte) orelse return error.UnsupportedInstruction;
 
             switch (opcode) {
                 .nop => {}, // No operation
@@ -739,7 +739,7 @@ pub const Instance = struct {
             const section_size = try reader.readVarU32();
             const section_start = reader.pos;
 
-            const section_id = std.enums.fromInt(SectionId, section_id_byte) catch {
+            const section_id = std.enums.fromInt(SectionId, section_id_byte) orelse {
                 // Unknown section, skip it
                 reader.pos = section_start + section_size;
                 continue;

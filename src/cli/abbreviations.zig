@@ -1,7 +1,6 @@
 const std = @import("std");
 const environ = @import("../util/environ.zig");
 const fs_util = @import("../util/fs_util.zig");
-const fs = std.fs;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 

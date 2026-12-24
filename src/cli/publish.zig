@@ -13,8 +13,8 @@ pub fn cmdPublish(
     io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
-    w: *std.io.Writer,
-    ew: *std.io.Writer,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
     var bump_type: ?types.BumpType = null;
@@ -212,7 +212,7 @@ pub fn cmdPublish(
     return 0;
 }
 
-fn printPublishHelp(w: *std.io.Writer, ew: *std.io.Writer, use_color: bool) !void {
+fn printPublishHelp(w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !void {
     _ = ew;
     _ = use_color;
     const help =

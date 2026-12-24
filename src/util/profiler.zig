@@ -15,7 +15,7 @@ pub const Profiler = struct {
     pub fn init(allocator: std.mem.Allocator) Profiler {
         return Profiler{
             .allocator = allocator,
-            .samples = .{},
+            .samples = .empty,
             .enabled = true,
         };
     }
@@ -116,12 +116,7 @@ pub const Stats = struct {
     max_ns: u64,
 
     /// Format stats as human-readable string
-    pub fn format(
-        self: Stats,
-        comptime _: []const u8,
-        _: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
+    pub fn format(self: Stats, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         const avg_us = self.avg_ns / 1000;
         const min_us = self.min_ns / 1000;
         const max_us = self.max_ns / 1000;
@@ -319,7 +314,7 @@ test "Stats: format" {
     };
 
     // Use custom formatter
-    try stats.format("", .{}, writer);
+    try stats.format(writer);
 
     const expected = "count=5, avg=2000µs, min=1000µs, max=3000µs";
     const actual = fbs.buffered();

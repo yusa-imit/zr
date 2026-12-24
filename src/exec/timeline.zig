@@ -35,15 +35,7 @@ pub const TimelineEvent = struct {
     /// Additional context (e.g., "retry 2/3", "timeout after 30s").
     context: ?[]const u8 = null,
 
-    pub fn format(
-        self: TimelineEvent,
-        comptime fmt: []const u8,
-        options: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
-        _ = fmt;
-        _ = options;
-
+    pub fn format(self: TimelineEvent, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         const elapsed_ms = self.timestamp_ns / std.time.ns_per_ms;
         try writer.print("[{d}ms] {s}: {s}", .{
             elapsed_ms,
@@ -73,7 +65,7 @@ pub const Timeline = struct {
             .allocator = allocator,
             .start_time_ns = @as(u64, @intCast(@max(0, std.Io.Timestamp.now(io, .real).toNanoseconds()))),
             .events = std.ArrayList(TimelineEvent).empty,
-            .mutex = .{},
+            .mutex = .init,
         };
     }
 
@@ -168,7 +160,7 @@ pub const Timeline = struct {
 
         try writer.writeAll("Task Execution Timeline:\n");
         for (self.events.items) |event| {
-            try event.format("", .{}, writer);
+            try event.format(writer);
             try writer.writeByte('\n');
         }
     }
