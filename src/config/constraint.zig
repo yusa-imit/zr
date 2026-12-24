@@ -68,10 +68,9 @@ pub fn parseConstraint(allocator: std.mem.Allocator, input: []const u8) !Version
     // Handle range combinations (AND logic)
     if (std.mem.indexOf(u8, trimmed, " ") != null and
         (std.mem.startsWith(u8, trimmed, ">=") or
-            std.mem.startsWith(u8, trimmed, ">") or
-            std.mem.startsWith(u8, trimmed, "<=") or
-            std.mem.startsWith(u8, trimmed, "<")))
-    {
+        std.mem.startsWith(u8, trimmed, ">") or
+        std.mem.startsWith(u8, trimmed, "<=") or
+        std.mem.startsWith(u8, trimmed, "<"))) {
         return parseRange(trimmed);
     }
 
@@ -148,8 +147,7 @@ fn parseRange(input: []const u8) !VersionConstraint {
         if (std.mem.startsWith(u8, part, ">=") or
             std.mem.startsWith(u8, part, ">") or
             std.mem.startsWith(u8, part, "<=") or
-            std.mem.startsWith(u8, part, "<"))
-        {
+            std.mem.startsWith(u8, part, "<")) {
             // Check if operator has version embedded (no space)
             if (part.len > 2 and (std.mem.startsWith(u8, part, ">=") or std.mem.startsWith(u8, part, "<="))) {
                 const version_str = part[2..];

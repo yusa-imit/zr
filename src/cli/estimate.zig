@@ -70,9 +70,7 @@ fn estimateWorkflow(
         for (stage.tasks) |task_name| {
             // Verify task exists
             if (config.tasks.get(task_name) == null) {
-                try color.printError(
-                    ew,
-                    use_color,
+                try color.printError(ew, use_color,
                     "estimate: Task '{s}' in workflow stage '{s}' not found\n",
                     .{ task_name, stage.name },
                 );
@@ -113,9 +111,7 @@ fn estimateWorkflow(
     }
 
     if (!has_any_history) {
-        try color.printWarning(
-            w,
-            use_color,
+        try color.printWarning(w, use_color,
             "No execution history found for tasks in workflow '{s}'\n\n  Hint: Run 'zr run {s}' first to build history\n",
             .{ workflow_name, workflow_name },
         );
@@ -207,9 +203,7 @@ pub fn cmdEstimate(
     }
 
     if (config.tasks.get(task_name) == null) {
-        try color.printError(
-            ew,
-            use_color,
+        try color.printError(ew, use_color,
             "estimate: Task or workflow '{s}' not found\n\n  Hint: Run 'zr list' to see available tasks and workflows\n",
             .{task_name},
         );
@@ -233,9 +227,7 @@ pub fn cmdEstimate(
     const task_stats = try stats_mod.calculateStats(records.items, task_name, allocator);
 
     if (task_stats == null) {
-        try color.printWarning(
-            w,
-            use_color,
+        try color.printWarning(w, use_color,
             "No execution history found for task '{s}'\n\n  Hint: Run 'zr run {s}' first to build history\n",
             .{ task_name, task_name },
         );
@@ -255,8 +247,7 @@ pub fn cmdEstimate(
     }
     const success_rate = if (total_count > 0)
         @as(f64, @floatFromInt(success_count)) / @as(f64, @floatFromInt(total_count)) * 100.0
-    else
-        0.0;
+    else 0.0;
 
     // Print estimation report
     switch (output_format) {

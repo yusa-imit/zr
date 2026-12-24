@@ -38,7 +38,7 @@ test "documentation: rich description with short and long fields" {
     // Should contain both short and long description
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Build project") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Compile the entire project") != null or
-        std.mem.indexOf(u8, result.stdout, "incremental compilation") != null);
+                          std.mem.indexOf(u8, result.stdout, "incremental compilation") != null);
 }
 
 test "documentation: string description still works (backward compatibility)" {
@@ -103,7 +103,7 @@ test "documentation: multiline long description in triple quotes" {
     // Should contain multiline content
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Deploy to production") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "production servers") != null or
-        std.mem.indexOf(u8, result.stdout, "AWS") != null);
+                          std.mem.indexOf(u8, result.stdout, "AWS") != null);
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -135,7 +135,7 @@ test "documentation: task examples array displayed in help" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should show examples section
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr run build") != null or
-        std.mem.indexOf(u8, result.stdout, "example") != null);
+                          std.mem.indexOf(u8, result.stdout, "example") != null);
 }
 
 test "documentation: examples with multiple formats and variations" {
@@ -227,7 +227,7 @@ test "documentation: outputs map describes generated artifacts" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should display outputs section
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "dist") != null or
-        std.mem.indexOf(u8, result.stdout, "Compiled") != null);
+                          std.mem.indexOf(u8, result.stdout, "Compiled") != null);
 }
 
 test "documentation: outputs empty map handled gracefully" {
@@ -295,8 +295,8 @@ test "documentation: see_also field lists related tasks" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should show related tasks
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "test") != null or
-        std.mem.indexOf(u8, result.stdout, "deploy") != null or
-        std.mem.indexOf(u8, result.stdout, "see also") != null);
+                          std.mem.indexOf(u8, result.stdout, "deploy") != null or
+                          std.mem.indexOf(u8, result.stdout, "see also") != null);
 }
 
 test "documentation: see_also with empty array handled gracefully" {
@@ -375,8 +375,8 @@ test "documentation: help with non-existent task shows error" {
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "nonexistent") != null or
-        std.mem.indexOf(u8, result.stderr, "not found") != null or
-        std.mem.indexOf(u8, result.stderr, "error") != null);
+                          std.mem.indexOf(u8, result.stderr, "not found") != null or
+                          std.mem.indexOf(u8, result.stderr, "error") != null);
 }
 
 test "documentation: help shows all available metadata sections" {
@@ -517,7 +517,7 @@ test "documentation: list --verbose with rich descriptions shows short form" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should show short description in list
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "build") != null or
-        std.mem.indexOf(u8, result.stdout, "Build") != null);
+                          std.mem.indexOf(u8, result.stdout, "Build") != null);
 }
 
 test "documentation: list verbose without descriptions works" {
@@ -640,7 +640,9 @@ test "documentation: very long description handled gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const long_desc = @as(*const [20 * 33]u8, @ptrCast(&@as([20][33]u8, @splat("This is a very long description. ".*)))); // Repeat 20 times
+    const sentence = "This is a very long description. ";
+    const repeated: [20][sentence.len]u8 = @splat(sentence.*);
+    const long_desc: *const [20 * sentence.len]u8 = @ptrCast(&repeated);
 
     const config_toml =
         \\[tasks.verbose]

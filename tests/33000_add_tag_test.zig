@@ -99,11 +99,13 @@ test "33002: --dry-run shows runtime tags — --dry-run --add-tag ci --add-tag e
     // Output should contain tag information (check for tag names or "Runtime tags" label)
     const combined = try std.mem.concat(allocator, u8, &.{ result.stdout, result.stderr });
     defer allocator.free(combined);
-    try std.testing.expect(std.mem.indexOf(u8, combined, "Runtime tags") != null or
-        std.mem.indexOf(u8, combined, "ci") != null or
-        std.mem.indexOf(u8, combined, "env-test") != null or
-        std.mem.indexOf(u8, combined, "+ci") != null or
-        std.mem.indexOf(u8, combined, "+env-test") != null);
+    try std.testing.expect(
+        std.mem.indexOf(u8, combined, "Runtime tags") != null or
+            std.mem.indexOf(u8, combined, "ci") != null or
+            std.mem.indexOf(u8, combined, "env-test") != null or
+            std.mem.indexOf(u8, combined, "+ci") != null or
+            std.mem.indexOf(u8, combined, "+env-test") != null
+    );
 }
 
 test "33003: tags survive in history — run task with --add-tag mytag, then zr history --limit 1 shows mytag" {
@@ -131,8 +133,10 @@ test "33003: tags survive in history — run task with --add-tag mytag, then zr 
     // History command should succeed
     try std.testing.expectEqual(@as(u8, 0), history_result.exit_code);
     // History output should contain the tag (with or without + prefix, or as part of history entry)
-    try std.testing.expect(std.mem.indexOf(u8, history_result.stdout, "mytag") != null or
-        std.mem.indexOf(u8, history_result.stdout, "+mytag") != null);
+    try std.testing.expect(
+        std.mem.indexOf(u8, history_result.stdout, "mytag") != null or
+            std.mem.indexOf(u8, history_result.stdout, "+mytag") != null
+    );
 }
 
 test "33004: multiple --add-tag in history — run with --add-tag a --add-tag b, history shows both" {
@@ -217,8 +221,10 @@ test "33006: --last-run-tags shows runtime tags in list — run build with --add
     // List command should succeed
     try std.testing.expectEqual(@as(u8, 0), list_result.exit_code);
     // Output should contain +ci tag (with + prefix) or just "ci"
-    try std.testing.expect(std.mem.indexOf(u8, list_result.stdout, "+ci") != null or
-        std.mem.indexOf(u8, list_result.stdout, "ci") != null);
+    try std.testing.expect(
+        std.mem.indexOf(u8, list_result.stdout, "+ci") != null or
+            std.mem.indexOf(u8, list_result.stdout, "ci") != null
+    );
 }
 
 test "33007: --last-run-tags without prior tagged runs shows no tags — clean run shows no tag annotations" {
@@ -302,9 +308,11 @@ test "33009: zr history --tag with no matching runs shows empty" {
     // Should succeed (exit 0)
     try std.testing.expectEqual(@as(u8, 0), hist.exit_code);
     // Should show "no history" or empty output
-    try std.testing.expect(std.mem.indexOf(u8, hist.stdout, "No history") != null or
-        std.mem.indexOf(u8, hist.stdout, "no history") != null or
-        hist.stdout.len == 0 or
-        // or it could just show empty
-        std.mem.indexOf(u8, hist.stdout, "Recent Runs") == null);
+    try std.testing.expect(
+        std.mem.indexOf(u8, hist.stdout, "No history") != null or
+            std.mem.indexOf(u8, hist.stdout, "no history") != null or
+            hist.stdout.len == 0 or
+            // or it could just show empty
+            std.mem.indexOf(u8, hist.stdout, "Recent Runs") == null
+    );
 }

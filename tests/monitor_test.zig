@@ -66,7 +66,7 @@ test "917: run with --monitor and --dry-run shows monitoring would be enabled" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should show task would be executed
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "hello") != null or
-        std.mem.indexOf(u8, result.stderr, "hello") != null);
+                           std.mem.indexOf(u8, result.stderr, "hello") != null);
 }
 
 test "918: run with --monitor flag on task with dependencies enables parallel monitoring" {

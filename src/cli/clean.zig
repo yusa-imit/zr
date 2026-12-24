@@ -91,7 +91,7 @@ pub fn cmdClean(
                 return 1;
             };
 
-            try color.printDim(w, use_color, "  Would remove {d} cache entries ({d} bytes)\n", .{ stats.total_entries, stats.total_size_bytes });
+            try color.printDim(w, use_color, "  Would remove {d} cache entries ({d} bytes)\n", .{stats.total_entries, stats.total_size_bytes});
             total_removed += stats.total_entries;
             total_size += stats.total_size_bytes;
         } else {
@@ -188,7 +188,7 @@ pub fn cmdClean(
                 }
             }
 
-            try color.printDim(w, use_color, "  Would remove {d} toolchain(s) (~{d} bytes)\n", .{ count, size_total });
+            try color.printDim(w, use_color, "  Would remove {d} toolchain(s) (~{d} bytes)\n", .{count, size_total});
             total_size += size_total;
         } else {
             std.Io.Dir.cwd().deleteTree(io, toolchains_path) catch |err| {
@@ -231,7 +231,7 @@ pub fn cmdClean(
                 }
             }
 
-            try color.printDim(w, use_color, "  Would remove {d} plugin(s) (~{d} bytes)\n", .{ count, size_total });
+            try color.printDim(w, use_color, "  Would remove {d} plugin(s) (~{d} bytes)\n", .{count, size_total});
             total_size += size_total;
         } else {
             std.Io.Dir.cwd().deleteTree(io, plugins_path) catch |err| {

@@ -162,9 +162,11 @@ test "32004: --dry-run shows CLI env overrides — with --env KEY=value, dry-run
     // Output should indicate CLI env overrides (check for presence of env info)
     const combined = try std.mem.concat(allocator, u8, &.{ result.stdout, result.stderr });
     defer allocator.free(combined);
-    try std.testing.expect(std.mem.indexOf(u8, combined, "CLI env") != null or
-        std.mem.indexOf(u8, combined, "MYKEY") != null or
-        std.mem.indexOf(u8, combined, "myvalue") != null);
+    try std.testing.expect(
+        std.mem.indexOf(u8, combined, "CLI env") != null or
+            std.mem.indexOf(u8, combined, "MYKEY") != null or
+            std.mem.indexOf(u8, combined, "myvalue") != null
+    );
 }
 
 test "32005: --env value available in task cmd template substitution — [vars] X=original, --env X=cli_val, verify CLI wins" {

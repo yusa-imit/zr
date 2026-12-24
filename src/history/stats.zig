@@ -676,11 +676,11 @@ test "formatEstimate: basic formatting" {
 
     // Should contain average and range
     try std.testing.expect(std.mem.indexOf(u8, result, "0.3s") != null or
-        std.mem.indexOf(u8, result, "300ms") != null); // avg
+                          std.mem.indexOf(u8, result, "300ms") != null); // avg
     try std.testing.expect(std.mem.indexOf(u8, result, "0.1") != null or
-        std.mem.indexOf(u8, result, "100") != null); // min
+                          std.mem.indexOf(u8, result, "100") != null); // min
     try std.testing.expect(std.mem.indexOf(u8, result, "0.5") != null or
-        std.mem.indexOf(u8, result, "500") != null); // max
+                          std.mem.indexOf(u8, result, "500") != null); // max
 }
 
 test "formatEstimate: sub-second durations use milliseconds" {
@@ -747,5 +747,5 @@ test "formatEstimate: large durations use appropriate units" {
     // Should be human-readable (could be "2m", "120s", etc.)
     try std.testing.expect(result.len > 0);
     try std.testing.expect(std.mem.indexOf(u8, result, "avg") != null or
-        std.mem.indexOf(u8, result, "~") != null);
+                          std.mem.indexOf(u8, result, "~") != null);
 }

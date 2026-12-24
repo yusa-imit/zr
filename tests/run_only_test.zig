@@ -122,8 +122,8 @@ test "run --only: nonexistent task produces error" {
     // Error message should mention task not found
     const error_output = result.stderr;
     try std.testing.expect(std.mem.indexOf(u8, error_output, "nonexistent") != null or
-        std.mem.indexOf(u8, error_output, "not found") != null or
-        std.mem.indexOf(u8, error_output, "No such task") != null);
+                          std.mem.indexOf(u8, error_output, "not found") != null or
+                          std.mem.indexOf(u8, error_output, "No such task") != null);
 }
 
 test "run --only with --dry-run: shows dry-run output without executing" {

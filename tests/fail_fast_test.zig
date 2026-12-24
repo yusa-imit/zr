@@ -331,10 +331,12 @@ test "608: run with --fail-fast and --json output includes executed tasks only" 
     try std.testing.expect(result.exit_code != 0);
 
     // Output should contain JSON structure (at minimum a recognizable field)
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "\"tasks\"") != null or
+    try std.testing.expect(
+        std.mem.indexOf(u8, result.stdout, "\"tasks\"") != null or
         std.mem.indexOf(u8, result.stdout, "\"failed\"") != null or
         std.mem.indexOf(u8, result.stdout, "\"status\"") != null or
-        std.mem.indexOf(u8, result.stdout, "\"task\"") != null);
+        std.mem.indexOf(u8, result.stdout, "\"task\"") != null
+    );
 
     // test_c must not have executed (--fail-fast stopped at test_b)
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "EXECUTED_THIRD") == null);

@@ -62,7 +62,6 @@ pub fn applyFixes(
     while (it.next()) |entry| {
         const file_path = entry.key_ptr.*;
         const file_violations_list = entry.value_ptr.items;
-
         // Determine what kind of fixes to apply based on violation types
         var has_import_pattern = false;
         for (file_violations_list) |_| {
@@ -106,12 +105,7 @@ fn fixImportPatternViolations(
     const file = std.Io.Dir.openFileAbsolute(io, file_path, .{}) catch return false;
     defer file.close(io);
 
-    const content = fs_util.readToEndAlloc(
-        io,
-        file,
-        allocator,
-        10 * 1024 * 1024,
-    ) catch return false;
+    const content = fs_util.readToEndAlloc(io, file, allocator, 10 << 20) catch return false;
     defer allocator.free(content);
 
     // Build a set of line numbers to remove

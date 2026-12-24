@@ -48,9 +48,9 @@ pub fn readLine(source: anytype, buffer: []u8) !Line {
     var overflowed = false;
     var byte: [1]u8 = undefined;
     for (0..buffer.len + discard_bytes_max) |_| {
-        const count = source.read(&byte) catch |err| {
-            if (err == error.NotOpenForReading) return .eof;
-            return err;
+        const count = source.read(&byte) catch |err| switch (err) {
+            error.NotOpenForReading => return .eof,
+            else => return err,
         };
         if (count == 0) return .eof;
 
@@ -78,7 +78,7 @@ const SliceSource = struct {
     data: []const u8,
     position: usize = 0,
 
-    fn read(self: *SliceSource, out: []u8) error{NotOpenForReading}!usize {
+    fn read(self: *SliceSource, out: []u8) error{ NotOpenForReading, InputOutput }!usize {
         if (self.position >= self.data.len) return 0;
         out[0] = self.data[self.position];
         self.position += 1;
@@ -87,7 +87,7 @@ const SliceSource = struct {
 };
 
 const ClosedSource = struct {
-    fn read(_: *ClosedSource, _: []u8) error{NotOpenForReading}!usize {
+    fn read(_: *ClosedSource, _: []u8) error{ NotOpenForReading, InputOutput }!usize {
         return error.NotOpenForReading;
     }
 };
@@ -173,7 +173,7 @@ test "readLine stops discarding at discard_bytes_max on an endless line" {
     const Endless = struct {
         count: usize = 0,
 
-        fn read(self: *@This(), out: []u8) error{NotOpenForReading}!usize {
+        fn read(self: *@This(), out: []u8) error{ NotOpenForReading, InputOutput }!usize {
             out[0] = 'x';
             self.count += 1;
             return 1;

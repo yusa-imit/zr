@@ -43,7 +43,7 @@ test "cwd: UNC path accepted in task configuration" {
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     // Validate config (should not crash on UNC path)
-    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     // Validation should succeed (UNC path is syntactically valid)
@@ -72,7 +72,7 @@ test "remote_cwd: UNC path accepted in remote task configuration" {
 
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
@@ -96,7 +96,7 @@ test "workspace: UNC path in member directory" {
 
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     // Should not crash on UNC path in workspace members
@@ -138,7 +138,7 @@ test "cwd: long path (>260 chars) handled correctly" {
 
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     // Should handle long path without crashing
@@ -225,7 +225,7 @@ test "cwd: symlink to directory resolves correctly" {
 
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     // Should resolve symlink correctly
@@ -311,7 +311,7 @@ test "cwd: mixed forward and backward slashes normalized" {
 
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     // Should handle mixed separators gracefully

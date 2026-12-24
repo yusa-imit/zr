@@ -310,7 +310,7 @@ test "264: validate with malformed TOML reports parse error" {
     defer zr_toml.close(io);
     try zr_toml.writeStreamingAll(io, bad_toml);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
     // Validate command should report errors or parser should fail
     try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
@@ -458,7 +458,7 @@ test "323: validate with task that has empty deps array is valid" {
     defer zr_toml.close(io);
     try zr_toml.writeStreamingAll(io, empty_deps_toml);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
     try std.testing.expect(result.exit_code == 0);
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
@@ -496,7 +496,7 @@ test "343: validate with task containing all optional fields passes validation" 
     defer zr_toml.close(io);
     try zr_toml.writeStreamingAll(io, full_task_toml);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
     try std.testing.expect(result.exit_code == 0);
 }
@@ -740,7 +740,7 @@ test "480: validate with task having invalid timeout value" {
     defer zr_toml.close(io);
     try zr_toml.writeStreamingAll(io, invalid_timeout_toml);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
     // Negative timeout is invalid, should either fail or be handled gracefully
     // If parser accepts it, the test verifies no crash occurs
@@ -774,7 +774,7 @@ test "510: validate with circular dependency in workflow stages shows error" {
     defer zr_toml.close(io);
     try zr_toml.writeStreamingAll(io, toml);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
     // Should detect circular dependency in workflow stages
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
@@ -1081,7 +1081,7 @@ test "707: validate with task referencing undefined dependency shows error" {
     defer config_file.close(io);
     try config_file.writeStreamingAll(io, config);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expect(result.exit_code != 0);
@@ -1111,7 +1111,7 @@ test "731: validate with typo in dependency suggests similar task names" {
     defer config_file.close(io);
     try config_file.writeStreamingAll(io, config);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     // Should fail validation with suggestion
@@ -1147,7 +1147,7 @@ test "732: validate with multiple similar tasks shows up to 3 suggestions" {
     defer config_file.close(io);
     try config_file.writeStreamingAll(io, config);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -1176,7 +1176,7 @@ test "733: validate with close typo shows suggestion" {
     defer config_file.close(io);
     try config_file.writeStreamingAll(io, config);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -1205,7 +1205,7 @@ test "734: validate with completely different dependency shows no suggestions" {
     defer config_file.close(io);
     try config_file.writeStreamingAll(io, config);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -1234,7 +1234,7 @@ test "735: validate with exact match should not fail" {
     defer config_file.close(io);
     try config_file.writeStreamingAll(io, config);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     // Should pass validation
@@ -1257,7 +1257,7 @@ test "858: validate with malformed section header (missing closing bracket)" {
     defer config_file.close(io);
     try config_file.writeStreamingAll(io, bad_config);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     // Should fail validation
@@ -1285,7 +1285,7 @@ test "859: validate with malformed workflow section header" {
     defer config_file.close(io);
     try config_file.writeStreamingAll(io, bad_config);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     // Should fail validation
@@ -1471,7 +1471,7 @@ test "3904: validate warns about multiple imports (namespace collision risk)" {
     defer main_file.close(io);
     try main_file.writeStreamingAll(io, main_content);
 
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     // Should succeed with namespace collision warning

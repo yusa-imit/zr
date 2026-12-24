@@ -163,7 +163,7 @@ test "23004: zr run build (no exact match) shows group tasks when build.* exists
     try std.testing.expect(result.exit_code != 0);
     const output = if (result.stderr.len > 0) result.stderr else result.stdout;
     try std.testing.expect(std.mem.indexOf(u8, output, "build.compile") != null or
-        std.mem.indexOf(u8, output, "build.link") != null);
+                           std.mem.indexOf(u8, output, "build.link") != null);
 }
 
 test "23005: zr list with namespace tasks shows grouped output" {
@@ -245,6 +245,6 @@ test "23007: zr run build.* on empty group returns error" {
     // Error message should mention missing tasks
     const output = if (result.stderr.len > 0) result.stderr else result.stdout;
     try std.testing.expect(std.mem.indexOf(u8, output, "build") != null or
-        std.mem.indexOf(u8, output, "no task") != null or
-        std.mem.indexOf(u8, output, "not found") != null);
+                           std.mem.indexOf(u8, output, "no task") != null or
+                           std.mem.indexOf(u8, output, "not found") != null);
 }

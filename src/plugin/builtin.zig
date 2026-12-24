@@ -91,7 +91,9 @@ pub const NotifyPlugin = struct {
                 );
             },
             .generic => blk: {
-                break :blk std.fmt.allocPrint(allocator, "{{\"text\":\"{s}\"}}", .{message});
+                break :blk std.fmt.allocPrint(allocator,
+                    "{{\"text\":\"{s}\"}}",
+                    .{message});
             },
         };
     }
@@ -112,12 +114,9 @@ pub const NotifyPlugin = struct {
         const argv = [_][]const u8{
             "curl",
             "-s",
-            "-X",
-            "POST",
-            "-H",
-            "Content-Type: application/json",
-            "-d",
-            payload,
+            "-X", "POST",
+            "-H", "Content-Type: application/json",
+            "-d", payload,
             url,
         };
 

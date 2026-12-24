@@ -308,5 +308,5 @@ test "output filtering: large -C value shows many context lines" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "ERROR: match") != null);
     // Should include 5 lines before (6-10) and 5 lines after (11-15)
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "line 6") != null or
-        std.mem.indexOf(u8, result.stdout, "line 7") != null); // Some context shown
+                           std.mem.indexOf(u8, result.stdout, "line 7") != null); // Some context shown
 }

@@ -102,7 +102,7 @@ test "139: history with filtering and different formats" {
 
     // Test plain history
     {
-        var hist_result = try runZr(allocator, &.{"history"}, tmp_path);
+        var hist_result = try runZr(allocator, &.{ "history" }, tmp_path);
         defer hist_result.deinit();
         try std.testing.expectEqual(@as(u8, 0), hist_result.exit_code);
         try std.testing.expect(hist_result.stdout.len > 0);
@@ -279,7 +279,7 @@ test "246: history with partially corrupted entries recovers and shows valid rec
     try history_file.writeStreamingAll(io, "corrupted\tdata\nmalformed\n12345\t\t\n");
 
     // History command should still work and show the valid entry (skips corrupted lines)
-    var history_result = try runZr(allocator, &.{"history"}, tmp_path);
+    var history_result = try runZr(allocator, &.{ "history" }, tmp_path);
     defer history_result.deinit();
     try std.testing.expectEqual(@as(u8, 0), history_result.exit_code);
     // Valid entry (task name "test") should appear despite corrupted lines
@@ -310,7 +310,7 @@ test "268: history with binary corruption recovers gracefully" {
     try history_file.writeStreamingAll(io, "\x00\x01\x02\x03\xFF\xFE\xFD\xFC");
 
     // History command should skip binary-corrupted lines and exit cleanly
-    var result = try runZr(allocator, &.{"history"}, tmp_path);
+    var result = try runZr(allocator, &.{ "history" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
@@ -495,7 +495,7 @@ test "422: history command with empty history directory shows appropriate messag
     try zr_toml.writeStreamingAll(io, minimal_toml);
 
     // Run history without any previous runs
-    var result = try runZr(allocator, &.{"history"}, tmp_path);
+    var result = try runZr(allocator, &.{ "history" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
@@ -895,7 +895,7 @@ test "712: history after clear shows no entries" {
     try std.testing.expectEqual(@as(u8, 0), clear_result.exit_code);
 
     // History should now be empty
-    var hist_result = try runZr(allocator, &.{"history"}, tmp_path);
+    var hist_result = try runZr(allocator, &.{ "history" }, tmp_path);
     defer hist_result.deinit();
     try std.testing.expectEqual(@as(u8, 0), hist_result.exit_code);
     // After clear, no task runs should appear

@@ -30,6 +30,7 @@ fn killProcess(pid: if (builtin.os.tag == .windows) std.os.windows.HANDLE else s
 /// - Hard limits on Linux (cgroups v2) and Windows (Job Objects)
 /// - Soft limits on macOS (polling + SIGKILL)
 /// - Cross-platform monitoring API
+
 pub const ResourceUsage = struct {
     /// Resident set size (physical memory) in bytes
     rss_bytes: u64 = 0,

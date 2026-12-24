@@ -350,3 +350,4 @@ test "PluginRegistry.callInit, callBeforeTask, callAfterTask on empty registry" 
     // Verify empty state after calls (no plugins added)
     try std.testing.expectEqual(@as(usize, 0), reg.count());
 }
+

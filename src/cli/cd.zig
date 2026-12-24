@@ -85,7 +85,8 @@ pub fn cmdCd(
     }
 
     if (members.items.len == 0) {
-        try color.printError(err_writer, use_color, "[CD]: No workspace members found\n\n  Hint: Check 'members' patterns in [workspace] section\n", .{});
+        try color.printError(err_writer, use_color,
+            "[CD]: No workspace members found\n\n  Hint: Check 'members' patterns in [workspace] section\n", .{});
         return 1;
     }
 
@@ -114,7 +115,8 @@ pub fn cmdCd(
             }
         }
 
-        try color.printError(err_writer, use_color, "[CD]: Workspace member '{s}' not found\n\n", .{member_name});
+        try color.printError(err_writer, use_color,
+            "[CD]: Workspace member '{s}' not found\n\n", .{member_name});
 
         if (suggestions.items.len > 0) {
             try color.printInfo(err_writer, use_color, "Did you mean?\n", .{});

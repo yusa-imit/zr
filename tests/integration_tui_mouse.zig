@@ -2,6 +2,7 @@
 ///
 /// These tests verify mouse-related CLI behaviors through black-box testing.
 /// Unit tests for mouse event handling are in src/cli/tui_mouse.zig.
+
 const std = @import("std");
 const testing = std.testing;
 const helpers = @import("helpers.zig");

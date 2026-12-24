@@ -238,7 +238,11 @@ pub fn collectArtifacts(
     }
 
     // Write manifest.json
-    const manifest_path = try std.fmt.allocPrint(allocator, "{s}/manifest.json", .{artifact_dir});
+    const manifest_path = try std.fmt.allocPrint(
+        allocator,
+        "{s}/manifest.json",
+        .{artifact_dir}
+    );
     defer allocator.free(manifest_path);
 
     try writeManifest(io, allocator, &manifest, manifest_path);

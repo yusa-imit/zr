@@ -330,7 +330,7 @@ fn interpolateEnvValueRecursive(
                         try result.appendSlice(allocator, expanded);
                     } else {
                         // Undefined variable - preserve as-is
-                        try result.appendSlice(allocator, value[i .. close_idx + 1]);
+                        try result.appendSlice(allocator, value[i..close_idx + 1]);
                     }
 
                     i = close_idx + 1;
@@ -354,8 +354,7 @@ fn interpolateEnvValueRecursive(
                     if ((c >= 'A' and c <= 'Z') or
                         (c >= 'a' and c <= 'z') or
                         (c >= '0' and c <= '9') or
-                        c == '_')
-                    {
+                        c == '_') {
                         end += 1;
                     } else {
                         break;
@@ -400,7 +399,7 @@ fn interpolateEnvValueRecursive(
             i += 1;
         } else {
             // Regular character
-            try result.appendSlice(allocator, value[i .. i + 1]);
+            try result.appendSlice(allocator, value[i..i + 1]);
             i += 1;
         }
     }

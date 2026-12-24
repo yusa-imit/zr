@@ -378,3 +378,4 @@ test "CacheKeyGenerator: no sources/env/params produces valid hash" {
 
     try std.testing.expectEqual(@as(usize, 64), key.len);
 }
+

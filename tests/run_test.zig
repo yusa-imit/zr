@@ -1027,7 +1027,7 @@ test "241: matrix with multiple dimensions expands to all combinations" {
     defer zr_toml.close(io);
     try zr_toml.writeStreamingAll(io, matrix_toml);
 
-    var result = try runZr(allocator, &.{"list"}, tmp_path);
+    var result = try runZr(allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should expand to 4 tasks: linux-x64, linux-arm64, macos-x64, macos-arm64
@@ -1748,7 +1748,7 @@ test "347: run with task that uses matrix and env together expands correctly" {
     try zr_toml.writeStreamingAll(io, matrix_env_toml);
 
     // List should show 4 matrix expansion variants
-    var result = try runZr(allocator, &.{"list"}, tmp_path);
+    var result = try runZr(allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
     try std.testing.expect(result.exit_code == 0);
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
@@ -3009,7 +3009,7 @@ test "631: run with env vars substitutes values in command" {
     // Should execute with env var substitution
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Hello World") != null or
-        std.mem.indexOf(u8, result.stderr, "Hello World") != null);
+                           std.mem.indexOf(u8, result.stderr, "Hello World") != null);
 }
 
 test "646: run task with very large output (>1MB) handles buffering correctly" {
@@ -3265,7 +3265,7 @@ test "663: run with multiple --profile flags uses last value" {
     const output = result.stdout;
     // MODE should be "prod" (last profile)
     try std.testing.expect(std.mem.indexOf(u8, output, "prod") != null or
-        std.mem.indexOf(u8, output, "MODE") != null);
+                            std.mem.indexOf(u8, output, "MODE") != null);
 }
 
 test "668: run with --jobs and --parallel shows deprecation or redundancy handling" {
@@ -3753,14 +3753,14 @@ test "719: run with deps_optional where task doesn't exist" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-
+    
     const toml =
         \\[tasks.build]
         \\cmd = "echo building"
         \\deps_optional = ["nonexistent"]
         \\
     ;
-
+    
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
@@ -3869,6 +3869,7 @@ test "3808: run --dry-run without history shows no estimates" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Dry run") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "newtest") != null);
 }
+
 
 test "3810: run --dir filters tasks by cwd prefix" {
     const allocator = std.testing.allocator;

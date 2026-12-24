@@ -188,7 +188,7 @@ fn renderPicker(
             .workflow => "Workflow",
         };
         var footer_buf: [256]u8 = undefined;
-        const footer = std.fmt.bufPrint(&footer_buf, "Selected: {s} '{s}' (score: {d})", .{ kind_name, current_item.name, current_item.score }) catch "Selected";
+        const footer = std.fmt.bufPrint(&footer_buf, "Selected: {s} '{s}' (score: {d})", .{kind_name, current_item.name, current_item.score}) catch "Selected";
         buf.setString(0, footer_y, footer, stui.Style{ .fg = .bright_black });
     }
 }
@@ -306,7 +306,7 @@ fn buildItemLabels(allocator: std.mem.Allocator, items: []const PickerItem) ![][
             .task => "[T]",
             .workflow => "[W]",
         };
-        labels[i] = try std.fmt.allocPrint(allocator, "{s} {s}", .{ prefix, item.name });
+        labels[i] = try std.fmt.allocPrint(allocator, "{s} {s}", .{prefix, item.name});
     }
     return labels;
 }

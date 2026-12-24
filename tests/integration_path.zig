@@ -65,7 +65,7 @@ test "path handling: backslash escaping in config is NOT path separator" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
 
     // Should not error - TOML escape sequences handled correctly
@@ -258,7 +258,7 @@ test "path handling: supports long paths on Windows (>260 chars with prefix)" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
 
     // Should handle long nested paths without error
@@ -348,7 +348,7 @@ test "path handling: zr.toml found in current directory" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
@@ -376,7 +376,7 @@ test "path handling: zr.toml searched in parent directories" {
     });
     defer std.testing.allocator.free(nested_path);
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, nested_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, nested_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
@@ -401,7 +401,7 @@ test "path handling: config file with spaces in path" {
     });
     defer std.testing.allocator.free(spaced_path);
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, spaced_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, spaced_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
@@ -617,7 +617,7 @@ test "path handling: workspace members with various path patterns" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
@@ -643,7 +643,7 @@ test "path handling: glob patterns with various separators" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
@@ -984,7 +984,7 @@ test "path handling: multiple concurrent remote cache operations temp isolation"
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);

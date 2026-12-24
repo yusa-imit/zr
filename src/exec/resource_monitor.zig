@@ -45,7 +45,7 @@ pub const TimeWindow = enum {
     pub fn durationMs(self: TimeWindow) i64 {
         return switch (self) {
             .five_minutes => 5 * 60 * 1000, // 5 minutes
-            .one_hour => 60 * 60 * 1000, // 1 hour
+            .one_hour => 60 * 60 * 1000,     // 1 hour
             .twenty_four_hours => 24 * 60 * 60 * 1000, // 24 hours
         };
     }
@@ -1037,7 +1037,7 @@ test "MemoryBreakdown: zero values" {
 test "MemoryBreakdown: large values" {
     const breakdown = MemoryBreakdown{
         .heap_memory_bytes = 1024 * 1024 * 1024, // 1 GB
-        .stack_memory_bytes = 8 * 1024 * 1024, // 8 MB
+        .stack_memory_bytes = 8 * 1024 * 1024,   // 8 MB
         .mapped_memory_bytes = 256 * 1024 * 1024, // 256 MB
     };
     try std.testing.expectEqual(@as(u64, 1024 * 1024 * 1024), breakdown.heap_memory_bytes);
@@ -1222,9 +1222,9 @@ test "MemoryBreakdown: macOS style initialization (resident_size)" {
     // On macOS, we extract from proc_pidinfo resident_size
     // For testing, demonstrate breakdown creation
     const breakdown = MemoryBreakdown{
-        .heap_memory_bytes = 2048 * 1024, // Typical heap
-        .stack_memory_bytes = 8192, // Typical stack
-        .mapped_memory_bytes = 512 * 1024, // Typical mapped regions
+        .heap_memory_bytes = 2048 * 1024,     // Typical heap
+        .stack_memory_bytes = 8192,           // Typical stack
+        .mapped_memory_bytes = 512 * 1024,    // Typical mapped regions
     };
 
     const total = breakdown.heap_memory_bytes + breakdown.stack_memory_bytes + breakdown.mapped_memory_bytes;

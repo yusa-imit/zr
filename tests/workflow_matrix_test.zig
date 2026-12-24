@@ -37,7 +37,7 @@ test "3935: workflow matrix: single dimension expansion" {
 
     // Should show total combinations
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "3 combinations") != null or
-        std.mem.indexOf(u8, result.stderr, "3 matrix") != null);
+                          std.mem.indexOf(u8, result.stderr, "3 matrix") != null);
 }
 
 // Test 3936: Workflow matrix expansion with 2x3 dimensions
@@ -75,7 +75,7 @@ test "workflow matrix: cartesian product 2x3" {
 
     // Should show total combinations
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "6 combinations") != null or
-        std.mem.indexOf(u8, result.stderr, "6 matrix") != null);
+                          std.mem.indexOf(u8, result.stderr, "6 matrix") != null);
 }
 
 // Test 3937: Workflow matrix with exclusions
@@ -113,7 +113,7 @@ test "workflow matrix: exclusions filter combinations" {
 
     // Should display 5 combinations (6 total - 1 excluded)
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "5 combinations") != null or
-        std.mem.indexOf(u8, result.stderr, "5 matrix") != null);
+                          std.mem.indexOf(u8, result.stderr, "5 matrix") != null);
 
     // Should NOT include the excluded combination
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "os=macos:version=1.0") == null);
@@ -147,11 +147,11 @@ test "workflow matrix: variable substitution in commands" {
 
     // Dry run should show interpolated commands
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "linting js files") != null or
-        std.mem.indexOf(u8, result.stdout, "linting js files") != null);
+                          std.mem.indexOf(u8, result.stdout, "linting js files") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "linting ts files") != null or
-        std.mem.indexOf(u8, result.stdout, "linting ts files") != null);
+                          std.mem.indexOf(u8, result.stdout, "linting ts files") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "linting rs files") != null or
-        std.mem.indexOf(u8, result.stdout, "linting rs files") != null);
+                          std.mem.indexOf(u8, result.stdout, "linting rs files") != null);
 }
 
 // Test 3939: Workflow matrix execution (actual run)
@@ -182,9 +182,9 @@ test "workflow matrix: parallel execution of all combinations" {
 
     // Both matrix values should appear in output
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "hello") != null or
-        std.mem.indexOf(u8, result.stderr, "hello") != null);
+                          std.mem.indexOf(u8, result.stderr, "hello") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "world") != null or
-        std.mem.indexOf(u8, result.stderr, "world") != null);
+                          std.mem.indexOf(u8, result.stderr, "world") != null);
 
     // Should succeed
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
@@ -223,13 +223,13 @@ test "workflow matrix: multi-stage with matrix" {
 
     // Should show both stages for both platforms
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "building x64") != null or
-        std.mem.indexOf(u8, result.stdout, "building x64") != null);
+                          std.mem.indexOf(u8, result.stdout, "building x64") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "building arm64") != null or
-        std.mem.indexOf(u8, result.stdout, "building arm64") != null);
+                          std.mem.indexOf(u8, result.stdout, "building arm64") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "testing x64") != null or
-        std.mem.indexOf(u8, result.stdout, "testing x64") != null);
+                          std.mem.indexOf(u8, result.stdout, "testing x64") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "testing arm64") != null or
-        std.mem.indexOf(u8, result.stdout, "testing arm64") != null);
+                          std.mem.indexOf(u8, result.stdout, "testing arm64") != null);
 }
 
 // Test 3941: Workflow without matrix runs normally
@@ -258,7 +258,7 @@ test "workflow matrix: workflow without matrix runs normally" {
     defer result.deinit();
 
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "hello") != null or
-        std.mem.indexOf(u8, result.stderr, "hello") != null);
+                          std.mem.indexOf(u8, result.stderr, "hello") != null);
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
@@ -289,8 +289,8 @@ test "workflow matrix: matrix-show with non-matrix workflow" {
 
     // Should indicate no matrix defined
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "no matrix") != null or
-        std.mem.indexOf(u8, result.stderr, "No matrix") != null or
-        std.mem.indexOf(u8, result.stderr, "0 combinations") != null);
+                          std.mem.indexOf(u8, result.stderr, "No matrix") != null or
+                          std.mem.indexOf(u8, result.stderr, "0 combinations") != null);
 }
 
 // Test 3943: Matrix with sorted keys in variant names
@@ -355,7 +355,7 @@ test "workflow matrix: variable substitution in env vars" {
 
     // Both env values should appear
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "prod") != null or
-        std.mem.indexOf(u8, result.stderr, "prod") != null);
+                          std.mem.indexOf(u8, result.stderr, "prod") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "dev") != null or
-        std.mem.indexOf(u8, result.stderr, "dev") != null);
+                          std.mem.indexOf(u8, result.stderr, "dev") != null);
 }

@@ -41,7 +41,9 @@ pub fn cmdConformance(
             try printHelp(w, ew, use_color);
             return 0;
         } else {
-            try output.printError(ew, use_color, "✗ [Conformance]: Unknown argument '{s}'\n\n  Hint: zr conformance --help\n", .{arg});
+            try output.printError(ew, use_color,
+                "✗ [Conformance]: Unknown argument '{s}'\n\n  Hint: zr conformance --help\n",
+                .{arg});
             return 1;
         }
     }

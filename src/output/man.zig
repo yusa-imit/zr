@@ -28,7 +28,7 @@ pub fn formatManPage(
     const day_in_year = year_day - @divFloor(year_offset * 146097, 400);
     const month = @divFloor(day_in_year * 12, 365) + 1;
     const day = @mod(day_in_year, 31) + 1;
-    try w.print("\"{d}-{d:0>2}-{d:0>2}\" ", .{ year, month, day });
+    try w.print("\"{d}-{d:0>2}-{d:0>2}\" ", .{year, month, day});
 
     try w.writeAll("\"ZR Manual\"\n");
 

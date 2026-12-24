@@ -40,7 +40,9 @@ pub fn writeJunitXml(
     try appendXmlEscaped(&buf, allocator, suite_name);
     {
         var tmp: [256]u8 = undefined;
-        const attrs = try std.fmt.bufPrint(&tmp, "\" tests=\"{d}\" failures=\"{d}\" errors=\"0\" skipped=\"{d}\" time=\"{d:.3}\">\n", .{ tests_count, failures, skipped, total_secs });
+        const attrs = try std.fmt.bufPrint(&tmp,
+            "\" tests=\"{d}\" failures=\"{d}\" errors=\"0\" skipped=\"{d}\" time=\"{d:.3}\">\n",
+            .{ tests_count, failures, skipped, total_secs });
         try buf.appendSlice(allocator, attrs);
     }
 
@@ -60,7 +62,8 @@ pub fn writeJunitXml(
         } else if (!r.success) {
             {
                 var tmp: [256]u8 = undefined;
-                const fail_open = try std.fmt.bufPrint(&tmp, ">\n      <failure message=\"exit code {d}\" type=\"ExecutionFailure\">Task '", .{r.exit_code});
+                const fail_open = try std.fmt.bufPrint(&tmp,
+                    ">\n      <failure message=\"exit code {d}\" type=\"ExecutionFailure\">Task '", .{r.exit_code});
                 try buf.appendSlice(allocator, fail_open);
             }
             try appendXmlEscaped(&buf, allocator, r.task_name);
@@ -114,7 +117,7 @@ test "writeJunitXml: generates valid XML for success/failure/skip" {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const realpath = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(realpath);
-    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{ realpath, full_path });
+    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{realpath, full_path});
 
     try writeJunitXml(io, allocator, abs_path, "build", &results, 800);
 
@@ -153,7 +156,7 @@ test "writeJunitXml: XML-escapes special characters in task names" {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const realpath = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(realpath);
-    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{ realpath, full_path });
+    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{realpath, full_path});
 
     try writeJunitXml(io, allocator, abs_path, "test<suite>", &results, 100);
 
@@ -182,7 +185,7 @@ test "writeJunitXml: empty results generates valid XML" {
     var buf: [std.fs.max_path_bytes]u8 = undefined;
     const realpath = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(realpath);
-    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{ realpath, full_path });
+    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{realpath, full_path});
 
     try writeJunitXml(io, allocator, abs_path, "empty", &results, 0);
 

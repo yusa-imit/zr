@@ -3,6 +3,7 @@
 /// Provides utilities to enable/disable mouse tracking and parse mouse events
 /// from stdin alongside keyboard input. Integrates sailor.tui.mouse with existing
 /// TUI implementations.
+
 const std = @import("std");
 const win32 = @import("../util/win32.zig");
 const fs_util = @import("../util/fs_util.zig");

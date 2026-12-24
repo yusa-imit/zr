@@ -170,15 +170,19 @@ pub fn cmdPlugin(
                 plugin_name,
             ) catch |err| switch (err) {
                 plugin_loader.GitInstallError.AlreadyInstalled => {
-                    try color.printError(ew, use_color, "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n", .{ plugin_name, plugin_name });
+                    try color.printError(ew, use_color,
+                        "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n",
+                        .{ plugin_name, plugin_name });
                     return 1;
                 },
                 plugin_loader.GitInstallError.GitNotFound => {
-                    try color.printError(ew, use_color, "plugin install: 'git' not found in PATH\n\n  Hint: Install git to use git URL installs\n", .{});
+                    try color.printError(ew, use_color,
+                        "plugin install: 'git' not found in PATH\n\n  Hint: Install git to use git URL installs\n", .{});
                     return 1;
                 },
                 plugin_loader.GitInstallError.CloneFailed => {
-                    try color.printError(ew, use_color, "plugin install: git clone failed for '{s}'\n\n  Hint: Check the URL and your network connection\n", .{src_path});
+                    try color.printError(ew, use_color,
+                        "plugin install: git clone failed for '{s}'\n\n  Hint: Check the URL and your network connection\n", .{src_path});
                     return 1;
                 },
                 else => return err,
@@ -201,11 +205,14 @@ pub fn cmdPlugin(
 
         const dest = plugin_loader.installLocalPlugin(io, allocator, abs_src, plugin_name) catch |err| switch (err) {
             plugin_loader.InstallError.SourceNotFound => {
-                try color.printError(ew, use_color, "plugin install: path not found: {s}\n", .{src_path});
+                try color.printError(ew, use_color,
+                    "plugin install: path not found: {s}\n", .{src_path});
                 return 1;
             },
             plugin_loader.InstallError.AlreadyInstalled => {
-                try color.printError(ew, use_color, "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n", .{ plugin_name, plugin_name });
+                try color.printError(ew, use_color,
+                    "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n",
+                    .{ plugin_name, plugin_name });
                 return 1;
             },
             else => return err,
@@ -217,13 +224,15 @@ pub fn cmdPlugin(
     } else if (std.mem.eql(u8, sub, "remove")) {
         // args: [zr, plugin, remove, <name>]
         if (args.len < 4) {
-            try color.printError(ew, use_color, "plugin remove: missing <name>\n\n  Hint: zr plugin remove <name>\n", .{});
+            try color.printError(ew, use_color,
+                "plugin remove: missing <name>\n\n  Hint: zr plugin remove <name>\n", .{});
             return 1;
         }
         const plugin_name = args[3];
         plugin_loader.removePlugin(io, allocator, plugin_name) catch |err| switch (err) {
             error.PluginNotFound => {
-                try color.printError(ew, use_color, "plugin remove: plugin '{s}' is not installed\n", .{plugin_name});
+                try color.printError(ew, use_color,
+                    "plugin remove: plugin '{s}' is not installed\n", .{plugin_name});
                 return 1;
             },
             else => return err,
@@ -233,7 +242,8 @@ pub fn cmdPlugin(
     } else if (std.mem.eql(u8, sub, "info")) {
         // args: [zr, plugin, info, <name>]
         if (args.len < 4) {
-            try color.printError(ew, use_color, "plugin info: missing <name>\n\n  Hint: zr plugin info <name>\n", .{});
+            try color.printError(ew, use_color,
+                "plugin info: missing <name>\n\n  Hint: zr plugin info <name>\n", .{});
             return 1;
         }
         const plugin_name = args[3];
@@ -290,7 +300,8 @@ pub fn cmdPlugin(
         // args: [zr, plugin, update, <name>, [<path>]]
         // If no path given, try git pull (git-installed plugins).
         if (args.len < 4) {
-            try color.printError(ew, use_color, "plugin update: usage: zr plugin update <name> [<path>]\n", .{});
+            try color.printError(ew, use_color,
+                "plugin update: usage: zr plugin update <name> [<path>]\n", .{});
             return 1;
         }
         const plugin_name = args[3];
@@ -299,19 +310,25 @@ pub fn cmdPlugin(
             // No source path — attempt git pull for git-installed plugins.
             plugin_loader.updateGitPlugin(io, allocator, plugin_name) catch |err| switch (err) {
                 plugin_loader.GitUpdateError.PluginNotFound => {
-                    try color.printError(ew, use_color, "plugin update: plugin '{s}' is not installed\n\n  Hint: Install it first with 'zr plugin install <url> {s}'\n", .{ plugin_name, plugin_name });
+                    try color.printError(ew, use_color,
+                        "plugin update: plugin '{s}' is not installed\n\n  Hint: Install it first with 'zr plugin install <url> {s}'\n",
+                        .{ plugin_name, plugin_name });
                     return 1;
                 },
                 plugin_loader.GitUpdateError.NotAGitPlugin => {
-                    try color.printError(ew, use_color, "plugin update: '{s}' was not installed from a git URL\n\n  Hint: Provide a source path: zr plugin update {s} <path>\n", .{ plugin_name, plugin_name });
+                    try color.printError(ew, use_color,
+                        "plugin update: '{s}' was not installed from a git URL\n\n  Hint: Provide a source path: zr plugin update {s} <path>\n",
+                        .{ plugin_name, plugin_name });
                     return 1;
                 },
                 plugin_loader.GitUpdateError.GitNotFound => {
-                    try color.printError(ew, use_color, "plugin update: 'git' not found in PATH\n\n  Hint: Install git to update git plugins\n", .{});
+                    try color.printError(ew, use_color,
+                        "plugin update: 'git' not found in PATH\n\n  Hint: Install git to update git plugins\n", .{});
                     return 1;
                 },
                 plugin_loader.GitUpdateError.PullFailed => {
-                    try color.printError(ew, use_color, "plugin update: git pull failed for '{s}'\n\n  Hint: Check your network connection\n", .{plugin_name});
+                    try color.printError(ew, use_color,
+                        "plugin update: git pull failed for '{s}'\n\n  Hint: Check your network connection\n", .{plugin_name});
                     return 1;
                 },
                 else => return err,
@@ -332,11 +349,14 @@ pub fn cmdPlugin(
 
         const dest = plugin_loader.updateLocalPlugin(io, allocator, plugin_name, abs_src) catch |err| switch (err) {
             error.PluginNotFound => {
-                try color.printError(ew, use_color, "plugin update: plugin '{s}' is not installed\n\n  Hint: Install it first with 'zr plugin install {s} {s}'\n", .{ plugin_name, src_path, plugin_name });
+                try color.printError(ew, use_color,
+                    "plugin update: plugin '{s}' is not installed\n\n  Hint: Install it first with 'zr plugin install {s} {s}'\n",
+                    .{ plugin_name, src_path, plugin_name });
                 return 1;
             },
             plugin_loader.InstallError.SourceNotFound => {
-                try color.printError(ew, use_color, "plugin update: path not found: {s}\n", .{src_path});
+                try color.printError(ew, use_color,
+                    "plugin update: path not found: {s}\n", .{src_path});
                 return 1;
             },
             else => return err,
@@ -479,11 +499,11 @@ pub fn cmdPlugin(
         try color.printBold(w, use_color, "Built-in plugins\n", .{});
         try w.print("  Use source = \"builtin:<name>\" in your zr.toml [plugins.X] section.\n\n", .{});
         const entries = [_][3][]const u8{
-            .{ "env", "Environment variable management; loads .env files automatically.", "env_file, overwrite" },
-            .{ "git", "Git integration: branch info, changed files, commit message access.", "n/a" },
+            .{ "env",    "Environment variable management; loads .env files automatically.",      "env_file, overwrite" },
+            .{ "git",    "Git integration: branch info, changed files, commit message access.",  "n/a" },
             .{ "notify", "Webhook notifications (Slack, Discord, Teams) after task completion.", "webhook_url, message, username, on_failure_only" },
-            .{ "cache", "Task output caching on local filesystem (built-in cache store).", "n/a" },
-            .{ "docker", "Docker integration: build/push helpers, layer cache optimization.", "n/a" },
+            .{ "cache",  "Task output caching on local filesystem (built-in cache store).",      "n/a" },
+            .{ "docker", "Docker integration: build/push helpers, layer cache optimization.",    "n/a" },
         };
         for (entries) |e| {
             try color.printBold(w, use_color, "  {s}\n", .{e[0]});
@@ -495,7 +515,8 @@ pub fn cmdPlugin(
         // zr plugin create <name> [--output-dir <dir>]
         // args: [zr, plugin, create, <name>, [--output-dir, <dir>]]
         if (args.len < 4) {
-            try color.printError(ew, use_color, "plugin create: missing <name>\n\n  Hint: zr plugin create my-plugin [--output-dir ./plugins]\n", .{});
+            try color.printError(ew, use_color,
+                "plugin create: missing <name>\n\n  Hint: zr plugin create my-plugin [--output-dir ./plugins]\n", .{});
             return 1;
         }
         const plugin_name = args[3];
@@ -503,7 +524,8 @@ pub fn cmdPlugin(
         // Validate name: alphanumeric, hyphens, underscores only.
         for (plugin_name) |c| {
             if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_') {
-                try color.printError(ew, use_color, "plugin create: invalid plugin name '{s}'\n\n  Hint: Use only letters, digits, hyphens, and underscores\n", .{plugin_name});
+                try color.printError(ew, use_color,
+                    "plugin create: invalid plugin name '{s}'\n\n  Hint: Use only letters, digits, hyphens, and underscores\n", .{plugin_name});
                 return 1;
             }
         }
@@ -514,7 +536,8 @@ pub fn cmdPlugin(
         while (i < args.len) : (i += 1) {
             if (std.mem.eql(u8, args[i], "--output-dir") or std.mem.eql(u8, args[i], "-o")) {
                 if (i + 1 >= args.len) {
-                    try color.printError(ew, use_color, "plugin create: --output-dir requires a path argument\n", .{});
+                    try color.printError(ew, use_color,
+                        "plugin create: --output-dir requires a path argument\n", .{});
                     return 1;
                 }
                 output_dir_path = args[i + 1];
@@ -533,10 +556,12 @@ pub fn cmdPlugin(
         );
         return code;
     } else if (sub.len == 0) {
-        try color.printError(ew, use_color, "plugin: missing subcommand\n\n  Hint: zr plugin list | search | install | remove | update | info | builtins | create\n", .{});
+        try color.printError(ew, use_color,
+            "plugin: missing subcommand\n\n  Hint: zr plugin list | search | install | remove | update | info | builtins | create\n", .{});
         return 1;
     } else {
-        try color.printError(ew, use_color, "plugin: unknown subcommand '{s}'\n\n  Hint: zr plugin list | search | install | remove | update | info | builtins | create\n", .{sub});
+        try color.printError(ew, use_color,
+            "plugin: unknown subcommand '{s}'\n\n  Hint: zr plugin list | search | install | remove | update | info | builtins | create\n", .{sub});
         return 1;
     }
 }
@@ -575,7 +600,8 @@ fn cmdPluginCreate(
         break :blk true;
     };
     if (dir_exists) {
-        try color.printError(ew, use_color, "plugin create: directory already exists: {s}\n\n  Hint: Choose a different name or remove the existing directory\n", .{plugin_dir});
+        try color.printError(ew, use_color,
+            "plugin create: directory already exists: {s}\n\n  Hint: Choose a different name or remove the existing directory\n", .{plugin_dir});
         return 1;
     }
 
@@ -683,7 +709,8 @@ fn cmdPluginCreate(
     };
 
     // Write Makefile — use \t for tab (required by make; not allowed in Zig multiline literals).
-    const makefile_content = try std.fmt.allocPrint(allocator, ".PHONY: all clean\n\n" ++
+    const makefile_content = try std.fmt.allocPrint(allocator,
+        ".PHONY: all clean\n\n" ++
         "# Detect OS for shared library extension\n" ++
         "UNAME := $(shell uname)\n" ++
         "ifeq ($(UNAME), Darwin)\n" ++
@@ -699,7 +726,8 @@ fn cmdPluginCreate(
         "clean:\n" ++
         "\trm -f *.dylib *.so\n\n" ++
         "install: all\n" ++
-        "\tzr plugin install . {s}\n", .{ plugin_name, plugin_name, plugin_name });
+        "\tzr plugin install . {s}\n",
+        .{ plugin_name, plugin_name, plugin_name });
     defer allocator.free(makefile_content);
     dest_dir.writeFile(io, .{ .sub_path = "Makefile", .data = makefile_content }) catch |err| {
         try color.printError(ew, use_color, "plugin create: failed to write Makefile: {s}\n", .{@errorName(err)});

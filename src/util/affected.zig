@@ -142,8 +142,7 @@ fn findProjectForFile(workspace_members: []const []const u8, file_path: []const 
         if (std.mem.startsWith(u8, file_path, normalized)) {
             // Ensure it's a directory boundary (next char is path separator or end of string)
             if (file_path.len == normalized.len or
-                (file_path.len > normalized.len and file_path[normalized.len] == std.fs.path.sep))
-            {
+                (file_path.len > normalized.len and file_path[normalized.len] == std.fs.path.sep)) {
                 if (normalized.len > best_len) {
                     best_match = member;
                     best_len = normalized.len;

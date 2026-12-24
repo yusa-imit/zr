@@ -185,7 +185,7 @@ test "env_file: quoted values in .env file" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "no_quotes") != null);
     // Quoted values should work (handling varies by implementation)
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "spaces") != null or
-        std.mem.indexOf(u8, result.stdout, "quoted") != null);
+                          std.mem.indexOf(u8, result.stdout, "quoted") != null);
 }
 
 test "env_file: comments and empty lines ignored" {
@@ -289,9 +289,9 @@ test "env_file: missing .env file returns error or graceful fallback" {
 
     // Should either fail (exit_code != 0) or show error in stderr
     const error_indicated = result.exit_code != 0 or
-        std.mem.indexOf(u8, result.stderr, "missing") != null or
-        std.mem.indexOf(u8, result.stderr, "not found") != null or
-        std.mem.indexOf(u8, result.stderr, "error") != null;
+                           std.mem.indexOf(u8, result.stderr, "missing") != null or
+                           std.mem.indexOf(u8, result.stderr, "not found") != null or
+                           std.mem.indexOf(u8, result.stderr, "error") != null;
     try std.testing.expect(error_indicated);
 }
 
@@ -444,8 +444,8 @@ test "env_file: invalid .env file format returns error or is silently ignored" {
     } else {
         // Invalid format error is acceptable
         try std.testing.expect(std.mem.indexOf(u8, result.stderr, "invalid") != null or
-            std.mem.indexOf(u8, result.stderr, "error") != null or
-            std.mem.indexOf(u8, result.stderr, "malformed") != null);
+                              std.mem.indexOf(u8, result.stderr, "error") != null or
+                              std.mem.indexOf(u8, result.stderr, "malformed") != null);
     }
 }
 

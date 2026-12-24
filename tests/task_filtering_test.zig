@@ -141,9 +141,11 @@ test "task filtering: glob pattern no matches returns error" {
 
     // Should fail with no matching tasks
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "nonexistent") != null or
+    try std.testing.expect(
+        std.mem.indexOf(u8, result.stderr, "nonexistent") != null or
         std.mem.indexOf(u8, result.stderr, "no matching") != null or
-        std.mem.indexOf(u8, result.stderr, "not found") != null);
+        std.mem.indexOf(u8, result.stderr, "not found") != null
+    );
 }
 
 test "task filtering: glob pattern invalid syntax shows error" {
@@ -171,10 +173,12 @@ test "task filtering: glob pattern invalid syntax shows error" {
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
 
     // Error output should mention the invalid pattern or glob error
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "invalid") != null or
+    try std.testing.expect(
+        std.mem.indexOf(u8, result.stderr, "invalid") != null or
         std.mem.indexOf(u8, result.stderr, "glob") != null or
         std.mem.indexOf(u8, result.stderr, "pattern") != null or
-        std.mem.indexOf(u8, result.stderr, "test:[") != null);
+        std.mem.indexOf(u8, result.stderr, "test:[") != null
+    );
 }
 
 // ──────────────────────────────────────────────────────────────────────────

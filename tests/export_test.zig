@@ -277,7 +277,7 @@ test "670: export with --shell and --task combines shell format with task-specif
     try std.testing.expect(result.exit_code == 0);
     const output = result.stdout;
     try std.testing.expect(std.mem.indexOf(u8, output, "export") != null or
-        std.mem.indexOf(u8, output, "BUILD_MODE") != null);
+                            std.mem.indexOf(u8, output, "BUILD_MODE") != null);
 }
 
 test "681: export with multiple environment sources combines all env vars" {

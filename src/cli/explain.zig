@@ -418,9 +418,7 @@ pub fn cmdExplain(
 
     // Require at least one task name
     if (task_names.items.len == 0) {
-        try color.printError(
-            err_writer,
-            use_color,
+        try color.printError(err_writer, use_color,
             "explain: A task name is required\n\n  Usage: zr explain <task> [--tree] [--json]\n",
             .{},
         );
@@ -437,9 +435,7 @@ pub fn cmdExplain(
     // Validate all task names exist
     for (task_names.items) |task_name| {
         if (config.tasks.get(task_name) == null) {
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "explain: Task '{s}' not found\n",
                 .{task_name},
             );

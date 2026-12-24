@@ -150,6 +150,7 @@ pub fn cmdGenerate(
 
 /// List available templates
 pub fn cmdList(allocator: Allocator, stdout: anytype, use_color: bool) !u8 {
+
     var registry = Registry.init(allocator);
     defer registry.deinit();
     try registry.registerBuiltins();

@@ -75,9 +75,7 @@ fn cmdScheduleAdd(
     defer config.deinit();
 
     if (config.tasks.get(task_name) == null) {
-        try color.printError(
-            ew,
-            use_color,
+        try color.printError(ew, use_color,
             "schedule: Task '{s}' not found\n\n  Hint: Run 'zr list' to see available tasks\n",
             .{task_name},
         );

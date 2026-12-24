@@ -131,7 +131,7 @@ test "448: conformance with --only-files flag filters scope" {
     try zr_toml.writeStreamingAll(io, conformance_toml);
 
     // Run conformance (should handle gracefully when no .conformance file exists)
-    var result = try runZr(allocator, &.{"conformance"}, tmp_path);
+    var result = try runZr(allocator, &.{ "conformance" }, tmp_path);
     defer result.deinit();
 
     // Should exit successfully

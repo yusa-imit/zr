@@ -342,7 +342,9 @@ pub fn cmdInit(
     file.close(io);
 
     try color.printSuccess(w, use_color, "Created {s}\n", .{common.CONFIG_FILE});
-    try color.printDim(w, use_color, "\nNext steps:\n  zr list          # see available tasks\n  zr run hello     # run the example task\n", .{});
+    try color.printDim(w, use_color,
+        "\nNext steps:\n  zr list          # see available tasks\n  zr run hello     # run the example task\n",
+        .{});
     return 0;
 }
 
@@ -363,7 +365,13 @@ test "cmdInit creates zr.toml in empty directory" {
     try std.testing.expectEqual(@as(u8, 0), code1);
 
     // Verify file exists and contains expected content.
-    const content = try fs_util.readFileAlloc(io, tmp.dir, std.testing.allocator, common.CONFIG_FILE, 4096);
+    const content = try fs_util.readFileAlloc(
+        io,
+        tmp.dir,
+        std.testing.allocator,
+        common.CONFIG_FILE,
+        4096,
+    );
     defer std.testing.allocator.free(content);
     try std.testing.expect(std.mem.indexOf(u8, content, "[tasks.") != null);
     try std.testing.expect(std.mem.indexOf(u8, content, "hello") != null);

@@ -34,7 +34,11 @@ test "workspace: glob pattern with platform-specific separator finds members" {
 
     // Use platform-specific separator in workspace pattern
     const sep_str = if (comptime builtin.os.tag == .windows) "\\" else "/";
-    const pattern = try std.fmt.allocPrint(std.testing.allocator, "packages{s}*", .{sep_str});
+    const pattern = try std.fmt.allocPrint(
+        std.testing.allocator,
+        "packages{s}*",
+        .{sep_str}
+    );
     defer std.testing.allocator.free(pattern);
 
     const toml_content = try std.fmt.allocPrint(std.testing.allocator,
@@ -161,18 +165,9 @@ test "affected: detects changes in subdirectory with platform separator" {
     defer std.testing.allocator.free(tmp_path);
 
     // Initialize git repo
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path);
-        r.deinit();
-    }
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path);
-        r.deinit();
-    }
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path);
-        r.deinit();
-    }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path); r.deinit(); }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path); r.deinit(); }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path); r.deinit(); }
 
     try tmp.dir.createDirPath(io, "packages/core");
     try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/zr.toml", .data =
@@ -186,14 +181,8 @@ test "affected: detects changes in subdirectory with platform separator" {
         \\members = ["packages/*"]
     });
 
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path);
-        r.deinit();
-    }
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path);
-        r.deinit();
-    }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path); r.deinit(); }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path); r.deinit(); }
 
     // Modify file
     try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/main.zig", .data = "const std = @import(\"std\"); // changed" });
@@ -215,18 +204,9 @@ test "affected: correctly matches paths with trailing separator" {
     defer std.testing.allocator.free(tmp_path);
 
     // Initialize git repo
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path);
-        r.deinit();
-    }
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path);
-        r.deinit();
-    }
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path);
-        r.deinit();
-    }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path); r.deinit(); }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path); r.deinit(); }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path); r.deinit(); }
 
     try tmp.dir.createDirPath(io, "packages/utils");
     try tmp.dir.writeFile(io, .{ .sub_path = "packages/utils/zr.toml", .data =
@@ -241,14 +221,8 @@ test "affected: correctly matches paths with trailing separator" {
         \\members = ["packages/utils/"]
     });
 
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path);
-        r.deinit();
-    }
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path);
-        r.deinit();
-    }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path); r.deinit(); }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path); r.deinit(); }
 
     // Modify file
     try tmp.dir.writeFile(io, .{ .sub_path = "packages/utils/helper.zig", .data = "pub fn help() void {} // changed" });
@@ -270,18 +244,9 @@ test "affected: distinguishes similar path prefixes" {
     defer std.testing.allocator.free(tmp_path);
 
     // Initialize git repo
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path);
-        r.deinit();
-    }
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path);
-        r.deinit();
-    }
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path);
-        r.deinit();
-    }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path); r.deinit(); }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path); r.deinit(); }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path); r.deinit(); }
 
     try tmp.dir.createDirPath(io, "packages/core");
     try tmp.dir.createDirPath(io, "packages/core-utils");
@@ -301,14 +266,8 @@ test "affected: distinguishes similar path prefixes" {
         \\members = ["packages/core", "packages/core-utils"]
     });
 
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path);
-        r.deinit();
-    }
-    {
-        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path);
-        r.deinit();
-    }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path); r.deinit(); }
+    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path); r.deinit(); }
 
     // Modify only packages/core/main.zig
     try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/main.zig", .data = "const std = @import(\"std\"); // changed" });
@@ -484,7 +443,7 @@ test "workspace: UNC path pattern on Windows" {
         \\cmd = "echo test"
     });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
 
     // Should not crash with UNC path syntax present in config

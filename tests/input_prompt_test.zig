@@ -338,8 +338,9 @@ test "18011: multiple input_prompt entries all collected" {
 
     // Provide some values, use defaults for others
     var result = try runZr(allocator, &.{
-        "--config",          config,     "run",     "multi",
-        "--input",           "ENV=prod", "--input", "TAG=v2.0",
+        "--config", config, "run", "multi",
+        "--input", "ENV=prod",
+        "--input", "TAG=v2.0",
         "--non-interactive",
     }, tmp_path);
     defer result.deinit();

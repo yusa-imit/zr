@@ -69,9 +69,7 @@ pub fn cmdValidate(
 
         // Check task name validity (no spaces, reasonable length)
         if (std.mem.indexOf(u8, task_name, " ") != null) {
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "✗ Task '{s}': name contains spaces\n  Hint: Use underscores or hyphens instead\n\n",
                 .{task_name},
             );
@@ -79,9 +77,7 @@ pub fn cmdValidate(
         }
 
         if (task_name.len > 64) {
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "✗ Task '{s}': name too long ({d} characters, max 64)\n\n",
                 .{ task_name, task_name.len },
             );
@@ -93,9 +89,7 @@ pub fn cmdValidate(
         const has_deps = task.deps.len > 0;
 
         if (!has_cmd and !has_deps) {
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "✗ Task '{s}': must have 'cmd' or 'deps'\n  Hint: Add a command to execute or dependencies to orchestrate\n\n",
                 .{task_name},
             );
@@ -106,9 +100,7 @@ pub fn cmdValidate(
         if (has_cmd) {
             const trimmed = std.mem.trim(u8, task.cmd, &std.ascii.whitespace);
             if (trimmed.len == 0) {
-                try color.printError(
-                    err_writer,
-                    use_color,
+                try color.printError(err_writer, use_color,
                     "✗ Task '{s}': command is empty or whitespace-only\n  Hint: Remove 'cmd' field or provide a valid command\n\n",
                     .{task_name},
                 );
@@ -137,9 +129,7 @@ pub fn cmdValidate(
                 );
                 defer allocator.free(suggestions);
 
-                try color.printError(
-                    err_writer,
-                    use_color,
+                try color.printError(err_writer, use_color,
                     "✗ Task '{s}': dependency '{s}' not found\n",
                     .{ task_name, dep_name },
                 );
@@ -180,9 +170,7 @@ pub fn cmdValidate(
 
         // Check workflow has stages
         if (workflow.stages.len == 0) {
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "✗ Workflow '{s}': no stages defined\n  Hint: Add at least one [[workflows.{s}.stages]] section\n\n",
                 .{ workflow_name, workflow_name },
             );
@@ -215,9 +203,7 @@ pub fn cmdValidate(
                     );
                     defer allocator.free(suggestions);
 
-                    try color.printError(
-                        err_writer,
-                        use_color,
+                    try color.printError(err_writer, use_color,
                         "✗ Workflow '{s}', stage {d}: task '{s}' not found\n",
                         .{ workflow_name, i, task_name },
                     );
@@ -240,9 +226,7 @@ pub fn cmdValidate(
 
                 // Check for duplicate task in this stage
                 if (stage_tasks.contains(task_name)) {
-                    try color.printError(
-                        err_writer,
-                        use_color,
+                    try color.printError(err_writer, use_color,
                         "✗ Workflow '{s}', stage {d}: task '{s}' appears multiple times\n  Hint: Remove duplicate task references\n\n",
                         .{ workflow_name, i, task_name },
                     );
@@ -272,9 +256,7 @@ pub fn cmdValidate(
         for (task.deps) |dep_name| {
             dag.addEdge(task_name, dep_name) catch |err| {
                 if (err == error.CycleDetected) {
-                    try color.printError(
-                        err_writer,
-                        use_color,
+                    try color.printError(err_writer, use_color,
                         "✗ Circular dependency detected involving task '{s}'\n  Hint: Review your task dependencies to break the cycle\n\n",
                         .{task_name},
                     );
@@ -290,9 +272,7 @@ pub fn cmdValidate(
             // For validation, always add the edge (cycle detection doesn't depend on condition value)
             dag.addEdge(task_name, dep_if.task) catch |err| {
                 if (err == error.CycleDetected) {
-                    try color.printError(
-                        err_writer,
-                        use_color,
+                    try color.printError(err_writer, use_color,
                         "✗ Circular dependency detected involving task '{s}' (conditional)\n  Hint: Review your task dependencies to break the cycle\n\n",
                         .{task_name},
                     );
@@ -308,9 +288,7 @@ pub fn cmdValidate(
             if (config.tasks.contains(dep_name)) {
                 dag.addEdge(task_name, dep_name) catch |err| {
                     if (err == error.CycleDetected) {
-                        try color.printError(
-                            err_writer,
-                            use_color,
+                        try color.printError(err_writer, use_color,
                             "✗ Circular dependency detected involving task '{s}' (optional)\n  Hint: Review your task dependencies to break the cycle\n\n",
                             .{task_name},
                         );
@@ -503,9 +481,7 @@ pub fn cmdValidate(
                     3,
                 );
                 defer allocator.free(suggestions);
-                try color.printError(
-                    err_writer,
-                    use_color,
+                try color.printError(err_writer, use_color,
                     "✗ [settings].{s}: task '{s}' not found\n",
                     .{ hook.field, task_name },
                 );
@@ -519,9 +495,7 @@ pub fn cmdValidate(
                     }
                     try err_writer.writeAll("?\n\n");
                 } else {
-                    try color.printDim(
-                        err_writer,
-                        use_color,
+                    try color.printDim(err_writer, use_color,
                         "  Hint: Add a '[tasks.{s}]' section or fix the task name\n\n",
                         .{task_name},
                     );
@@ -535,9 +509,7 @@ pub fn cmdValidate(
     for (config.plugins) |plugin| {
         // Check required fields
         if (plugin.source.len == 0) {
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "✗ Plugin '{s}': missing 'source' field\n  Hint: Add 'source = \"git:https://...\"' or 'source = \"./path/to/plugin\"'\n\n",
                 .{plugin.name},
             );

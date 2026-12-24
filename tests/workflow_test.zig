@@ -376,8 +376,8 @@ test "317: workflow with --format=json outputs structured workflow data" {
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should output JSON or fail gracefully
     try std.testing.expect(std.mem.indexOf(u8, output, "{") != null or
-        std.mem.indexOf(u8, output, "release") != null or
-        result.exit_code == 0);
+                          std.mem.indexOf(u8, output, "release") != null or
+                          result.exit_code == 0);
 }
 
 test "351: workflow command with no arguments shows appropriate error" {

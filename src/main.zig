@@ -612,12 +612,12 @@ fn run(
                         // `--flag=value` form — value is embedded in this single token.
                         if ((std.mem.eql(u8, flag_info.long_name, "--format") and
                             (!std.mem.eql(u8, value, "text") and !std.mem.eql(u8, value, "json") or
-                                std.mem.eql(u8, top_level_cmd, "graph"))) or
+                            std.mem.eql(u8, top_level_cmd, "graph"))) or
                             (std.mem.eql(u8, flag_info.long_name, "--affected") and
-                                std.mem.eql(u8, top_level_cmd, "graph")) or
+                            std.mem.eql(u8, top_level_cmd, "graph")) or
                             (std.mem.eql(u8, flag_info.long_name, "--config") and
-                                std.mem.eql(u8, top_level_cmd, "doctor") and
-                                i > top_level_cmd_idx))
+                            std.mem.eql(u8, top_level_cmd, "doctor") and
+                            i > top_level_cmd_idx))
                         {
                             try remaining_args.append(allocator, arg);
                         } else {
@@ -631,12 +631,12 @@ fn run(
                         // when the value is a known global format; otherwise let the subcommand handle it.
                         if ((std.mem.eql(u8, flag_info.long_name, "--format") and
                             (!std.mem.eql(u8, value, "text") and !std.mem.eql(u8, value, "json") or
-                                std.mem.eql(u8, top_level_cmd, "graph"))) or
+                            std.mem.eql(u8, top_level_cmd, "graph"))) or
                             (std.mem.eql(u8, flag_info.long_name, "--affected") and
-                                std.mem.eql(u8, top_level_cmd, "graph")) or
+                            std.mem.eql(u8, top_level_cmd, "graph")) or
                             (std.mem.eql(u8, flag_info.long_name, "--config") and
-                                std.mem.eql(u8, top_level_cmd, "doctor") and
-                                i > top_level_cmd_idx))
+                            std.mem.eql(u8, top_level_cmd, "doctor") and
+                            i > top_level_cmd_idx))
                         {
                             try remaining_args.append(allocator, arg);
                             try remaining_args.append(allocator, value);
@@ -667,7 +667,8 @@ fn run(
     flag_parser.parse(global_flag_tokens.items) catch |err| switch (err) {
         error.InvalidValue => {
             // --jobs had a non-integer value
-            try color.printError(ew, use_color, "--jobs: invalid value — must be a positive integer\n\n  Hint: zr --jobs 4 run <task>\n", .{});
+            try color.printError(ew, use_color,
+                "--jobs: invalid value — must be a positive integer\n\n  Hint: zr --jobs 4 run <task>\n", .{});
             return 1;
         },
         else => {
@@ -713,7 +714,8 @@ fn run(
         .context_lines = if (flag_parser.get("context")) |v| blk: {
             const ctx_val = v.asInt() catch 0;
             if (ctx_val < 0 or ctx_val > 100) {
-                try color.printError(ew, use_color, "--context: value must be between 0 and 100\n\n  Hint: zr --grep 'ERROR' --context 3 run <task>\n", .{});
+                try color.printError(ew, use_color,
+                    "--context: value must be between 0 and 100\n\n  Hint: zr --grep 'ERROR' --context 3 run <task>\n", .{});
                 return 1;
             }
             break :blk @intCast(ctx_val);
@@ -728,7 +730,9 @@ fn run(
     } else if (std.mem.eql(u8, format_str, "text")) {
         json_output = false;
     } else {
-        try color.printError(ew, use_color, "--format: unknown format '{s}'\n\n  Hint: supported formats: text, json\n", .{format_str});
+        try color.printError(ew, use_color,
+            "--format: unknown format '{s}'\n\n  Hint: supported formats: text, json\n",
+            .{format_str});
         return 1;
     }
 
@@ -736,7 +740,8 @@ fn run(
     const max_jobs: u32 = if (flag_parser.get("jobs")) |v| blk: {
         const jobs_val = v.asInt() catch 0;
         if (jobs_val <= 0 or jobs_val > std.math.maxInt(u32)) {
-            try color.printError(ew, use_color, "--jobs: value must be >= 1 (use 1 for sequential execution)\n\n  Hint: zr --jobs 4 run <task>\n", .{});
+            try color.printError(ew, use_color,
+                "--jobs: value must be >= 1 (use 1 for sequential execution)\n\n  Hint: zr --jobs 4 run <task>\n", .{});
             return 1;
         }
         break :blk @intCast(jobs_val);
@@ -891,21 +896,19 @@ fn run(
 
     // Alias expansion: if cmd is not a known built-in, check if it's an alias
     const known_commands = [_][]const u8{
-        "run",        "watch",           "workflow",   "list",
-        "graph",      "history",         "init",       "validate",
-        "completion", "workspace",       "cache",      "plugin",
-        "registry",   "interactive",     "i",          "live",
-        "monitor",    "interactive-run", "irun",       "tools",
-        "lint",       "repo",            "codeowners", "version",
-        "publish",    "analytics",       "context",    "conformance",
-        "bench",      "doctor",          "cd",         "shell-hook",
-        "setup",      "env",             "export",     "affected",
-        "clean",      "upgrade",         "alias",      "estimate",
-        "show",       "schedule",        "secrets",    "mcp",
-        "explain",    "lsp",             "add",        "edit",
-        "failures",   "template",        "which",      "ci",
-        "deps",       "artifacts",       "tags",       "status",
-        "help",       "man",
+        "run",        "watch",      "workflow",   "list",
+        "graph",      "history",    "init",       "validate",
+        "completion", "workspace",  "cache",      "plugin",
+        "registry",   "interactive", "i",          "live",
+        "monitor",    "interactive-run", "irun",       "tools",      "lint",
+        "repo",       "codeowners", "version",    "publish",
+        "analytics",  "context",    "conformance", "bench",
+        "doctor",     "cd",         "shell-hook", "setup",      "env",        "export",
+        "affected",   "clean",      "upgrade",    "alias",
+        "estimate",   "show",       "schedule",   "secrets",    "mcp",
+        "explain",    "lsp",        "add",        "edit",       "failures",
+        "template",   "which",      "ci",         "deps",       "artifacts",
+        "tags",       "status",     "help",       "man",
     };
     var is_builtin = false;
     for (known_commands) |known| {
@@ -1005,60 +1008,58 @@ fn run(
 
     if (std.mem.eql(u8, cmd, "run")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(
-                effective_w,
-                effective_color,
+            try color.printInfo(effective_w, effective_color,
                 "Usage: zr run [TASK|PATTERN] [OPTIONS] [PARAMS...]\n\n" ++
-                    "Run a task and all its dependencies in topological order.\n\n" ++
-                    "ARGUMENTS:\n" ++
-                    "  <task>                Task name, glob pattern, or comma-separated list to run multiple\n" ++
-                    "  [key=value...]        Named task parameters\n" ++
-                    "  [value...]            Positional task parameters (in declaration order)\n\n" ++
-                    "TASK OPTIONS:\n" ++
-                    "  --tag=TAG             Filter tasks by tag (repeatable, AND logic)\n" ++
-                    "  --exclude-tag=TAG     Exclude tasks with tag (repeatable)\n" ++
-                    "  --dir=PATH            Filter tasks by working directory prefix\n" ++
-                    "  --skip=TASK           Skip specific tasks (repeatable, comma-separated)\n" ++
-                    "  --only                Run only this task without its dependencies\n" ++
-                    "  --explain             Show execution plan without running\n" ++
-                    "  --notify              Enable desktop notifications for all tasks\n" ++
-                    "  --fail-fast           Stop on first task failure (default: continue)\n" ++
-                    "  --param key=value     Set a named task parameter\n" ++
-                    "  --env KEY=VALUE       Inject environment variable (repeatable, overrides task env)\n" ++
-                    "  --env-file <path>     Load env vars from a dotenv file (repeatable; --env overrides)\n" ++
-                    "  --input KEY=VALUE     Provide answer for input_prompt (repeatable)\n" ++
-                    "  --junit <file>        Write JUnit XML test report to file\n" ++
-                    "  --retry-failed        Re-run only the tasks that failed in the last run\n" ++
-                    "  --output-on-failure   Suppress output for successful tasks; show for failures\n" ++
-                    "  --summary             Print a formatted summary table after all tasks complete\n" ++
-                    "  -- <args...>          Pass remaining args through to the task as ZR_ARGS (shell-quoted)\n\n" ++
-                    "GLOBAL OPTIONS:\n" ++
-                    "  --dry-run, -n         Preview what would run without executing\n" ++
-                    "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                    "  --profile, -p NAME    Activate a named profile\n" ++
-                    "  --force               Force re-run even if task outputs are up-to-date\n" ++
-                    "  --show-env            Show effective environment variables\n" ++
-                    "  --show-outputs        Show captured task outputs (share_output=true) after execution\n" ++
-                    "  --monitor, -m         Display live resource usage during execution\n" ++
-                    "  --quiet, -q           Suppress non-error output\n" ++
-                    "  --verbose, -v         Verbose output\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr run build                         # Run build task with all its dependencies\n" ++
-                    "  zr run test --only                   # Run test without running its dependencies\n" ++
-                    "  zr run build --dry-run               # Preview what would run without executing\n" ++
-                    "  zr run --tag=backend                 # Run all tasks tagged 'backend'\n" ++
-                    "  zr run deploy --skip=test,lint       # Deploy but skip test and lint tasks\n" ++
-                    "  zr run build --jobs=4                # Limit parallel execution to 4 jobs\n" ++
-                    "  zr run deploy env=production         # Pass 'env=production' as a task parameter\n" ++
-                    "  zr run test --env DATABASE=test      # Inject env var (override task config)\n" ++
-                    "  zr run deploy --env KEY=val --env SECRET=xyz  # Multiple env vars\n" ++
-                    "  zr run deploy --env-file .env.prod   # Load env vars from dotenv file\n" ++
-                    "  zr run build,test,lint               # Run three tasks in sequence\n" ++
-                    "  zr run build,test --fail-fast        # Stop on first failure\n" ++
-                    "  zr run --retry-failed                # Re-run tasks that failed in the last run\n" ++
-                    "  zr run build,test,lint --summary     # Run tasks and show summary table at the end\n" ++
-                    "  zr run deploy -- --verbose --dry-run # Forward '--verbose --dry-run' to the task as $ZR_ARGS\n",
+                "Run a task and all its dependencies in topological order.\n\n" ++
+                "ARGUMENTS:\n" ++
+                "  <task>                Task name, glob pattern, or comma-separated list to run multiple\n" ++
+                "  [key=value...]        Named task parameters\n" ++
+                "  [value...]            Positional task parameters (in declaration order)\n\n" ++
+                "TASK OPTIONS:\n" ++
+                "  --tag=TAG             Filter tasks by tag (repeatable, AND logic)\n" ++
+                "  --exclude-tag=TAG     Exclude tasks with tag (repeatable)\n" ++
+                "  --dir=PATH            Filter tasks by working directory prefix\n" ++
+                "  --skip=TASK           Skip specific tasks (repeatable, comma-separated)\n" ++
+                "  --only                Run only this task without its dependencies\n" ++
+                "  --explain             Show execution plan without running\n" ++
+                "  --notify              Enable desktop notifications for all tasks\n" ++
+                "  --fail-fast           Stop on first task failure (default: continue)\n" ++
+                "  --param key=value     Set a named task parameter\n" ++
+                "  --env KEY=VALUE       Inject environment variable (repeatable, overrides task env)\n" ++
+                "  --env-file <path>     Load env vars from a dotenv file (repeatable; --env overrides)\n" ++
+                "  --input KEY=VALUE     Provide answer for input_prompt (repeatable)\n" ++
+                "  --junit <file>        Write JUnit XML test report to file\n" ++
+                "  --retry-failed        Re-run only the tasks that failed in the last run\n" ++
+                "  --output-on-failure   Suppress output for successful tasks; show for failures\n" ++
+                "  --summary             Print a formatted summary table after all tasks complete\n" ++
+                "  -- <args...>          Pass remaining args through to the task as ZR_ARGS (shell-quoted)\n\n" ++
+                "GLOBAL OPTIONS:\n" ++
+                "  --dry-run, -n         Preview what would run without executing\n" ++
+                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
+                "  --profile, -p NAME    Activate a named profile\n" ++
+                "  --force               Force re-run even if task outputs are up-to-date\n" ++
+                "  --show-env            Show effective environment variables\n" ++
+                "  --show-outputs        Show captured task outputs (share_output=true) after execution\n" ++
+                "  --monitor, -m         Display live resource usage during execution\n" ++
+                "  --quiet, -q           Suppress non-error output\n" ++
+                "  --verbose, -v         Verbose output\n" ++
+                "  -h, --help            Show this help\n\n" ++
+                "EXAMPLES:\n" ++
+                "  zr run build                         # Run build task with all its dependencies\n" ++
+                "  zr run test --only                   # Run test without running its dependencies\n" ++
+                "  zr run build --dry-run               # Preview what would run without executing\n" ++
+                "  zr run --tag=backend                 # Run all tasks tagged 'backend'\n" ++
+                "  zr run deploy --skip=test,lint       # Deploy but skip test and lint tasks\n" ++
+                "  zr run build --jobs=4                # Limit parallel execution to 4 jobs\n" ++
+                "  zr run deploy env=production         # Pass 'env=production' as a task parameter\n" ++
+                "  zr run test --env DATABASE=test      # Inject env var (override task config)\n" ++
+                "  zr run deploy --env KEY=val --env SECRET=xyz  # Multiple env vars\n" ++
+                "  zr run deploy --env-file .env.prod   # Load env vars from dotenv file\n" ++
+                "  zr run build,test,lint               # Run three tasks in sequence\n" ++
+                "  zr run build,test --fail-fast        # Stop on first failure\n" ++
+                "  zr run --retry-failed                # Re-run tasks that failed in the last run\n" ++
+                "  zr run build,test,lint --summary     # Run tasks and show summary table at the end\n" ++
+                "  zr run deploy -- --verbose --dry-run # Forward '--verbose --dry-run' to the task as $ZR_ARGS\n",
                 .{},
             );
             return 0;
@@ -1713,24 +1714,22 @@ fn run(
         return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
     } else if (std.mem.eql(u8, cmd, "watch")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(
-                effective_w,
-                effective_color,
+            try color.printInfo(effective_w, effective_color,
                 "Usage: zr watch <TASK> [PATH...] [OPTIONS]\n\n" ++
-                    "Watch files for changes and automatically re-run a task.\n\n" ++
-                    "ARGUMENTS:\n" ++
-                    "  <task>                Task to run on file changes (required)\n" ++
-                    "  [path...]             Paths to watch for changes (default: \".\")\n\n" ++
-                    "GLOBAL OPTIONS:\n" ++
-                    "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                    "  --profile, -p NAME    Activate a named profile\n" ++
-                    "  --quiet, -q           Suppress non-error output\n" ++
-                    "  --verbose, -v         Verbose output\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr watch build                  # Watch \".\" and re-run build on changes\n" ++
-                    "  zr watch test src/ tests/       # Watch specific directories\n" ++
-                    "  zr watch lint src/              # Watch src/ and re-run lint\n",
+                "Watch files for changes and automatically re-run a task.\n\n" ++
+                "ARGUMENTS:\n" ++
+                "  <task>                Task to run on file changes (required)\n" ++
+                "  [path...]             Paths to watch for changes (default: \".\")\n\n" ++
+                "GLOBAL OPTIONS:\n" ++
+                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
+                "  --profile, -p NAME    Activate a named profile\n" ++
+                "  --quiet, -q           Suppress non-error output\n" ++
+                "  --verbose, -v         Verbose output\n" ++
+                "  -h, --help            Show this help\n\n" ++
+                "EXAMPLES:\n" ++
+                "  zr watch build                  # Watch \".\" and re-run build on changes\n" ++
+                "  zr watch test src/ tests/       # Watch specific directories\n" ++
+                "  zr watch lint src/              # Watch src/ and re-run lint\n",
                 .{},
             );
             return 0;
@@ -1744,26 +1743,24 @@ fn run(
         return run_cmd.cmdWatch(io, allocator, task_name, watch_paths, profile_name, max_jobs, config_path, effective_w, ew, effective_color, filter_options, silent, &.{}, &.{});
     } else if (std.mem.eql(u8, cmd, "workflow")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(
-                effective_w,
-                effective_color,
+            try color.printInfo(effective_w, effective_color,
                 "Usage: zr workflow <NAME> [OPTIONS]\n\n" ++
-                    "Run a named workflow defined in zr.toml.\n\n" ++
-                    "ARGUMENTS:\n" ++
-                    "  <name>                Workflow name to run (required)\n\n" ++
-                    "OPTIONS:\n" ++
-                    "  --matrix-show         Show matrix expansion steps before running\n\n" ++
-                    "GLOBAL OPTIONS:\n" ++
-                    "  --dry-run, -n         Preview what would run without executing\n" ++
-                    "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                    "  --profile, -p NAME    Activate a named profile\n" ++
-                    "  --quiet, -q           Suppress non-error output\n" ++
-                    "  --verbose, -v         Verbose output\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr workflow deploy             # Run the deploy workflow\n" ++
-                    "  zr workflow build --dry-run    # Preview the build workflow\n" ++
-                    "  zr workflow release --matrix-show  # Show matrix expansion\n",
+                "Run a named workflow defined in zr.toml.\n\n" ++
+                "ARGUMENTS:\n" ++
+                "  <name>                Workflow name to run (required)\n\n" ++
+                "OPTIONS:\n" ++
+                "  --matrix-show         Show matrix expansion steps before running\n\n" ++
+                "GLOBAL OPTIONS:\n" ++
+                "  --dry-run, -n         Preview what would run without executing\n" ++
+                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
+                "  --profile, -p NAME    Activate a named profile\n" ++
+                "  --quiet, -q           Suppress non-error output\n" ++
+                "  --verbose, -v         Verbose output\n" ++
+                "  -h, --help            Show this help\n\n" ++
+                "EXAMPLES:\n" ++
+                "  zr workflow deploy             # Run the deploy workflow\n" ++
+                "  zr workflow build --dry-run    # Preview the build workflow\n" ++
+                "  zr workflow release --matrix-show  # Show matrix expansion\n",
                 .{},
             );
             return 0;
@@ -1809,34 +1806,32 @@ fn run(
         // Quick --help check before full arg parsing
         for (effective_args[2..]) |a| {
             if (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h")) {
-                try color.printInfo(
-                    effective_w,
-                    effective_color,
+                try color.printInfo(effective_w, effective_color,
                     "Usage: zr list [OPTIONS] [PATTERN]\n\n" ++
-                        "List all available tasks and workflows.\n\n" ++
-                        "OPTIONS:\n" ++
-                        "  --tree               Show dependency tree\n" ++
-                        "  --sort=<key>         Sort by: name (default), freq, time, recent\n" ++
-                        "  --group=<name>       Show only tasks in namespace group\n" ++
-                        "  --group-by-tags      Group tasks by their tags\n" ++
-                        "  --tags=<tags>        Filter tasks by tags (comma-separated)\n" ++
-                        "  --exclude-tags=<t>   Exclude tasks with these tags\n" ++
-                        "  --search=<text>      Full-text search in name, description, command\n" ++
-                        "  --fuzzy              Fuzzy-match PATTERN against task names\n" ++
-                        "  --recent[=N]         Show N most recently run tasks (default: 10)\n" ++
-                        "  --frequent[=N]       Show N most frequently run tasks (default: 10)\n" ++
-                        "  --slow[=MS]          Show tasks slower than threshold (default: 30s)\n" ++
-                        "  --status             Show up-to-date status for each task\n" ++
-                        "  --show-cache         Show cache status for each task\n" ++
-                        "  --show-env           Show effective environment variables\n" ++
-                        "  --source             Show source file for tasks from includes (v1.99.0)\n" ++
-                        "  --last-run-tags      Show runtime tags (+tag) from most recent run per task\n" ++
-                        "  --verbose            Show detailed task metadata\n" ++
-                        "  --format json        Output as JSON\n" ++
-                        "  --json               Shorthand for --format json\n" ++
-                        "  --members            List workspace members only\n" ++
-                        "  --all, -a            Show all tasks including internal ones\n" ++
-                        "  -h, --help           Show this help\n",
+                    "List all available tasks and workflows.\n\n" ++
+                    "OPTIONS:\n" ++
+                    "  --tree               Show dependency tree\n" ++
+                    "  --sort=<key>         Sort by: name (default), freq, time, recent\n" ++
+                    "  --group=<name>       Show only tasks in namespace group\n" ++
+                    "  --group-by-tags      Group tasks by their tags\n" ++
+                    "  --tags=<tags>        Filter tasks by tags (comma-separated)\n" ++
+                    "  --exclude-tags=<t>   Exclude tasks with these tags\n" ++
+                    "  --search=<text>      Full-text search in name, description, command\n" ++
+                    "  --fuzzy              Fuzzy-match PATTERN against task names\n" ++
+                    "  --recent[=N]         Show N most recently run tasks (default: 10)\n" ++
+                    "  --frequent[=N]       Show N most frequently run tasks (default: 10)\n" ++
+                    "  --slow[=MS]          Show tasks slower than threshold (default: 30s)\n" ++
+                    "  --status             Show up-to-date status for each task\n" ++
+                    "  --show-cache         Show cache status for each task\n" ++
+                    "  --show-env           Show effective environment variables\n" ++
+                    "  --source             Show source file for tasks from includes (v1.99.0)\n" ++
+                    "  --last-run-tags      Show runtime tags (+tag) from most recent run per task\n" ++
+                    "  --verbose            Show detailed task metadata\n" ++
+                    "  --format json        Output as JSON\n" ++
+                    "  --json               Shorthand for --format json\n" ++
+                    "  --members            List workspace members only\n" ++
+                    "  --all, -a            Show all tasks including internal ones\n" ++
+                    "  -h, --help           Show this help\n",
                     .{},
                 );
                 return 0;
@@ -1993,8 +1988,7 @@ fn run(
                 std.mem.startsWith(u8, arg, "--depth=") or
                 std.mem.eql(u8, arg, "--cycles-only") or
                 std.mem.eql(u8, arg, "--help") or
-                std.mem.eql(u8, arg, "-h"))
-            {
+                std.mem.eql(u8, arg, "-h")) {
                 use_new_graph = true;
                 break;
             }
@@ -2027,25 +2021,23 @@ fn run(
         // Quick --help check before running init
         for (effective_args[2..]) |arg| {
             if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                try color.printInfo(
-                    effective_w,
-                    effective_color,
+                try color.printInfo(effective_w, effective_color,
                     "Usage: zr init [OPTIONS]\n\n" ++
-                        "Initialize a new zr.toml configuration file in the current directory.\n\n" ++
-                        "OPTIONS:\n" ++
-                        "  --detect              Auto-detect project type and generate tasks\n" ++
-                        "  --from-npm            Migrate scripts from package.json\n" ++
-                        "  --from-make           Migrate targets from Makefile\n" ++
-                        "  --from-just           Migrate recipes from Justfile\n" ++
-                        "  --from-task           Migrate tasks from Taskfile.yml\n" ++
-                        "  --dry-run             Preview what would be generated without creating files\n" ++
-                        "  -h, --help            Show this help\n\n" ++
-                        "EXAMPLES:\n" ++
-                        "  zr init                    # Create a minimal zr.toml\n" ++
-                        "  zr init --detect           # Auto-detect project and generate tasks\n" ++
-                        "  zr init --from-make        # Convert Makefile to zr.toml\n" ++
-                        "  zr init --from-npm         # Convert package.json scripts to tasks\n" ++
-                        "  zr init --dry-run          # Preview without creating files\n",
+                    "Initialize a new zr.toml configuration file in the current directory.\n\n" ++
+                    "OPTIONS:\n" ++
+                    "  --detect              Auto-detect project type and generate tasks\n" ++
+                    "  --from-npm            Migrate scripts from package.json\n" ++
+                    "  --from-make           Migrate targets from Makefile\n" ++
+                    "  --from-just           Migrate recipes from Justfile\n" ++
+                    "  --from-task           Migrate tasks from Taskfile.yml\n" ++
+                    "  --dry-run             Preview what would be generated without creating files\n" ++
+                    "  -h, --help            Show this help\n\n" ++
+                    "EXAMPLES:\n" ++
+                    "  zr init                    # Create a minimal zr.toml\n" ++
+                    "  zr init --detect           # Auto-detect project and generate tasks\n" ++
+                    "  zr init --from-make        # Convert Makefile to zr.toml\n" ++
+                    "  zr init --from-npm         # Convert package.json scripts to tasks\n" ++
+                    "  zr init --dry-run          # Preview without creating files\n",
                     .{},
                 );
                 return 0;
@@ -2075,22 +2067,20 @@ fn run(
         var show_includes = false;
         for (effective_args[2..]) |arg| {
             if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                try color.printInfo(
-                    effective_w,
-                    effective_color,
+                try color.printInfo(effective_w, effective_color,
                     "Usage: zr validate [OPTIONS]\n\n" ++
-                        "Validate the zr.toml configuration file for syntax and schema errors.\n\n" ++
-                        "OPTIONS:\n" ++
-                        "  --strict              Treat warnings as errors\n" ++
-                        "  --schema              Show the configuration schema\n" ++
-                        "  --show-includes       Show include tree with file paths and task counts (v1.99.0)\n" ++
-                        "  --config <path>       Config file path (default: zr.toml)\n" ++
-                        "  -h, --help            Show this help\n\n" ++
-                        "EXAMPLES:\n" ++
-                        "  zr validate                     # Validate zr.toml in current directory\n" ++
-                        "  zr validate --strict            # Fail on warnings too\n" ++
-                        "  zr validate --config other.toml # Validate a specific file\n" ++
-                        "  zr validate --show-includes     # Show include tree\n",
+                    "Validate the zr.toml configuration file for syntax and schema errors.\n\n" ++
+                    "OPTIONS:\n" ++
+                    "  --strict              Treat warnings as errors\n" ++
+                    "  --schema              Show the configuration schema\n" ++
+                    "  --show-includes       Show include tree with file paths and task counts (v1.99.0)\n" ++
+                    "  --config <path>       Config file path (default: zr.toml)\n" ++
+                    "  -h, --help            Show this help\n\n" ++
+                    "EXAMPLES:\n" ++
+                    "  zr validate                     # Validate zr.toml in current directory\n" ++
+                    "  zr validate --strict            # Fail on warnings too\n" ++
+                    "  zr validate --config other.toml # Validate a specific file\n" ++
+                    "  zr validate --show-includes     # Show include tree\n",
                     .{},
                 );
                 return 0;
@@ -2152,7 +2142,8 @@ fn run(
             return workspace.cmdWorkspaceList(io, allocator, config_path, json_output, effective_w, ew, effective_color);
         } else if (std.mem.eql(u8, sub, "run")) {
             if (effective_args.len < 4) {
-                try color.printError(ew, effective_color, "workspace run: missing task name\n\n  Hint: zr workspace run <task-name>\n", .{});
+                try color.printError(ew, effective_color,
+                    "workspace run: missing task name\n\n  Hint: zr workspace run <task-name>\n", .{});
                 return 1;
             }
             const task_name = effective_args[3];
@@ -2161,7 +2152,8 @@ fn run(
             const repo_config_path: ?[]const u8 = if (effective_args.len >= 4) effective_args[3] else null;
             return workspace.cmdWorkspaceSync(io, allocator, repo_config_path, effective_w, ew, effective_color);
         } else {
-            try color.printError(ew, effective_color, "workspace: unknown subcommand '{s}'\n\n  Hint: zr workspace list | zr workspace run <task> | zr workspace sync\n", .{sub});
+            try color.printError(ew, effective_color,
+                "workspace: unknown subcommand '{s}'\n\n  Hint: zr workspace list | zr workspace run <task> | zr workspace sync\n", .{sub});
             return 1;
         }
     } else if (std.mem.eql(u8, cmd, "cache")) {
@@ -2182,20 +2174,18 @@ fn run(
         return tui.cmdInteractive(io, allocator, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "live")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(
-                effective_w,
-                effective_color,
+            try color.printInfo(effective_w, effective_color,
                 "Usage: zr live <TASK...> [OPTIONS]\n\n" ++
-                    "Run tasks with live TUI log streaming.\n\n" ++
-                    "ARGUMENTS:\n" ++
-                    "  <task...>             One or more task names to run (required)\n\n" ++
-                    "GLOBAL OPTIONS:\n" ++
-                    "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                    "  --profile, -p NAME    Activate a named profile\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr live build                   # Run build with live log streaming\n" ++
-                    "  zr live test lint               # Stream logs for test and lint in parallel\n",
+                "Run tasks with live TUI log streaming.\n\n" ++
+                "ARGUMENTS:\n" ++
+                "  <task...>             One or more task names to run (required)\n\n" ++
+                "GLOBAL OPTIONS:\n" ++
+                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
+                "  --profile, -p NAME    Activate a named profile\n" ++
+                "  -h, --help            Show this help\n\n" ++
+                "EXAMPLES:\n" ++
+                "  zr live build                   # Run build with live log streaming\n" ++
+                "  zr live test lint               # Stream logs for test and lint in parallel\n",
                 .{},
             );
             return 0;
@@ -2208,20 +2198,18 @@ fn run(
         return live_cmd.cmdLive(io, allocator, task_names, profile_name, max_jobs, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "monitor")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(
-                effective_w,
-                effective_color,
+            try color.printInfo(effective_w, effective_color,
                 "Usage: zr monitor <WORKFLOW> [OPTIONS]\n\n" ++
-                    "Run a workflow with a real-time resource monitoring dashboard.\n\n" ++
-                    "ARGUMENTS:\n" ++
-                    "  <workflow>            Workflow name to monitor (required)\n\n" ++
-                    "GLOBAL OPTIONS:\n" ++
-                    "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                    "  --profile, -p NAME    Activate a named profile\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr monitor deploy               # Monitor deploy workflow resource usage\n" ++
-                    "  zr monitor build                # Show CPU/memory during build workflow\n",
+                "Run a workflow with a real-time resource monitoring dashboard.\n\n" ++
+                "ARGUMENTS:\n" ++
+                "  <workflow>            Workflow name to monitor (required)\n\n" ++
+                "GLOBAL OPTIONS:\n" ++
+                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
+                "  --profile, -p NAME    Activate a named profile\n" ++
+                "  -h, --help            Show this help\n\n" ++
+                "EXAMPLES:\n" ++
+                "  zr monitor deploy               # Monitor deploy workflow resource usage\n" ++
+                "  zr monitor build                # Show CPU/memory during build workflow\n",
                 .{},
             );
             return 0;
@@ -2234,21 +2222,19 @@ fn run(
         return monitor_dashboard.cmdMonitor(io, allocator, workflow_name, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "interactive-run") or std.mem.eql(u8, cmd, "irun")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(
-                effective_w,
-                effective_color,
+            try color.printInfo(effective_w, effective_color,
                 "Usage: zr irun <TASK> [OPTIONS]\n\n" ++
-                    "Run a task with interactive cancel/retry controls.\n\n" ++
-                    "ARGUMENTS:\n" ++
-                    "  <task>                Task name to run (required)\n\n" ++
-                    "GLOBAL OPTIONS:\n" ++
-                    "  --dry-run, -n         Preview what would run without executing\n" ++
-                    "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                    "  --profile, -p NAME    Activate a named profile\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr irun build                   # Run build with interactive controls\n" ++
-                    "  zr irun deploy                  # Deploy with cancel/retry on failure\n",
+                "Run a task with interactive cancel/retry controls.\n\n" ++
+                "ARGUMENTS:\n" ++
+                "  <task>                Task name to run (required)\n\n" ++
+                "GLOBAL OPTIONS:\n" ++
+                "  --dry-run, -n         Preview what would run without executing\n" ++
+                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
+                "  --profile, -p NAME    Activate a named profile\n" ++
+                "  -h, --help            Show this help\n\n" ++
+                "EXAMPLES:\n" ++
+                "  zr irun build                   # Run build with interactive controls\n" ++
+                "  zr irun deploy                  # Deploy with cancel/retry on failure\n",
                 .{},
             );
             return 0;
@@ -2299,17 +2285,15 @@ fn run(
         }
         const subcmd = effective_args[2];
         if (std.mem.eql(u8, subcmd, "--help") or std.mem.eql(u8, subcmd, "-h")) {
-            try color.printInfo(
-                effective_w,
-                effective_color,
+            try color.printInfo(effective_w, effective_color,
                 "Usage: zr mcp <SUBCOMMAND>\n\n" ++
-                    "MCP (Model Context Protocol) server for AI agent integration.\n\n" ++
-                    "SUBCOMMANDS:\n" ++
-                    "  serve                 Start MCP server (stdio transport for Claude/Cursor)\n\n" ++
-                    "GLOBAL OPTIONS:\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr mcp serve                    # Start MCP server on stdio\n",
+                "MCP (Model Context Protocol) server for AI agent integration.\n\n" ++
+                "SUBCOMMANDS:\n" ++
+                "  serve                 Start MCP server (stdio transport for Claude/Cursor)\n\n" ++
+                "GLOBAL OPTIONS:\n" ++
+                "  -h, --help            Show this help\n\n" ++
+                "EXAMPLES:\n" ++
+                "  zr mcp serve                    # Start MCP server on stdio\n",
                 .{},
             );
             return 0;
@@ -2380,18 +2364,16 @@ fn run(
         var opts = doctor_cmd.DoctorOptions{ .config_path = if (flag_parser.get("config")) |v| (v.asString() catch null) else null };
         for (doctor_args) |arg| {
             if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                try color.printInfo(
-                    effective_w,
-                    effective_color,
+                try color.printInfo(effective_w, effective_color,
                     "Usage: zr doctor [OPTIONS]\n\n" ++
-                        "Diagnose environment and toolchain setup issues.\n\n" ++
-                        "OPTIONS:\n" ++
-                        "  --verbose, -v         Show detailed diagnostic output\n" ++
-                        "  --config=<path>       Config file path (default: zr.toml)\n" ++
-                        "  -h, --help            Show this help\n\n" ++
-                        "EXAMPLES:\n" ++
-                        "  zr doctor                       # Check environment setup\n" ++
-                        "  zr doctor --verbose             # Detailed diagnostics\n",
+                    "Diagnose environment and toolchain setup issues.\n\n" ++
+                    "OPTIONS:\n" ++
+                    "  --verbose, -v         Show detailed diagnostic output\n" ++
+                    "  --config=<path>       Config file path (default: zr.toml)\n" ++
+                    "  -h, --help            Show this help\n\n" ++
+                    "EXAMPLES:\n" ++
+                    "  zr doctor                       # Check environment setup\n" ++
+                    "  zr doctor --verbose             # Detailed diagnostics\n",
                     .{},
                 );
                 return 0;
@@ -2648,21 +2630,19 @@ fn run(
             return 1;
         }
         if (std.mem.eql(u8, edit_args[0], "--help") or std.mem.eql(u8, edit_args[0], "-h")) {
-            try color.printInfo(
-                effective_w,
-                effective_color,
+            try color.printInfo(effective_w, effective_color,
                 "Usage: zr edit <task|workflow|profile> [OPTIONS]\n\n" ++
-                    "Open a TUI editor to create or modify a task, workflow, or profile.\n\n" ++
-                    "ARGUMENTS:\n" ++
-                    "  task                  Edit a task definition\n" ++
-                    "  workflow              Edit a workflow definition\n" ++
-                    "  profile               Edit a profile definition\n\n" ++
-                    "GLOBAL OPTIONS:\n" ++
-                    "  --config <path>       Config file path (default: zr.toml)\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr edit task                    # Open TUI to edit a task\n" ++
-                    "  zr edit workflow                # Open TUI to edit a workflow\n",
+                "Open a TUI editor to create or modify a task, workflow, or profile.\n\n" ++
+                "ARGUMENTS:\n" ++
+                "  task                  Edit a task definition\n" ++
+                "  workflow              Edit a workflow definition\n" ++
+                "  profile               Edit a profile definition\n\n" ++
+                "GLOBAL OPTIONS:\n" ++
+                "  --config <path>       Config file path (default: zr.toml)\n" ++
+                "  -h, --help            Show this help\n\n" ++
+                "EXAMPLES:\n" ++
+                "  zr edit task                    # Open TUI to edit a task\n" ++
+                "  zr edit workflow                # Open TUI to edit a workflow\n",
                 .{},
             );
             return 0;
@@ -2723,14 +2703,14 @@ fn run(
             if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
                 try effective_w.writeAll(
                     "Usage: zr status [OPTIONS]\n\n" ++
-                        "Show project status: config, task count, and last run failures.\n\n" ++
-                        "OPTIONS:\n" ++
-                        "  --json           Output JSON format\n" ++
-                        "  --config=<path>  Config file path (default: zr.toml)\n" ++
-                        "  -h, --help       Show this help\n\n" ++
-                        "EXAMPLES:\n" ++
-                        "  zr status          # Show status summary\n" ++
-                        "  zr status --json   # Output as JSON\n",
+                    "Show project status: config, task count, and last run failures.\n\n" ++
+                    "OPTIONS:\n" ++
+                    "  --json           Output JSON format\n" ++
+                    "  --config=<path>  Config file path (default: zr.toml)\n" ++
+                    "  -h, --help       Show this help\n\n" ++
+                    "EXAMPLES:\n" ++
+                    "  zr status          # Show status summary\n" ++
+                    "  zr status --json   # Output as JSON\n",
                 );
                 return 0;
             } else if (std.mem.eql(u8, arg, "--json")) {
@@ -2747,24 +2727,22 @@ fn run(
             return 1;
         }
         if (std.mem.eql(u8, template_args[0], "--help") or std.mem.eql(u8, template_args[0], "-h")) {
-            try color.printInfo(
-                effective_w,
-                effective_color,
+            try color.printInfo(effective_w, effective_color,
                 "Usage: zr template <SUBCOMMAND> [OPTIONS]\n\n" ++
-                    "Manage and apply task/workflow templates.\n\n" ++
-                    "SUBCOMMANDS:\n" ++
-                    "  list                  List available templates\n" ++
-                    "  show <name>           Show template details\n" ++
-                    "  add <name>            Apply a template to the current project\n\n" ++
-                    "OPTIONS:\n" ++
-                    "  --builtin             Show/use built-in templates only\n\n" ++
-                    "GLOBAL OPTIONS:\n" ++
-                    "  --config <path>       Config file path (default: zr.toml)\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr template list                # List all available templates\n" ++
-                    "  zr template list --builtin      # List built-in templates only\n" ++
-                    "  zr template add ci-github       # Apply the GitHub CI template\n",
+                "Manage and apply task/workflow templates.\n\n" ++
+                "SUBCOMMANDS:\n" ++
+                "  list                  List available templates\n" ++
+                "  show <name>           Show template details\n" ++
+                "  add <name>            Apply a template to the current project\n\n" ++
+                "OPTIONS:\n" ++
+                "  --builtin             Show/use built-in templates only\n\n" ++
+                "GLOBAL OPTIONS:\n" ++
+                "  --config <path>       Config file path (default: zr.toml)\n" ++
+                "  -h, --help            Show this help\n\n" ++
+                "EXAMPLES:\n" ++
+                "  zr template list                # List all available templates\n" ++
+                "  zr template list --builtin      # List built-in templates only\n" ++
+                "  zr template add ci-github       # Apply the GitHub CI template\n",
                 .{},
             );
             return 0;
@@ -2857,19 +2835,17 @@ fn run(
     } else if (std.mem.eql(u8, cmd, "which")) {
         if (effective_args.len < 3 or std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h")) {
             if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-                try color.printInfo(
-                    effective_w,
-                    effective_color,
+                try color.printInfo(effective_w, effective_color,
                     "Usage: zr which <TASK>\n\n" ++
-                        "Show where a task is defined in the configuration.\n\n" ++
-                        "ARGUMENTS:\n" ++
-                        "  <task>                Task name to locate (required)\n\n" ++
-                        "GLOBAL OPTIONS:\n" ++
-                        "  --config <path>       Config file path (default: zr.toml)\n" ++
-                        "  -h, --help            Show this help\n\n" ++
-                        "EXAMPLES:\n" ++
-                        "  zr which build                  # Show where 'build' task is defined\n" ++
-                        "  zr which test                   # Show config file and line for 'test'\n",
+                    "Show where a task is defined in the configuration.\n\n" ++
+                    "ARGUMENTS:\n" ++
+                    "  <task>                Task name to locate (required)\n\n" ++
+                    "GLOBAL OPTIONS:\n" ++
+                    "  --config <path>       Config file path (default: zr.toml)\n" ++
+                    "  -h, --help            Show this help\n\n" ++
+                    "EXAMPLES:\n" ++
+                    "  zr which build                  # Show where 'build' task is defined\n" ++
+                    "  zr which test                   # Show config file and line for 'test'\n",
                     .{},
                 );
                 return 0;
@@ -3352,3 +3328,4 @@ comptime {
     _ = cache_key.CacheKeyGenerator;
     _ = notification.NotifyOn;
 }
+

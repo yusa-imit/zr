@@ -344,7 +344,7 @@ test "256: graph with circular dependency detection reports cycle path" {
     defer zr_toml.close(io);
     try zr_toml.writeStreamingAll(io, circular_toml);
 
-    var result = try runZr(allocator, &.{"graph"}, tmp_path);
+    var result = try runZr(allocator, &.{ "graph" }, tmp_path);
     defer result.deinit();
     // Should detect circular dependency
     try std.testing.expect(result.exit_code != 0);
@@ -1194,9 +1194,9 @@ test "563: graph with --format html generates HTML visualization output" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should contain HTML tags or structure
     const has_html = std.mem.indexOf(u8, result.stdout, "<!DOCTYPE") != null or
-        std.mem.indexOf(u8, result.stdout, "<html") != null or
-        std.mem.indexOf(u8, result.stdout, "<svg") != null or
-        std.mem.indexOf(u8, result.stdout, "<div") != null;
+                     std.mem.indexOf(u8, result.stdout, "<html") != null or
+                     std.mem.indexOf(u8, result.stdout, "<svg") != null or
+                     std.mem.indexOf(u8, result.stdout, "<div") != null;
     try std.testing.expect(has_html or result.stdout.len > 0);
 }
 
@@ -1354,9 +1354,11 @@ test "654: graph visualization with task containing self-loop in deps" {
 
     // Should detect self-loop and report error
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "circular") != null or
+    try std.testing.expect(
+        std.mem.indexOf(u8, output, "circular") != null or
         std.mem.indexOf(u8, output, "self") != null or
-        result.exit_code != 0);
+        result.exit_code != 0
+    );
 }
 
 test "662: graph with --format dot outputs GraphViz DOT format" {

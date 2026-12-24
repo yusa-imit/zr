@@ -708,9 +708,9 @@ fn renderTasksAscii(
             // Print parallel dependencies
             for (task.deps, 0..) |dep, i| {
                 const is_last = (i == task.deps.len - 1) and
-                    task.deps_serial.len == 0 and
-                    task.deps_if.len == 0 and
-                    task.deps_optional.len == 0;
+                                task.deps_serial.len == 0 and
+                                task.deps_if.len == 0 and
+                                task.deps_optional.len == 0;
                 const prefix = if (is_last) "  └─" else "  ├─";
                 try color.printDim(w, use_color, "{s} {s}\n", .{ prefix, dep });
             }
@@ -718,8 +718,8 @@ fn renderTasksAscii(
             // Print serial dependencies
             for (task.deps_serial, 0..) |dep, i| {
                 const is_last = (i == task.deps_serial.len - 1) and
-                    task.deps_if.len == 0 and
-                    task.deps_optional.len == 0;
+                                task.deps_if.len == 0 and
+                                task.deps_optional.len == 0;
                 const prefix = if (is_last) "  └─" else "  ├─";
                 try color.printDim(w, use_color, "{s} {s} ", .{ prefix, dep });
                 try color.printWarning(w, use_color, "(serial)\n", .{});
@@ -1032,7 +1032,9 @@ pub fn graphCommand(
         } else if (std.mem.startsWith(u8, arg, "--depth=")) {
             const depth_str = arg["--depth=".len..];
             max_depth = std.fmt.parseInt(usize, depth_str, 10) catch |err| {
-                try color.printError(ew, use_color, "graph: invalid depth '{s}': {s}\n\n  Hint: --depth must be a positive integer\n", .{ depth_str, @errorName(err) });
+                try color.printError(ew, use_color,
+                    "graph: invalid depth '{s}': {s}\n\n  Hint: --depth must be a positive integer\n",
+                    .{ depth_str, @errorName(err) });
                 return 1;
             };
         } else if (std.mem.eql(u8, arg, "--cycles-only")) {
@@ -1197,7 +1199,9 @@ pub fn graphCommand(
 
     const nodes = buildDependencyGraph(io, allocator, config_path, ew) catch |err| {
         if (err == error.NoWorkspace) {
-            try color.printError(ew, use_color, "graph: no [workspace] section in {s}\n\n  Hint: This command requires workspace configuration\n", .{config_path});
+            try color.printError(ew, use_color,
+                "graph: no [workspace] section in {s}\n\n  Hint: This command requires workspace configuration\n",
+                .{config_path});
             return 1;
         }
         return err;

@@ -239,7 +239,8 @@ pub const TuiRunner = struct {
 
         // --- Header ---
         buf.setString(0, chunks[0].y, "zr Live Execution", stui.Style{ .bold = true });
-        buf.setString(18, chunks[0].y, "  [j/k/click] Switch  [scroll] Logs  [q] Quit", stui.Style{ .fg = .bright_cyan });
+        buf.setString(18, chunks[0].y, "  [j/k/click] Switch  [scroll] Logs  [q] Quit",
+            stui.Style{ .fg = .bright_cyan });
 
         // --- Task list ---
         if (self.tasks.items.len > 0) {
@@ -499,7 +500,8 @@ fn inputThread(io: std.Io, runner: *TuiRunner) void {
                                         } else {
                                             runner.scroll_offset = 0;
                                         }
-                                    } else if (evt.event_type == .scroll_down) {
+                                    }
+                                    else if (evt.event_type == .scroll_down) {
                                         runner.scroll_offset += 1;
                                     }
                                 }

@@ -188,7 +188,7 @@ fn extractJsonObject(json: []const u8, key: []const u8) ?[]const u8 {
         if (json[i] == '}') {
             depth -= 1;
             if (depth == 0) {
-                return json[obj_start .. i + 1];
+                return json[obj_start..i + 1];
             }
         }
     }

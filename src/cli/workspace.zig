@@ -543,16 +543,19 @@ pub fn cmdWorkspaceRun(
     }
 
     if (effective_json) {
-        try w.print("],\"ran\":{d},\"skipped\":{d},\"success\":{s}}}\n", .{ ran_count, skip_count, if (overall_success) "true" else "false" });
+        try w.print("],\"ran\":{d},\"skipped\":{d},\"success\":{s}}}\n",
+            .{ ran_count, skip_count, if (overall_success) "true" else "false" });
     } else {
         try w.print("\n", .{});
         if (skip_count > 0) {
-            try color.printDim(w, use_color, "  ({d} member(s) skipped — task '{s}' not defined)\n", .{ skip_count, task_name });
+            try color.printDim(w, use_color, "  ({d} member(s) skipped — task '{s}' not defined)\n",
+                .{ skip_count, task_name });
         }
         if (overall_success) {
             try color.printSuccess(w, use_color, "All {d} member(s) succeeded\n", .{ran_count});
         } else {
-            try color.printError(ew, use_color, "workspace: one or more members failed\n", .{});
+            try color.printError(ew, use_color,
+                "workspace: one or more members failed\n", .{});
             return 1;
         }
     }
@@ -602,7 +605,8 @@ pub fn cmdWorkspaceRunFiltered(
 
         var member_config = loader.loadFromFile(io, allocator, member_cfg) catch |err| {
             if (err == error.FileNotFound) continue;
-            try color.printError(ew, use_color, "workspace: failed to load {s}: {s}\n", .{ member_cfg, @errorName(err) });
+            try color.printError(ew, use_color,
+                "workspace: failed to load {s}: {s}\n", .{ member_cfg, @errorName(err) });
             overall_success = false;
             continue;
         };
@@ -694,22 +698,26 @@ pub fn cmdWorkspaceRunFiltered(
         if (effective_json) {
             try w.print("],\"ran\":0,\"skipped\":{d},\"success\":false}}\n", .{skip_count});
         } else {
-            try color.printError(ew, use_color, "workspace: no members define task '{s}'\n", .{task_name});
+            try color.printError(ew, use_color,
+                "workspace: no members define task '{s}'\n", .{task_name});
         }
         return 1;
     }
 
     if (effective_json) {
-        try w.print("],\"ran\":{d},\"skipped\":{d},\"success\":{s}}}\n", .{ ran_count, skip_count, if (overall_success) "true" else "false" });
+        try w.print("],\"ran\":{d},\"skipped\":{d},\"success\":{s}}}\n",
+            .{ ran_count, skip_count, if (overall_success) "true" else "false" });
     } else {
         try w.print("\n", .{});
         if (skip_count > 0) {
-            try color.printDim(w, use_color, "  ({d} member(s) skipped — task '{s}' not defined)\n", .{ skip_count, task_name });
+            try color.printDim(w, use_color, "  ({d} member(s) skipped — task '{s}' not defined)\n",
+                .{ skip_count, task_name });
         }
         if (overall_success) {
             try color.printSuccess(w, use_color, "All {d} member(s) succeeded\n", .{ran_count});
         } else {
-            try color.printError(ew, use_color, "workspace: one or more members failed\n", .{});
+            try color.printError(ew, use_color,
+                "workspace: one or more members failed\n", .{});
             return 1;
         }
     }

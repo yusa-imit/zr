@@ -90,7 +90,9 @@ pub fn cmdTags(
 
     if (filter_tag) |tag| {
         const tasks_list = tag_map.get(tag) orelse {
-            try color.printError(err_writer, use_color, "✗ [tags]: No tasks found with tag '{s}'\n\n  Hint: Use 'zr tags' to see all available tags\n", .{tag});
+            try color.printError(err_writer, use_color,
+                "✗ [tags]: No tasks found with tag '{s}'\n\n  Hint: Use 'zr tags' to see all available tags\n",
+                .{tag});
             return 1;
         };
 

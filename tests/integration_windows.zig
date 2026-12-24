@@ -63,7 +63,7 @@ test "console: multi-byte characters in task description" {
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     // Should be able to validate config with multi-byte task names
-    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
@@ -79,7 +79,7 @@ test "console: ANSI color codes preserved on Windows 10+" {
     defer std.testing.allocator.free(tmp_path);
 
     // Run 'zr list' which has colored output
-    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
 
     // Should not crash, may or may not have color codes depending on terminal

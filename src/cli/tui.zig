@@ -225,7 +225,8 @@ fn drawScreen(
         "zr Interactive Mode — 0 items";
 
     buf.setString(0, 0, header, stui.Style{ .bold = true });
-    buf.setString(0, 1, "[j/k/arrows/click] Move  [g/G] Top/Bottom  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
+    buf.setString(0, 1, "[j/k/arrows/click] Move  [g/G] Top/Bottom  [Enter] Run  [q] Quit",
+        stui.Style{ .fg = .bright_cyan });
 
     if (items.len == 0) {
         buf.setString(2, 3, "(no tasks or workflows defined)", .{});
@@ -268,7 +269,7 @@ fn drawScreen(
             .workflow => "Workflow",
         };
         var footer_buf: [256]u8 = undefined;
-        const footer = std.fmt.bufPrint(&footer_buf, "Selected: {s} '{s}'", .{ kind_name, current_item.name }) catch "Selected item";
+        const footer = std.fmt.bufPrint(&footer_buf, "Selected: {s} '{s}'", .{kind_name, current_item.name}) catch "Selected item";
         const footer_y = if (screen_height > 1) screen_height - 1 else 0;
         buf.setString(0, footer_y, footer, stui.Style{ .fg = .bright_black });
     }
@@ -709,7 +710,8 @@ test "TUI list: MockTerminal snapshot - empty items" {
 
     // Simulate empty list screen
     buffer.setString(0, 0, "zr Interactive Mode — 0 items", stui.Style{ .bold = true });
-    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
+    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
+        stui.Style{ .fg = .bright_cyan });
     buffer.setString(2, 3, "(no tasks or workflows defined)", .{});
 
     // Copy buffer to mock terminal
@@ -746,7 +748,8 @@ test "TUI list: MockTerminal snapshot - single task" {
 
     // Simulate list screen with one task
     buffer.setString(0, 0, "zr Interactive Mode — 1 items (selected: 1/1)", stui.Style{ .bold = true });
-    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
+    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
+        stui.Style{ .fg = .bright_cyan });
 
     // Single selected item
     buffer.setString(0, 3, "> [T]  build", stui.Style{ .fg = .bright_cyan });
@@ -788,7 +791,8 @@ test "TUI list: MockTerminal snapshot - multiple items mixed" {
 
     // Simulate list screen with multiple items, second selected
     buffer.setString(0, 0, "zr Interactive Mode — 3 items (selected: 2/3)", stui.Style{ .bold = true });
-    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
+    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
+        stui.Style{ .fg = .bright_cyan });
 
     buffer.setString(0, 3, "  [T]  build", .{});
     buffer.setString(0, 4, "> [W]  deploy", stui.Style{ .fg = .bright_cyan });
@@ -834,7 +838,8 @@ test "TUI list: MockTerminal snapshot - navigation top to bottom" {
         defer buffer.deinit();
 
         buffer.setString(0, 0, "zr Interactive Mode — 3 items (selected: 1/3)", stui.Style{ .bold = true });
-        buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
+        buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
+            stui.Style{ .fg = .bright_cyan });
 
         buffer.setString(0, 3, "> [T]  lint", stui.Style{ .fg = .bright_cyan });
         buffer.setString(0, 4, "  [T]  build", .{});
@@ -867,7 +872,8 @@ test "TUI list: MockTerminal snapshot - navigation top to bottom" {
         defer buffer.deinit();
 
         buffer.setString(0, 0, "zr Interactive Mode — 3 items (selected: 3/3)", stui.Style{ .bold = true });
-        buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
+        buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
+            stui.Style{ .fg = .bright_cyan });
 
         buffer.setString(0, 3, "  [T]  lint", .{});
         buffer.setString(0, 4, "  [T]  build", .{});
@@ -906,7 +912,8 @@ test "TUI list: MockTerminal snapshot - long task name truncation" {
     defer buffer.deinit();
 
     buffer.setString(0, 0, "zr Interactive Mode — 1 items (selected: 1/1)", stui.Style{ .bold = true });
-    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
+    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
+        stui.Style{ .fg = .bright_cyan });
 
     // Simulate truncated name (max 50 chars for name, -3 for "...")
     buffer.setString(0, 3, "> [T]  very-long-task-name-that-should-be-truncat...", stui.Style{ .fg = .bright_cyan });

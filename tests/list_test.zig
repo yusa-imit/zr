@@ -560,7 +560,7 @@ test "322: list command with tasks that have no description shows clean output" 
     defer zr_toml.close(io);
     try zr_toml.writeStreamingAll(io, no_desc_toml);
 
-    var result = try runZr(allocator, &.{"list"}, tmp_path);
+    var result = try runZr(allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
     try std.testing.expect(result.exit_code == 0);
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
@@ -1105,7 +1105,7 @@ test "710: list with missing closing bracket is lenient" {
     defer config_file.close(io);
     try config_file.writeStreamingAll(io, config);
 
-    var result = try runZr(allocator, &.{"list"}, tmp_path);
+    var result = try runZr(allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
 
     // TOML parser is lenient - it may succeed or fail

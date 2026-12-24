@@ -292,9 +292,9 @@ test "6006: shared task with timeout" {
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     // Task output should show it failed (contains "(exit: 1)" or similar failure indicator)
     const has_exit_1 = (std.mem.indexOf(u8, result.stdout, "(exit: 1)") != null) or
-        (std.mem.indexOf(u8, result.stdout, "exit: 1") != null) or
-        (std.mem.indexOf(u8, result.stderr, "(exit: 1)") != null) or
-        (std.mem.indexOf(u8, result.stderr, "exit: 1") != null);
+                       (std.mem.indexOf(u8, result.stdout, "exit: 1") != null) or
+                       (std.mem.indexOf(u8, result.stderr, "(exit: 1)") != null) or
+                       (std.mem.indexOf(u8, result.stderr, "exit: 1") != null);
     try std.testing.expect(has_exit_1);
 }
 

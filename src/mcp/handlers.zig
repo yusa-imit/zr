@@ -254,18 +254,18 @@ fn handleRunTask(io: std.Io, allocator: std.mem.Allocator, params_json: []const 
         io,
         allocator,
         task_name,
-        null, // profile_name
+        null,  // profile_name
         false, // dry_run
         false, // force_run
-        0, // max_jobs (0 = use all cores)
+        0,     // max_jobs (0 = use all cores)
         config_path,
         false, // json_output
         false, // monitor
         &stdout.writer,
         &stderr.writer,
         false, // use_color
-        null, // task_control
-        .{}, // filter_options
+        null,  // task_control
+        .{},   // filter_options
         false, // silent_override
         false, // show_env
         empty_params,
@@ -468,15 +468,15 @@ fn handleRunWorkflow(
         io,
         allocator,
         workflow_name,
-        null, // profile_name
+        null,  // profile_name
         false, // dry_run
-        0, // max_jobs (0 = use all cores)
+        0,     // max_jobs (0 = use all cores)
         config_path,
         false, // matrix_show
         &stdout.writer,
         &stderr.writer,
         false, // use_color
-        .{}, // filter_options
+        .{},   // filter_options
         false, // silent_override
         &.{},
     ) catch |err| {

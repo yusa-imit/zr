@@ -22,19 +22,17 @@ pub fn secretsCommand(
     const subcmd = args[1];
 
     if (std.mem.eql(u8, subcmd, "--help") or std.mem.eql(u8, subcmd, "-h")) {
-        try color.printInfo(
-            w,
-            use_color,
+        try color.printInfo(w, use_color,
             "Usage: zr secrets <SUBCOMMAND>\n\n" ++
-                "Manage task secrets and environment variables (v1.98.0).\n\n" ++
-                "SUBCOMMANDS:\n" ++
-                "  list                  List all tasks with secrets declared\n" ++
-                "  check                 Validate all secrets; exit 0 if all available, 1 if any missing\n\n" ++
-                "GLOBAL OPTIONS:\n" ++
-                "  -h, --help            Show this help\n\n" ++
-                "EXAMPLES:\n" ++
-                "  zr secrets list                   # Show all tasks with secrets and their status\n" ++
-                "  zr secrets check                  # Validate all secrets are available\n",
+            "Manage task secrets and environment variables (v1.98.0).\n\n" ++
+            "SUBCOMMANDS:\n" ++
+            "  list                  List all tasks with secrets declared\n" ++
+            "  check                 Validate all secrets; exit 0 if all available, 1 if any missing\n\n" ++
+            "GLOBAL OPTIONS:\n" ++
+            "  -h, --help            Show this help\n\n" ++
+            "EXAMPLES:\n" ++
+            "  zr secrets list                   # Show all tasks with secrets and their status\n" ++
+            "  zr secrets check                  # Validate all secrets are available\n",
             .{},
         );
         return 0;

@@ -112,6 +112,7 @@ pub fn isTty(io: std.Io, file: std.Io.File) bool {
 }
 
 /// Semantic print helpers. Pass `use_color = isTty(stdout)` from caller.
+
 pub fn printSuccess(w: *std.Io.Writer, use_color: bool, comptime fmt: []const u8, args: anytype) !void {
     if (use_color) {
         try sailor_color.printStyled(w, styles.success, "\xe2\x9c\x93", .{});

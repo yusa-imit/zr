@@ -302,7 +302,8 @@ pub const OutputCapture = struct {
         // If buffer limit exceeded, drop oldest lines (applied per-buffer or globally, whichever is more sane)
         // For simplicity, we apply the limit to each buffer independently
         if (self.config.max_buffer_size > 0) {
-            while (buffer_size.* + line_size > self.config.max_buffer_size and buffer.items.len > 0) {
+            while (buffer_size.* + line_size > self.config.max_buffer_size and buffer.items.len > 0)
+            {
                 const removed = buffer.orderedRemove(0);
                 buffer_size.* -= removed.len + 1;
                 self.allocator.free(removed);

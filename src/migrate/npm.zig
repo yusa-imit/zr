@@ -180,8 +180,7 @@ fn analyzeCommandDeps(allocator: std.mem.Allocator, script: *Script, command: []
     // Detect run-s/run-p patterns (npm-run-all sequential/parallel)
     if (std.mem.indexOf(u8, command, "run-s ") != null or
         std.mem.indexOf(u8, command, "npm-run-all -s ") != null or
-        std.mem.indexOf(u8, command, "npm-run-all --serial ") != null)
-    {
+        std.mem.indexOf(u8, command, "npm-run-all --serial ") != null) {
         // Sequential execution - extract task names as dependencies
         try extractRunAllDeps(allocator, script, command, "run-s ");
         try extractRunAllDeps(allocator, script, command, "npm-run-all -s ");

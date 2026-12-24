@@ -237,8 +237,8 @@ test "309: show with --format=json outputs structured task metadata" {
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should output JSON metadata (or fail gracefully if format not supported)
     try std.testing.expect(std.mem.indexOf(u8, output, "complex") != null or
-        std.mem.indexOf(u8, output, "{") != null or
-        result.exit_code != 0);
+                          std.mem.indexOf(u8, output, "{") != null or
+                          result.exit_code != 0);
 }
 
 test "330: show command with task that uses all available fields" {
@@ -523,8 +523,8 @@ test "948: show with --output flag when output_file exists" {
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should contain the captured output
     try std.testing.expect(std.mem.indexOf(u8, output, "Task output line 1") != null or
-        std.mem.indexOf(u8, output, "Build successful") != null or
-        std.mem.indexOf(u8, output, "task_output.txt") != null);
+                          std.mem.indexOf(u8, output, "Build successful") != null or
+                          std.mem.indexOf(u8, output, "task_output.txt") != null);
 }
 
 test "949: show with --output flag when output_file doesn't exist (task configured but file not there)" {
@@ -558,9 +558,9 @@ test "949: show with --output flag when output_file doesn't exist (task configur
     const error_output = if (result.stderr.len > 0) result.stderr else result.stdout;
     // Should contain error about missing file or file not found
     try std.testing.expect(std.mem.indexOf(u8, error_output, "not found") != null or
-        std.mem.indexOf(u8, error_output, "No such file") != null or
-        std.mem.indexOf(u8, error_output, "cannot open") != null or
-        std.mem.indexOf(u8, error_output, "nonexistent") != null);
+                          std.mem.indexOf(u8, error_output, "No such file") != null or
+                          std.mem.indexOf(u8, error_output, "cannot open") != null or
+                          std.mem.indexOf(u8, error_output, "nonexistent") != null);
 }
 
 test "950: show with --output flag when task has no output_file configured (error message)" {
@@ -592,9 +592,9 @@ test "950: show with --output flag when task has no output_file configured (erro
     const error_output = if (result.stderr.len > 0) result.stderr else result.stdout;
     // Should contain error about output not configured
     try std.testing.expect(std.mem.indexOf(u8, error_output, "output_file") != null or
-        std.mem.indexOf(u8, error_output, "not configured") != null or
-        std.mem.indexOf(u8, error_output, "no output") != null or
-        std.mem.indexOf(u8, error_output, "not enabled") != null);
+                          std.mem.indexOf(u8, error_output, "not configured") != null or
+                          std.mem.indexOf(u8, error_output, "no output") != null or
+                          std.mem.indexOf(u8, error_output, "not enabled") != null);
 }
 
 test "961: show with --output --search filters output by pattern" {

@@ -82,9 +82,7 @@ pub fn cmdLive(
     // Validate all tasks exist
     for (task_names) |task_name| {
         if (config.tasks.get(task_name) == null) {
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "live: Task '{s}' not found\n\n  Hint: Run 'zr list' to see available tasks\n",
                 .{task_name},
             );
@@ -178,7 +176,8 @@ pub fn cmdLive(
             runner.setTaskStatus(io, task_name, .failed);
             try runner.render(io, w, use_color, 24);
 
-            try color.printError(err_writer, use_color, "\nlive: Failed to execute task '{s}': {s}\n", .{ task_name, @errorName(err) });
+            try color.printError(err_writer, use_color,
+                "\nlive: Failed to execute task '{s}': {s}\n", .{ task_name, @errorName(err) });
             failed = true;
             continue;
         };

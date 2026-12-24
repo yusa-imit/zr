@@ -391,16 +391,16 @@ fn getCurrentProjectName(io: std.Io, allocator: std.mem.Allocator) ![]const u8 {
 
     _ = child.wait(io) catch return allocator.dupe(u8, "unknown");
 
-    // Parse repo name from URL
-    // e.g., git@github.com:user/repo.git -> repo
-    const trimmed = std.mem.trim(u8, stdout, " \t\r\n");
-    if (std.mem.lastIndexOfScalar(u8, trimmed, '/')) |slash_idx| {
-        const after_slash = trimmed[slash_idx + 1 ..];
-        if (std.mem.endsWith(u8, after_slash, ".git")) {
-            return allocator.dupe(u8, after_slash[0 .. after_slash.len - 4]);
+        // Parse repo name from URL
+        // e.g., git@github.com:user/repo.git -> repo
+        const trimmed = std.mem.trim(u8, stdout, " \t\r\n");
+        if (std.mem.lastIndexOfScalar(u8, trimmed, '/')) |slash_idx| {
+            const after_slash = trimmed[slash_idx + 1 ..];
+            if (std.mem.endsWith(u8, after_slash, ".git")) {
+                return allocator.dupe(u8, after_slash[0 .. after_slash.len - 4]);
+            }
+            return allocator.dupe(u8, after_slash);
         }
-        return allocator.dupe(u8, after_slash);
-    }
 
     // Fallback to current directory name
     const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch return allocator.dupe(u8, "unknown");

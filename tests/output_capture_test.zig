@@ -832,7 +832,7 @@ test "955: task failure with output_mode=stream captures partial output" {
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     // Verify that the task failure is reported (should see "exit: 42" in output)
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "exit: 42") != null or
-        std.mem.indexOf(u8, result.stdout, "exit: 42") != null);
+                           std.mem.indexOf(u8, result.stdout, "exit: 42") != null);
 
     // Verify output file still exists with partial output
     var output_file = try tmp.dir.openFile(io, "failure_output.log", .{});
@@ -990,7 +990,7 @@ test "959: output_file path can include environment variables via expression" {
         \\env = {{ OUTPUT_DIR = "{s}" }}
         \\
     ,
-        .{ tmp_path, tmp_path },
+        .{tmp_path, tmp_path},
     );
     defer allocator.free(config_toml);
 
@@ -1044,8 +1044,5 @@ test "960: default output_mode (no config) streams task output to terminal" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "default_mode") != null);
     // No log file should be created (default is not stream-to-file)
     const log_file_result = tmp.dir.openFile(io, "default_mode.log", .{});
-    if (log_file_result) |_| return error.TestUnexpectedResult else |err| try std.testing.expectEqual(
-        error.FileNotFound,
-        err,
-    );
+    try std.testing.expectError(error.FileNotFound, log_file_result);
 }

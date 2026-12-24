@@ -110,7 +110,7 @@ test "clean: --all includes all cleanup targets" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Verify --all mentions multiple cleanup targets
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "cache") != null or
-        std.mem.indexOf(u8, result.stdout, "history") != null);
+                          std.mem.indexOf(u8, result.stdout, "history") != null);
 }
 
 test "clean: multiple flags work together" {

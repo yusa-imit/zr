@@ -1138,9 +1138,7 @@ pub fn cmdGraph(
     defer cycle_result.deinit(allocator);
 
     if (cycle_result.has_cycle) {
-        try color.printError(
-            err_writer,
-            use_color,
+        try color.printError(err_writer, use_color,
             "graph: Cycle detected in dependency graph\n\n  Hint: Check your deps fields for circular references\n",
             .{},
         );
@@ -1275,7 +1273,8 @@ pub fn cmdCache(
                     target_member_path = args[i + 1];
                     i += 1; // Skip the next argument (the path)
                 } else {
-                    try color.printError(ew, use_color, "cache: --member requires a path argument\n\n  Hint: zr cache clear --member <path>\n", .{});
+                    try color.printError(ew, use_color,
+                        "cache: --member requires a path argument\n\n  Hint: zr cache clear --member <path>\n", .{});
                     return 1;
                 }
             }
@@ -1316,7 +1315,8 @@ pub fn cmdCache(
             defer config.deinit();
 
             if (config.workspace == null) {
-                try color.printError(ew, use_color, "cache: no workspace defined in configuration\n\n  Hint: This command requires a workspace configuration\n", .{});
+                try color.printError(ew, use_color,
+                    "cache: no workspace defined in configuration\n\n  Hint: This command requires a workspace configuration\n", .{});
                 return 1;
             }
 
@@ -1335,7 +1335,8 @@ pub fn cmdCache(
                 config.workspace.?,
                 "zr.toml",
             ) catch |err| {
-                try color.printError(ew, use_color, "cache: failed to resolve workspace members: {}\n", .{err});
+                try color.printError(ew, use_color,
+                    "cache: failed to resolve workspace members: {}\n", .{err});
                 return 1;
             };
             defer {
@@ -1404,10 +1405,12 @@ pub fn cmdCache(
 
         return 0;
     } else if (sub.len == 0) {
-        try color.printError(ew, use_color, "cache: missing subcommand\n\n  Hint: zr cache clear | zr cache status\n", .{});
+        try color.printError(ew, use_color,
+            "cache: missing subcommand\n\n  Hint: zr cache clear | zr cache status\n", .{});
         return 1;
     } else {
-        try color.printError(ew, use_color, "cache: unknown subcommand '{s}'\n\n  Hint: zr cache clear | zr cache status\n", .{sub});
+        try color.printError(ew, use_color,
+            "cache: unknown subcommand '{s}'\n\n  Hint: zr cache clear | zr cache status\n", .{sub});
         return 1;
     }
 }

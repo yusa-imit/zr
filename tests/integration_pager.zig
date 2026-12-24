@@ -34,7 +34,7 @@ test "100: show with large output fits terminal without pager" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should display task information
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "large_output") != null or
-        std.mem.indexOf(u8, result.stdout, "Generates") != null);
+                          std.mem.indexOf(u8, result.stdout, "Generates") != null);
 }
 
 test "101: show --no-pager disables automatic pager" {

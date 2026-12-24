@@ -66,7 +66,9 @@ fn cmdToolsList(
     if (args.len >= 4) {
         const kind_str = args[3];
         filter_kind = ToolKind.fromString(kind_str) orelse {
-            try color.printError(ew, use_color, "✗ [Tools List]: Unknown tool kind '{s}'\n\n  Hint: supported kinds: node, python, zig, go, rust, deno, bun, java\n", .{kind_str});
+            try color.printError(ew, use_color,
+                "✗ [Tools List]: Unknown tool kind '{s}'\n\n  Hint: supported kinds: node, python, zig, go, rust, deno, bun, java\n",
+                .{kind_str});
             return 1;
         };
     }
@@ -126,7 +128,9 @@ fn cmdToolsInstall(
     // args[3] is the spec (kind@version)
 
     if (args.len < 4) {
-        try color.printError(ew, use_color, "✗ [Tools Install]: Missing tool specification\n\n  Hint: zr tools install <kind>@<version>\n  Example: zr tools install node@20.11.1\n", .{});
+        try color.printError(ew, use_color,
+            "✗ [Tools Install]: Missing tool specification\n\n  Hint: zr tools install <kind>@<version>\n  Example: zr tools install node@20.11.1\n",
+            .{});
         return 1;
     }
 
@@ -135,21 +139,29 @@ fn cmdToolsInstall(
     // Parse "kind@version" format
     var split = std.mem.splitScalar(u8, spec_str, '@');
     const kind_str = split.next() orelse {
-        try color.printError(ew, use_color, "✗ [Tools Install]: Invalid spec '{s}'\n\n  Hint: use format <kind>@<version> (e.g., node@20.11.1)\n", .{spec_str});
+        try color.printError(ew, use_color,
+            "✗ [Tools Install]: Invalid spec '{s}'\n\n  Hint: use format <kind>@<version> (e.g., node@20.11.1)\n",
+            .{spec_str});
         return 1;
     };
     const version_str = split.next() orelse {
-        try color.printError(ew, use_color, "✗ [Tools Install]: Missing version in spec '{s}'\n\n  Hint: use format <kind>@<version> (e.g., node@20.11.1)\n", .{spec_str});
+        try color.printError(ew, use_color,
+            "✗ [Tools Install]: Missing version in spec '{s}'\n\n  Hint: use format <kind>@<version> (e.g., node@20.11.1)\n",
+            .{spec_str});
         return 1;
     };
 
     const kind = ToolKind.fromString(kind_str) orelse {
-        try color.printError(ew, use_color, "✗ [Tools Install]: Unknown tool kind '{s}'\n\n  Hint: supported kinds: node, python, zig, go, rust, deno, bun, java\n", .{kind_str});
+        try color.printError(ew, use_color,
+            "✗ [Tools Install]: Unknown tool kind '{s}'\n\n  Hint: supported kinds: node, python, zig, go, rust, deno, bun, java\n",
+            .{kind_str});
         return 1;
     };
 
     const parsed_version = ToolVersion.parse(version_str) catch |err| {
-        try color.printError(ew, use_color, "✗ [Tools Install]: Invalid version '{s}': {s}\n\n  Hint: use semantic version format (e.g., 20.11.1, 20.11, or 20)\n", .{ version_str, @errorName(err) });
+        try color.printError(ew, use_color,
+            "✗ [Tools Install]: Invalid version '{s}': {s}\n\n  Hint: use semantic version format (e.g., 20.11.1, 20.11, or 20)\n",
+            .{ version_str, @errorName(err) });
         return 1;
     };
 
@@ -158,9 +170,13 @@ fn cmdToolsInstall(
         toolchain_registry.resolvePartialVersion(io, allocator, kind, parsed_version) catch |err| {
             if (err == error.PartialVersionNotSupported) {
                 const minor = parsed_version.minor orelse 0;
-                try color.printError(ew, use_color, "✗ [Tools Install]: Partial version resolution not supported for {s}\n\n  Hint: provide full version (e.g., {d}.{d}.0)\n", .{ kind.toString(), parsed_version.major, minor });
+                try color.printError(ew, use_color,
+                    "✗ [Tools Install]: Partial version resolution not supported for {s}\n\n  Hint: provide full version (e.g., {d}.{d}.0)\n",
+                    .{ kind.toString(), parsed_version.major, minor });
             } else {
-                try color.printError(ew, use_color, "✗ [Tools Install]: Failed to resolve version '{s}': {s}\n\n  Hint: check network connection or use a full version\n", .{ version_str, @errorName(err) });
+                try color.printError(ew, use_color,
+                    "✗ [Tools Install]: Failed to resolve version '{s}': {s}\n\n  Hint: check network connection or use a full version\n",
+                    .{ version_str, @errorName(err) });
             }
             return 1;
         }
@@ -404,7 +420,8 @@ fn cmdToolsUpgrade(
                 // Perform the upgrade
                 toolchain_installer.install(io, allocator, kind, latest) catch |err| {
                     try w.print("\n", .{});
-                    try color.printError(ew, use_color, "    ✗ Failed to upgrade: {s}\n", .{@errorName(err)});
+                    try color.printError(ew, use_color,
+                        "    ✗ Failed to upgrade: {s}\n", .{@errorName(err)});
                     continue;
                 };
 

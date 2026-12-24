@@ -35,7 +35,7 @@ test "882: skip_if with true constant skips task" {
         \\[tasks.executed]
         \\cmd = "touch {s}/should_exist"
         \\
-    ,
+        ,
         .{ tmp_path, tmp_path },
     );
     defer allocator.free(config_content);
@@ -83,7 +83,7 @@ test "883: skip_if with false constant executes task" {
         \\cmd = "touch {s}/marker"
         \\skip_if = "false"
         \\
-    ,
+        ,
         .{tmp_path},
     );
     defer allocator.free(config_content);
@@ -114,7 +114,7 @@ test "884: skip_if with env variable condition" {
         \\cmd = "touch {s}/marker"
         \\skip_if = "env.SKIP_TASK == 'yes'"
         \\
-    ,
+        ,
         .{tmp_path},
     );
     defer allocator.free(config_content);
@@ -151,9 +151,9 @@ test "885: git.dirty predicate detects uncommitted changes" {
     defer allocator.free(tmp_path);
 
     // Initialize git repo with main as default branch
-    try runGitCommand(allocator, &.{ "git", "init", "-b", "main" }, tmp_path);
-    try runGitCommand(allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path);
-    try runGitCommand(allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path);
+    try runGitCommand(allocator, &.{"git", "init", "-b", "main"}, tmp_path);
+    try runGitCommand(allocator, &.{"git", "config", "user.name", "Test User"}, tmp_path);
+    try runGitCommand(allocator, &.{"git", "config", "user.email", "test@example.com"}, tmp_path);
 
     const config_content = try std.fmt.allocPrint(
         allocator,
@@ -161,7 +161,7 @@ test "885: git.dirty predicate detects uncommitted changes" {
         \\cmd = "touch {s}/marker"
         \\skip_if = "git.dirty"
         \\
-    ,
+        ,
         .{tmp_path},
     );
     defer allocator.free(config_content);
@@ -196,9 +196,9 @@ test "886: git.branch predicate matches current branch" {
     defer allocator.free(tmp_path);
 
     // Initialize git repo with main as default branch
-    try runGitCommand(allocator, &.{ "git", "init", "-b", "main" }, tmp_path);
-    try runGitCommand(allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path);
-    try runGitCommand(allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path);
+    try runGitCommand(allocator, &.{"git", "init", "-b", "main"}, tmp_path);
+    try runGitCommand(allocator, &.{"git", "config", "user.name", "Test User"}, tmp_path);
+    try runGitCommand(allocator, &.{"git", "config", "user.email", "test@example.com"}, tmp_path);
 
     // Create initial commit
     try tmp.dir.writeFile(io, .{ .sub_path = "README.md", .data = "# Test\n" });
@@ -211,7 +211,7 @@ test "886: git.branch predicate matches current branch" {
         \\cmd = "touch {s}/marker"
         \\skip_if = "git.branch != 'main'"
         \\
-    ,
+        ,
         .{tmp_path},
     );
     defer allocator.free(config_content);
@@ -237,9 +237,9 @@ test "887: git.tag predicate matches current tag" {
     defer allocator.free(tmp_path);
 
     // Initialize git repo with main as default branch
-    try runGitCommand(allocator, &.{ "git", "init", "-b", "main" }, tmp_path);
-    try runGitCommand(allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path);
-    try runGitCommand(allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path);
+    try runGitCommand(allocator, &.{"git", "init", "-b", "main"}, tmp_path);
+    try runGitCommand(allocator, &.{"git", "config", "user.name", "Test User"}, tmp_path);
+    try runGitCommand(allocator, &.{"git", "config", "user.email", "test@example.com"}, tmp_path);
 
     // Create initial commit
     try tmp.dir.writeFile(io, .{ .sub_path = "README.md", .data = "# Test\n" });
@@ -247,7 +247,7 @@ test "887: git.tag predicate matches current tag" {
     try runGitCommand(allocator, &.{ "git", "commit", "-m", "initial" }, tmp_path);
 
     // Create a tag
-    try runGitCommand(allocator, &.{ "git", "tag", "v1.0.0" }, tmp_path);
+    try runGitCommand(allocator, &.{"git", "tag", "v1.0.0"}, tmp_path);
 
     const config_content = try std.fmt.allocPrint(
         allocator,
@@ -255,7 +255,7 @@ test "887: git.tag predicate matches current tag" {
         \\cmd = "touch {s}/marker"
         \\skip_if = "git.tag != 'v*'"
         \\
-    ,
+        ,
         .{tmp_path},
     );
     defer allocator.free(config_content);
@@ -353,7 +353,7 @@ test "890: combined skip_if and output_if behavior" {
         \\skip_if = "env.SKIP == 'yes'"
         \\output_if = "env.VERBOSE == 'yes'"
         \\
-    ,
+        ,
         .{tmp_path},
     );
     defer allocator.free(config_content);

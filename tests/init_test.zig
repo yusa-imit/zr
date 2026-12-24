@@ -50,7 +50,7 @@ test "163: init with existing config refuses overwrite" {
     defer existing.close(io);
     try existing.writeStreamingAll(io, "[tasks.old]\ncmd = \"echo old\"\n");
 
-    var result = try runZr(allocator, &.{"init"}, tmp_path);
+    var result = try runZr(allocator, &.{ "init" }, tmp_path);
     defer result.deinit();
 
     // Should refuse to overwrite existing config
@@ -74,7 +74,7 @@ test "626: init with existing file shows helpful error" {
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = existing_toml });
 
     // Try init (without --force which isn't implemented)
-    var result = try runZr(allocator, &.{"init"}, tmp_path);
+    var result = try runZr(allocator, &.{ "init" }, tmp_path);
     defer result.deinit();
 
     // Should fail with helpful error
@@ -609,15 +609,15 @@ test "10106: init --from-make displays migration report" {
         \\.PHONY: build test clean
         \\
         \\build:
-    ++ "\t" ++
+        ++ "\t" ++
         \\go build -o app .
         \\
         \\test: build
-    ++ "\t" ++
+        ++ "\t" ++
         \\go test ./...
         \\
         \\clean:
-    ++ "\t" ++
+        ++ "\t" ++
         \\rm -rf app
     ;
     try tmp.dir.writeFile(io, .{ .sub_path = "Makefile", .data = makefile_content });

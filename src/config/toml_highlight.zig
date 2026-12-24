@@ -5,27 +5,27 @@ const Allocator = std.mem.Allocator;
 /// Token types for TOML syntax highlighting
 pub const TokenType = enum {
     // Structural
-    table_header, // [table_name] or [[array_of_tables]]
-    inline_table_open, // {
-    inline_table_close, // }
-    array_open, // [
-    array_close, // ]
-    equals, // =
-    comma, // ,
-    dot, // .
+    @"table_header", // [table_name] or [[array_of_tables]]
+    @"inline_table_open", // {
+    @"inline_table_close", // }
+    @"array_open", // [
+    @"array_close", // ]
+    @"equals", // =
+    @"comma", // ,
+    @"dot", // .
 
     // Literals
-    key,
-    string, // "..." or '...' or """..."""
-    integer,
-    float,
-    boolean, // true / false
-    datetime, // ISO 8601 timestamp
-    null,
+    @"key",
+    @"string", // "..." or '...' or """..."""
+    @"integer",
+    @"float",
+    @"boolean", // true / false
+    @"datetime", // ISO 8601 timestamp
+    @"null",
 
     // Special
-    comment,
-    whitespace,
+    @"comment",
+    @"whitespace",
     @"error",
 };
 
@@ -96,46 +96,46 @@ pub const TomlLexer = struct {
 
             // Inline table open
             if (ch == '{') {
-                try self.addToken(.inline_table_open, "{");
+                try self.addToken(.@"inline_table_open", "{");
                 self.advance();
                 continue;
             }
 
             // Inline table close
             if (ch == '}') {
-                try self.addToken(.inline_table_close, "}");
+                try self.addToken(.@"inline_table_close", "}");
                 self.advance();
                 continue;
             }
 
             // Array open
             if (ch == '[') {
-                try self.addToken(.array_open, "[");
+                try self.addToken(.@"array_open", "[");
                 self.advance();
                 continue;
             }
 
             if (ch == ']') {
-                try self.addToken(.array_close, "]");
+                try self.addToken(.@"array_close", "]");
                 self.advance();
                 continue;
             }
 
             // Operators
             if (ch == '=') {
-                try self.addToken(.equals, "=");
+                try self.addToken(.@"equals", "=");
                 self.advance();
                 continue;
             }
 
             if (ch == ',') {
-                try self.addToken(.comma, ",");
+                try self.addToken(.@"comma", ",");
                 self.advance();
                 continue;
             }
 
             if (ch == '.') {
-                try self.addToken(.dot, ".");
+                try self.addToken(.@"dot", ".");
                 self.advance();
                 continue;
             }
@@ -169,7 +169,7 @@ pub const TomlLexer = struct {
         while (self.pos < self.input.len and self.input[self.pos] != '\n') {
             self.advance();
         }
-        try self.addTokenRange(.comment, start);
+        try self.addTokenRange(.@"comment", start);
     }
 
     fn scanWhitespace(self: *TomlLexer) !void {
@@ -183,7 +183,7 @@ pub const TomlLexer = struct {
             }
             self.pos += 1;
         }
-        try self.addTokenRange(.whitespace, start);
+        try self.addTokenRange(.@"whitespace", start);
     }
 
     fn scanTableHeader(self: *TomlLexer) !void {
@@ -213,7 +213,7 @@ pub const TomlLexer = struct {
             }
         }
 
-        try self.addTokenRange(.table_header, start);
+        try self.addTokenRange(.@"table_header", start);
     }
 
     fn scanString(self: *TomlLexer) !void {
@@ -276,7 +276,7 @@ pub const TomlLexer = struct {
             }
         }
 
-        try self.addTokenRange(.string, start);
+        try self.addTokenRange(.@"string", start);
     }
 
     fn scanNumber(self: *TomlLexer) !void {
@@ -300,7 +300,7 @@ pub const TomlLexer = struct {
                 {
                     self.advance();
                 }
-                try self.addTokenRange(.integer, start);
+                try self.addTokenRange(.@"integer", start);
                 return;
             } else if (next == 'o' or next == 'O') {
                 // Octal
@@ -309,7 +309,7 @@ pub const TomlLexer = struct {
                 while (self.pos < self.input.len and self.input[self.pos] >= '0' and self.input[self.pos] <= '7') {
                     self.advance();
                 }
-                try self.addTokenRange(.integer, start);
+                try self.addTokenRange(.@"integer", start);
                 return;
             } else if (next == 'b' or next == 'B') {
                 // Binary
@@ -318,7 +318,7 @@ pub const TomlLexer = struct {
                 while (self.pos < self.input.len and (self.input[self.pos] == '0' or self.input[self.pos] == '1')) {
                     self.advance();
                 }
-                try self.addTokenRange(.integer, start);
+                try self.addTokenRange(.@"integer", start);
                 return;
             }
         }
@@ -365,7 +365,7 @@ pub const TomlLexer = struct {
             }
         }
 
-        const token_type: TokenType = if (is_datetime) TokenType.datetime else if (is_float) TokenType.float else TokenType.integer;
+        const token_type: TokenType = if (is_datetime) TokenType.@"datetime" else if (is_float) TokenType.@"float" else TokenType.@"integer";
         try self.addTokenRange(token_type, start);
     }
 
@@ -385,11 +385,11 @@ pub const TomlLexer = struct {
 
         // Check if it's a keyword (boolean or null)
         const token_type: TokenType = if (std.mem.eql(u8, text, "true") or std.mem.eql(u8, text, "false"))
-            TokenType.boolean
+            TokenType.@"boolean"
         else if (std.mem.eql(u8, text, "null"))
-            TokenType.null
+            TokenType.@"null"
         else
-            TokenType.key;
+            TokenType.@"key";
 
         try self.addToken(token_type, text);
     }
@@ -437,13 +437,13 @@ pub fn colorizeToken(token: Token) struct {
     suffix: []const u8,
 } {
     return switch (token.type) {
-        .table_header => .{ .prefix = "\x1b[1;33m", .suffix = "\x1b[0m" }, // Bold yellow
-        .key => .{ .prefix = "\x1b[1;35m", .suffix = "\x1b[0m" }, // Bold magenta
-        .string => .{ .prefix = "\x1b[1;32m", .suffix = "\x1b[0m" }, // Bold green
-        .integer, .float => .{ .prefix = "\x1b[1;36m", .suffix = "\x1b[0m" }, // Bold cyan
-        .boolean => .{ .prefix = "\x1b[1;31m", .suffix = "\x1b[0m" }, // Bold red
-        .comment => .{ .prefix = "\x1b[0;90m", .suffix = "\x1b[0m" }, // Dark gray
-        .datetime => .{ .prefix = "\x1b[1;34m", .suffix = "\x1b[0m" }, // Bold blue
+        .@"table_header" => .{ .prefix = "\x1b[1;33m", .suffix = "\x1b[0m" }, // Bold yellow
+        .@"key" => .{ .prefix = "\x1b[1;35m", .suffix = "\x1b[0m" }, // Bold magenta
+        .@"string" => .{ .prefix = "\x1b[1;32m", .suffix = "\x1b[0m" }, // Bold green
+        .@"integer", .@"float" => .{ .prefix = "\x1b[1;36m", .suffix = "\x1b[0m" }, // Bold cyan
+        .@"boolean" => .{ .prefix = "\x1b[1;31m", .suffix = "\x1b[0m" }, // Bold red
+        .@"comment" => .{ .prefix = "\x1b[0;90m", .suffix = "\x1b[0m" }, // Dark gray
+        .@"datetime" => .{ .prefix = "\x1b[1;34m", .suffix = "\x1b[0m" }, // Bold blue
         .@"error" => .{ .prefix = "\x1b[1;41m", .suffix = "\x1b[0m" }, // Bold red background
         else => .{ .prefix = "", .suffix = "" },
     };
@@ -480,11 +480,11 @@ test "TomlLexer tokenizes simple key-value pair" {
 
     // Expect: key "name", whitespace, equals, whitespace, string "hello"
     try std.testing.expectEqual(@as(usize, 5), lexer.tokens.items.len);
-    try std.testing.expectEqual(TokenType.key, lexer.tokens.items[0].type);
+    try std.testing.expectEqual(TokenType.@"key", lexer.tokens.items[0].type);
     try std.testing.expectEqualStrings("name", lexer.tokens.items[0].text);
 
-    try std.testing.expectEqual(TokenType.equals, lexer.tokens.items[2].type);
-    try std.testing.expectEqual(TokenType.string, lexer.tokens.items[4].type);
+    try std.testing.expectEqual(TokenType.@"equals", lexer.tokens.items[2].type);
+    try std.testing.expectEqual(TokenType.@"string", lexer.tokens.items[4].type);
 }
 
 test "TomlLexer tokenizes table header" {
@@ -497,7 +497,7 @@ test "TomlLexer tokenizes table header" {
     try lexer.tokenize();
 
     try std.testing.expectEqual(@as(usize, 1), lexer.tokens.items.len);
-    try std.testing.expectEqual(TokenType.table_header, lexer.tokens.items[0].type);
+    try std.testing.expectEqual(TokenType.@"table_header", lexer.tokens.items[0].type);
     try std.testing.expectEqualStrings("[tasks.build]", lexer.tokens.items[0].text);
 }
 
@@ -511,7 +511,7 @@ test "TomlLexer tokenizes array of tables" {
     try lexer.tokenize();
 
     try std.testing.expectEqual(@as(usize, 1), lexer.tokens.items.len);
-    try std.testing.expectEqual(TokenType.table_header, lexer.tokens.items[0].type);
+    try std.testing.expectEqual(TokenType.@"table_header", lexer.tokens.items[0].type);
 }
 
 test "TomlLexer tokenizes comment" {
@@ -525,7 +525,7 @@ test "TomlLexer tokenizes comment" {
 
     var found_comment = false;
     for (lexer.tokens.items) |token| {
-        if (token.type == .comment) {
+        if (token.type == .@"comment") {
             found_comment = true;
         }
     }
@@ -548,11 +548,11 @@ test "TomlLexer tokenizes numbers (integer, float, hex, octal, binary)" {
     var binary_found = false;
 
     for (lexer.tokens.items) |token| {
-        if (token.type == .integer and std.mem.eql(u8, token.text, "42")) integer_found = true;
-        if (token.type == .float and std.mem.eql(u8, token.text, "3.14")) float_found = true;
-        if (token.type == .integer and std.mem.eql(u8, token.text, "0xFF")) hex_found = true;
-        if (token.type == .integer and std.mem.eql(u8, token.text, "0o755")) octal_found = true;
-        if (token.type == .integer and std.mem.eql(u8, token.text, "0b1010")) binary_found = true;
+        if (token.type == .@"integer" and std.mem.eql(u8, token.text, "42")) integer_found = true;
+        if (token.type == .@"float" and std.mem.eql(u8, token.text, "3.14")) float_found = true;
+        if (token.type == .@"integer" and std.mem.eql(u8, token.text, "0xFF")) hex_found = true;
+        if (token.type == .@"integer" and std.mem.eql(u8, token.text, "0o755")) octal_found = true;
+        if (token.type == .@"integer" and std.mem.eql(u8, token.text, "0b1010")) binary_found = true;
     }
 
     try std.testing.expect(integer_found);
@@ -576,9 +576,9 @@ test "TomlLexer tokenizes boolean and null" {
     var null_found = false;
 
     for (lexer.tokens.items) |token| {
-        if (token.type == .boolean and std.mem.eql(u8, token.text, "true")) true_found = true;
-        if (token.type == .boolean and std.mem.eql(u8, token.text, "false")) false_found = true;
-        if (token.type == .null) null_found = true;
+        if (token.type == .@"boolean" and std.mem.eql(u8, token.text, "true")) true_found = true;
+        if (token.type == .@"boolean" and std.mem.eql(u8, token.text, "false")) false_found = true;
+        if (token.type == .@"null") null_found = true;
     }
 
     try std.testing.expect(true_found);
@@ -599,8 +599,8 @@ test "TomlLexer tokenizes inline tables" {
     var close_found = false;
 
     for (lexer.tokens.items) |token| {
-        if (token.type == .inline_table_open) open_found = true;
-        if (token.type == .inline_table_close) close_found = true;
+        if (token.type == .@"inline_table_open") open_found = true;
+        if (token.type == .@"inline_table_close") close_found = true;
     }
 
     try std.testing.expect(open_found);
@@ -620,8 +620,8 @@ test "TomlLexer tokenizes arrays" {
     var array_close_found = false;
 
     for (lexer.tokens.items) |token| {
-        if (token.type == .array_open) array_open_found = true;
-        if (token.type == .array_close) array_close_found = true;
+        if (token.type == .@"array_open") array_open_found = true;
+        if (token.type == .@"array_close") array_close_found = true;
     }
 
     try std.testing.expect(array_open_found);
@@ -644,7 +644,7 @@ test "TomlLexer handles multiline strings (triple quotes)" {
 
     var multiline_found = false;
     for (lexer.tokens.items) |token| {
-        if (token.type == .string and std.mem.indexOf(u8, token.text, "\n") != null) {
+        if (token.type == .@"string" and std.mem.indexOf(u8, token.text, "\n") != null) {
             multiline_found = true;
         }
     }
@@ -662,7 +662,7 @@ test "TomlLexer handles escape sequences in strings" {
 
     var string_found = false;
     for (lexer.tokens.items) |token| {
-        if (token.type == .string) {
+        if (token.type == .@"string") {
             string_found = true;
         }
     }
@@ -680,7 +680,7 @@ test "TomlLexer tokenizes datetime values" {
 
     var datetime_found = false;
     for (lexer.tokens.items) |token| {
-        if (token.type == .datetime) {
+        if (token.type == .@"datetime") {
             datetime_found = true;
         }
     }
@@ -746,11 +746,11 @@ test "TomlLexer handles complex TOML config" {
     var has_array = false;
 
     for (lexer.tokens.items) |token| {
-        if (token.type == .comment) has_comment = true;
-        if (token.type == .table_header) has_table = true;
-        if (token.type == .key) has_key = true;
-        if (token.type == .string) has_string = true;
-        if (token.type == .array_open or token.type == .array_close) has_array = true;
+        if (token.type == .@"comment") has_comment = true;
+        if (token.type == .@"table_header") has_table = true;
+        if (token.type == .@"key") has_key = true;
+        if (token.type == .@"string") has_string = true;
+        if (token.type == .@"array_open" or token.type == .@"array_close") has_array = true;
     }
 
     try std.testing.expect(has_comment);
@@ -771,7 +771,7 @@ test "TomlLexer distinguishes single and double quotes" {
 
     var string_count: usize = 0;
     for (lexer.tokens.items) |token| {
-        if (token.type == .string) {
+        if (token.type == .@"string") {
             string_count += 1;
         }
     }
@@ -790,7 +790,7 @@ test "TomlLexer handles negative numbers" {
 
     var negative_found = false;
     for (lexer.tokens.items) |token| {
-        if (token.type == .integer and std.mem.eql(u8, token.text, "-42")) {
+        if (token.type == .@"integer" and std.mem.eql(u8, token.text, "-42")) {
             negative_found = true;
         }
     }
@@ -808,7 +808,7 @@ test "TomlLexer handles dotted keys" {
 
     var dot_found = false;
     for (lexer.tokens.items) |token| {
-        if (token.type == .dot) {
+        if (token.type == .@"dot") {
             dot_found = true;
         }
     }

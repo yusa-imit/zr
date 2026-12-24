@@ -29,7 +29,8 @@ pub fn cmdRepo(
         try printHelp(w, use_color);
         return 0;
     } else {
-        try color.printError(ew, use_color, "repo: unknown subcommand '{s}'\n\n  Hint: zr repo sync | zr repo status | zr repo graph | zr repo run\n", .{sub});
+        try color.printError(ew, use_color,
+            "repo: unknown subcommand '{s}'\n\n  Hint: zr repo sync | zr repo status | zr repo graph | zr repo run\n", .{sub});
         return 1;
     }
 }

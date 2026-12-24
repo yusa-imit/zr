@@ -117,7 +117,7 @@ test "40: codeowners shows code ownership" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    var result = try runZr(allocator, &.{"codeowners"}, tmp_path);
+    var result = try runZr(allocator, &.{ "codeowners" }, tmp_path);
     defer result.deinit();
 
     // May fail if no CODEOWNERS file exists, but should output something useful
@@ -751,7 +751,7 @@ test "239: doctor with missing toolchains reports warnings" {
     try zr_toml.writeStreamingAll(io, doctor_toml);
 
     // Doctor should check environment
-    var result = try runZr(allocator, &.{"doctor"}, tmp_path);
+    var result = try runZr(allocator, &.{ "doctor" }, tmp_path);
     defer result.deinit();
     // Exit code could be 0 or 1 depending on what's installed
     try std.testing.expect(result.exit_code <= 1);
@@ -916,8 +916,8 @@ test "316: clean with --all flag removes all zr data" {
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should mention multiple components
     try std.testing.expect(std.mem.indexOf(u8, output, "cache") != null or
-        std.mem.indexOf(u8, output, "history") != null or
-        result.exit_code == 0);
+                          std.mem.indexOf(u8, output, "history") != null or
+                          result.exit_code == 0);
 }
 
 test "332: watch requires valid task and path arguments" {
@@ -969,7 +969,7 @@ test "350: setup command with missing tools shows installation prompts" {
     try zr_toml.writeStreamingAll(io, setup_toml);
 
     // Setup should check for tools (may succeed or show what's missing)
-    var result = try runZr(allocator, &.{"setup"}, tmp_path);
+    var result = try runZr(allocator, &.{ "setup" }, tmp_path);
     defer result.deinit();
     // Just verify command produces output
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
@@ -1143,7 +1143,7 @@ test "380: i command as shorthand for interactive" {
 
     // Test 'i' shorthand for 'interactive'
     // Interactive requires terminal, so we expect it to fail gracefully
-    var result = try runZr(allocator, &.{"i"}, tmp_path);
+    var result = try runZr(allocator, &.{ "i" }, tmp_path);
     defer result.deinit();
     // Should either succeed or fail gracefully with error message
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
@@ -1194,7 +1194,7 @@ test "415: setup command with missing required tools reports warnings" {
     defer zr_toml.close(io);
     try zr_toml.writeStreamingAll(io, tools_toml);
 
-    var result = try runZr(allocator, &.{"setup"}, tmp_path);
+    var result = try runZr(allocator, &.{ "setup" }, tmp_path);
     defer result.deinit();
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should check tools and report status
@@ -2167,8 +2167,8 @@ test "629: live with single task shows task name" {
     // Should mention the task name somewhere in output
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     try std.testing.expect(std.mem.indexOf(u8, output, "mytask") != null or
-        std.mem.indexOf(u8, output, "hello") != null or
-        output.len > 0);
+                           std.mem.indexOf(u8, output, "hello") != null or
+                           output.len > 0);
 }
 
 test "630: interactive-run requires task argument" {

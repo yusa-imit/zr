@@ -424,7 +424,8 @@ pub fn graphTui(
                                                     offset = selected;
                                                 }
                                             }
-                                        } else if (evt.event_type == .scroll_down) {
+                                        }
+                                        else if (evt.event_type == .scroll_down) {
                                             const visible_count = tree.visibleCount();
                                             if (selected + 1 < visible_count) {
                                                 selected += 1;

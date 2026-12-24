@@ -86,8 +86,7 @@ test "lsp: provides diagnostics for invalid config" {
     const didOpen_json = try std.fmt.bufPrint(&didOpen_buf, didOpen_json_template, .{ file_uri, escaped_config[0..escaped_len] });
 
     var request_buffer: [2048]u8 = undefined;
-    const full_request = try std.fmt.bufPrint(
-        &request_buffer,
+    const full_request = try std.fmt.bufPrint(&request_buffer,
         "Content-Length: {d}\r\n\r\n{s}Content-Length: {d}\r\n\r\n{s}Content-Length: {d}\r\n\r\n{s}",
         .{ initialize_json.len, initialize_json, initialized_json.len, initialized_json, didOpen_json.len, didOpen_json },
     );
@@ -147,8 +146,7 @@ test "lsp: provides completion for task names" {
     }
 
     var didOpen_buf: [1024]u8 = undefined;
-    const didOpen_json = try std.fmt.bufPrint(
-        &didOpen_buf,
+    const didOpen_json = try std.fmt.bufPrint(&didOpen_buf,
         "{{\"jsonrpc\":\"2.0\",\"method\":\"textDocument/didOpen\",\"params\":{{\"textDocument\":{{\"uri\":\"{s}\",\"languageId\":\"toml\",\"version\":1,\"text\":\"{s}\"}}}}}}",
         .{ file_uri, escaped_config[0..escaped_len] },
     );
@@ -156,21 +154,19 @@ test "lsp: provides completion for task names" {
     // Request completion inside the deps array (after ["")
     // Line 5 is "deps = [""]", position at character 8 (inside the quotes)
     var completion_buf: [512]u8 = undefined;
-    const completion_json = try std.fmt.bufPrint(
-        &completion_buf,
+    const completion_json = try std.fmt.bufPrint(&completion_buf,
         "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"textDocument/completion\",\"params\":{{\"textDocument\":{{\"uri\":\"{s}\"}},\"position\":{{\"line\":5,\"character\":8}}}}}}",
         .{file_uri},
     );
 
     var request_buffer: [3072]u8 = undefined;
-    const full_request = try std.fmt.bufPrint(
-        &request_buffer,
+    const full_request = try std.fmt.bufPrint(&request_buffer,
         "Content-Length: {d}\r\n\r\n{s}Content-Length: {d}\r\n\r\n{s}Content-Length: {d}\r\n\r\n{s}Content-Length: {d}\r\n\r\n{s}",
         .{
-            initialize_json.len,  initialize_json,
+            initialize_json.len, initialize_json,
             initialized_json.len, initialized_json,
-            didOpen_json.len,     didOpen_json,
-            completion_json.len,  completion_json,
+            didOpen_json.len,    didOpen_json,
+            completion_json.len, completion_json,
         },
     );
 
@@ -202,8 +198,7 @@ test "lsp: handles shutdown gracefully" {
     const exit_json = "{\"jsonrpc\":\"2.0\",\"method\":\"exit\",\"params\":null}";
 
     var request_buffer: [1024]u8 = undefined;
-    const full_request = try std.fmt.bufPrint(
-        &request_buffer,
+    const full_request = try std.fmt.bufPrint(&request_buffer,
         "Content-Length: {d}\r\n\r\n{s}Content-Length: {d}\r\n\r\n{s}Content-Length: {d}\r\n\r\n{s}",
         .{ initialize_json.len, initialize_json, shutdown_json.len, shutdown_json, exit_json.len, exit_json },
     );

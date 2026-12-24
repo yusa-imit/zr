@@ -196,9 +196,11 @@ test "imports: circular imports detected and reported as error" {
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     // Error message should mention circular import or cycle
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "circular") != null or
+    try std.testing.expect(
+        std.mem.indexOf(u8, result.stderr, "circular") != null or
         std.mem.indexOf(u8, result.stderr, "cycle") != null or
-        std.mem.indexOf(u8, result.stderr, "import") != null);
+        std.mem.indexOf(u8, result.stderr, "import") != null
+    );
 }
 
 test "imports: missing imported file causes error" {
@@ -227,9 +229,11 @@ test "imports: missing imported file causes error" {
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     // Error should mention file not found or import
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "not found") != null or
+    try std.testing.expect(
+        std.mem.indexOf(u8, result.stderr, "not found") != null or
         std.mem.indexOf(u8, result.stderr, "nonexistent") != null or
-        std.mem.indexOf(u8, result.stderr, "import") != null);
+        std.mem.indexOf(u8, result.stderr, "import") != null
+    );
 }
 
 test "imports: relative paths resolve correctly" {

@@ -81,8 +81,8 @@ test "required_env: task fails when required var is missing" {
     // Error message should mention the missing var
     const error_msg = result.stderr;
     try std.testing.expect(std.mem.indexOf(u8, error_msg, "DATABASE_URL") != null or
-        std.mem.indexOf(u8, error_msg, "missing") != null or
-        std.mem.indexOf(u8, error_msg, "required") != null);
+                          std.mem.indexOf(u8, error_msg, "missing") != null or
+                          std.mem.indexOf(u8, error_msg, "required") != null);
 }
 
 test "required_env: error lists all missing variables" {

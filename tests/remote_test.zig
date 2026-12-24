@@ -143,5 +143,5 @@ test "remote: show command displays remote field" {
 
     // Output should contain the remote field value
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "user@testhost") != null or
-        std.mem.indexOf(u8, result.stdout, "remote") != null);
+                          std.mem.indexOf(u8, result.stdout, "remote") != null);
 }

@@ -556,7 +556,7 @@ fn evalFileNewer(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     const comma_idx = std.mem.indexOf(u8, args_raw, ",") orelse return error.InvalidExpression;
 
     const target_raw = std.mem.trim(u8, args_raw[0..comma_idx], " \t");
-    const source_raw = std.mem.trim(u8, args_raw[comma_idx + 1 ..], " \t");
+    const source_raw = std.mem.trim(u8, args_raw[comma_idx + 1..], " \t");
 
     const target = stripQuotes(target_raw);
     const source = stripQuotes(source_raw);
@@ -679,7 +679,7 @@ fn evalSemverGte(ctx: *const ExprContext, expr: []const u8) !bool {
     const comma_idx = std.mem.indexOf(u8, args_raw, ",") orelse return error.InvalidExpression;
 
     const v1_raw = std.mem.trim(u8, args_raw[0..comma_idx], " \t");
-    const v2_raw = std.mem.trim(u8, args_raw[comma_idx + 1 ..], " \t");
+    const v2_raw = std.mem.trim(u8, args_raw[comma_idx + 1..], " \t");
 
     const v1_str = stripQuotes(v1_raw);
     const v2_str = stripQuotes(v2_raw);
@@ -709,7 +709,7 @@ fn evalGitBranch(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
         return error.InvalidExpression;
     }
 
-    const op_len: usize = if (is_not_equal) 2 else 2; // Both are 2 chars
+    const op_len: usize = if (is_not_equal) 2 else 2;  // Both are 2 chars
     const rhs_raw = std.mem.trim(u8, after_branch[op_len..], " \t");
     const rhs = stripQuotes(rhs_raw);
 
@@ -759,7 +759,7 @@ fn evalGitTag(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
         return error.InvalidExpression;
     }
 
-    const op_len: usize = 2; // Both == and != are 2 chars
+    const op_len: usize = 2;  // Both == and != are 2 chars
     const rhs_raw = std.mem.trim(u8, after_tag[op_len..], " \t");
     const rhs = stripQuotes(rhs_raw);
 
@@ -2306,7 +2306,7 @@ test "evalCondition: error handling for malformed has_tag()" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const tags = [_][]const u8{"docker"};
+    const tags = [_][]const u8{ "docker" };
 
     // Malformed: missing closing quote in tag name
     const result1 = try evalConditionWithTags(

@@ -207,9 +207,9 @@ test "306: estimate with task that has never been run shows appropriate message"
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should indicate no history available
     try std.testing.expect(std.mem.indexOf(u8, output, "no") != null or
-        std.mem.indexOf(u8, output, "No") != null or
-        std.mem.indexOf(u8, output, "never") != null or
-        result.exit_code != 0);
+                          std.mem.indexOf(u8, output, "No") != null or
+                          std.mem.indexOf(u8, output, "never") != null or
+                          result.exit_code != 0);
 }
 
 test "339: estimate with task that has no execution history" {

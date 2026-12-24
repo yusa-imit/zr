@@ -55,7 +55,7 @@ test "111: cache status command shows cache statistics" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    var result = try runZr(allocator, &.{ "cache", "status" }, tmp_path);
+    var result = try runZr(allocator, &.{"cache", "status"}, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Cache status should display without errors
@@ -353,12 +353,12 @@ test "334: cache clear followed by cache status shows empty" {
     try std.testing.expect(run_result.exit_code == 0);
 
     // Clear cache
-    var clear_result = try runZr(allocator, &.{ "cache", "clear" }, tmp_path);
+    var clear_result = try runZr(allocator, &.{"cache", "clear"}, tmp_path);
     defer clear_result.deinit();
     try std.testing.expect(clear_result.exit_code == 0);
 
     // Check status - should show empty or 0 entries
-    var status_result = try runZr(allocator, &.{ "cache", "status" }, tmp_path);
+    var status_result = try runZr(allocator, &.{"cache", "status"}, tmp_path);
     defer status_result.deinit();
     try std.testing.expect(status_result.exit_code == 0);
     const output = if (status_result.stdout.len > 0) status_result.stdout else status_result.stderr;

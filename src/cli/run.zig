@@ -37,17 +37,14 @@ fn evalConfirmIfExpr(
             var end: ?usize = null;
             var j = start;
             while (j + 1 < expr_str.len) : (j += 1) {
-                if (expr_str[j] == '}' and expr_str[j + 1] == '}') {
-                    end = j;
-                    break;
-                }
+                if (expr_str[j] == '}' and expr_str[j + 1] == '}') { end = j; break; }
             }
             if (end) |e| {
                 const name = expr_str[start..e];
                 if (params.get(name)) |val| {
                     try result.appendSlice(allocator, val);
                 } else {
-                    try result.appendSlice(allocator, expr_str[i .. e + 2]);
+                    try result.appendSlice(allocator, expr_str[i..e + 2]);
                 }
                 i = e + 2;
             } else {
@@ -259,7 +256,7 @@ pub fn cmdRun(
 
     // Wildcard group expansion: "build.*" runs all tasks in the build namespace (v1.94.0)
     if (std.mem.endsWith(u8, task_name, ".*")) {
-        const group_prefix = task_name[0 .. task_name.len - 2]; // strip ".*"
+        const group_prefix = task_name[0..task_name.len - 2]; // strip ".*"
         const prefix_with_dot = try std.fmt.allocPrint(allocator, "{s}.", .{group_prefix});
         defer allocator.free(prefix_with_dot);
 
@@ -275,7 +272,8 @@ pub fn cmdRun(
         }
 
         if (group_task_names.items.len == 0) {
-            try color.printError(err_writer, use_color, "run: No tasks found in group '{s}'\n", .{group_prefix});
+            try color.printError(err_writer, use_color,
+                "run: No tasks found in group '{s}'\n", .{group_prefix});
             try err_writer.print("\n  Hint: Run 'zr list' to see available tasks\n", .{});
             return 1;
         }
@@ -291,9 +289,12 @@ pub fn cmdRun(
         if (dry_run) {
             var plan = scheduler.planDryRun(io, allocator, &config, group_task_names.items, only_mode) catch |err| {
                 switch (err) {
-                    error.TaskNotFound => try color.printError(err_writer, use_color, "run: A dependency task was not found in config\n", .{}),
-                    error.CycleDetected => try color.printError(err_writer, use_color, "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
-                    else => try color.printError(err_writer, use_color, "run: Scheduler error: {s}\n", .{@errorName(err)}),
+                    error.TaskNotFound => try color.printError(err_writer, use_color,
+                        "run: A dependency task was not found in config\n", .{}),
+                    error.CycleDetected => try color.printError(err_writer, use_color,
+                        "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
+                    else => try color.printError(err_writer, use_color,
+                        "run: Scheduler error: {s}\n", .{@errorName(err)}),
                 }
                 return 1;
             };
@@ -331,9 +332,12 @@ pub fn cmdRun(
             .project_root = project_root,
         }) catch |err| {
             switch (err) {
-                error.TaskNotFound => try color.printError(err_writer, use_color, "run: A dependency task was not found in config\n", .{}),
-                error.CycleDetected => try color.printError(err_writer, use_color, "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
-                else => try color.printError(err_writer, use_color, "run: Scheduler error: {s}\n", .{@errorName(err)}),
+                error.TaskNotFound => try color.printError(err_writer, use_color,
+                    "run: A dependency task was not found in config\n", .{}),
+                error.CycleDetected => try color.printError(err_writer, use_color,
+                    "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
+                else => try color.printError(err_writer, use_color,
+                    "run: Scheduler error: {s}\n", .{@errorName(err)}),
             }
             return 1;
         };
@@ -408,9 +412,7 @@ pub fn cmdRun(
             );
             defer allocator.free(suggestions);
 
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "run: Task '{s}' not found\n",
                 .{task_name},
             );
@@ -433,9 +435,7 @@ pub fn cmdRun(
             try color.printDim(err_writer, use_color, "Resolved '{s}' → '{s}'\n", .{ task_name, resolved_task_name });
         } else {
             // Ambiguous prefix - show all matches
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "run: Ambiguous task prefix '{s}'\n",
                 .{task_name},
             );
@@ -478,9 +478,7 @@ pub fn cmdRun(
         if (runtime_params.get(pos_key)) |value| {
             // Positional param provided
             validateParamType(param, value) catch {
-                try color.printError(
-                    err_writer,
-                    use_color,
+                try color.printError(err_writer, use_color,
                     "run: Invalid value for parameter '{s}': expected type '{s}', got '{s}'\n",
                     .{ param.name, param.type, value },
                 );
@@ -491,9 +489,7 @@ pub fn cmdRun(
         } else if (runtime_params.get(param.name)) |value| {
             // Named param provided
             validateParamType(param, value) catch {
-                try color.printError(
-                    err_writer,
-                    use_color,
+                try color.printError(err_writer, use_color,
                     "run: Invalid value for parameter '{s}': expected type '{s}', got '{s}'\n",
                     .{ param.name, param.type, value },
                 );
@@ -505,9 +501,7 @@ pub fn cmdRun(
             try resolved_params.put(try allocator.dupe(u8, param.name), try allocator.dupe(u8, default_val));
         } else {
             // Required param missing
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "run: Required parameter '{s}' not provided\n\n  Hint: {s}\n",
                 .{ param.name, if (param.description) |desc| desc else "Provide value via CLI" },
             );
@@ -543,9 +537,7 @@ pub fn cmdRun(
             found = true;
         }
         if (!found) {
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "run: Unknown parameter '{s}' for task '{s}'\n",
                 .{ key, resolved_task_name },
             );
@@ -588,10 +580,13 @@ pub fn cmdRun(
                     input_prompt_mod.validateInputValue(ip, val) catch |verr| {
                         switch (verr) {
                             input_prompt_mod.InputError.InvalidInputType => {
-                                try color.printError(err_writer, use_color, "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n", .{ ip.name, ip.type, val, ip.name });
+                                try color.printError(err_writer, use_color,
+                                    "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n",
+                                    .{ ip.name, ip.type, val, ip.name });
                             },
                             input_prompt_mod.InputError.InvalidInputChoice => {
-                                try color.printError(err_writer, use_color, "✗ Input '{s}': invalid choice '{s}'\n", .{ ip.name, val });
+                                try color.printError(err_writer, use_color,
+                                    "✗ Input '{s}': invalid choice '{s}'\n", .{ ip.name, val });
                                 if (ip.choices.len > 0) {
                                     try err_writer.print("  Valid choices:", .{});
                                     for (ip.choices) |c| try err_writer.print(" {s}", .{c});
@@ -619,10 +614,14 @@ pub fn cmdRun(
                     input_prompt_mod.validateInputValue(ip, existing_val) catch |verr| {
                         switch (verr) {
                             input_prompt_mod.InputError.InvalidInputType => {
-                                try color.printError(err_writer, use_color, "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n", .{ ip.name, ip.type, existing_val, ip.name });
+                                try color.printError(err_writer, use_color,
+                                    "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n",
+                                    .{ ip.name, ip.type, existing_val, ip.name });
                             },
                             input_prompt_mod.InputError.InvalidInputChoice => {
-                                try color.printError(err_writer, use_color, "✗ Input '{s}': invalid choice '{s}'\n  Hint: Use --input {s}=<choice>\n", .{ ip.name, existing_val, ip.name });
+                                try color.printError(err_writer, use_color,
+                                    "✗ Input '{s}': invalid choice '{s}'\n  Hint: Use --input {s}=<choice>\n",
+                                    .{ ip.name, existing_val, ip.name });
                             },
                             else => {},
                         }
@@ -635,8 +634,10 @@ pub fn cmdRun(
                 if (collect_non_interactive) {
                     // v1.89.0: Secret inputs require explicit --input, never auto-use default
                     if (ip.secret) {
-                        try color.printError(err_writer, use_color, "✗ run: secret input '{s}' requires explicit --input flag\n\n" ++
-                            "  Hint: Use --input {s}=VALUE (secret inputs never use defaults automatically)\n", .{ ip.name, ip.name });
+                        try color.printError(err_writer, use_color,
+                            "✗ run: secret input '{s}' requires explicit --input flag\n\n" ++
+                            "  Hint: Use --input {s}=VALUE (secret inputs never use defaults automatically)\n",
+                            .{ ip.name, ip.name });
                         return 1;
                     }
                     if (ip.default) |def| {
@@ -645,15 +646,19 @@ pub fn cmdRun(
                             try allocator.dupe(u8, def),
                         );
                     } else {
-                        try color.printError(err_writer, use_color, "✗ run: required input '{s}' not provided\n\n" ++
-                            "  Hint: Use --input {s}=VALUE or remove --non-interactive\n", .{ ip.name, ip.name });
+                        try color.printError(err_writer, use_color,
+                            "✗ run: required input '{s}' not provided\n\n" ++
+                            "  Hint: Use --input {s}=VALUE or remove --non-interactive\n",
+                            .{ ip.name, ip.name });
                         return 1;
                     }
                 } else {
                     // Interactive: prompt user via stdin, fall back to default on empty input
                     if (ip.secret) {
-                        try color.printError(err_writer, use_color, "✗ run: secret input '{s}' requires explicit --input flag\n\n" ++
-                            "  Hint: Use --input {s}=VALUE (secret inputs never use defaults automatically)\n", .{ ip.name, ip.name });
+                        try color.printError(err_writer, use_color,
+                            "✗ run: secret input '{s}' requires explicit --input flag\n\n" ++
+                            "  Hint: Use --input {s}=VALUE (secret inputs never use defaults automatically)\n",
+                            .{ ip.name, ip.name });
                         return 1;
                     }
                     if (ip.default) |def| {
@@ -666,17 +671,22 @@ pub fn cmdRun(
                     const ip_answer = std.mem.trim(u8, ip_buf[0..ip_n], " \t\r\n");
                     const ip_value = if (ip_answer.len > 0) ip_answer else (ip.default orelse "");
                     if (ip_value.len == 0) {
-                        try color.printError(err_writer, use_color, "✗ run: required input '{s}' not provided\n\n" ++
-                            "  Hint: Use --input {s}=VALUE\n", .{ ip.name, ip.name });
+                        try color.printError(err_writer, use_color,
+                            "✗ run: required input '{s}' not provided\n\n" ++
+                            "  Hint: Use --input {s}=VALUE\n",
+                            .{ ip.name, ip.name });
                         return 1;
                     }
                     input_prompt_mod.validateInputValue(ip, ip_value) catch |verr| {
                         switch (verr) {
                             input_prompt_mod.InputError.InvalidInputType => {
-                                try color.printError(err_writer, use_color, "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n", .{ ip.name, ip.type, ip_value, ip.name });
+                                try color.printError(err_writer, use_color,
+                                    "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n",
+                                    .{ ip.name, ip.type, ip_value, ip.name });
                             },
                             input_prompt_mod.InputError.InvalidInputChoice => {
-                                try color.printError(err_writer, use_color, "✗ Input '{s}': invalid choice '{s}'\n", .{ ip.name, ip_value });
+                                try color.printError(err_writer, use_color,
+                                    "✗ Input '{s}': invalid choice '{s}'\n", .{ ip.name, ip_value });
                                 if (ip.choices.len > 0) {
                                     try err_writer.print("  Valid choices:", .{});
                                     for (ip.choices) |c| try err_writer.print(" {s}", .{c});
@@ -788,9 +798,12 @@ pub fn cmdRun(
     if (dry_run) {
         var plan = scheduler.planDryRun(io, allocator, &config, &task_names, only_mode) catch |err| {
             switch (err) {
-                error.TaskNotFound => try color.printError(err_writer, use_color, "run: A dependency task was not found in config\n", .{}),
-                error.CycleDetected => try color.printError(err_writer, use_color, "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
-                else => try color.printError(err_writer, use_color, "run: Scheduler error: {s}\n", .{@errorName(err)}),
+                error.TaskNotFound => try color.printError(err_writer, use_color,
+                    "run: A dependency task was not found in config\n", .{}),
+                error.CycleDetected => try color.printError(err_writer, use_color,
+                    "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
+                else => try color.printError(err_writer, use_color,
+                    "run: Scheduler error: {s}\n", .{@errorName(err)}),
             }
             return 1;
         };
@@ -803,10 +816,7 @@ pub fn cmdRun(
         var has_input_prompts = false;
         var dry_cfg_it = config.tasks.iterator();
         while (dry_cfg_it.next()) |entry| {
-            if (entry.value_ptr.input_prompts.len > 0) {
-                has_input_prompts = true;
-                break;
-            }
+            if (entry.value_ptr.input_prompts.len > 0) { has_input_prompts = true; break; }
         }
         if (has_input_prompts) {
             try w.print("\n", .{});
@@ -1043,12 +1053,14 @@ pub fn cmdRun(
             .default_timeout_ms = settings_default_timeout_ms,
             .project_root = project_root,
         }) catch {
-            try color.printError(err_writer, use_color, "run: before_all lifecycle hook failed to start\n", .{});
+            try color.printError(err_writer, use_color,
+                "run: before_all lifecycle hook failed to start\n", .{});
             return 1;
         };
         defer before_r.deinit(allocator);
         if (!before_r.total_success) {
-            try color.printError(err_writer, use_color, "run: before_all lifecycle hook failed — aborting run\n", .{});
+            try color.printError(err_writer, use_color,
+                "run: before_all lifecycle hook failed — aborting run\n", .{});
             return 1;
         }
     }
@@ -1073,18 +1085,18 @@ pub fn cmdRun(
     }) catch |err| {
         switch (err) {
             error.TaskNotFound => {
-                try color.printError(err_writer, use_color, "run: A dependency task was not found in config\n", .{});
+                try color.printError(err_writer, use_color,
+                    "run: A dependency task was not found in config\n", .{});
             },
             error.CycleDetected => {
-                try color.printError(
-                    err_writer,
-                    use_color,
+                try color.printError(err_writer, use_color,
                     "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n",
                     .{},
                 );
             },
             else => {
-                try color.printError(err_writer, use_color, "run: Scheduler error: {s}\n", .{@errorName(err)});
+                try color.printError(err_writer, use_color,
+                    "run: Scheduler error: {s}\n", .{@errorName(err)});
             },
         }
         return 1;
@@ -1107,12 +1119,16 @@ pub fn cmdRun(
                 skipped += 1;
             } else if (task_result.success) {
                 passed += 1;
-                try color.printSuccess(w, use_color, "{s} ", .{task_result.task_name});
-                try color.printDim(w, use_color, "({d}ms)\n", .{task_result.duration_ms});
+                try color.printSuccess(w, use_color,
+                    "{s} ", .{task_result.task_name});
+                try color.printDim(w, use_color,
+                    "({d}ms)\n", .{task_result.duration_ms});
             } else {
                 failed += 1;
-                try color.printError(err_writer, use_color, "{s} ", .{task_result.task_name});
-                try color.printDim(err_writer, use_color, "(exit: {d})\n", .{task_result.exit_code});
+                try color.printError(err_writer, use_color,
+                    "{s} ", .{task_result.task_name});
+                try color.printDim(err_writer, use_color,
+                    "(exit: {d})\n", .{task_result.exit_code});
             }
         }
         // Print summary line when more than one task ran.
@@ -1333,9 +1349,7 @@ pub fn cmdWatch(
             );
             defer allocator.free(suggestions);
 
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "watch: Task '{s}' not found\n",
                 .{task_name},
             );
@@ -1356,7 +1370,8 @@ pub fn cmdWatch(
     // Use native file watching (inotify/kqueue/ReadDirectoryChangesW) with 500ms polling fallback
     // v1.17.0: Use WatchConfig from task if available
     var watch = watcher.Watcher.init(io, allocator, watch_paths, .native, 500, watch_options) catch |err| {
-        try color.printError(err_writer, use_color, "watch: Failed to initialize watcher: {s}\n", .{@errorName(err)});
+        try color.printError(err_writer, use_color,
+            "watch: Failed to initialize watcher: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer watch.deinit();
@@ -1419,7 +1434,8 @@ pub fn cmdWatch(
             // Wait for a file change.
             const event = watch.waitForChange(io) catch |err| switch (err) {
                 else => {
-                    try color.printError(err_writer, use_color, "watch: Watcher error: {s}\n", .{@errorName(err)});
+                    try color.printError(err_writer, use_color,
+                        "watch: Watcher error: {s}\n", .{@errorName(err)});
                     return 1;
                 },
             };
@@ -1442,15 +1458,14 @@ pub fn cmdWatch(
 
         // Reload config in case zr.toml changed.
         var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse {
-            try color.printError(err_writer, use_color, "watch: Config error — waiting for next change...\n", .{});
+            try color.printError(err_writer, use_color,
+                "watch: Config error — waiting for next change...\n", .{});
             continue;
         };
         defer config.deinit();
 
         if (config.tasks.get(task_name) == null) {
-            try color.printError(
-                err_writer,
-                use_color,
+            try color.printError(err_writer, use_color,
                 "watch: Task '{s}' not found in config — waiting for next change...\n",
                 .{task_name},
             );
@@ -1470,8 +1485,10 @@ pub fn cmdWatch(
             .project_root = std.fs.path.dirname(config_path),
         }) catch |err| {
             switch (err) {
-                error.CycleDetected => try color.printError(err_writer, use_color, "watch: Cycle detected in task dependencies\n", .{}),
-                else => try color.printError(err_writer, use_color, "watch: Scheduler error: {s}\n", .{@errorName(err)}),
+                error.CycleDetected => try color.printError(err_writer, use_color,
+                    "watch: Cycle detected in task dependencies\n", .{}),
+                else => try color.printError(err_writer, use_color,
+                    "watch: Scheduler error: {s}\n", .{@errorName(err)}),
             }
             continue;
         };
@@ -1573,9 +1590,7 @@ pub fn cmdWorkflow(
         );
         defer allocator.free(suggestions);
 
-        try color.printError(
-            err_writer,
-            use_color,
+        try color.printError(err_writer, use_color,
             "workflow: '{s}' not found\n",
             .{wf_name},
         );
@@ -1696,9 +1711,12 @@ pub fn cmdWorkflow(
                 }
                 var plan = scheduler.planDryRun(io, allocator, &config, stage.tasks, false) catch |err| {
                     switch (err) {
-                        error.TaskNotFound => try color.printError(err_writer, use_color, "workflow: A task in stage '{s}' was not found\n", .{stage.name}),
-                        error.CycleDetected => try color.printError(err_writer, use_color, "workflow: Cycle detected in stage '{s}'\n", .{stage.name}),
-                        else => try color.printError(err_writer, use_color, "workflow: Error in stage '{s}': {s}\n", .{ stage.name, @errorName(err) }),
+                        error.TaskNotFound => try color.printError(err_writer, use_color,
+                            "workflow: A task in stage '{s}' was not found\n", .{stage.name}),
+                        error.CycleDetected => try color.printError(err_writer, use_color,
+                            "workflow: Cycle detected in stage '{s}'\n", .{stage.name}),
+                        else => try color.printError(err_writer, use_color,
+                            "workflow: Error in stage '{s}': {s}\n", .{ stage.name, @errorName(err) }),
                     }
                     return 1;
                 };
@@ -1824,22 +1842,26 @@ pub fn cmdWorkflow(
                 .project_root = std.fs.path.dirname(config_path),
                 .runtime_params = &stage_runtime_params,
             }) catch |err| {
-                switch (err) {
-                    error.TaskNotFound => {
-                        try color.printError(err_writer, use_color, "workflow: A task in stage '{s}' was not found\n", .{stage.name});
-                    },
-                    error.CycleDetected => {
-                        try color.printError(err_writer, use_color, "workflow: Cycle detected in stage '{s}' dependencies\n", .{stage.name});
-                    },
-                    else => {
-                        try color.printError(err_writer, use_color, "workflow: Scheduler error in stage '{s}': {s}\n", .{ stage.name, @errorName(err) });
-                    },
-                }
-                if (stage.fail_fast) return 1;
-                any_failed = true;
-                continue;
-            };
-            defer sched_result.deinit(allocator);
+            switch (err) {
+                error.TaskNotFound => {
+                    try color.printError(err_writer, use_color,
+                        "workflow: A task in stage '{s}' was not found\n", .{stage.name});
+                },
+                error.CycleDetected => {
+                    try color.printError(err_writer, use_color,
+                        "workflow: Cycle detected in stage '{s}' dependencies\n", .{stage.name});
+                },
+                else => {
+                    try color.printError(err_writer, use_color,
+                        "workflow: Scheduler error in stage '{s}': {s}\n",
+                        .{ stage.name, @errorName(err) });
+                },
+            }
+            if (stage.fail_fast) return 1;
+            any_failed = true;
+            continue;
+        };
+        defer sched_result.deinit(allocator);
 
             const stage_elapsed_ms: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - stage_start_ns, std.time.ns_per_ms));
 
@@ -1909,13 +1931,16 @@ pub fn cmdWorkflow(
 
     try w.print("\n", .{});
     if (!any_failed) {
-        try color.printSuccess(w, use_color, "Workflow '{s}' completed ({d}ms)\n", .{ wf_name, overall_elapsed_ms });
+        try color.printSuccess(w, use_color,
+            "Workflow '{s}' completed ({d}ms)\n", .{ wf_name, overall_elapsed_ms });
         if (has_matrix) {
-            try color.printDim(w, use_color, "  All {d} matrix combinations succeeded\n", .{num_combinations});
+            try color.printDim(w, use_color,
+                "  All {d} matrix combinations succeeded\n", .{num_combinations});
         }
         return 0;
     } else {
-        try color.printError(w, use_color, "Workflow '{s}' finished with failures ({d}ms)\n", .{ wf_name, overall_elapsed_ms });
+        try color.printError(w, use_color,
+            "Workflow '{s}' finished with failures ({d}ms)\n", .{ wf_name, overall_elapsed_ms });
         return 1;
     }
 }

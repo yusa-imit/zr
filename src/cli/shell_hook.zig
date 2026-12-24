@@ -141,7 +141,9 @@ pub fn cmdShellHook(
     }
 
     const shell_type = parseShellType(shell_name) orelse {
-        try color.printError(err_writer, use_color, "shell-hook: unknown shell '{s}'\n\n  Supported shells: bash, zsh, fish\n", .{shell_name});
+        try color.printError(err_writer, use_color,
+            "shell-hook: unknown shell '{s}'\n\n  Supported shells: bash, zsh, fish\n",
+            .{shell_name});
         return 1;
     };
 

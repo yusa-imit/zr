@@ -201,6 +201,6 @@ test "24005: non-executable group config — zr list shows (group) indicator, ru
     // Either succeeds (runs group tasks) or fails gracefully with helpful message
     const run_output = if (run_result.stderr.len > 0) run_result.stderr else run_result.stdout;
     try std.testing.expect(std.mem.indexOf(u8, run_output, "build") != null or
-        std.mem.indexOf(u8, run_output, "compile") != null or
-        std.mem.indexOf(u8, run_output, "link") != null);
+                           std.mem.indexOf(u8, run_output, "compile") != null or
+                           std.mem.indexOf(u8, run_output, "link") != null);
 }
