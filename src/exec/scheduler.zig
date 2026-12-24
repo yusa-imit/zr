@@ -1324,7 +1324,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 // Write cached stdout if not empty
                 if (entry.stdout.len > 0) {
                     const stdout_f = std.Io.File.stdout();
-                    if (stdout_f.isTty(io)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                    if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
                     stdout_f.writeStreamingAll(io, entry.stdout) catch {};
                 }
 
@@ -1837,7 +1837,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                     if (buffered_output.len > 0) {
                         const stdout_f = std.Io.File.stdout();
                         // Clear any in-progress spinner/monitor line before printing buffered output.
-                        if (stdout_f.isTty(io)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                        if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
                         stdout_f.writeStreamingAll(io, buffered_output) catch {};
                     }
                 } else |_| {}
@@ -1859,7 +1859,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                     defer task_allocator.free(buffered_output);
                     if (buffered_output.len > 0) {
                         const stdout_f = std.Io.File.stdout();
-                        if (stdout_f.isTty(io)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                        if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
                         stdout_f.writeStreamingAll(io, buffered_output) catch {};
                     }
                 } else |_| {}
@@ -1875,7 +1875,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                     defer task_allocator.free(buffered_output);
                     if (buffered_output.len > 0) {
                         const stdout_f = std.Io.File.stdout();
-                        if (stdout_f.isTty(io)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                        if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
                         stdout_f.writeStreamingAll(io, buffered_output) catch {};
                     }
                 } else |_| {}
@@ -2554,7 +2554,7 @@ fn runTaskSync(
             defer allocator.free(buffered_output);
             if (buffered_output.len > 0) {
                 const stdout_f = std.Io.File.stdout();
-                if (stdout_f.isTty(io)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
                 stdout_f.writeStreamingAll(io, buffered_output) catch {};
             }
             if (proc_result.success) {

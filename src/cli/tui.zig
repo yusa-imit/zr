@@ -297,7 +297,7 @@ pub fn cmdInteractive(
         w,
         ew,
         use_color,
-        std.Io.File.stdout().isTty(io),
+        fs_util.isTty(io, std.Io.File.stdout()),
     );
 }
 

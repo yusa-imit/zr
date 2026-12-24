@@ -272,11 +272,12 @@ comptime {
     _ = abbreviations;
 }
 
-pub fn main(io: std.Io) !void {
+pub fn main(process_init: std.process.Init) !void {
+    const io = process_init.io;
     var gpa = std.heap.DebugAllocator(.{}).init;
     const allocator = gpa.allocator();
 
-    const args = try std.process.argsAlloc(allocator);
+    const args = try process_init.minimal.args.toSlice(process_init.arena.allocator());
 
     var out_buf: [8192]u8 = undefined;
     const stdout = std.Io.File.stdout();
@@ -294,7 +295,6 @@ pub fn main(io: std.Io) !void {
     err_writer.interface.flush() catch {};
 
     // Manual cleanup to ensure it happens even on std.process.exit()
-    std.process.argsFree(allocator, args);
     _ = gpa.deinit();
 
     if (result) |exit_code| {
@@ -520,7 +520,7 @@ fn run(
             return run_cmd.cmdRun(io, allocator, single_task.key_ptr.*, null, false, false, 0, config_path, false, false, w, ew, use_color, null, .{}, false, false, empty_params2, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env2, &.{}, &.{}, null, false, true, false);
         } else {
             // Multiple tasks → interactive picker
-            if (!std.Io.File.stdout().isTty(io)) {
+            if (!fs_util.isTty(io, std.Io.File.stdout())) {
                 // No TTY → show help
                 try printHelp(w, use_color);
                 return 0;
@@ -1073,7 +1073,7 @@ fn run(
                 try color.printError(ew, effective_color, "run: --explain requires a task name\n\n  Hint: zr run <task-name> --explain\n", .{});
                 return 1;
             }
-            if (!std.Io.File.stdout().isTty(io)) {
+            if (!fs_util.isTty(io, std.Io.File.stdout())) {
                 try color.printError(ew, effective_color, "run: missing task name (no TTY for interactive picker)\n\n  Hint: zr run <task-name>\n", .{});
                 return 1;
             }

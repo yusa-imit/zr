@@ -192,7 +192,7 @@ pub fn cmdInteractiveRun(
         );
     }
 
-    const is_tty = std.Io.File.stdout().isTty(io);
+    const is_tty = fs_util.isTty(io, std.Io.File.stdout());
     if (!is_tty) {
         // Fall back to normal run in non-TTY environments
         return run_cmd.cmdRun(

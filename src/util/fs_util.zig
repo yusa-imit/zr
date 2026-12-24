@@ -25,6 +25,17 @@ pub const Source = struct {
     }
 };
 
+/// True if `file` is a terminal. A cancelation request stays pending for the next `io` call that
+/// can report it, because callers only choose an output style here.
+pub fn isTty(io: Io, file: Io.File) bool {
+    return file.isTty(io) catch |err| switch (err) {
+        error.Canceled => {
+            io.recancel();
+            return false;
+        },
+    };
+}
+
 /// Reads until `buffer` is full or the file ends. Returns the number of bytes read.
 pub fn readAll(io: Io, file: Io.File, buffer: []u8) Io.File.Reader.Error!usize {
     var index: usize = 0;
@@ -162,4 +173,13 @@ test "realpathAlloc: the result is freed with its own length" {
     const cwd: []u8 = try cwdAlloc(io, gpa);
     defer gpa.free(cwd);
     try std.testing.expect(std.mem.startsWith(u8, path, cwd));
+}
+
+test "isTty: a regular file is not a terminal" {
+    const io = std.testing.io;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const file = try tmp.dir.createFile(io, "f", .{});
+    defer file.close(io);
+    try std.testing.expect(!isTty(io, file));
 }

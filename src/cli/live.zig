@@ -1,5 +1,6 @@
 /// Live TUI execution command — runs tasks with real-time log streaming.
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const tui_runner = @import("tui_runner.zig");
@@ -52,7 +53,7 @@ pub fn cmdLive(
 ) !u8 {
     _ = max_jobs; // Reserved for future use when scheduler supports progress callbacks
     // Check if stdout is a TTY
-    if (!std.Io.File.stdout().isTty(io)) {
+    if (!fs_util.isTty(io, std.Io.File.stdout())) {
         try w.writeAll("✗ [Live]: live mode requires a TTY terminal\n\n  Hint: Use 'zr run' for non-interactive execution\n");
         return 1;
     }

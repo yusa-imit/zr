@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const subprocess = @import("../util/subprocess.zig");
 const environ = @import("../util/environ.zig");
 const types = @import("../analytics/types.zig");
@@ -117,7 +118,7 @@ pub fn cmdAnalytics(io: std.Io, allocator: std.mem.Allocator, args: []const []co
 
         // Open in browser if HTML (unless --no-open or non-interactive context)
         if (!json_output and !no_open) {
-            if (std.Io.File.stdout().isTty(io)) {
+            if (fs_util.isTty(io, std.Io.File.stdout())) {
                 try openInBrowser(io, path, w);
             } else {
                 try w.print("  (Skipping browser open in non-interactive context.)\n", .{});
@@ -159,7 +160,7 @@ pub fn cmdAnalytics(io: std.Io, allocator: std.mem.Allocator, args: []const []co
 
         try w.print("✓ Report generated: {s}\n", .{temp_path_for_write});
         if (!no_open) {
-            if (std.Io.File.stdout().isTty(io)) {
+            if (fs_util.isTty(io, std.Io.File.stdout())) {
                 try openInBrowser(io, temp_path_for_write, w);
             } else {
                 try w.print("  (Skipping browser open in non-interactive context. Use --no-open to suppress this message.)\n", .{});
