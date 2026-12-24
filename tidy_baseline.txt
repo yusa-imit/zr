@@ -711,7 +711,6 @@ tests/graph_interactive_test.zig:line-length:2
 tests/graph_test.zig:line-length:20
 tests/help_test.zig:line-length:3
 tests/helpers.zig:line-length:4
-tests/helpers.zig:runZrWithStdin:74
 tests/history_test.zig:line-length:10
 tests/hooks_test.zig:line-length:1
 tests/init_test.zig:line-length:3
@@ -738,7 +737,6 @@ tests/numa_affinity_test.zig:line-length:1
 tests/numa_bench.zig:line-length:13
 tests/output_capture_test.zig:line-length:14
 tests/output_filtering_test.zig:line-length:17
-tests/perf_output_streaming.zig:ban-list:2
 tests/plugin_test.zig:line-length:3
 tests/profile_test.zig:line-length:5
 tests/publish_test.zig:line-length:3

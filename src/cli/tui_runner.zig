@@ -429,8 +429,8 @@ fn inputThread(io: std.Io, runner: *TuiRunner) void {
     defer leaveRawMode(original);
 
     // Enable mouse tracking
-    var stdout_buf: [64]u8 = undefined;
-    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &stdout_buf);
+    // Unbuffered: the terminal has to see each sequence when it is written.
+    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &.{});
     const stdout = &stdout_writer.interface;
     tui_mouse.enableMouseTracking(stdout, .drag) catch {};
     defer tui_mouse.disableMouseTracking(stdout) catch {};
