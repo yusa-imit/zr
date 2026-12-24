@@ -357,7 +357,7 @@ pub fn runCommand(allocator: std.mem.Allocator, argv: []const []const u8, cwd: [
         .stdout = .pipe,
         .stderr = .pipe,
         .stdin = .close,
-        .cwd = if (cwd) |path| .{ .path = path } else .inherit,
+        .cwd = .{ .path = cwd },
     });
 
     // Read stdout/stderr BEFORE wait() — Zig 0.15 closes pipes in wait()

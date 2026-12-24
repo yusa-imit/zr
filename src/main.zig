@@ -131,6 +131,11 @@ const aliases = @import("config/aliases.zig");
 const levenshtein = @import("util/levenshtein.zig");
 const checker = @import("upgrade/checker.zig");
 
+/// Without a separate signal stack a stack overflow ends the process at once. With one, the
+/// crash handler of Zig 0.17.1 can fault again while it unwinds and then wait for its own lock
+/// forever (seen on macOS with an alias that expands to itself).
+pub const std_options: std.Options = .{ .signal_stack_size = null };
+
 // Public exports for fuzz tests and external tools
 // Use different names to avoid shadowing internal const declarations
 pub const config_parser = parser;
@@ -273,6 +278,7 @@ comptime {
 }
 
 pub fn main(process_init: std.process.Init) !void {
+    platform.openStandardStreams();
     const io = process_init.io;
     var gpa = std.heap.DebugAllocator(.{}).init;
     const allocator = gpa.allocator();

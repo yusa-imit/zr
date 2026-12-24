@@ -1,20 +1,10 @@
 const std = @import("std");
 const io = std.testing.io;
 const helpers = @import("helpers.zig");
-const builtin = @import("builtin");
 
 /// Check if stdout is a TTY (for skipping interactive tests in CI)
 fn isTty() bool {
-    const stdout = std.Io.File.stdout();
-    return switch (builtin.os.tag) {
-        .linux, .macos => std.posix.isatty(stdout.handle),
-        .windows => blk: {
-            const windows = std.os.windows;
-            var mode: windows.DWORD = 0;
-            break :blk windows.kernel32.GetConsoleMode(stdout.handle, &mode) != 0;
-        },
-        else => false,
-    };
+    return std.Io.File.stdout().isTty(io) catch false;
 }
 
 // ---------------------------------------------------------------------------

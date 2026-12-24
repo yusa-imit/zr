@@ -107,7 +107,7 @@ test "artifact: artifact storage uses .zr/artifacts/<task>/<timestamp>/ structur
     // Should have at least one timestamp directory
     var iter = dir.iterateAssumeFirstIteration();
     var found_timestamp = false;
-    while (iter.next() catch null) |entry| {
+    while (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             found_timestamp = true;
             break;
@@ -154,7 +154,7 @@ test "artifact: manifest.json stores artifact metadata" {
     var manifest_found = false;
     var first_timestamp: []const u8 = undefined;
 
-    while (iter.next() catch null) |entry| {
+    while (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             first_timestamp = entry.name;
             manifest_found = true;
@@ -349,7 +349,7 @@ test "artifact: metadata includes timestamp field" {
     defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer ts_dir.close(io);
@@ -394,7 +394,7 @@ test "artifact: metadata includes exit code field" {
     defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer ts_dir.close(io);
@@ -439,7 +439,7 @@ test "artifact: metadata includes duration field" {
     defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer ts_dir.close(io);
@@ -655,7 +655,7 @@ test "artifact: compression creates .gz files when compress_artifacts = true" {
     defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             // Check manifest.json for .gz filenames — artifacts are stored in their
             // original directory structure under the timestamp dir, so we verify via manifest.
@@ -701,7 +701,7 @@ test "artifact: compression disabled with compress_artifacts = false" {
     defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             // Check manifest.json for uncompressed filenames (no .gz extension).
             // Artifacts are stored in subdirs matching source structure; verify via manifest.
@@ -753,7 +753,7 @@ test "artifact: retention policy count_based keeps only N latest artifacts" {
 
     var artifact_count: usize = 0;
     var iter = base.iterateAssumeFirstIteration();
-    while (iter.next() catch null) |entry| {
+    while (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             artifact_count += 1;
         }
@@ -800,7 +800,7 @@ test "artifact: retention policy time_based = \"manual\" does not auto-delete" {
 
     var artifact_count: usize = 0;
     var iter = base.iterateAssumeFirstIteration();
-    while (iter.next() catch null) |entry| {
+    while (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             artifact_count += 1;
         }
@@ -842,7 +842,7 @@ test "artifact: compression enabled by default for artifact storage" {
     defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer ts_dir.close(io);
@@ -850,7 +850,7 @@ test "artifact: compression enabled by default for artifact storage" {
             // Look for .gz files or compressed artifacts
             var inner_iter = ts_dir.iterateAssumeFirstIteration();
             var found_compressed = false;
-            while (inner_iter.next() catch null) |inner_entry| {
+            while (inner_iter.next(io) catch null) |inner_entry| {
                 if (std.mem.endsWith(u8, inner_entry.name, ".gz")) {
                     found_compressed = true;
                     break;
@@ -1040,7 +1040,7 @@ test "artifact: metadata captures task parameters used" {
     defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer ts_dir.close(io);

@@ -107,7 +107,7 @@ test "cache: cached entry includes manifest.json with metadata" {
 
     var iter = dir.iterateAssumeFirstIteration();
     var found_manifest = false;
-    while (iter.next() catch null) |entry| {
+    while (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch continue;
             defer subdir.close(io);
@@ -154,7 +154,7 @@ test "cache: manifest contains timestamp field" {
     defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
@@ -198,7 +198,7 @@ test "cache: manifest contains exit_code field" {
     defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
@@ -242,7 +242,7 @@ test "cache: manifest contains duration_ms field" {
     defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
@@ -287,7 +287,7 @@ test "cache: manifest contains cache_key field" {
     defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
@@ -345,7 +345,7 @@ test "cache: multiple tasks can coexist in cache" {
 
     var task_count: usize = 0;
     var iter = dir.iterateAssumeFirstIteration();
-    while (iter.next() catch null) |entry| {
+    while (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             task_count += 1;
         }
@@ -390,7 +390,7 @@ test "cache: stores stdout from task execution" {
 
     var iter = dir.iterateAssumeFirstIteration();
     var found_stdout = false;
-    while (iter.next() catch null) |entry| {
+    while (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch continue;
             defer subdir.close(io);
@@ -437,7 +437,7 @@ test "cache: stores stderr from task execution" {
 
     var iter = dir.iterateAssumeFirstIteration();
     var found_stderr = false;
-    while (iter.next() catch null) |entry| {
+    while (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch continue;
             defer subdir.close(io);
@@ -625,7 +625,7 @@ test "cache: corrupted cache file handled gracefully" {
     defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
@@ -699,7 +699,7 @@ test "cache: successful task output cached with exit code 0" {
     defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
@@ -743,7 +743,7 @@ test "cache: failed task output cached with exit code 1" {
     defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
@@ -789,7 +789,7 @@ test "cache: metadata JSON is valid JSON format" {
     defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
@@ -835,7 +835,7 @@ test "cache: metadata JSON contains task_name field" {
     defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
-    if (iter.next() catch null) |entry| {
+    if (iter.next(io) catch null) |entry| {
         if (entry.kind == .directory) {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
