@@ -30,7 +30,6 @@ fn killProcess(pid: if (builtin.os.tag == .windows) std.os.windows.HANDLE else s
 /// - Hard limits on Linux (cgroups v2) and Windows (Job Objects)
 /// - Soft limits on macOS (polling + SIGKILL)
 /// - Cross-platform monitoring API
-
 pub const ResourceUsage = struct {
     /// Resident set size (physical memory) in bytes
     rss_bytes: u64 = 0,
@@ -319,7 +318,7 @@ pub const HardLimitHandle = switch (builtin.os.tag) {
     .windows => struct {
         job_handle: ?std.os.windows.HANDLE,
 
-        pub fn deinit(self: *@This()) void {
+        pub fn deinit(self: *@This(), _: std.Io) void {
             if (self.job_handle) |handle| {
                 const windows = std.os.windows;
                 const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) win32.BOOL, .{ .name = "CloseHandle" });
@@ -328,9 +327,7 @@ pub const HardLimitHandle = switch (builtin.os.tag) {
         }
     },
     else => struct {
-        pub fn deinit(self: *@This()) void {
-            _ = self;
-        }
+        pub fn deinit(_: *@This(), _: std.Io) void {}
     },
 };
 
@@ -704,7 +701,7 @@ test "HardLimitHandle: create and cleanup (Linux)" {
         // If we don't have permission to create cgroups, skip test
         return error.SkipZigTest;
     };
-    defer handle.deinit();
+    defer handle.deinit(io);
 
     // If cgroup creation succeeded, path should be non-null
     // (or null if we fell back to soft limits due to permissions)
@@ -726,7 +723,7 @@ test "HardLimitHandle: create with no limits returns no-op handle" {
         .max_memory_bytes = null,
         .max_cpu_cores = null,
     });
-    defer handle.deinit();
+    defer handle.deinit(io);
 
     // Should return a no-op handle (null cgroup_path on Linux, null job_handle on Windows)
     if (comptime builtin.os.tag == .linux) {
@@ -747,7 +744,7 @@ test "HardLimitHandle: create and cleanup (Windows)" {
         .max_memory_bytes = 100 * 1024 * 1024, // 100MB
         .max_cpu_cores = null,
     });
-    defer handle.deinit();
+    defer handle.deinit(io);
 
     // Job handle should be created
     try std.testing.expect(handle.job_handle != null);

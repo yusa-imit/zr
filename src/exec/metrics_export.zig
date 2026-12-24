@@ -31,9 +31,10 @@ pub fn exportMetrics(
         try std.Io.Dir.cwd().createFile(io, path, .{})
     else
         std.Io.File.stdout();
-    defer if (options.output_path != null) output_file.close();
+    defer if (options.output_path != null) output_file.close(io);
 
-    const writer = output_file.deprecatedWriter();
+    var file_writer = output_file.writerStreaming(io, &.{});
+    const writer = &file_writer.interface;
 
     switch (options.format) {
         .json => try exportJson(allocator, metrics, writer, options.pretty_json),
@@ -54,9 +55,10 @@ pub fn exportWindowedMetrics(
         try std.Io.Dir.cwd().createFile(io, path, .{})
     else
         std.Io.File.stdout();
-    defer if (options.output_path != null) output_file.close();
+    defer if (options.output_path != null) output_file.close(io);
 
-    const writer = output_file.deprecatedWriter();
+    var file_writer = output_file.writerStreaming(io, &.{});
+    const writer = &file_writer.interface;
 
     switch (options.format) {
         .json => try exportWindowedJson(allocator, five_min, one_hour, twenty_four_hr, writer, options.pretty_json),

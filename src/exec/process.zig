@@ -306,7 +306,7 @@ pub fn run(
         .windows => resource.HardLimitHandle{ .job_handle = null },
         else => resource.HardLimitHandle{},
     };
-    defer hard_limits.deinit();
+    defer hard_limits.deinit(io);
 
     var child = subprocess.spawn(io, allocator, .{
         .argv = &argv,

@@ -1,4 +1,6 @@
 const std = @import("std");
+const builtin = @import("builtin");
+const win32 = @import("../util/win32.zig");
 const builtin_mod = @import("builtin.zig");
 const platform = @import("../util/platform.zig");
 pub const install = @import("install.zig");
@@ -30,6 +32,8 @@ pub const PluginConfig = struct {
     }
 };
 
+const DynLib = if (builtin.os.tag == .windows) win32.DynLib else std.DynLib;
+
 /// The C-ABI hook function types that a native plugin must export.
 pub const OnInitFn = *const fn () callconv(.c) void;
 pub const OnBeforeTaskFn = *const fn ([*c]const u8, usize) callconv(.c) void;
@@ -40,7 +44,7 @@ pub const Plugin = struct {
     /// Plugin name (from PluginConfig).
     name: []const u8,
     /// Underlying dynamic library handle.
-    lib: std.DynLib,
+    lib: DynLib,
     /// Optional lifecycle hooks resolved from the library.
     on_init: ?OnInitFn,
     on_before_task: ?OnBeforeTaskFn,
@@ -88,7 +92,7 @@ pub fn loadNative(io: std.Io, allocator: std.mem.Allocator, cfg: *const PluginCo
     };
     defer allocator.free(lib_path);
 
-    var lib = std.DynLib.open(lib_path) catch return LoadError.LibraryNotFound;
+    var lib = DynLib.open(lib_path) catch return LoadError.LibraryNotFound;
     errdefer lib.close();
 
     // Resolve optional hooks — plugins are not required to implement all.
@@ -350,4 +354,3 @@ test "PluginRegistry.callInit, callBeforeTask, callAfterTask on empty registry" 
     // Verify empty state after calls (no plugins added)
     try std.testing.expectEqual(@as(usize, 0), reg.count());
 }
-
