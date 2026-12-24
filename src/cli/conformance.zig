@@ -28,7 +28,12 @@ pub fn cmdConformance(
         } else if (std.mem.eql(u8, arg, "--config") or std.mem.eql(u8, arg, "-c")) {
             i += 1;
             if (i >= args.len) {
-                try output.printError(ew, use_color, "✗ [Conformance]: --config requires a path argument\n\n  Hint: zr conformance --config path/to/zr.toml\n", .{});
+                try output.printError(
+                    ew,
+                    use_color,
+                    "✗ [Conformance]: --config requires a path argument\n\n  Hint: zr conformance --config path/to/zr.toml\n",
+                    .{},
+                );
                 return 1;
             }
             config_path = args[i];

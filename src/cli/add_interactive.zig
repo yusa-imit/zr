@@ -14,7 +14,14 @@ pub fn isTty(io: std.Io) bool {
 }
 
 /// Prompt user for input with a message.
-fn prompt(io: std.Io, allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !?[]const u8 {
+fn prompt(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    w: anytype,
+    ew: anytype,
+    use_color: bool,
+    message: []const u8,
+) !?[]const u8 {
     try color.printBold(w, use_color, "{s}", .{message});
     try w.writeAll(": ");
     try w.flush();
@@ -83,7 +90,12 @@ pub fn addTaskInteractive(
     defer config_file.close(io);
 
     // Try to parse config to validate it's not corrupted
-    const config_content = fs_util.readToEndAlloc(io, config_file, allocator, 10 * 1024 * 1024) catch |err| {
+    const config_content = fs_util.readToEndAlloc(
+        io,
+        config_file,
+        allocator,
+        10 * 1024 * 1024,
+    ) catch |err| {
         try color.printError(ew, use_color, "Failed to read config file: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -156,7 +168,14 @@ pub fn addTaskInteractive(
 
     var deps_loop = true;
     while (deps_loop) {
-        const d = try prompt(io, allocator, w, ew, use_color, "Dependencies (comma-separated, or empty)");
+        const d = try prompt(
+            io,
+            allocator,
+            w,
+            ew,
+            use_color,
+            "Dependencies (comma-separated, or empty)",
+        );
         if (d == null) {
             deps = null;
             deps_loop = false;
@@ -263,7 +282,11 @@ pub fn addTaskInteractive(
     };
 
     // Append to config file
-    const cfg_file = std.Io.Dir.cwd().openFile(io, config_path, .{ .mode = .read_write }) catch |err| {
+    const cfg_file = std.Io.Dir.cwd().openFile(
+        io,
+        config_path,
+        .{ .mode = .read_write },
+    ) catch |err| {
         try color.printError(ew, use_color, "Failed to open config file: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -273,7 +296,12 @@ pub fn addTaskInteractive(
     try cfg_file.writeStreamingAll(io, toml_entry.written());
 
     // Re-parse to validate
-    const updated_content = fs_util.readToEndAlloc(io, cfg_file, allocator, 10 * 1024 * 1024) catch |err| {
+    const updated_content = fs_util.readToEndAlloc(
+        io,
+        cfg_file,
+        allocator,
+        10 * 1024 * 1024,
+    ) catch |err| {
         try color.printError(ew, use_color, "Failed to re-read config: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -457,7 +485,11 @@ pub fn addWorkflowInteractive(
     };
 
     // Append to config file
-    const cfg_file = std.Io.Dir.cwd().openFile(io, config_path, .{ .mode = .read_write }) catch |err| {
+    const cfg_file = std.Io.Dir.cwd().openFile(
+        io,
+        config_path,
+        .{ .mode = .read_write },
+    ) catch |err| {
         try color.printError(ew, use_color, "Failed to open config file: {s}\n", .{@errorName(err)});
         return 1;
     };

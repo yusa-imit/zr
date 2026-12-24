@@ -27,7 +27,11 @@ pub fn bumpVersion(allocator: std.mem.Allocator, version: []const u8, bump_type:
 }
 
 /// Read version from package.json file
-pub fn readPackageJsonVersion(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
+pub fn readPackageJsonVersion(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    path: []const u8,
+) ![]const u8 {
     const file = try std.Io.Dir.cwd().openFile(io, path, .{});
     defer file.close(io);
 

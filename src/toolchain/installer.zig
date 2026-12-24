@@ -47,7 +47,12 @@ pub fn getToolDir(allocator: std.mem.Allocator, kind: ToolKind, version: ToolVer
 }
 
 /// Check if a specific tool version is already installed.
-pub fn isInstalled(io: std.Io, allocator: std.mem.Allocator, kind: ToolKind, version: ToolVersion) !bool {
+pub fn isInstalled(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    kind: ToolKind,
+    version: ToolVersion,
+) !bool {
     const tool_dir = try getToolDir(allocator, kind, version);
     defer allocator.free(tool_dir);
 
@@ -99,7 +104,12 @@ pub fn listInstalled(io: std.Io, allocator: std.mem.Allocator, kind: ToolKind) !
 
 /// Download and install a specific tool version.
 /// Downloads from official sources and extracts to ~/.zr/toolchains/{kind}/{version}
-pub fn install(io: std.Io, allocator: std.mem.Allocator, kind: ToolKind, version: ToolVersion) !void {
+pub fn install(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    kind: ToolKind,
+    version: ToolVersion,
+) !void {
     const tool_dir = try getToolDir(allocator, kind, version);
     defer allocator.free(tool_dir);
 
@@ -165,7 +175,12 @@ pub fn install(io: std.Io, allocator: std.mem.Allocator, kind: ToolKind, version
 }
 
 /// Uninstall a specific tool version.
-pub fn uninstall(io: std.Io, allocator: std.mem.Allocator, kind: ToolKind, version: ToolVersion) !void {
+pub fn uninstall(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    kind: ToolKind,
+    version: ToolVersion,
+) !void {
     const tool_dir = try getToolDir(allocator, kind, version);
     defer allocator.free(tool_dir);
 

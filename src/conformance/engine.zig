@@ -40,7 +40,13 @@ pub fn checkConformance(
 
         // Check each file against the rule
         for (matching_files) |file_path| {
-            const violation = try checkFileAgainstRule(io, allocator, file_path, rule, workspace_root);
+            const violation = try checkFileAgainstRule(
+                io,
+                allocator,
+                file_path,
+                rule,
+                workspace_root,
+            );
             if (violation) |v| {
                 try violations_list.append(allocator, v);
 

@@ -86,7 +86,12 @@ pub fn findLibInDir(io: std.Io, allocator: std.mem.Allocator, dir_path: []const 
 
 /// Write (or append) a git_url key to a plugin's plugin.toml.
 /// Creates the file if it doesn't exist; appends the key otherwise.
-fn writeGitUrlToMeta(io: std.Io, allocator: std.mem.Allocator, plugin_dir: []const u8, git_url: []const u8) !void {
+fn writeGitUrlToMeta(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    plugin_dir: []const u8,
+    git_url: []const u8,
+) !void {
     const meta_path = try std.fmt.allocPrint(allocator, "{s}/plugin.toml", .{plugin_dir});
     defer allocator.free(meta_path);
 
@@ -149,7 +154,11 @@ fn readGitUrl(io: std.Io, allocator: std.mem.Allocator, plugin_dir: []const u8) 
 /// Read and parse plugin.toml from a plugin directory.
 /// Returns null if the file doesn't exist.
 /// Caller must call deinit() on the returned value.
-pub fn readPluginMeta(io: std.Io, allocator: std.mem.Allocator, plugin_dir: []const u8) !?PluginMeta {
+pub fn readPluginMeta(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    plugin_dir: []const u8,
+) !?PluginMeta {
     const meta_path = try std.fmt.allocPrint(allocator, "{s}/plugin.toml", .{plugin_dir});
     defer allocator.free(meta_path);
 
@@ -579,7 +588,12 @@ test "listInstalledPlugins: empty when dir missing" {
 test "updateLocalPlugin: not installed returns PluginNotFound" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const result = updateLocalPlugin(io, allocator, "zr-test-not-installed-99999", "/nonexistent/path");
+    const result = updateLocalPlugin(
+        io,
+        allocator,
+        "zr-test-not-installed-99999",
+        "/nonexistent/path",
+    );
     try std.testing.expectError(error.PluginNotFound, result);
 }
 
@@ -589,7 +603,12 @@ test "updateLocalPlugin: source not found returns SourceNotFound" {
     // having cleaned up — so this plugin shouldn't exist. Skip if already installed.
     const allocator = std.testing.allocator;
     // If plugin doesn't exist, PluginNotFound is returned before SourceNotFound.
-    const result = updateLocalPlugin(io, allocator, "zr-test-update-nonexistent", "/nonexistent/src");
+    const result = updateLocalPlugin(
+        io,
+        allocator,
+        "zr-test-update-nonexistent",
+        "/nonexistent/src",
+    );
     // Either PluginNotFound (not installed) or SourceNotFound (installed but bad path).
     const err = result catch |e| e;
     try std.testing.expect(err == error.PluginNotFound or err == InstallError.SourceNotFound);

@@ -3,7 +3,13 @@ const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 
 /// Handle `zr artifacts` subcommands
-pub fn handle(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
+pub fn handle(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !void {
     if (args.len < 2) {
         try printUsage(w);
         return error.MissingSubcommand;
@@ -182,7 +188,11 @@ fn handleClean(io: std.Io, allocator: std.mem.Allocator, args: []const []const u
             deleted_count = try cleanTaskArtifacts(io, allocator, tn, cutoff);
         } else {
             // Clean all tasks
-            var artifacts_dir = std.Io.Dir.cwd().openDir(io, ".zr/artifacts", .{ .iterate = true }) catch {
+            var artifacts_dir = std.Io.Dir.cwd().openDir(
+                io,
+                ".zr/artifacts",
+                .{ .iterate = true },
+            ) catch {
                 try w.print("No artifacts directory found\n", .{});
                 return;
             };
@@ -212,7 +222,12 @@ fn handleClean(io: std.Io, allocator: std.mem.Allocator, args: []const []const u
 
 /// Clean artifacts for a specific task older than the given cutoff timestamp
 /// Returns the number of artifacts deleted
-fn cleanTaskArtifacts(io: std.Io, allocator: std.mem.Allocator, task_name: []const u8, cutoff: i64) !usize {
+fn cleanTaskArtifacts(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    task_name: []const u8,
+    cutoff: i64,
+) !usize {
     const artifacts_base = try std.fmt.allocPrint(allocator, ".zr/artifacts/{s}", .{task_name});
     defer allocator.free(artifacts_base);
 

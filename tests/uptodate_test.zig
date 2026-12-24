@@ -100,7 +100,10 @@ test "uptodate: any modified source triggers rebuild" {
     try tmp.dir.createDir(io, "build", .default_dir);
     try tmp.dir.writeFile(io, .{ .sub_path = "src/main.zig", .data = "pub fn main() void {}" });
     try tmp.dir.writeFile(io, .{ .sub_path = "src/lib.zig", .data = "pub fn lib() void {}" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "build.zig", .data = "const std = @import(\"std\");" });
+    try tmp.dir.writeFile(
+        io,
+        .{ .sub_path = "build.zig", .data = "const std = @import(\"std\");" },
+    );
 
     // First run
     var result1 = try runZr(allocator, &.{ "--config", config, "run", "compile" }, tmp_path);
@@ -119,7 +122,10 @@ test "uptodate: any modified source triggers rebuild" {
 
     // Modify ONE source (lib.zig) → should trigger rebuild
     try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
-    try tmp.dir.writeFile(io, .{ .sub_path = "src/lib.zig", .data = "pub fn lib() void { return; }" });
+    try tmp.dir.writeFile(
+        io,
+        .{ .sub_path = "src/lib.zig", .data = "pub fn lib() void { return; }" },
+    );
 
     var result3 = try runZr(allocator, &.{ "--config", config, "run", "compile" }, tmp_path);
     defer result3.deinit();
@@ -268,7 +274,10 @@ test "uptodate: glob patterns expand correctly" {
     try tmp.dir.createDir(io, "src/components", .default_dir);
     try tmp.dir.createDir(io, "dist", .default_dir);
     try tmp.dir.writeFile(io, .{ .sub_path = "src/main.ts", .data = "import {App} from './app'" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "src/components/App.ts", .data = "export class App {}" });
+    try tmp.dir.writeFile(
+        io,
+        .{ .sub_path = "src/components/App.ts", .data = "export class App {}" },
+    );
     try tmp.dir.writeFile(io, .{ .sub_path = "tsconfig.json", .data = "{\"compilerOptions\":{}}" });
 
     // First run: no output → task should run

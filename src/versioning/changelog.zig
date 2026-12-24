@@ -184,14 +184,22 @@ pub fn prependToChangelog(
             const header = "# Changelog\n\nAll notable changes to this project will be documented in this file.\n\n";
             const full_content = try std.fmt.allocPrint(allocator, "{s}{s}", .{ header, new_section });
             defer allocator.free(full_content);
-            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = changelog_path, .data = full_content });
+            try std.Io.Dir.cwd().writeFile(
+                io,
+                .{ .sub_path = changelog_path, .data = full_content },
+            );
             return;
         }
         return err;
     };
     defer file.close(io);
 
-    existing_content = try fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024); // 10MB max
+    existing_content = try fs_util.readToEndAlloc(
+        io,
+        file,
+        allocator,
+        10 * 1024 * 1024,
+    ); // 10MB max
     defer allocator.free(existing_content);
 
     // Find where to insert (after first header)
@@ -230,7 +238,13 @@ test "generateChangelog basic" {
     };
     defer for (&commits) |*c| c.deinit();
 
-    const changelog = try generateChangelog(io, std.testing.allocator, "1.0.0", &commits, "2026-02-22");
+    const changelog = try generateChangelog(
+        io,
+        std.testing.allocator,
+        "1.0.0",
+        &commits,
+        "2026-02-22",
+    );
     defer std.testing.allocator.free(changelog);
 
     try std.testing.expect(std.mem.indexOf(u8, changelog, "## [1.0.0] - 2026-02-22") != null);
@@ -247,7 +261,13 @@ test "generateChangelog breaking" {
     };
     defer for (&commits) |*c| c.deinit();
 
-    const changelog = try generateChangelog(io, std.testing.allocator, "2.0.0", &commits, "2026-02-22");
+    const changelog = try generateChangelog(
+        io,
+        std.testing.allocator,
+        "2.0.0",
+        &commits,
+        "2026-02-22",
+    );
     defer std.testing.allocator.free(changelog);
 
     try std.testing.expect(std.mem.indexOf(u8, changelog, "### ⚠ BREAKING CHANGES") != null);

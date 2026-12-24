@@ -16,7 +16,12 @@ const uptodate = @import("../exec/uptodate.zig");
 const types = @import("../config/types.zig");
 
 /// Get task status: up-to-date (✓), stale (✗), or unknown (?)
-fn getTaskStatus(io: std.Io, allocator: std.mem.Allocator, task: types.Task, cwd: ?[]const u8) ![]const u8 {
+fn getTaskStatus(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    task: types.Task,
+    cwd: ?[]const u8,
+) ![]const u8 {
     if (task.generates.len == 0) {
         return "?"; // Unknown - no generates specified
     }
@@ -27,7 +32,12 @@ fn getTaskStatus(io: std.Io, allocator: std.mem.Allocator, task: types.Task, cwd
 /// Check if cache exists for a task. Returns "cached" or null.
 /// Note: This is a simplified check (just checks if manifest exists).
 /// In the future, could show hit rate, timestamp, etc.
-fn getCacheStatus(io: std.Io, allocator: std.mem.Allocator, task: *const types.Task, _: []const u8) !?[]const u8 {
+fn getCacheStatus(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    task: *const types.Task,
+    _: []const u8,
+) !?[]const u8 {
     // Must match the key algorithm the scheduler actually uses when writing
     // the cache (see scheduler.zig's computeKey/computeKeyWithSources call),
     // not exec/cache_key.zig's CacheKeyGenerator — that's a separate, unrelated
@@ -180,7 +190,14 @@ pub fn cmdList(
     use_color: bool,
 ) !u8 {
     // verbose flag: shows additional metadata (examples, params, deps) beyond short description
-    var config = (try common.loadConfig(io, allocator, config_path, null, err_writer, use_color)) orelse return 1;
+    var config = (try common.loadConfig(
+        io,
+        allocator,
+        config_path,
+        null,
+        err_writer,
+        use_color,
+    )) orelse return 1;
     defer config.deinit();
 
     // List profiles only (for shell completion)
@@ -225,7 +242,12 @@ pub fn cmdList(
     // List workspace members only (for shell completion)
     if (members_only) {
         if (config.workspace) |ws| {
-            const members = try workspace_cmd.resolveWorkspaceMembers(io, allocator, ws, config_path);
+            const members = try workspace_cmd.resolveWorkspaceMembers(
+                io,
+                allocator,
+                ws,
+                config_path,
+            );
             defer {
                 for (members) |m| allocator.free(m);
                 allocator.free(members);
@@ -376,7 +398,11 @@ pub fn cmdList(
         const hist_store = try history_store.Store.init(allocator, history_path);
         defer hist_store.deinit();
 
-        var records_list = hist_store.loadLast(io, allocator, 1000) catch std.ArrayList(history_store.Record).empty;
+        var records_list = hist_store.loadLast(
+            io,
+            allocator,
+            1000,
+        ) catch std.ArrayList(history_store.Record).empty;
         defer {
             for (records_list.items) |r| r.deinit(allocator);
             records_list.deinit(allocator);
@@ -491,7 +517,11 @@ pub fn cmdList(
     const hist_store = try history_store.Store.init(allocator, history_path);
     defer hist_store.deinit();
 
-    var records_list = hist_store.loadLast(io, allocator, 1000) catch std.ArrayList(history_store.Record).empty;
+    var records_list = hist_store.loadLast(
+        io,
+        allocator,
+        1000,
+    ) catch std.ArrayList(history_store.Record).empty;
     defer {
         for (records_list.items) |r| r.deinit(allocator);
         records_list.deinit(allocator);

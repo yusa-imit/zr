@@ -47,7 +47,13 @@ pub fn cmdAlias(
     }
 }
 
-fn cmdAliasList(io: std.Io, allocator: Allocator, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
+fn cmdAliasList(
+    io: std.Io,
+    allocator: Allocator,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) !u8 {
     _ = ew;
     var config = try AliasConfig.load(io, allocator);
     defer config.deinit();

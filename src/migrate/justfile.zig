@@ -35,7 +35,11 @@ const TaskMetadata = struct {
 /// - Tag inference from recipe names
 /// - Environment variable extraction
 /// - Parallel/sequential pattern detection
-pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, justfile_path: []const u8) ![]const u8 {
+pub fn parseToZrToml(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    justfile_path: []const u8,
+) ![]const u8 {
     const file = try std.Io.Dir.cwd().openFile(io, justfile_path, .{});
     defer file.close(io);
 

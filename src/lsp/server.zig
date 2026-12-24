@@ -119,7 +119,11 @@ pub const Server = struct {
     }
 
     /// Handle JSON-RPC notification (no response expected)
-    fn handleNotification(self: *Server, io: std.Io, notification: jsonrpc_types.Notification) !?[]const u8 {
+    fn handleNotification(
+        self: *Server,
+        io: std.Io,
+        notification: jsonrpc_types.Notification,
+    ) !?[]const u8 {
         if (std.mem.eql(u8, notification.method, "initialized")) {
             try handlers.handleInitialized();
             return null;

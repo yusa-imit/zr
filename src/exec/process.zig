@@ -130,7 +130,10 @@ fn timeoutWatcher(io: std.Io, ctx: TimeoutCtx) void {
     // exit naturally). Checking real elapsed time each iteration keeps the
     // watcher accurate regardless of scheduling jitter.
     const slice_ms: u64 = 50;
-    const deadline_ms = std.Io.Timestamp.now(io, .real).toMilliseconds() + @as(i64, @intCast(ctx.timeout_ms));
+    const deadline_ms = std.Io.Timestamp.now(
+        io,
+        .real,
+    ).toMilliseconds() + @as(i64, @intCast(ctx.timeout_ms));
     while (std.Io.Timestamp.now(io, .real).toMilliseconds() < deadline_ms) {
         if (ctx.done.load(.acquire)) return; // child already exited normally
         io.sleep(.fromNanoseconds(slice_ms * std.time.ns_per_ms), .awake) catch return;
@@ -265,7 +268,11 @@ fn controlWatcher(io: std.Io, ctx: ControlWatcherCtx) void {
 /// Run a shell command and wait for it to complete.
 /// Inherits stdin/stdout/stderr from parent (user sees output in real-time).
 /// Uses `sh -c <cmd>` to support pipes, redirects, and shell builtins.
-pub fn run(io: std.Io, allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!ProcessResult {
+pub fn run(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: ProcessConfig,
+) ProcessError!ProcessResult {
     if (config.cmd.len == 0) return error.InvalidCommand;
 
     const start_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();

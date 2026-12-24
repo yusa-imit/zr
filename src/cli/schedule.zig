@@ -314,7 +314,11 @@ fn getScheduleData(allocator: Allocator) ![]const u8 {
     return try std.fs.path.join(allocator, &.{ home, ".zr", "schedules.json" });
 }
 
-fn loadSchedules(io: std.Io, allocator: Allocator, path: []const u8) !std.StringHashMap(ScheduleEntry) {
+fn loadSchedules(
+    io: std.Io,
+    allocator: Allocator,
+    path: []const u8,
+) !std.StringHashMap(ScheduleEntry) {
     var schedules = std.StringHashMap(ScheduleEntry).init(allocator);
 
     // Try to read existing file

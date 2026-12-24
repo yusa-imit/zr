@@ -1058,8 +1058,18 @@ test "evalCondition: env equality" {
     };
 
     // Double-quoted rhs
-    try std.testing.expect(try evalCondition(io, allocator, "env.NODE_ENV == \"production\"", &pairs));
-    try std.testing.expect(!try evalCondition(io, allocator, "env.NODE_ENV == \"staging\"", &pairs));
+    try std.testing.expect(try evalCondition(
+        io,
+        allocator,
+        "env.NODE_ENV == \"production\"",
+        &pairs,
+    ));
+    try std.testing.expect(!try evalCondition(
+        io,
+        allocator,
+        "env.NODE_ENV == \"staging\"",
+        &pairs,
+    ));
 
     // Single-quoted rhs
     try std.testing.expect(try evalCondition(io, allocator, "env.DEBUG == 'false'", &pairs));
@@ -1463,19 +1473,54 @@ test "evalCondition: semver.gte" {
     const allocator = std.testing.allocator;
 
     // Equal versions
-    try std.testing.expect(try evalCondition(io, allocator, "semver.gte(\"1.2.3\", \"1.2.3\")", null));
+    try std.testing.expect(try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.2.3\", \"1.2.3\")",
+        null,
+    ));
 
     // Greater major version
-    try std.testing.expect(try evalCondition(io, allocator, "semver.gte(\"2.0.0\", \"1.9.9\")", null));
-    try std.testing.expect(!try evalCondition(io, allocator, "semver.gte(\"1.0.0\", \"2.0.0\")", null));
+    try std.testing.expect(try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"2.0.0\", \"1.9.9\")",
+        null,
+    ));
+    try std.testing.expect(!try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.0.0\", \"2.0.0\")",
+        null,
+    ));
 
     // Greater minor version
-    try std.testing.expect(try evalCondition(io, allocator, "semver.gte(\"1.5.0\", \"1.2.3\")", null));
-    try std.testing.expect(!try evalCondition(io, allocator, "semver.gte(\"1.2.0\", \"1.5.0\")", null));
+    try std.testing.expect(try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.5.0\", \"1.2.3\")",
+        null,
+    ));
+    try std.testing.expect(!try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.2.0\", \"1.5.0\")",
+        null,
+    ));
 
     // Greater patch version
-    try std.testing.expect(try evalCondition(io, allocator, "semver.gte(\"1.2.5\", \"1.2.3\")", null));
-    try std.testing.expect(!try evalCondition(io, allocator, "semver.gte(\"1.2.1\", \"1.2.3\")", null));
+    try std.testing.expect(try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.2.5\", \"1.2.3\")",
+        null,
+    ));
+    try std.testing.expect(!try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.2.1\", \"1.2.3\")",
+        null,
+    ));
 
     // With single quotes
     try std.testing.expect(try evalCondition(io, allocator, "semver.gte('2.0.0', '1.0.0')", null));

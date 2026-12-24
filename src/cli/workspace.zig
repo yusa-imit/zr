@@ -42,7 +42,11 @@ pub fn resolveWorkspaceMembers(
                     const last_slash = std.mem.lastIndexOfScalar(u8, pattern[0..i], std.fs.path.sep);
                     if (last_slash) |idx| {
                         const base_path = pattern[0..idx];
-                        break :blk std.Io.Dir.openDirAbsolute(io, base_path, .{ .iterate = true }) catch {
+                        break :blk std.Io.Dir.openDirAbsolute(
+                            io,
+                            base_path,
+                            .{ .iterate = true },
+                        ) catch {
                             continue;
                         };
                     }
@@ -68,7 +72,12 @@ pub fn resolveWorkspaceMembers(
             };
 
             // Use glob.findDirs to resolve directories matching the pattern
-            const matching_dirs = glob.findDirs(io, allocator, base_dir, relative_pattern) catch continue;
+            const matching_dirs = glob.findDirs(
+                io,
+                allocator,
+                base_dir,
+                relative_pattern,
+            ) catch continue;
             defer {
                 for (matching_dirs) |d| allocator.free(d);
                 allocator.free(matching_dirs);
@@ -169,11 +178,23 @@ pub fn cmdWorkspaceList(
     }
 
     // Fall back to regular workspace configuration
-    var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse return 1;
+    var config = (try common.loadConfig(
+        io,
+        allocator,
+        config_path,
+        null,
+        ew,
+        use_color,
+    )) orelse return 1;
     defer config.deinit();
 
     const ws = config.workspace orelse {
-        try color.printError(ew, use_color, "workspace: no [workspace] section in {s}\n\n  Hint: Add [workspace] members = [\"packages/*\"] to your zr.toml\n", .{config_path});
+        try color.printError(
+            ew,
+            use_color,
+            "workspace: no [workspace] section in {s}\n\n  Hint: Add [workspace] members = [\"packages/*\"] to your zr.toml\n",
+            .{config_path},
+        );
         return 1;
     };
 
@@ -247,11 +268,23 @@ pub fn cmdWorkspaceRun(
     const members = if (members_from_synthetic) |mfs| blk: {
         break :blk mfs;
     } else blk: {
-        const root_config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, use_color)) orelse return 1;
+        const root_config = (try common.loadConfig(
+            io,
+            allocator,
+            config_path,
+            profile_name,
+            ew,
+            use_color,
+        )) orelse return 1;
         root_config_opt = root_config;
 
         const ws = root_config.workspace orelse {
-            try color.printError(ew, use_color, "workspace: no [workspace] section in {s}\n\n  Hint: Add [workspace] members = [\"packages/*\"] to your zr.toml\n", .{config_path});
+            try color.printError(
+                ew,
+                use_color,
+                "workspace: no [workspace] section in {s}\n\n  Hint: Add [workspace] members = [\"packages/*\"] to your zr.toml\n",
+                .{config_path},
+            );
             return 1;
         };
 
@@ -261,7 +294,12 @@ pub fn cmdWorkspaceRun(
     // Note: members will be freed by the defers above
 
     if (members.len == 0) {
-        try color.printError(ew, use_color, "workspace: no member directories found\n\n  Hint: Check your [workspace] members patterns\n", .{});
+        try color.printError(
+            ew,
+            use_color,
+            "workspace: no member directories found\n\n  Hint: Check your [workspace] members patterns\n",
+            .{},
+        );
         return 1;
     }
 
@@ -274,8 +312,19 @@ pub fn cmdWorkspaceRun(
         const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch ".";
         defer allocator.free(cwd);
 
-        affected_result_opt = affected_mod.detectAffected(io, allocator, base_ref, members, cwd) catch |err| {
-            try color.printError(ew, use_color, "workspace: affected detection failed: {s}\n\n  Hint: Ensure git is installed and {s} is a valid git reference\n", .{ @errorName(err), base_ref });
+        affected_result_opt = affected_mod.detectAffected(
+            io,
+            allocator,
+            base_ref,
+            members,
+            cwd,
+        ) catch |err| {
+            try color.printError(
+                ew,
+                use_color,
+                "workspace: affected detection failed: {s}\n\n  Hint: Ensure git is installed and {s} is a valid git reference\n",
+                .{ @errorName(err), base_ref },
+            );
             return 1;
         };
 
@@ -373,7 +422,12 @@ pub fn cmdWorkspaceRun(
 
         var member_config = loader.loadFromFile(io, allocator, member_cfg) catch |err| {
             if (err == error.FileNotFound) continue;
-            try color.printError(ew, use_color, "workspace: failed to load {s}: {s}\n", .{ member_cfg, @errorName(err) });
+            try color.printError(
+                ew,
+                use_color,
+                "workspace: failed to load {s}: {s}\n",
+                .{ member_cfg, @errorName(err) },
+            );
             overall_success = false;
             continue;
         };
@@ -394,7 +448,13 @@ pub fn cmdWorkspaceRun(
 
         if (dry_run) {
             try color.printBold(w, use_color, "\n── {s} (dry-run) ──\n", .{member_path});
-            var plan = try scheduler.planDryRun(io, allocator, &member_config, &[_][]const u8{task_name}, false);
+            var plan = try scheduler.planDryRun(
+                io,
+                allocator,
+                &member_config,
+                &[_][]const u8{task_name},
+                false,
+            );
             defer plan.deinit();
             for (plan.levels, 0..) |level, li| {
                 try w.print("  Level {d}: ", .{li});
@@ -419,8 +479,19 @@ pub fn cmdWorkspaceRun(
             .dry_run = false,
         };
         const task_names = [_][]const u8{task_name};
-        var result = scheduler.run(io, allocator, &member_config, &task_names, sched_cfg) catch |err| {
-            try color.printError(ew, use_color, "workspace: {s}: failed: {s}\n", .{ member_path, @errorName(err) });
+        var result = scheduler.run(
+            io,
+            allocator,
+            &member_config,
+            &task_names,
+            sched_cfg,
+        ) catch |err| {
+            try color.printError(
+                ew,
+                use_color,
+                "workspace: {s}: failed: {s}\n",
+                .{ member_path, @errorName(err) },
+            );
             overall_success = false;
             if (effective_json) {
                 const JsonObj2 = sailor.fmt.JsonObject(*std.Io.Writer);
@@ -461,7 +532,12 @@ pub fn cmdWorkspaceRun(
         if (effective_json) {
             try w.print("],\"ran\":0,\"skipped\":{d},\"success\":false}}\n", .{skip_count});
         } else {
-            try color.printError(ew, use_color, "workspace: no members define task '{s}'\n", .{task_name});
+            try color.printError(
+                ew,
+                use_color,
+                "workspace: no members define task '{s}'\n",
+                .{task_name},
+            );
         }
         return 1;
     }
@@ -571,7 +647,13 @@ pub fn cmdWorkspaceRunFiltered(
             .dry_run = false,
         };
         const task_names = [_][]const u8{task_name};
-        var result = scheduler.run(io, allocator, &member_config, &task_names, sched_cfg) catch |err| {
+        var result = scheduler.run(
+            io,
+            allocator,
+            &member_config,
+            &task_names,
+            sched_cfg,
+        ) catch |err| {
             try color.printError(ew, use_color, "workspace: {s}: failed: {s}\n", .{ member_path, @errorName(err) });
             overall_success = false;
             if (effective_json) {
@@ -810,7 +892,10 @@ test "cmdWorkspaceList: no workspace section returns error" {
     defer allocator.free(tmp_path);
 
     // Write a zr.toml with tasks but no [workspace] section
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "[tasks.build]\ncmd = \"make\"\n" });
+    try tmp.dir.writeFile(
+        io,
+        .{ .sub_path = "zr.toml", .data = "[tasks.build]\ncmd = \"make\"\n" },
+    );
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
     defer allocator.free(config_path);

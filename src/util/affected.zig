@@ -95,7 +95,12 @@ fn getChangedFiles(
         .stderr = .ignore,
     });
 
-    const stdout = try fs_util.readToEndAlloc(io, child.stdout.?, allocator, 10 * 1024 * 1024); // 10MB max
+    const stdout = try fs_util.readToEndAlloc(
+        io,
+        child.stdout.?,
+        allocator,
+        10 * 1024 * 1024,
+    ); // 10MB max
     defer allocator.free(stdout);
 
     const term = try child.wait(io);

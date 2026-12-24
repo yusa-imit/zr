@@ -1044,5 +1044,8 @@ test "960: default output_mode (no config) streams task output to terminal" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "default_mode") != null);
     // No log file should be created (default is not stream-to-file)
     const log_file_result = tmp.dir.openFile(io, "default_mode.log", .{});
-    if (log_file_result) |_| return error.TestUnexpectedResult else |err| try std.testing.expectEqual(error.FileNotFound, err);
+    if (log_file_result) |_| return error.TestUnexpectedResult else |err| try std.testing.expectEqual(
+        error.FileNotFound,
+        err,
+    );
 }

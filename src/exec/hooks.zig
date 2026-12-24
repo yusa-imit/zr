@@ -139,7 +139,10 @@ pub const HookExecutor = struct {
                 .exit_code = 255,
                 .stdout = try self.allocator.dupe(u8, ""),
                 .stderr = stderr,
-                .duration_ms = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds() - start_time),
+                .duration_ms = @intCast(std.Io.Timestamp.now(
+                    io,
+                    .real,
+                ).toMilliseconds() - start_time),
             };
         };
 

@@ -95,7 +95,11 @@ fn cmdCodeownersGenerate(
     if (config.workspace) |ws| {
         // Discover workspace members for all patterns
         for (ws.members) |pattern| {
-            const members = config_loader.discoverWorkspaceMembers(io, allocator, pattern) catch |err| {
+            const members = config_loader.discoverWorkspaceMembers(
+                io,
+                allocator,
+                pattern,
+            ) catch |err| {
                 try color.printError(ew, use_color, "Failed to discover workspace members for pattern '{s}': {s}\n", .{ pattern, @errorName(err) });
                 return 1;
             };

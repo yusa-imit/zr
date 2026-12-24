@@ -136,7 +136,13 @@ pub const TuiRunner = struct {
     }
 
     /// Append a log line to a task (thread-safe).
-    pub fn appendTaskLog(self: *TuiRunner, io: std.Io, name: []const u8, text: []const u8, is_stderr: bool) !void {
+    pub fn appendTaskLog(
+        self: *TuiRunner,
+        io: std.Io,
+        name: []const u8,
+        text: []const u8,
+        is_stderr: bool,
+    ) !void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
 
@@ -149,7 +155,13 @@ pub const TuiRunner = struct {
     }
 
     /// Mark task as complete with exit code and duration.
-    pub fn completeTask(self: *TuiRunner, io: std.Io, name: []const u8, exit_code: u8, duration_ms: u64) void {
+    pub fn completeTask(
+        self: *TuiRunner,
+        io: std.Io,
+        name: []const u8,
+        exit_code: u8,
+        duration_ms: u64,
+    ) void {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
 
@@ -180,7 +192,13 @@ pub const TuiRunner = struct {
     }
 
     /// Render the TUI screen to the writer using sailor.tui widgets.
-    pub fn render(self: *TuiRunner, io: std.Io, w: anytype, use_color: bool, terminal_height: usize) !void {
+    pub fn render(
+        self: *TuiRunner,
+        io: std.Io,
+        w: anytype,
+        use_color: bool,
+        terminal_height: usize,
+    ) !void {
         if (self.profiler) |*p| {
             try p.beginScope("render_frame");
         }

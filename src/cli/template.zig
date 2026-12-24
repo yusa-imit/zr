@@ -434,7 +434,11 @@ test "template reply: a line exactly the buffer size is accepted" {
 }
 
 /// List built-in templates (separate from user-defined templates in zr.toml)
-pub fn listBuiltinTemplates(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8) !u8 {
+pub fn listBuiltinTemplates(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+) !u8 {
     _ = allocator;
     _ = args;
 

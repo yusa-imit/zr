@@ -255,11 +255,20 @@ pub fn clearSyntheticWorkspace(io: std.Io, allocator: std.mem.Allocator) !void {
 
 /// Determine the root path (parent directory common to all repos).
 /// For simplicity, we use the current working directory as root.
-fn getRootPath(io: std.Io, allocator: std.mem.Allocator, repos: []const types.RepoConfig) ![]const u8 {
+fn getRootPath(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    repos: []const types.RepoConfig,
+) ![]const u8 {
     _ = repos; // Not used in this simple implementation
     // In a real implementation, you'd find the common prefix of all repo paths
     // For now, just use cwd
-    return fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch try allocator.dupe(u8, ".");
+    return fs_util.realpathAlloc(
+        io,
+        std.Io.Dir.cwd(),
+        allocator,
+        ".",
+    ) catch try allocator.dupe(u8, ".");
 }
 
 // ========== TESTS ==========

@@ -86,7 +86,10 @@ test "189: conformance with --fix applies automatic fixes" {
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
     // Create file with banned import
-    try tmp.dir.writeFile(io, .{ .sub_path = "test.js", .data = "import evil from 'evil-package';\n" });
+    try tmp.dir.writeFile(
+        io,
+        .{ .sub_path = "test.js", .data = "import evil from 'evil-package';\n" },
+    );
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);

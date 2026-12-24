@@ -295,7 +295,13 @@ fn collectLinuxMetrics(io: std.Io, allocator: Allocator, pid: std.posix.pid_t, n
     const status_path = try std.fs.path.join(allocator, &[_][]const u8{ "/proc", pid_str, "status" });
     defer allocator.free(status_path);
 
-    if (fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, status_path, 64 * 1024)) |status_content| {
+    if (fs_util.readFileAlloc(
+        io,
+        std.Io.Dir.cwd(),
+        allocator,
+        status_path,
+        64 * 1024,
+    )) |status_content| {
         defer allocator.free(status_content);
         // Try to get VmRSS (resident set size) - this is the current physical memory
         if (try extractStatusValue(status_content, "VmRSS:")) |vmrss_kb| {
@@ -333,7 +339,13 @@ fn collectLinuxMetrics(io: std.Io, allocator: Allocator, pid: std.posix.pid_t, n
         const stat_path = try std.fs.path.join(allocator, &[_][]const u8{ "/proc", pid_str, "stat" });
         defer allocator.free(stat_path);
 
-        if (fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, stat_path, 8 * 1024)) |stat_content| {
+        if (fs_util.readFileAlloc(
+            io,
+            std.Io.Dir.cwd(),
+            allocator,
+            stat_path,
+            8 * 1024,
+        )) |stat_content| {
             defer allocator.free(stat_content);
 
             // Parse /proc/[pid]/stat to get utime (field 14) and stime (field 15)

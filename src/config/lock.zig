@@ -93,7 +93,13 @@ pub fn generateLockFile(
 
 /// Parse an existing lock file from disk.
 pub fn parseLockFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !LockFile {
-    const file_data = try fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, path, 10 * 1024 * 1024);
+    const file_data = try fs_util.readFileAlloc(
+        io,
+        std.Io.Dir.cwd(),
+        allocator,
+        path,
+        10 * 1024 * 1024,
+    );
     defer allocator.free(file_data);
 
     // Simple TOML parsing for lock file structure
@@ -720,7 +726,13 @@ test "generateLockFile creates valid TOML file" {
     try generateLockFile(io, std.testing.allocator, test_path, &deps, "1.82.0");
 
     // Verify file exists and has content
-    const file_data = try fs_util.readFileAlloc(io, std.Io.Dir.cwd(), std.testing.allocator, test_path, 1024 * 1024);
+    const file_data = try fs_util.readFileAlloc(
+        io,
+        std.Io.Dir.cwd(),
+        std.testing.allocator,
+        test_path,
+        1024 * 1024,
+    );
     defer std.testing.allocator.free(file_data);
 
     try std.testing.expect(std.mem.indexOf(u8, file_data, "[metadata]") != null);

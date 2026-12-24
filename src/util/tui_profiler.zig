@@ -93,7 +93,11 @@ pub const TuiProfiler = struct {
     ) !Self {
         return Self{
             .allocator = allocator,
-            .render_profiler = try sailor.profiler.Profiler.init(allocator, io, render_threshold_ms),
+            .render_profiler = try sailor.profiler.Profiler.init(
+                allocator,
+                io,
+                render_threshold_ms,
+            ),
             .memory_tracker = try sailor.profiler.MemoryTracker.init(allocator, io),
             .event_profiler = try sailor.profiler.EventLoopProfiler.init(allocator, io, event_threshold_ms),
             .enabled = true,
@@ -593,7 +597,12 @@ test "TuiProfiler event percentile calculation" {
 test "TuiProfiler slow event detection" {
     const io = std.testing.io;
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(io, allocator, 16.0, 5.0); // 5ms event threshold
+    var profiler = try TuiProfiler.initWithThresholds(
+        io,
+        allocator,
+        16.0,
+        5.0,
+    ); // 5ms event threshold
     defer profiler.deinit();
 
     // Fast event (minimal sleep to avoid threshold)

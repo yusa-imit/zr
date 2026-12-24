@@ -35,7 +35,12 @@ test "26000: zr completion --install bash appends eval line to ~/.bashrc" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Check that ~/.bashrc was created/modified
-    const bashrc_content = tmp.dir.readFileAlloc(io, ".bashrc", allocator, .limited(4096)) catch |err| {
+    const bashrc_content = tmp.dir.readFileAlloc(
+        io,
+        ".bashrc",
+        allocator,
+        .limited(4096),
+    ) catch |err| {
         if (err == error.FileNotFound) {
             return error.BashrcNotCreated;
         }
@@ -68,7 +73,12 @@ test "26001: zr completion --install zsh appends eval line to ~/.zshrc" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Check that ~/.zshrc was created/modified
-    const zshrc_content = tmp.dir.readFileAlloc(io, ".zshrc", allocator, .limited(4096)) catch |err| {
+    const zshrc_content = tmp.dir.readFileAlloc(
+        io,
+        ".zshrc",
+        allocator,
+        .limited(4096),
+    ) catch |err| {
         if (err == error.FileNotFound) {
             return error.ZshrcNotCreated;
         }
@@ -111,7 +121,12 @@ test "26002: zr completion --install fish creates ~/.config/fish/completions/zr.
     defer fish_dir.close(io);
 
     // Check that zr.fish was created
-    const zr_fish_content = fish_dir.readFileAlloc(io, "zr.fish", allocator, .limited(8192)) catch |err| {
+    const zr_fish_content = fish_dir.readFileAlloc(
+        io,
+        "zr.fish",
+        allocator,
+        .limited(8192),
+    ) catch |err| {
         if (err == error.FileNotFound) {
             return error.ZrFishNotCreated;
         }

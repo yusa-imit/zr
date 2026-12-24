@@ -309,6 +309,12 @@ test "cmdAnalyticsTui help" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    const result = try cmdAnalyticsTui(io, allocator, &.{"--help"}, &out_w.interface, &err_w.interface);
+    const result = try cmdAnalyticsTui(
+        io,
+        allocator,
+        &.{"--help"},
+        &out_w.interface,
+        &err_w.interface,
+    );
     try std.testing.expectEqual(@as(u8, 0), result);
 }

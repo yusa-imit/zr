@@ -48,7 +48,10 @@ pub const ResourceUsage = struct {
 
 /// Get current resource usage for a process.
 /// Returns null if monitoring is not supported on this platform or PID not found.
-pub fn getProcessUsage(io: std.Io, pid: if (builtin.os.tag == .windows) std.os.windows.HANDLE else std.posix.pid_t) ?ResourceUsage {
+pub fn getProcessUsage(
+    io: std.Io,
+    pid: if (builtin.os.tag == .windows) std.os.windows.HANDLE else std.posix.pid_t,
+) ?ResourceUsage {
     switch (comptime builtin.os.tag) {
         .linux => return getProcessUsageLinux(io, pid),
         .macos => return getProcessUsageMacOS(pid),
@@ -332,7 +335,11 @@ pub const HardLimitHandle = switch (builtin.os.tag) {
 
 /// Create hard resource limits for a process (must be called BEFORE spawning).
 /// Returns a handle that must be cleaned up with deinit().
-pub fn createHardLimits(io: std.Io, allocator: std.mem.Allocator, config: HardLimitConfig) !HardLimitHandle {
+pub fn createHardLimits(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: HardLimitConfig,
+) !HardLimitHandle {
     switch (comptime builtin.os.tag) {
         .linux => return createCgroupV2(io, allocator, config),
         .windows => return createJobObject(config),
@@ -354,7 +361,11 @@ pub fn applyHardLimits(io: std.Io, handle: *HardLimitHandle, pid: anytype) !void
 // Linux cgroups v2 implementation
 // ============================================================================
 
-fn createCgroupV2(io: std.Io, allocator: std.mem.Allocator, config: HardLimitConfig) !HardLimitHandle {
+fn createCgroupV2(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: HardLimitConfig,
+) !HardLimitHandle {
     if (config.max_memory_bytes == null and config.max_cpu_cores == null) {
         return HardLimitHandle{ .cgroup_path = null, .allocator = allocator };
     }
@@ -430,7 +441,11 @@ fn createCgroupV2(io: std.Io, allocator: std.mem.Allocator, config: HardLimitCon
         const limit_str = try std.fmt.allocPrint(allocator, "{d} {d}\n", .{ quota, period });
         defer allocator.free(limit_str);
 
-        const file = std.Io.Dir.openFileAbsolute(io, cpu_max_path, .{ .mode = .write_only }) catch |err| {
+        const file = std.Io.Dir.openFileAbsolute(
+            io,
+            cpu_max_path,
+            .{ .mode = .write_only },
+        ) catch |err| {
             fs_util.deleteTreeAbsolute(io, cgroup_path) catch {};
             allocator.free(cgroup_path);
             if (err == error.AccessDenied) {

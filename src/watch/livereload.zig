@@ -233,7 +233,11 @@ pub const LiveReloadServer = struct {
             }
 
             // Spawn handler for this connection
-            const handler_thread = std.Thread.spawn(.{}, handleClient, .{ self, io, client }) catch {
+            const handler_thread = std.Thread.spawn(
+                .{},
+                handleClient,
+                .{ self, io, client },
+            ) catch {
                 client.close(io);
                 continue;
             };

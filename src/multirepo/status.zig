@@ -146,7 +146,11 @@ const WorkingTreeStatus = struct {
     untracked: u32,
 };
 
-fn getWorkingTreeStatus(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !WorkingTreeStatus {
+fn getWorkingTreeStatus(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    path: []const u8,
+) !WorkingTreeStatus {
     var argv = [_][]const u8{ "git", "-C", path, "status", "--porcelain" };
 
     var child = try subprocess.spawn(io, allocator, .{

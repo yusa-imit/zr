@@ -256,7 +256,12 @@ test "workspace: symlink to member directory resolves correctly" {
     const link_path = try std.fs.path.join(std.testing.allocator, &.{ tmp_path, "linked_project" });
     defer std.testing.allocator.free(link_path);
 
-    tmp.dir.symLink(io, real_project_path, "linked_project", .{ .is_directory = true }) catch |err| {
+    tmp.dir.symLink(
+        io,
+        real_project_path,
+        "linked_project",
+        .{ .is_directory = true },
+    ) catch |err| {
         if (err == error.AccessDenied or err == error.Unexpected) return error.SkipZigTest;
         return err;
     };

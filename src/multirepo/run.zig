@@ -356,7 +356,10 @@ fn runTaskInRepo(
                 .repo_name = try allocator.dupe(u8, std.fs.path.basename(repo_path)),
                 .task_name = try allocator.dupe(u8, task_name),
                 .success = false,
-                .duration_ms = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds() - start_time),
+                .duration_ms = @intCast(std.Io.Timestamp.now(
+                    io,
+                    .real,
+                ).toMilliseconds() - start_time),
                 .error_message = error_msg,
             };
         };
@@ -366,7 +369,10 @@ fn runTaskInRepo(
             else => false,
         };
 
-        const duration_ms: u64 = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds() - start_time);
+        const duration_ms: u64 = @intCast(std.Io.Timestamp.now(
+            io,
+            .real,
+        ).toMilliseconds() - start_time);
 
         return RepoTaskResult{
             .repo_name = try allocator.dupe(u8, std.fs.path.basename(repo_path)),

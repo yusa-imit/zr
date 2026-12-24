@@ -37,7 +37,13 @@ pub fn printHelp(w: *std.Io.Writer) !void {
 }
 
 /// Execute the failures command to view captured failure reports.
-pub fn cmdFailures(io: std.Io, allocator: std.mem.Allocator, options: FailuresOptions, _: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+pub fn cmdFailures(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    options: FailuresOptions,
+    _: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !u8 {
     var mgr = try replay.ReplayManager.init(allocator, options.storage_dir);
     defer mgr.deinit();
 
@@ -105,7 +111,11 @@ pub fn cmdFailuresClear(io: std.Io, allocator: std.mem.Allocator, options: Failu
     const count = mgr.failures.count();
 
     // Delete all JSON files from disk
-    const dir = std.Io.Dir.cwd().openDir(io, options.storage_dir, .{ .iterate = true }) catch |err| {
+    const dir = std.Io.Dir.cwd().openDir(
+        io,
+        options.storage_dir,
+        .{ .iterate = true },
+    ) catch |err| {
         if (err == error.FileNotFound) {
             try ew.print("No failure reports to clear.\n", .{});
             return 0;

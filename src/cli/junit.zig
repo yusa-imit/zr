@@ -27,7 +27,11 @@ pub fn writeJunitXml(
     // <testsuites>
     {
         var tmp: [256]u8 = undefined;
-        const header = try std.fmt.bufPrint(&tmp, "<testsuites name=\"zr\" tests=\"{d}\" failures=\"{d}\" errors=\"0\" skipped=\"{d}\" time=\"{d:.3}\">\n", .{ tests_count, failures, skipped, total_secs });
+        const header = try std.fmt.bufPrint(
+            &tmp,
+            "<testsuites name=\"zr\" tests=\"{d}\" failures=\"{d}\" errors=\"0\" skipped=\"{d}\" time=\"{d:.3}\">\n",
+            .{ tests_count, failures, skipped, total_secs },
+        );
         try buf.appendSlice(allocator, header);
     }
 

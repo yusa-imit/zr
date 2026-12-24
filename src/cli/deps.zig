@@ -18,7 +18,13 @@ const ToolKind = toolchain_types.ToolKind;
 const ToolVersion = toolchain_types.ToolVersion;
 
 /// Handle `zr deps` subcommands
-pub fn handle(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
+pub fn handle(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !void {
     if (args.len < 3) {
         try printUsage(w);
         return;

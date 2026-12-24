@@ -664,7 +664,12 @@ test "1023: save creates backup before modifying config" {
     try std.testing.expectEqual(@as(u32, 0), result.exit_code);
 
     // Verify the task was added to zr.toml
-    const updated_content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(1024 * 1024));
+    const updated_content = try tmp.dir.readFileAlloc(
+        io,
+        "zr.toml",
+        allocator,
+        .limited(1024 * 1024),
+    );
     defer allocator.free(updated_content);
     try std.testing.expect(std.mem.indexOf(u8, updated_content, "backup_test") != null);
     try std.testing.expect(std.mem.indexOf(u8, updated_content, "echo test") != null);

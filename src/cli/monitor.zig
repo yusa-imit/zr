@@ -540,7 +540,10 @@ fn monitoringLoop(io: std.Io, ctx: MonitorContext) !void {
         try ctx.dashboard.render(io);
 
         // Sleep for update interval
-        try io.sleep(.fromNanoseconds(ctx.dashboard.update_interval_ms * std.time.ns_per_ms), .awake);
+        try io.sleep(
+            .fromNanoseconds(ctx.dashboard.update_interval_ms * std.time.ns_per_ms),
+            .awake,
+        );
     }
 
     // Final render

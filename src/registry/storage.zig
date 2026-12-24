@@ -88,7 +88,12 @@ pub const Storage = struct {
         };
         defer file.close(io);
 
-        const content = try fs_util.readToEndAlloc(io, file, self.allocator, 10 * 1024 * 1024); // 10MB max
+        const content = try fs_util.readToEndAlloc(
+            io,
+            file,
+            self.allocator,
+            10 * 1024 * 1024,
+        ); // 10MB max
         defer self.allocator.free(content);
 
         // Parse JSON array of plugins.

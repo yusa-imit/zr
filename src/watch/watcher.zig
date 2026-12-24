@@ -233,7 +233,12 @@ const PollingWatcher = struct {
     const Self = @This();
 
     /// Initialize the watcher. Takes an initial mtime snapshot.
-    pub fn init(io: std.Io, allocator: std.mem.Allocator, paths: []const []const u8, poll_ms: u64) !Self {
+    pub fn init(
+        io: std.Io,
+        allocator: std.mem.Allocator,
+        paths: []const []const u8,
+        poll_ms: u64,
+    ) !Self {
         var self = Self{
             .allocator = allocator,
             .paths = paths,

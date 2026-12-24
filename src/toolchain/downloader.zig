@@ -22,7 +22,12 @@ pub fn resolveDownloadUrl(allocator: std.mem.Allocator, kind: ToolKind, version:
 // Note: Language-specific download URL resolution logic has been moved to src/lang/*.zig providers
 
 /// Download a file from a URL to a destination path
-pub fn downloadFile(io: std.Io, allocator: std.mem.Allocator, url: []const u8, dest_path: []const u8) !void {
+pub fn downloadFile(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    url: []const u8,
+    dest_path: []const u8,
+) !void {
     // Use curl via std.process.Child for now
     // Zig std.http.Client would be ideal but has limitations in 0.15
     const result = try subprocess.run(io, allocator, .{

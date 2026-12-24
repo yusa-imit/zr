@@ -323,7 +323,11 @@ fn handleRunTask(io: std.Io, allocator: std.mem.Allocator, params_json: []const 
     }
 }
 
-fn handleValidateConfig(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleValidateConfig(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    params_json: []const u8,
+) !ToolResult {
     const config_path = parseStringParam(params_json, "config_path", "zr.toml");
 
     var stdout: std.Io.Writer.Allocating = .init(allocator);
@@ -439,7 +443,11 @@ fn handleShowGraph(io: std.Io, allocator: std.mem.Allocator, params_json: []cons
     }
 }
 
-fn handleRunWorkflow(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleRunWorkflow(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    params_json: []const u8,
+) !ToolResult {
     const workflow_name = parseStringParam(params_json, "workflow", "");
     const config_path = parseStringParam(params_json, "config_path", "zr.toml");
 
@@ -511,7 +519,11 @@ fn handleRunWorkflow(io: std.Io, allocator: std.mem.Allocator, params_json: []co
     }
 }
 
-fn handleTaskHistory(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleTaskHistory(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    params_json: []const u8,
+) !ToolResult {
     _ = params_json; // history doesn't take parameters
 
     var stdout: std.Io.Writer.Allocating = .init(allocator);
@@ -552,7 +564,11 @@ fn handleTaskHistory(io: std.Io, allocator: std.mem.Allocator, params_json: []co
     }
 }
 
-fn handleEstimateDuration(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleEstimateDuration(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    params_json: []const u8,
+) !ToolResult {
     const task_name = parseStringParam(params_json, "task", "");
     const config_path = parseStringParam(params_json, "config_path", "zr.toml");
 
@@ -603,7 +619,11 @@ fn handleEstimateDuration(io: std.Io, allocator: std.mem.Allocator, params_json:
     }
 }
 
-fn handleGenerateConfig(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleGenerateConfig(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    params_json: []const u8,
+) !ToolResult {
     _ = params_json; // generate_config uses current directory, no params needed
 
     var stdout: std.Io.Writer.Allocating = .init(allocator);
@@ -669,7 +689,10 @@ fn handleGenerateConfig(io: std.Io, allocator: std.mem.Allocator, params_json: [
 test "handleTool: unknown tool returns error" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
-    try std.testing.expectError(error.MethodNotFound, handleTool(io, allocator, "unknown_tool", null));
+    try std.testing.expectError(
+        error.MethodNotFound,
+        handleTool(io, allocator, "unknown_tool", null),
+    );
 }
 
 test "handleTool: list_tasks calls real implementation" {

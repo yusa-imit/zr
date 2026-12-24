@@ -414,7 +414,12 @@ test "875: history file stores resource usage fields" {
     const history_path = try std.fs.path.join(allocator, &.{ tmp_path, ".zr_history" });
     defer allocator.free(history_path);
 
-    const history_content = try std.Io.Dir.cwd().readFileAlloc(io, history_path, allocator, .limited(1024 * 1024));
+    const history_content = try std.Io.Dir.cwd().readFileAlloc(
+        io,
+        history_path,
+        allocator,
+        .limited(1024 * 1024),
+    );
     defer allocator.free(history_content);
 
     // History format: timestamp\tname\tstatus\tduration\tcount\tretries\tpeak_mem\tavg_cpu

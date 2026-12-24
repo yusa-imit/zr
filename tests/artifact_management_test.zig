@@ -354,7 +354,12 @@ test "artifact: metadata includes timestamp field" {
             var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer ts_dir.close(io);
 
-            const manifest_content = ts_dir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
+            const manifest_content = ts_dir.readFileAlloc(
+                io,
+                "manifest.json",
+                allocator,
+                .limited(8192),
+            ) catch return;
             defer allocator.free(manifest_content);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest_content, "timestamp") != null or

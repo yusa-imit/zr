@@ -146,7 +146,12 @@ fn renderPicker(
     buf.setString(0, 1, query_line, stui.Style{ .fg = .bright_cyan });
 
     // Keyboard shortcuts
-    buf.setString(0, 2, "[arrows/j/k] Move  [/] Search  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_black });
+    buf.setString(
+        0,
+        2,
+        "[arrows/j/k] Move  [/] Search  [Enter] Run  [q] Quit",
+        stui.Style{ .fg = .bright_black },
+    );
 
     // Item list (left side or full width)
     const list_width = if (show_preview and screen_width > 60) screen_width / 2 else screen_width;

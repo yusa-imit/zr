@@ -35,7 +35,12 @@ pub fn cmdTools(
         try printToolsHelp(w, ew, use_color);
         return 0;
     } else {
-        try color.printError(ew, use_color, "✗ [Tools]: Unknown subcommand '{s}'\n\n  Hint: zr tools list | install | outdated | upgrade\n", .{sub});
+        try color.printError(
+            ew,
+            use_color,
+            "✗ [Tools]: Unknown subcommand '{s}'\n\n  Hint: zr tools list | install | outdated | upgrade\n",
+            .{sub},
+        );
         return 1;
     }
 }
@@ -547,7 +552,15 @@ test "cmdTools with empty subcommand shows help" {
     var err_w = stderr_file.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "" };
-    const exit_code = try cmdTools(io, allocator, "", args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdTools(
+        io,
+        allocator,
+        "",
+        args,
+        &out_w.interface,
+        &err_w.interface,
+        false,
+    );
 
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }
@@ -581,7 +594,14 @@ test "cmdToolsList returns 0 exit code" {
     var err_w = stderr_file.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "list" };
-    const exit_code = try cmdToolsList(io, allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsList(
+        io,
+        allocator,
+        args,
+        &out_w.interface,
+        &err_w.interface,
+        false,
+    );
 
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }

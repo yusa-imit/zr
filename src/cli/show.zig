@@ -503,7 +503,14 @@ pub fn cmdShow(
     output_opts: ShowOutputOptions,
 ) !u8 {
     // Load config
-    var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse return 1;
+    var config = (try common.loadConfig(
+        io,
+        allocator,
+        config_path,
+        null,
+        ew,
+        use_color,
+    )) orelse return 1;
     defer config.deinit();
 
     // Find task
@@ -1093,7 +1100,10 @@ test "streamProcessOutput filters lines while streaming" {
 
     // Create file with mixed content
     const test_file = try tmp.dir.createFile(io, "filter_test.txt", .{ .read = true });
-    try test_file.writeStreamingAll(io, "ERROR: line 1\nINFO: line 2\nERROR: line 3\nINFO: line 4\n");
+    try test_file.writeStreamingAll(
+        io,
+        "ERROR: line 1\nINFO: line 2\nERROR: line 3\nINFO: line 4\n",
+    );
     try fs_util.seekTo(io, test_file, 0);
 
     var out_buf: [4096]u8 = undefined;
@@ -1224,7 +1234,10 @@ test "streamProcessOutput preserves search highlighting" {
     defer tmp.cleanup();
 
     const test_file = try tmp.dir.createFile(io, "highlight_test.txt", .{ .read = true });
-    try test_file.writeStreamingAll(io, "This line has ERROR in it\nThis line has ERROR twice ERROR\n");
+    try test_file.writeStreamingAll(
+        io,
+        "This line has ERROR in it\nThis line has ERROR twice ERROR\n",
+    );
     try fs_util.seekTo(io, test_file, 0);
 
     var out_buf: [4096]u8 = undefined;

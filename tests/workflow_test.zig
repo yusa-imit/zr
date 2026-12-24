@@ -249,8 +249,12 @@ test "242: workflow with ZR_APPROVE_ALL env var bypasses approval prompt" {
 
     // Set ZR_APPROVE_ALL environment variable
     const cwd = std.Io.Dir.cwd();
-    var zr_bin_path_buf: [512]u8 = undefined;
-    const zr_bin_path = zr_bin_path_buf[0..try cwd.realPathFile(io, "./zig-out/bin/zr", &zr_bin_path_buf)];
+    var zr_bin_path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const zr_bin_path = zr_bin_path_buf[0..try cwd.realPathFile(
+        io,
+        "./zig-out/bin/zr",
+        &zr_bin_path_buf,
+    )];
 
     var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();

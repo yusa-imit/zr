@@ -22,7 +22,11 @@ pub const VersionDetectionConfig = struct {
 /// tool name isn't found on PATH — e.g. many modern systems ship `python3`
 /// but not a bare `python`.
 /// Caller owns the returned Version
-pub fn detectVersion(io: std.Io, allocator: std.mem.Allocator, config: VersionDetectionConfig) !Version {
+pub fn detectVersion(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: VersionDetectionConfig,
+) !Version {
     return detectVersionExact(io, allocator, config) catch |err| {
         if (err != error.ToolNotFound) return err;
         for (aliasesFor(config.tool_name)) |alias| {
@@ -42,7 +46,11 @@ fn aliasesFor(tool_name: []const u8) []const []const u8 {
     return &[_][]const u8{};
 }
 
-fn detectVersionExact(io: std.Io, allocator: std.mem.Allocator, config: VersionDetectionConfig) !Version {
+fn detectVersionExact(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: VersionDetectionConfig,
+) !Version {
     var child_process = subprocess.spawn(io, allocator, .{
         .argv = &.{ config.tool_name, config.version_command },
         .stdout = .pipe,

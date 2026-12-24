@@ -71,7 +71,11 @@ fn findAndApplyParentWorkspace(
         std.Io.Dir.cwd().access(io, parent_config_path, .{}) catch continue;
 
         // Try to load parent config
-        var parent_config = loadFromFile(io, allocator, parent_config_path) catch |err| switch (err) {
+        var parent_config = loadFromFile(
+            io,
+            allocator,
+            parent_config_path,
+        ) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => continue,
         };
@@ -1570,7 +1574,11 @@ fn mergeConfigs(allocator: std.mem.Allocator, main: *Config, imported: *Config) 
 
 /// Discover workspace members from a glob pattern.
 /// Returns owned slice of discovered member paths.
-pub fn discoverWorkspaceMembers(io: std.Io, allocator: std.mem.Allocator, pattern: []const u8) ![][]const u8 {
+pub fn discoverWorkspaceMembers(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    pattern: []const u8,
+) ![][]const u8 {
     const glob_mod = @import("../util/glob.zig");
 
     var members = std.ArrayList([]const u8).empty;

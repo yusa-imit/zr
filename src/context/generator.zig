@@ -13,7 +13,11 @@ const TaskInfo = types.TaskInfo;
 const ToolchainInfo = types.ToolchainInfo;
 
 /// Generate project context metadata
-pub fn generateContext(io: std.Io, allocator: std.mem.Allocator, scope: ?[]const u8) !ProjectContext {
+pub fn generateContext(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    scope: ?[]const u8,
+) !ProjectContext {
     var ctx = ProjectContext.init(allocator);
     errdefer ctx.deinit();
 
@@ -302,7 +306,12 @@ fn collectRecentChanges(io: std.Io, allocator: std.mem.Allocator, ctx: *ProjectC
         .stderr = .ignore,
     }) catch return; // Git not available or not a git repo
 
-    const stdout = fs_util.readToEndAlloc(io, child.stdout.?, allocator, 10 * 1024 * 1024) catch return;
+    const stdout = fs_util.readToEndAlloc(
+        io,
+        child.stdout.?,
+        allocator,
+        10 * 1024 * 1024,
+    ) catch return;
     defer allocator.free(stdout);
 
     _ = child.wait(io) catch return;
@@ -325,7 +334,12 @@ fn collectRecentChanges(io: std.Io, allocator: std.mem.Allocator, ctx: *ProjectC
 }
 
 /// Collect affected files from git diff
-fn collectAffectedFiles(io: std.Io, allocator: std.mem.Allocator, ctx: *ProjectContext, days: u32) !void {
+fn collectAffectedFiles(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    ctx: *ProjectContext,
+    days: u32,
+) !void {
     // Get changed files in the time range
     const since_arg = try std.fmt.allocPrint(allocator, "HEAD@{{'{d} days ago'}}", .{days});
     defer allocator.free(since_arg);

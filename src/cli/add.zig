@@ -211,7 +211,11 @@ fn addTask(
     }
 
     // Append to config file
-    const config_file = std.Io.Dir.cwd().openFile(io, config_path, .{ .mode = .read_write }) catch |err| {
+    const config_file = std.Io.Dir.cwd().openFile(
+        io,
+        config_path,
+        .{ .mode = .read_write },
+    ) catch |err| {
         if (err == error.FileNotFound) {
             try color.printError(ew, use_color, "[Add]: config file not found: {s}\n\n  Hint: Run 'zr init' first\n", .{config_path});
             return 1;
@@ -323,7 +327,11 @@ fn addWorkflow(
     }
 
     // Append to config file
-    const config_file = std.Io.Dir.cwd().openFile(io, config_path, .{ .mode = .read_write }) catch |err| {
+    const config_file = std.Io.Dir.cwd().openFile(
+        io,
+        config_path,
+        .{ .mode = .read_write },
+    ) catch |err| {
         if (err == error.FileNotFound) {
             try color.printError(ew, use_color, "[Add]: config file not found: {s}\n\n  Hint: Run 'zr init' first\n", .{config_path});
             return 1;
@@ -368,7 +376,14 @@ fn addProfile(
     defer allocator.free(profile_name);
 
     // Get environment variables
-    const has_env = try promptBool(io, allocator, w, ew, use_color, "Add environment variables? (y/n)");
+    const has_env = try promptBool(
+        io,
+        allocator,
+        w,
+        ew,
+        use_color,
+        "Add environment variables? (y/n)",
+    );
     var env_vars = std.ArrayList(struct { key: []const u8, value: []const u8 }).empty;
     defer {
         for (env_vars.items) |item| {

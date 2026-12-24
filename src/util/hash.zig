@@ -18,7 +18,12 @@ pub fn hashFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !u64
     };
     defer file.close(io);
 
-    const contents = fs_util.readToEndAlloc(io, file, allocator, 100 * 1024 * 1024) catch |err| switch (err) {
+    const contents = fs_util.readToEndAlloc(
+        io,
+        file,
+        allocator,
+        100 * 1024 * 1024,
+    ) catch |err| switch (err) {
         error.AccessDenied => return error.AccessDenied,
         else => return err,
     };
@@ -116,7 +121,10 @@ test "hashFile - basic" {
 test "hashFile - nonexistent file" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
-    try std.testing.expectError(error.FileNotFound, hashFile(io, allocator, "/nonexistent/file.txt"));
+    try std.testing.expectError(
+        error.FileNotFound,
+        hashFile(io, allocator, "/nonexistent/file.txt"),
+    );
 }
 
 test "hashFile - large file" {

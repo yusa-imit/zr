@@ -21,7 +21,11 @@ pub const SearchResult = struct {
 
 /// Search installed plugins by name or description substring (case-insensitive).
 /// Returns matching SearchResult entries (caller must deinit each and free the slice).
-pub fn searchInstalledPlugins(io: std.Io, allocator: std.mem.Allocator, query: []const u8) ![]SearchResult {
+pub fn searchInstalledPlugins(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    query: []const u8,
+) ![]SearchResult {
     const names = try install.listInstalledPlugins(io, allocator);
     defer {
         for (names) |n| allocator.free(n);

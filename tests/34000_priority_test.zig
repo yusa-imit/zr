@@ -90,7 +90,12 @@ test "priority: higher priority runs first with --jobs 1" {
     defer testing.allocator.free(result.stderr);
     try testing.expect(result.exit_code == 0);
 
-    const order_content = try tmp.dir.readFileAlloc(io, "order.txt", testing.allocator, .limited(1024));
+    const order_content = try tmp.dir.readFileAlloc(
+        io,
+        "order.txt",
+        testing.allocator,
+        .limited(1024),
+    );
     defer testing.allocator.free(order_content);
 
     // high(100) → mid(50) → low(1)
@@ -160,7 +165,12 @@ test "priority: negative priority runs after default priority tasks" {
     defer testing.allocator.free(result.stderr);
     try testing.expect(result.exit_code == 0);
 
-    const order_content = try tmp.dir.readFileAlloc(io, "order.txt", testing.allocator, .limited(1024));
+    const order_content = try tmp.dir.readFileAlloc(
+        io,
+        "order.txt",
+        testing.allocator,
+        .limited(1024),
+    );
     defer testing.allocator.free(order_content);
 
     const normal_pos = std.mem.indexOf(u8, order_content, "normal") orelse return error.NotFound;

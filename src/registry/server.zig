@@ -96,7 +96,12 @@ pub const Server = struct {
         }
     }
 
-    fn handleSearch(self: *Server, io: std.Io, stream: net.Stream, query_string: ?[]const u8) !void {
+    fn handleSearch(
+        self: *Server,
+        io: std.Io,
+        stream: net.Stream,
+        query_string: ?[]const u8,
+    ) !void {
         const query = self.parseQueryParam(query_string, "q") orelse "";
         const limit = self.parseIntParam(query_string, "limit") orelse 50;
         const offset = self.parseIntParam(query_string, "offset") orelse 0;

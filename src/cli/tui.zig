@@ -216,7 +216,11 @@ fn drawScreen(
     // Header with item count and position indicator for accessibility
     var header_buf: [128]u8 = undefined;
     const header = if (items.len > 0)
-        std.fmt.bufPrint(&header_buf, "zr Interactive Mode — {d} items (selected: {d}/{d})", .{ items.len, selected + 1, items.len }) catch "zr Interactive Mode"
+        std.fmt.bufPrint(
+            &header_buf,
+            "zr Interactive Mode — {d} items (selected: {d}/{d})",
+            .{ items.len, selected + 1, items.len },
+        ) catch "zr Interactive Mode"
     else
         "zr Interactive Mode — 0 items";
 

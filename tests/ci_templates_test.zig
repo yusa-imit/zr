@@ -65,7 +65,12 @@ test "zr ci generate with explicit platform creates valid YAML structure" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify file was created
-    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-ci.yml", allocator, .limited(16 * 1024));
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-ci.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify YAML structure
@@ -89,7 +94,12 @@ test "zr ci generate basic template contains zr install and zr run commands" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-ci.yml", allocator, .limited(16 * 1024));
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-ci.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify zr install command
@@ -117,7 +127,12 @@ test "zr ci generate default template is basic CI" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify basic CI file (not monorepo)
-    const file_content = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-ci.yml", allocator, .limited(16 * 1024));
+    const file_content = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-ci.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(file_content);
 
     // Basic CI should not have matrix strategy (monorepo feature)
@@ -143,7 +158,12 @@ test "zr ci generate monorepo template includes affected detection" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-monorepo.yml", allocator, .limited(16 * 1024));
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-monorepo.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify monorepo-specific features
@@ -165,7 +185,12 @@ test "zr ci generate monorepo template includes caching" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-monorepo.yml", allocator, .limited(16 * 1024));
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-monorepo.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify cache configuration
@@ -187,7 +212,12 @@ test "zr ci generate monorepo template uses matrix strategy for projects" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-monorepo.yml", allocator, .limited(16 * 1024));
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-monorepo.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify matrix includes projects variable
@@ -210,7 +240,12 @@ test "zr ci generate release template includes publish and release steps" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-release.yml", allocator, .limited(16 * 1024));
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-release.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify release-specific features
@@ -232,7 +267,12 @@ test "zr ci generate release template triggers on version tags" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-release.yml", allocator, .limited(16 * 1024));
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-release.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify release triggered on tags
@@ -253,7 +293,12 @@ test "zr ci generate release template includes GITHUB_TOKEN secret" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-release.yml", allocator, .limited(16 * 1024));
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-release.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify GitHub token usage
@@ -498,7 +543,12 @@ test "zr ci generate with custom output path respects output flag" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify file was created at custom path
-    const custom_file = try tmp.dir.readFileAlloc(io, custom_output, allocator, .limited(16 * 1024));
+    const custom_file = try tmp.dir.readFileAlloc(
+        io,
+        custom_output,
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(custom_file);
 
     try std.testing.expect(custom_file.len > 0);

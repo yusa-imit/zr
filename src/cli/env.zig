@@ -80,7 +80,15 @@ pub fn cmdEnv(
         // Auto-detect shell if not specified
         const detected_shell = shell_type orelse try detectShell(allocator);
 
-        return try generateShellFunctions(io, allocator, config_path, detected_shell, w, ew, use_color);
+        return try generateShellFunctions(
+            io,
+            allocator,
+            config_path,
+            detected_shell,
+            w,
+            ew,
+            use_color,
+        );
     }
 
     // Handle --export flag (export for shell sourcing)
@@ -88,7 +96,16 @@ pub fn cmdEnv(
         // Auto-detect shell if not specified
         const detected_shell = shell_type orelse try detectShell(allocator);
 
-        return try exportEnv(io, allocator, config_path, task_name, detected_shell, w, ew, use_color);
+        return try exportEnv(
+            io,
+            allocator,
+            config_path,
+            task_name,
+            detected_shell,
+            w,
+            ew,
+            use_color,
+        );
     }
 
     // Get system environment

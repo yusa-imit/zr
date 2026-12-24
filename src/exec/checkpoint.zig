@@ -120,7 +120,12 @@ pub const FileSystemStorage = struct {
         };
         defer file.close(self.io);
 
-        const content = try fs_util.readToEndAlloc(self.io, file, allocator, 1024 * 1024); // 1MB max
+        const content = try fs_util.readToEndAlloc(
+            self.io,
+            file,
+            allocator,
+            1024 * 1024,
+        ); // 1MB max
         defer allocator.free(content);
 
         // Parse JSON manually (simple field extraction)

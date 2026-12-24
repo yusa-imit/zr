@@ -56,7 +56,11 @@ pub const OutputCapture = struct {
     filter: ?LineFilter = null,
 
     /// Initialize OutputCapture with the given configuration.
-    pub fn init(io: std.Io, allocator: std.mem.Allocator, config: OutputCaptureConfig) !OutputCapture {
+    pub fn init(
+        io: std.Io,
+        allocator: std.mem.Allocator,
+        config: OutputCaptureConfig,
+    ) !OutputCapture {
         var self: OutputCapture = .{
             .io = io,
             .allocator = allocator,
@@ -594,7 +598,11 @@ const ThreadWorkerContext = struct {
 fn threadWorkerFn(ctx: *ThreadWorkerContext) void {
     var buf: [32]u8 = undefined;
     for (0..10) |i| {
-        const line = std.fmt.bufPrint(&buf, "thread {} line {}", .{ ctx.thread_id, i }) catch return;
+        const line = std.fmt.bufPrint(
+            &buf,
+            "thread {} line {}",
+            .{ ctx.thread_id, i },
+        ) catch return;
         ctx.capture.writeLine(line, false) catch {};
     }
 }

@@ -171,7 +171,11 @@ fn gatherProjects(io: std.Io, allocator: std.mem.Allocator, config: *const Confi
 }
 
 /// Load project metadata (tags, dependencies) from a member's zr.toml.
-fn loadProjectMetadata(io: std.Io, allocator: std.mem.Allocator, project_path: []const u8) !ProjectInfo {
+fn loadProjectMetadata(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    project_path: []const u8,
+) !ProjectInfo {
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const config_path = try std.fmt.bufPrint(&path_buf, "{s}/zr.toml", .{project_path});
 

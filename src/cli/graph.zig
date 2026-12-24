@@ -67,7 +67,14 @@ pub fn buildDependencyGraph(
     }
 
     // Fall back to regular workspace configuration
-    var root_config = (try common.loadConfig(io, allocator, config_path, null, ew, true)) orelse return error.NoConfig;
+    var root_config = (try common.loadConfig(
+        io,
+        allocator,
+        config_path,
+        null,
+        ew,
+        true,
+    )) orelse return error.NoConfig;
     defer root_config.deinit();
 
     const ws = root_config.workspace orelse {
@@ -972,7 +979,12 @@ pub fn graphCommand(
         } else if (std.mem.startsWith(u8, arg, "--type=")) {
             const type_str = arg["--type=".len..];
             graph_type = GraphType.fromString(type_str) orelse {
-                try color.printError(ew, use_color, "graph: invalid type '{s}'\n\n  Valid types: workspace, tasks\n", .{type_str});
+                try color.printError(
+                    ew,
+                    use_color,
+                    "graph: invalid type '{s}'\n\n  Valid types: workspace, tasks\n",
+                    .{type_str},
+                );
                 return 1;
             };
             type_explicit = true;
@@ -985,7 +997,12 @@ pub fn graphCommand(
             i += 1;
             const type_str = args[i];
             graph_type = GraphType.fromString(type_str) orelse {
-                try color.printError(ew, use_color, "graph: invalid type '{s}'\n\n  Valid types: workspace, tasks\n", .{type_str});
+                try color.printError(
+                    ew,
+                    use_color,
+                    "graph: invalid type '{s}'\n\n  Valid types: workspace, tasks\n",
+                    .{type_str},
+                );
                 return 1;
             };
             type_explicit = true;

@@ -136,7 +136,11 @@ pub fn cmdDoctor(io: std.Io, allocator: std.mem.Allocator, options: DoctorOption
     return if (error_count > 0) 1 else 0;
 }
 
-fn checkTool(io: std.Io, allocator: std.mem.Allocator, tool_spec: toolchain_types.ToolSpec) !CheckResult {
+fn checkTool(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    tool_spec: toolchain_types.ToolSpec,
+) !CheckResult {
     const tool_kind = tool_spec.kind;
     const required_version = tool_spec.version;
 
@@ -226,7 +230,12 @@ fn hasDockerTasks(config: types.Config) bool {
     return false;
 }
 
-fn runBasicChecks(io: std.Io, allocator: std.mem.Allocator, options: DoctorOptions, ew: *std.Io.Writer) !u8 {
+fn runBasicChecks(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    options: DoctorOptions,
+    ew: *std.Io.Writer,
+) !u8 {
     _ = options;
 
     var results = std.ArrayList(CheckResult).empty;

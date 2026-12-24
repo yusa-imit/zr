@@ -159,7 +159,12 @@ test "cache: manifest contains timestamp field" {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
+            const manifest = subdir.readFileAlloc(
+                io,
+                "manifest.json",
+                allocator,
+                .limited(8192),
+            ) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "timestamp") != null);
@@ -203,7 +208,12 @@ test "cache: manifest contains exit_code field" {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
+            const manifest = subdir.readFileAlloc(
+                io,
+                "manifest.json",
+                allocator,
+                .limited(8192),
+            ) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "exit_code") != null);
@@ -247,7 +257,12 @@ test "cache: manifest contains duration_ms field" {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
+            const manifest = subdir.readFileAlloc(
+                io,
+                "manifest.json",
+                allocator,
+                .limited(8192),
+            ) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "duration") != null or
@@ -292,7 +307,12 @@ test "cache: manifest contains cache_key field" {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
+            const manifest = subdir.readFileAlloc(
+                io,
+                "manifest.json",
+                allocator,
+                .limited(8192),
+            ) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "cache_key") != null or
@@ -630,7 +650,10 @@ test "cache: corrupted cache file handled gracefully" {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
 
-            _ = subdir.writeFile(io, .{ .sub_path = "manifest.json", .data = "corrupted{invalid json" }) catch return;
+            _ = subdir.writeFile(
+                io,
+                .{ .sub_path = "manifest.json", .data = "corrupted{invalid json" },
+            ) catch return;
         }
     }
 
@@ -704,7 +727,12 @@ test "cache: successful task output cached with exit code 0" {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
+            const manifest = subdir.readFileAlloc(
+                io,
+                "manifest.json",
+                allocator,
+                .limited(8192),
+            ) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "0") != null);
@@ -748,7 +776,12 @@ test "cache: failed task output cached with exit code 1" {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
+            const manifest = subdir.readFileAlloc(
+                io,
+                "manifest.json",
+                allocator,
+                .limited(8192),
+            ) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "exit_code") != null);
@@ -794,7 +827,12 @@ test "cache: metadata JSON is valid JSON format" {
             var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
             defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
+            const manifest = subdir.readFileAlloc(
+                io,
+                "manifest.json",
+                allocator,
+                .limited(8192),
+            ) catch return;
             defer allocator.free(manifest);
 
             // Basic JSON validation: should have curly braces

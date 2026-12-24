@@ -169,7 +169,11 @@ fn writeRegistryRefToMeta(io: std.Io, allocator: std.mem.Allocator, plugin_dir: 
 /// Read the registry_ref field from a plugin's plugin.toml.
 /// Returns null if the field is missing or the file doesn't exist.
 /// Caller frees the returned slice.
-pub fn readRegistryRef(io: std.Io, allocator: std.mem.Allocator, plugin_dir: []const u8) !?[]const u8 {
+pub fn readRegistryRef(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    plugin_dir: []const u8,
+) !?[]const u8 {
     const meta_path = try std.fmt.allocPrint(allocator, "{s}/plugin.toml", .{plugin_dir});
     defer allocator.free(meta_path);
 

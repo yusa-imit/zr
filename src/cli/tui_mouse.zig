@@ -265,7 +265,12 @@ fn tryParseMouse(seq: []const u8) ?mouse.MouseEvent {
 /// Read and parse the next input event from stdin.
 /// Handles both keyboard input and mouse events (SGR format).
 /// Blocks until an event is available or returns .none on timeout.
-pub fn pollInput(io: std.Io, allocator: std.mem.Allocator, stdin: std.Io.File, timeout_ms: u64) !InputEvent {
+pub fn pollInput(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    stdin: std.Io.File,
+    timeout_ms: u64,
+) !InputEvent {
     _ = allocator;
 
     // Enter non-blocking mode with timeout
@@ -279,7 +284,11 @@ pub fn pollInput(io: std.Io, allocator: std.mem.Allocator, stdin: std.Io.File, t
         const b2 = readByte(io, stdin, timeout_ms) orelse return .{ .keyboard = .{ .code = 0x1b } };
 
         if (b2 == '[') {
-            const b3 = readByte(io, stdin, timeout_ms) orelse return .{ .keyboard = .{ .code = 0x1b } };
+            const b3 = readByte(
+                io,
+                stdin,
+                timeout_ms,
+            ) orelse return .{ .keyboard = .{ .code = 0x1b } };
 
             // Check if this might be a mouse event (SGR format starts with '<')
             if (b3 == '<') {

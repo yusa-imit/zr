@@ -3,7 +3,11 @@ const fs_util = @import("../util/fs_util.zig");
 
 /// Parse a Taskfile.yml and extract task definitions
 /// Simple YAML parser for task definitions
-pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, taskfile_path: []const u8) ![]const u8 {
+pub fn parseToZrToml(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    taskfile_path: []const u8,
+) ![]const u8 {
     const file = try std.Io.Dir.cwd().openFile(io, taskfile_path, .{});
     defer file.close(io);
 

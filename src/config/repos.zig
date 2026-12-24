@@ -5,7 +5,11 @@ const RepoConfig = types.RepoConfig;
 const RepoWorkspaceConfig = types.RepoWorkspaceConfig;
 
 /// Load and parse a zr-repos.toml file.
-pub fn loadRepoConfig(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !RepoWorkspaceConfig {
+pub fn loadRepoConfig(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    path: []const u8,
+) !RepoWorkspaceConfig {
     const file = try std.Io.Dir.cwd().openFile(io, path, .{});
     defer file.close(io);
 

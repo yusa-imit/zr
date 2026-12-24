@@ -69,7 +69,14 @@ pub fn cmdLive(
         return 1;
     }
 
-    var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
+    var config = (try common.loadConfig(
+        io,
+        allocator,
+        config_path,
+        profile_name,
+        err_writer,
+        use_color,
+    )) orelse return 1;
     defer config.deinit();
 
     // Validate all tasks exist
@@ -230,7 +237,17 @@ test "cmdLive: missing task returns error" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const task_names = [_][]const u8{"nonexistent"};
-    const result = try cmdLive(io, allocator, &task_names, null, 0, config_path, &out_w, &err_w, false);
+    const result = try cmdLive(
+        io,
+        allocator,
+        &task_names,
+        null,
+        0,
+        config_path,
+        &out_w,
+        &err_w,
+        false,
+    );
 
     try std.testing.expectEqual(@as(u8, 1), result);
 }
@@ -260,7 +277,17 @@ test "cmdLive: successful task execution (simulated non-TTY)" {
 
     // In test environment, stdout is not a TTY, so this will return early
     const task_names = [_][]const u8{"hello"};
-    const result = try cmdLive(io, allocator, &task_names, null, 0, config_path, &out_w, &err_w, false);
+    const result = try cmdLive(
+        io,
+        allocator,
+        &task_names,
+        null,
+        0,
+        config_path,
+        &out_w,
+        &err_w,
+        false,
+    );
 
     // Should fail due to non-TTY
     try std.testing.expectEqual(@as(u8, 1), result);
@@ -288,7 +315,17 @@ test "cmdLive: empty task list returns error" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const task_names: []const []const u8 = &.{};
-    const result = try cmdLive(io, allocator, task_names, null, 0, config_path, &out_w, &err_w, false);
+    const result = try cmdLive(
+        io,
+        allocator,
+        task_names,
+        null,
+        0,
+        config_path,
+        &out_w,
+        &err_w,
+        false,
+    );
 
     try std.testing.expectEqual(@as(u8, 1), result);
 }

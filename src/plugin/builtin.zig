@@ -76,11 +76,19 @@ pub const NotifyPlugin = struct {
         return switch (kind) {
             .slack => blk: {
                 const name = username orelse "zr";
-                break :blk std.fmt.allocPrint(allocator, "{{\"username\":\"{s}\",\"text\":\"{s}\"}}", .{ name, message });
+                break :blk std.fmt.allocPrint(
+                    allocator,
+                    "{{\"username\":\"{s}\",\"text\":\"{s}\"}}",
+                    .{ name, message },
+                );
             },
             .discord => blk: {
                 const name = username orelse "zr";
-                break :blk std.fmt.allocPrint(allocator, "{{\"username\":\"{s}\",\"content\":\"{s}\"}}", .{ name, message });
+                break :blk std.fmt.allocPrint(
+                    allocator,
+                    "{{\"username\":\"{s}\",\"content\":\"{s}\"}}",
+                    .{ name, message },
+                );
             },
             .generic => blk: {
                 break :blk std.fmt.allocPrint(allocator, "{{\"text\":\"{s}\"}}", .{message});
@@ -270,7 +278,12 @@ pub const BuiltinHandle = struct {
     }
 
     /// Called after a task completes with its exit code.
-    pub fn onAfterTask(self: *BuiltinHandle, io: std.Io, task_name: []const u8, exit_code: i32) void {
+    pub fn onAfterTask(
+        self: *BuiltinHandle,
+        io: std.Io,
+        task_name: []const u8,
+        exit_code: i32,
+    ) void {
         switch (self.kind) {
             .notify => {
                 // Send webhook if configured and (optionally) only on failure.

@@ -139,7 +139,11 @@ pub fn collectArtifacts(
     const timestamp = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Create artifacts directory: .zr/artifacts/<task>/<timestamp>/
-    const artifact_dir = try std.fmt.allocPrint(allocator, ".zr/artifacts/{s}/{d}", .{ task.name, timestamp });
+    const artifact_dir = try std.fmt.allocPrint(
+        allocator,
+        ".zr/artifacts/{s}/{d}",
+        .{ task.name, timestamp },
+    );
     defer allocator.free(artifact_dir);
 
     // Ensure parent directories exist
@@ -177,7 +181,11 @@ pub fn collectArtifacts(
             const dest_name = try allocator.dupe(u8, source_path);
             errdefer allocator.free(dest_name);
 
-            const dest_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ artifact_dir, dest_name });
+            const dest_path = try std.fmt.allocPrint(
+                allocator,
+                "{s}/{s}",
+                .{ artifact_dir, dest_name },
+            );
             defer allocator.free(dest_path);
 
             // Ensure parent directory exists for nested files

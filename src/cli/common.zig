@@ -148,7 +148,11 @@ pub fn loadConfig(
 }
 
 /// Construct a DAG from all tasks in the config.
-pub fn buildDag(io: std.Io, allocator: std.mem.Allocator, config: *const loader.Config) !dag_mod.DAG {
+pub fn buildDag(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: *const loader.Config,
+) !dag_mod.DAG {
     var dag = dag_mod.DAG.init(allocator);
     errdefer dag.deinit();
 

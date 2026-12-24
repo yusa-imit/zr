@@ -111,7 +111,13 @@ pub const CacheKeyGenerator = struct {
             hasher.update(&[_]u8{0});
 
             // Read and hash file content
-            const content = fs_util.readFileAlloc(io, dir, self.allocator, file_path, 10 * 1024 * 1024) catch |err| {
+            const content = fs_util.readFileAlloc(
+                io,
+                dir,
+                self.allocator,
+                file_path,
+                10 * 1024 * 1024,
+            ) catch |err| {
                 // If file can't be read (e.g., binary, too large), hash the error
                 const err_str = @errorName(err);
                 hasher.update(err_str);

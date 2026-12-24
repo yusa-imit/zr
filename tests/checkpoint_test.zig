@@ -48,7 +48,11 @@ test "checkpoint: resume protocol" {
 
     // Manually create a checkpoint file
     std.Io.Dir.cwd().createDirPath(io, ".zr/checkpoints") catch {};
-    const checkpoint_file = try std.Io.Dir.cwd().createFile(io, ".zr/checkpoints/resume-task.json", .{});
+    const checkpoint_file = try std.Io.Dir.cwd().createFile(
+        io,
+        ".zr/checkpoints/resume-task.json",
+        .{},
+    );
     defer checkpoint_file.close(io);
 
     try checkpoint_file.writeStreamingAll(io, "{\"task_name\":\"resume-task\",\"started_at\":1000,\"checkpointed_at\":2000,\"progress_pct\":75,\"state\":{\"step\":5},\"metadata\":{}}");

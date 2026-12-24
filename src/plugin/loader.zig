@@ -218,7 +218,12 @@ pub const PluginRegistry = struct {
     }
 
     /// Call on_after_task for all loaded plugins (native + built-in).
-    pub fn callAfterTask(self: *PluginRegistry, io: std.Io, task_name: []const u8, exit_code: c_int) void {
+    pub fn callAfterTask(
+        self: *PluginRegistry,
+        io: std.Io,
+        task_name: []const u8,
+        exit_code: c_int,
+    ) void {
         for (self.plugins.items) |*p| {
             if (p.on_after_task) |f| f(task_name.ptr, task_name.len, exit_code);
         }

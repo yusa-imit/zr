@@ -172,7 +172,11 @@ pub const ControlRegistry = struct {
     }
 
     /// Get all active task names (caller owns returned slice and strings).
-    pub fn getActiveTaskNames(self: *ControlRegistry, io: std.Io, allocator: std.mem.Allocator) ![][]const u8 {
+    pub fn getActiveTaskNames(
+        self: *ControlRegistry,
+        io: std.Io,
+        allocator: std.mem.Allocator,
+    ) ![][]const u8 {
         self.mutex.lockUncancelable(io);
         defer self.mutex.unlock(io);
 

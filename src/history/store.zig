@@ -50,7 +50,11 @@ pub const Store = struct {
 
     /// Append a record to the history file. Creates the file if it doesn't exist.
     pub fn append(self: *const Store, io: std.Io, record: Record) !void {
-        const file = std.Io.Dir.cwd().openFile(io, self.path, .{ .mode = .read_write }) catch |err| blk: {
+        const file = std.Io.Dir.cwd().openFile(
+            io,
+            self.path,
+            .{ .mode = .read_write },
+        ) catch |err| blk: {
             if (err == error.FileNotFound) {
                 break :blk try std.Io.Dir.cwd().createFile(io, self.path, .{});
             }

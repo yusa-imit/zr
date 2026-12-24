@@ -134,7 +134,11 @@ pub fn findDirs(
 
                 if (match(first_component, entry.name)) {
                     // Recursively search in matched directory
-                    var subdir = base_dir.openDir(io, entry.name, .{ .iterate = true }) catch continue;
+                    var subdir = base_dir.openDir(
+                        io,
+                        entry.name,
+                        .{ .iterate = true },
+                    ) catch continue;
                     defer subdir.close(io);
 
                     const sub_results = try findDirs(io, allocator, subdir, rest_pattern);

@@ -3,7 +3,11 @@ const types = @import("types.zig");
 const history = @import("../history/store.zig");
 
 /// Collects analytics data from execution history
-pub fn collectAnalytics(io: std.Io, allocator: std.mem.Allocator, limit: ?usize) !types.AnalyticsReport {
+pub fn collectAnalytics(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    limit: ?usize,
+) !types.AnalyticsReport {
     return collectAnalyticsWithPath(io, allocator, limit, null);
 }
 

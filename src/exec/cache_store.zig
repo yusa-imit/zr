@@ -125,7 +125,13 @@ pub const CacheStore = struct {
         };
 
         // Try to read stdout
-        const stdout = fs_util.readFileAlloc(io, dir, self.allocator, "stdout", 1024 * 1024) catch |err| {
+        const stdout = fs_util.readFileAlloc(
+            io,
+            dir,
+            self.allocator,
+            "stdout",
+            1024 * 1024,
+        ) catch |err| {
             self.allocator.free(manifest.task_name);
             self.allocator.free(manifest.cache_key);
             self.allocator.free(manifest.timestamp);
@@ -133,7 +139,13 @@ pub const CacheStore = struct {
         };
 
         // Try to read stderr
-        const stderr = fs_util.readFileAlloc(io, dir, self.allocator, "stderr", 1024 * 1024) catch |err| {
+        const stderr = fs_util.readFileAlloc(
+            io,
+            dir,
+            self.allocator,
+            "stderr",
+            1024 * 1024,
+        ) catch |err| {
             self.allocator.free(stdout);
             self.allocator.free(manifest.task_name);
             self.allocator.free(manifest.cache_key);
@@ -353,7 +365,13 @@ pub const CacheStore = struct {
     /// Read and parse manifest.json from cache directory.
     /// Caller owns returned Manifest fields.
     fn readManifest(self: *CacheStore, io: std.Io, dir: std.Io.Dir) !Manifest {
-        const manifest_data = try fs_util.readFileAlloc(io, dir, self.allocator, "manifest.json", 8192);
+        const manifest_data = try fs_util.readFileAlloc(
+            io,
+            dir,
+            self.allocator,
+            "manifest.json",
+            8192,
+        );
         defer self.allocator.free(manifest_data);
 
         // Simple JSON parsing (not using std.json due to complexity)

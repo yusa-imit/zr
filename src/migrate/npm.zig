@@ -7,7 +7,11 @@ const fs_util = @import("../util/fs_util.zig");
 /// - Parallel patterns: "dev": "npm-run-all --parallel watch:*"
 /// - Sequential patterns: "test": "eslint . && jest"
 /// - Pre/post hooks: "prebuild", "postbuild"
-pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, package_json_path: []const u8) ![]const u8 {
+pub fn parseToZrToml(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    package_json_path: []const u8,
+) ![]const u8 {
     const file = try std.Io.Dir.cwd().openFile(io, package_json_path, .{});
     defer file.close(io);
 

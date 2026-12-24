@@ -242,7 +242,12 @@ pub const RemoteCache = struct {
     }
 
     /// Upload a single chunk
-    fn pushChunk(self: *const RemoteCache, io: std.Io, chunk_hash: []const u8, data: []const u8) !void {
+    fn pushChunk(
+        self: *const RemoteCache,
+        io: std.Io,
+        chunk_hash: []const u8,
+        data: []const u8,
+    ) !void {
         const key = try std.fmt.allocPrint(self.allocator, "chunks/{s}", .{chunk_hash});
         defer self.allocator.free(key);
 
@@ -371,7 +376,12 @@ pub const RemoteCache = struct {
     }
 
     /// Push using incremental sync (upload only missing chunks + manifest)
-    fn pushIncremental(self: *const RemoteCache, io: std.Io, key: []const u8, data: []const u8) !void {
+    fn pushIncremental(
+        self: *const RemoteCache,
+        io: std.Io,
+        key: []const u8,
+        data: []const u8,
+    ) !void {
         // Create manifest
         var manifest = try self.createManifest(data);
         defer manifest.deinit(self.allocator);
@@ -946,11 +956,20 @@ pub const RemoteCache = struct {
     /// Obtain OAuth2 access token from service account JSON key file.
     /// Uses Google's OAuth2 token endpoint with JWT assertion.
     /// Reference: https://developers.google.com/identity/protocols/oauth2/service-account
-    fn getGCSAccessTokenFromServiceAccount(self: *const RemoteCache, io: std.Io, creds_path: []const u8) ![]u8 {
+    fn getGCSAccessTokenFromServiceAccount(
+        self: *const RemoteCache,
+        io: std.Io,
+        creds_path: []const u8,
+    ) ![]u8 {
         // Read service account JSON file
         const file = try std.Io.Dir.cwd().openFile(io, creds_path, .{});
         defer file.close(io);
-        const json_data = try fs_util.readToEndAlloc(io, file, self.allocator, 1024 * 1024); // 1MB max
+        const json_data = try fs_util.readToEndAlloc(
+            io,
+            file,
+            self.allocator,
+            1024 * 1024,
+        ); // 1MB max
         defer self.allocator.free(json_data);
 
         // Parse JSON to extract client_email and private_key
@@ -1087,7 +1106,12 @@ pub const RemoteCache = struct {
 
     /// Sign data with RS256 (RSA-SHA256) using private key.
     /// Uses openssl command for RSA signing (Zig 0.15 lacks RSA in std.crypto).
-    fn signRS256(self: *const RemoteCache, io: std.Io, data: []const u8, private_key: []const u8) ![]u8 {
+    fn signRS256(
+        self: *const RemoteCache,
+        io: std.Io,
+        data: []const u8,
+        private_key: []const u8,
+    ) ![]u8 {
         // Get system temp directory
         const tmp_dir_path = try getTempDir(self.allocator);
         defer self.allocator.free(tmp_dir_path);

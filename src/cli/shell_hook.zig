@@ -131,7 +131,12 @@ pub fn cmdShellHook(
     use_color: bool,
 ) !u8 {
     if (shell_name.len == 0) {
-        try color.printError(err_writer, use_color, "shell-hook: shell type required\n\n  Usage: zr shell-hook <shell>\n  Supported shells: bash, zsh, fish\n", .{});
+        try color.printError(
+            err_writer,
+            use_color,
+            "shell-hook: shell type required\n\n  Usage: zr shell-hook <shell>\n  Supported shells: bash, zsh, fish\n",
+            .{},
+        );
         return 1;
     }
 

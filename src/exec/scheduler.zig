@@ -563,7 +563,11 @@ fn checkpointOutputCallbackImpl(line: []const u8, is_stderr: bool, ctx: *Checkpo
     }
 
     // Save checkpoint
-    var fs_storage = checkpoint.FileSystemStorage.init(io, ctx.checkpoint_config.checkpoint_dir, ctx.allocator) catch return;
+    var fs_storage = checkpoint.FileSystemStorage.init(
+        io,
+        ctx.checkpoint_config.checkpoint_dir,
+        ctx.allocator,
+    ) catch return;
     defer fs_storage.storage().deinit(ctx.allocator);
 
     fs_storage.storage().save(state, ctx.allocator) catch {};
@@ -1030,7 +1034,16 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
 
     // Load .env files and merge with task env (v1.78.0)
     var had_circular_env_ref = false;
-    const env_with_files = loadAndMergeEnvFiles(io, task_allocator, ctx.env_file, ctx.env, ctx.env_explicit_count, null, ctx.task_cwd, &had_circular_env_ref);
+    const env_with_files = loadAndMergeEnvFiles(
+        io,
+        task_allocator,
+        ctx.env_file,
+        ctx.env,
+        ctx.env_explicit_count,
+        null,
+        ctx.task_cwd,
+        &had_circular_env_ref,
+    );
     defer if (env_with_files) |env| toolchain_path.freeToolchainEnv(task_allocator, env);
 
     // Circular .env variable reference is an unrecoverable config error (v2.x)
@@ -1258,7 +1271,11 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
             .filter_options = ctx.filter_options,
             .use_color = ctx.use_color,
         };
-        output_cap = output_capture.OutputCapture.init(io, task_allocator, capture_config) catch null;
+        output_cap = output_capture.OutputCapture.init(
+            io,
+            task_allocator,
+            capture_config,
+        ) catch null;
     }
 
     // Check if task is up-to-date (v1.74.0) — skip if generates are newer than sources
@@ -1324,7 +1341,10 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 // Write cached stdout if not empty
                 if (entry.stdout.len > 0) {
                     const stdout_f = std.Io.File.stdout();
-                    if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                    if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(
+                        io,
+                        "\r\x1b[K",
+                    ) catch {};
                     stdout_f.writeStreamingAll(io, entry.stdout) catch {};
                 }
 
@@ -1646,7 +1666,12 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         if (!should_retry_on_conditions) {
             // Exit code or output pattern don't match retry conditions — skip retry
             if (ctx.timeline_tracker) |tt| {
-                tt.recordEvent(io, .retry_started, ctx.task_name, "retry conditions not met") catch {};
+                tt.recordEvent(
+                    io,
+                    .retry_started,
+                    ctx.task_name,
+                    "retry conditions not met",
+                ) catch {};
             }
         } else {
             var attempt: u32 = 0;
@@ -2223,7 +2248,11 @@ fn resolveMaxJobs(max_jobs: u32) u32 {
 /// Parse and auto-install missing toolchains for a task.
 /// Returns error if parsing fails. Installation errors are logged but don't fail the task.
 /// Parses toolchain specs like "node@20.11", "python@3.12" from the task's toolchain field.
-fn ensureToolchainsInstalled(io: std.Io, allocator: std.mem.Allocator, task: loader.Task) SchedulerError!void {
+fn ensureToolchainsInstalled(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    task: loader.Task,
+) SchedulerError!void {
     if (task.toolchain.len == 0) return; // No toolchains needed
 
     for (task.toolchain) |spec_str| {
@@ -2510,7 +2539,10 @@ fn runTaskSync(
         .duration_ms = 0,
         .success = false,
     };
-    const task_duration: u64 = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds() - task_start);
+    const task_duration: u64 = @intCast(std.Io.Timestamp.now(
+        io,
+        .real,
+    ).toMilliseconds() - task_start);
 
     // Retry on failure up to retry_max times
     var retry_count: u32 = 0;
@@ -2555,7 +2587,10 @@ fn runTaskSync(
             defer allocator.free(buffered_output);
             if (buffered_output.len > 0) {
                 const stdout_f = std.Io.File.stdout();
-                if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(
+                    io,
+                    "\r\x1b[K",
+                ) catch {};
                 stdout_f.writeStreamingAll(io, buffered_output) catch {};
             }
             if (proc_result.success) {

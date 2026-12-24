@@ -197,7 +197,10 @@ pub const ReplayManager = struct {
             .exit_code = exit_code,
             .stdout = owned_stdout,
             .stderr = owned_stderr,
-            .timestamp_ns = @as(u64, @intCast(@max(0, std.Io.Timestamp.now(io, .real).toNanoseconds()))),
+            .timestamp_ns = @as(u64, @intCast(@max(0, std.Io.Timestamp.now(
+                io,
+                .real,
+            ).toNanoseconds()))),
             .timeline_events = owned_timeline,
         };
 
@@ -259,7 +262,11 @@ pub const ReplayManager = struct {
 
     /// Load all failure contexts from disk.
     pub fn loadFromDisk(self: *ReplayManager, io: std.Io) !void {
-        const dir = std.Io.Dir.cwd().openDir(io, self.storage_dir, .{ .iterate = true }) catch |err| {
+        const dir = std.Io.Dir.cwd().openDir(
+            io,
+            self.storage_dir,
+            .{ .iterate = true },
+        ) catch |err| {
             if (err == error.FileNotFound) return; // No failures yet
             return err;
         };
@@ -384,7 +391,17 @@ test "ReplayManager list and clear" {
     var mgr = try ReplayManager.init(std.testing.allocator, "/tmp/replay");
     defer mgr.deinit();
 
-    try mgr.captureFailure(io, "build", "cmd1", null, null, 1, "", "", &[_]timeline.TimelineEvent{});
+    try mgr.captureFailure(
+        io,
+        "build",
+        "cmd1",
+        null,
+        null,
+        1,
+        "",
+        "",
+        &[_]timeline.TimelineEvent{},
+    );
     try mgr.captureFailure(io, "test", "cmd2", null, null, 2, "", "", &[_]timeline.TimelineEvent{});
 
     const names = try mgr.listFailures(std.testing.allocator);

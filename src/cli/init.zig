@@ -198,14 +198,24 @@ pub fn cmdInit(
     const exists: bool = blk: {
         dir.access(io, common.CONFIG_FILE, .{}) catch |err| {
             if (err == error.FileNotFound) break :blk false;
-            try color.printError(err_writer, use_color, "init: Cannot check for existing config: {s}\n", .{@errorName(err)});
+            try color.printError(
+                err_writer,
+                use_color,
+                "init: Cannot check for existing config: {s}\n",
+                .{@errorName(err)},
+            );
             return 1;
         };
         break :blk true;
     };
 
     if (exists) {
-        try color.printError(err_writer, use_color, "init: {s} already exists\n\n  Hint: Remove it first or edit it directly\n", .{common.CONFIG_FILE});
+        try color.printError(
+            err_writer,
+            use_color,
+            "init: {s} already exists\n\n  Hint: Remove it first or edit it directly\n",
+            .{common.CONFIG_FILE},
+        );
         return 1;
     }
 
@@ -223,7 +233,12 @@ pub fn cmdInit(
         // Check if source file exists
         var path_buf: [std.fs.max_path_bytes]u8 = undefined;
         const source_path_len = dir.realPathFile(io, source_file, &path_buf) catch |err| {
-            try color.printError(err_writer, use_color, "init: {s} not found: {s}\n\n  Hint: Run this command from a directory containing {s}\n", .{ source_file, @errorName(err), source_file });
+            try color.printError(
+                err_writer,
+                use_color,
+                "init: {s} not found: {s}\n\n  Hint: Run this command from a directory containing {s}\n",
+                .{ source_file, @errorName(err), source_file },
+            );
             return 1;
         };
         const source_path = path_buf[0..source_path_len];
@@ -303,7 +318,12 @@ pub fn cmdInit(
 
     // Create the config file exclusively (won't overwrite).
     const file = dir.createFile(io, common.CONFIG_FILE, .{ .exclusive = true }) catch |cerr| {
-        try color.printError(err_writer, use_color, "init: Failed to create {s}: {s}\n", .{ common.CONFIG_FILE, @errorName(cerr) });
+        try color.printError(
+            err_writer,
+            use_color,
+            "init: Failed to create {s}: {s}\n",
+            .{ common.CONFIG_FILE, @errorName(cerr) },
+        );
         return 1;
     };
 
@@ -311,7 +331,12 @@ pub fn cmdInit(
     file.writeStreamingAll(io, template) catch |werr| {
         file.close(io);
         dir.deleteFile(io, common.CONFIG_FILE) catch {};
-        try color.printError(err_writer, use_color, "init: Failed to write {s}: {s}\n", .{ common.CONFIG_FILE, @errorName(werr) });
+        try color.printError(
+            err_writer,
+            use_color,
+            "init: Failed to write {s}: {s}\n",
+            .{ common.CONFIG_FILE, @errorName(werr) },
+        );
         return 1;
     };
     file.close(io);

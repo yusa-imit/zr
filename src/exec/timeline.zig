@@ -63,7 +63,10 @@ pub const Timeline = struct {
     pub fn init(io: std.Io, allocator: std.mem.Allocator) Timeline {
         return .{
             .allocator = allocator,
-            .start_time_ns = @as(u64, @intCast(@max(0, std.Io.Timestamp.now(io, .real).toNanoseconds()))),
+            .start_time_ns = @as(u64, @intCast(@max(0, std.Io.Timestamp.now(
+                io,
+                .real,
+            ).toNanoseconds()))),
             .events = std.ArrayList(TimelineEvent).empty,
             .mutex = .init,
         };

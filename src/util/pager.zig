@@ -23,7 +23,12 @@ pub const PagerConfig = struct {
 ///   - config.enabled is false
 ///   - not a TTY
 ///   - output is small enough to fit on terminal
-pub fn shouldUsePager(io: std.Io, output_lines: usize, terminal_height: ?usize, config: PagerConfig) bool {
+pub fn shouldUsePager(
+    io: std.Io,
+    output_lines: usize,
+    terminal_height: ?usize,
+    config: PagerConfig,
+) bool {
     // If pager is disabled, don't use it
     if (!config.enabled) return false;
 
@@ -82,7 +87,11 @@ pub fn isTerminal(io: std.Io) bool {
 
 /// Spawn pager process with stdin from caller
 /// The returned child process must be waited on by caller
-pub fn spawnPager(io: std.Io, allocator: std.mem.Allocator, pager_cmd: []const u8) !std.process.Child {
+pub fn spawnPager(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    pager_cmd: []const u8,
+) !std.process.Child {
     // Parse pager command (simple split on first space for command + args)
     var parts = std.mem.tokenizeSequence(u8, pager_cmd, " ");
     const program = parts.next() orelse return error.InvalidPagerCommand;

@@ -495,7 +495,10 @@ test "948: show with --output flag when output_file exists" {
 
     const output_file = try tmp.dir.createFile(io, "task_output.txt", .{});
     defer output_file.close(io);
-    try output_file.writeStreamingAll(io, "Task output line 1\nTask output line 2\nBuild successful!");
+    try output_file.writeStreamingAll(
+        io,
+        "Task output line 1\nTask output line 2\nBuild successful!",
+    );
 
     // Create config with task that has output_file configured
     const show_output_toml =

@@ -31,7 +31,14 @@ pub fn cmdPlugin(
         try w.writeAll("  zr plugin create <name>         Scaffold a new plugin template directory\n");
         return 0;
     } else if (std.mem.eql(u8, sub, "list")) {
-        var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse return 1;
+        var config = (try common.loadConfig(
+            io,
+            allocator,
+            config_path,
+            null,
+            ew,
+            use_color,
+        )) orelse return 1;
         defer config.deinit();
 
         if (json_output) {
@@ -68,7 +75,12 @@ pub fn cmdPlugin(
         // zr plugin install <path|git-url> [<name>]
         // args: [zr, plugin, install, <source>, [<name>]]
         if (args.len < 4) {
-            try color.printError(ew, use_color, "plugin install: missing <path|url>\n\n  Hint: zr plugin install ./my-plugin [name]\n        zr plugin install https://github.com/user/plugin [name]\n", .{});
+            try color.printError(
+                ew,
+                use_color,
+                "plugin install: missing <path|url>\n\n  Hint: zr plugin install ./my-plugin [name]\n        zr plugin install https://github.com/user/plugin [name]\n",
+                .{},
+            );
             return 1;
         }
         const src_path = args[3];
@@ -100,21 +112,46 @@ pub fn cmdPlugin(
             // Registry install path: "registry:org/name@version"
             const registry_source = src_path["registry:".len..];
             const name_override: ?[]const u8 = if (args.len >= 5) args[4] else null;
-            const dest = plugin_loader.installRegistryPlugin(io, allocator, registry_source, name_override) catch |err| switch (err) {
+            const dest = plugin_loader.installRegistryPlugin(
+                io,
+                allocator,
+                registry_source,
+                name_override,
+            ) catch |err| switch (err) {
                 plugin_loader.RegistryInstallError.AlreadyInstalled => {
-                    try color.printError(ew, use_color, "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n", .{ plugin_name, plugin_name });
+                    try color.printError(
+                        ew,
+                        use_color,
+                        "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n",
+                        .{ plugin_name, plugin_name },
+                    );
                     return 1;
                 },
                 plugin_loader.RegistryInstallError.GitNotFound => {
-                    try color.printError(ew, use_color, "plugin install: 'git' not found in PATH\n\n  Hint: Install git to use registry installs\n", .{});
+                    try color.printError(
+                        ew,
+                        use_color,
+                        "plugin install: 'git' not found in PATH\n\n  Hint: Install git to use registry installs\n",
+                        .{},
+                    );
                     return 1;
                 },
                 plugin_loader.RegistryInstallError.CloneFailed => {
-                    try color.printError(ew, use_color, "plugin install: registry install failed for '{s}'\n\n  Hint: Check the registry ref and your network connection\n        Format: registry:org/name@version\n", .{src_path});
+                    try color.printError(
+                        ew,
+                        use_color,
+                        "plugin install: registry install failed for '{s}'\n\n  Hint: Check the registry ref and your network connection\n        Format: registry:org/name@version\n",
+                        .{src_path},
+                    );
                     return 1;
                 },
                 plugin_loader.RegistryInstallError.InvalidRef => {
-                    try color.printError(ew, use_color, "plugin install: invalid registry ref '{s}'\n\n  Hint: Format: registry:org/name@version or registry:name@version\n", .{src_path});
+                    try color.printError(
+                        ew,
+                        use_color,
+                        "plugin install: invalid registry ref '{s}'\n\n  Hint: Format: registry:org/name@version or registry:name@version\n",
+                        .{src_path},
+                    );
                     return 1;
                 },
                 else => return err,
@@ -126,7 +163,12 @@ pub fn cmdPlugin(
 
         if (is_git_url) {
             // Git install path.
-            const dest = plugin_loader.installGitPlugin(io, allocator, src_path, plugin_name) catch |err| switch (err) {
+            const dest = plugin_loader.installGitPlugin(
+                io,
+                allocator,
+                src_path,
+                plugin_name,
+            ) catch |err| switch (err) {
                 plugin_loader.GitInstallError.AlreadyInstalled => {
                     try color.printError(ew, use_color, "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n", .{ plugin_name, plugin_name });
                     return 1;
@@ -318,7 +360,12 @@ pub fn cmdPlugin(
 
         if (is_remote) {
             // Remote registry search.
-            const remote_results = try plugin_loader.searchRemotePlugins(io, allocator, query, null);
+            const remote_results = try plugin_loader.searchRemotePlugins(
+                io,
+                allocator,
+                query,
+                null,
+            );
             defer {
                 for (remote_results) |*r| {
                     var rc = r.*;
@@ -475,7 +522,15 @@ pub fn cmdPlugin(
             }
         }
 
-        const code = try cmdPluginCreate(io, allocator, plugin_name, output_dir_path, w, ew, use_color);
+        const code = try cmdPluginCreate(
+            io,
+            allocator,
+            plugin_name,
+            output_dir_path,
+            w,
+            ew,
+            use_color,
+        );
         return code;
     } else if (sub.len == 0) {
         try color.printError(ew, use_color, "plugin: missing subcommand\n\n  Hint: zr plugin list | search | install | remove | update | info | builtins | create\n", .{});
@@ -913,7 +968,17 @@ test "plugin create: missing name returns error" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "create" };
-    const code = try cmdPlugin(io, allocator, "create", &args, "zr.toml", false, &out_w, &err_w, false);
+    const code = try cmdPlugin(
+        io,
+        allocator,
+        "create",
+        &args,
+        "zr.toml",
+        false,
+        &out_w,
+        &err_w,
+        false,
+    );
     try std.testing.expectEqual(@as(u8, 1), code);
     const err_out = err_buf[0..err_w.end];
     try std.testing.expect(std.mem.indexOf(u8, err_out, "missing") != null);
@@ -928,7 +993,17 @@ test "plugin create: invalid name returns error" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "create", "my plugin!" };
-    const code = try cmdPlugin(io, allocator, "create", &args, "zr.toml", false, &out_w, &err_w, false);
+    const code = try cmdPlugin(
+        io,
+        allocator,
+        "create",
+        &args,
+        "zr.toml",
+        false,
+        &out_w,
+        &err_w,
+        false,
+    );
     try std.testing.expectEqual(@as(u8, 1), code);
     const err_out = err_buf[0..err_w.end];
     try std.testing.expect(std.mem.indexOf(u8, err_out, "invalid") != null);
@@ -994,7 +1069,15 @@ test "plugin create: refuses to overwrite existing directory" {
     var err_buf: [512]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdPluginCreate(io, allocator, "existing-plugin", tmp_path, &out_w, &err_w, false);
+    const code = try cmdPluginCreate(
+        io,
+        allocator,
+        "existing-plugin",
+        tmp_path,
+        &out_w,
+        &err_w,
+        false,
+    );
     try std.testing.expectEqual(@as(u8, 1), code);
     const err_out = err_buf[0..err_w.end];
     try std.testing.expect(std.mem.indexOf(u8, err_out, "already exists") != null);
@@ -1015,7 +1098,17 @@ test "plugin create: --output-dir flag parsed correctly" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "create", "flagged-plugin", "--output-dir", tmp_path };
-    const code = try cmdPlugin(io, allocator, "create", &args, "zr.toml", false, &out_w, &err_w, false);
+    const code = try cmdPlugin(
+        io,
+        allocator,
+        "create",
+        &args,
+        "zr.toml",
+        false,
+        &out_w,
+        &err_w,
+        false,
+    );
     try std.testing.expectEqual(@as(u8, 0), code);
     // cmdPlugin returning 0 above already guarantees this file exists.
     tmp.dir.access(io, "flagged-plugin/plugin.toml", .{}) catch unreachable;

@@ -294,7 +294,10 @@ test "handleRequest: tool call without initialize returns error" {
     };
     defer allocator.free(req.params.?);
 
-    try std.testing.expectError(error.ServerNotInitialized, handleRequest(io, allocator, &state, req));
+    try std.testing.expectError(
+        error.ServerNotInitialized,
+        handleRequest(io, allocator, &state, req),
+    );
 }
 
 const TestSource = struct {

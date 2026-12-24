@@ -106,7 +106,12 @@ fn fixImportPatternViolations(
     const file = std.Io.Dir.openFileAbsolute(io, file_path, .{}) catch return false;
     defer file.close(io);
 
-    const content = fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024) catch return false;
+    const content = fs_util.readToEndAlloc(
+        io,
+        file,
+        allocator,
+        10 * 1024 * 1024,
+    ) catch return false;
     defer allocator.free(content);
 
     // Build a set of line numbers to remove

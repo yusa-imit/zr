@@ -310,7 +310,13 @@ fn detectLinux(io: std.Io, allocator: std.mem.Allocator) !NumaTopology {
         var cpulist_path_buf: [256]u8 = undefined;
         const cpulist_path = std.fmt.bufPrint(&cpulist_path_buf, "{s}/{s}/cpulist", .{ node_dir, entry.name }) catch continue;
 
-        const cpulist_content = fs_util.readFileAlloc(io, dir, allocator, cpulist_path, 1024) catch continue;
+        const cpulist_content = fs_util.readFileAlloc(
+            io,
+            dir,
+            allocator,
+            cpulist_path,
+            1024,
+        ) catch continue;
         defer allocator.free(cpulist_content);
 
         // Parse cpulist (e.g., "0-3,8-11" means CPUs 0,1,2,3,8,9,10,11)
