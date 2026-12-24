@@ -2,6 +2,40 @@ const std = @import("std");
 const platform = @import("platform.zig");
 const numa = @import("numa.zig");
 
+/// The affinity calls of glibc's <sched.h> and <pthread.h>. The set has 1024 bits, as in glibc.
+const glibc = struct {
+    const cpu_set_t = std.os.linux.cpu_set_t;
+
+    extern "c" fn sched_getcpu() c_int;
+    extern "c" fn pthread_setaffinity_np(
+        thread: std.c.pthread_t,
+        set_size: usize,
+        set: *const cpu_set_t,
+    ) c_int;
+
+    comptime {
+        std.debug.assert(@sizeOf(cpu_set_t) == 1024 / 8);
+    }
+};
+
+/// The thread policy calls of <mach/thread_policy.h> and <pthread.h>.
+const mach = struct {
+    const KERN_SUCCESS: c_int = 0;
+    const THREAD_AFFINITY_POLICY: c_int = 4;
+    const THREAD_AFFINITY_POLICY_COUNT: c_uint =
+        @sizeOf(thread_affinity_policy) / @sizeOf(c_int);
+
+    const thread_affinity_policy = extern struct { affinity_tag: c_int };
+
+    extern "c" fn pthread_mach_thread_np(thread: std.c.pthread_t) c_uint;
+    extern "c" fn thread_policy_set(
+        thread: c_uint,
+        flavor: c_int,
+        policy: [*]const c_int,
+        count: c_uint,
+    ) c_int;
+};
+
 /// Set CPU affinity for the current thread to a specific CPU core.
 /// This ensures the thread runs only on the specified core.
 ///
@@ -28,17 +62,10 @@ pub fn setThreadAffinity(cpu_id: u32) !void {
 
 /// Set CPU affinity mask for the current thread (Linux).
 fn setThreadAffinityLinux(cpu_id: u32) !void {
-    // Use sched_setaffinity via libc
-    const c = @cImport({
-        @cDefine("_GNU_SOURCE", "");
-        @cInclude("sched.h");
-        @cInclude("pthread.h");
-    });
-
     // CPU_ZERO and CPU_SET macros cannot be translated by Zig's translate-c
     // Use direct bit manipulation on cpu_set_t
     // cpu_set_t is an opaque bitset - we manually set the bit for cpu_id
-    var cpu_set: c.cpu_set_t = undefined;
+    var cpu_set: glibc.cpu_set_t = undefined;
     @memset(std.mem.asBytes(&cpu_set), 0);
 
     // Set the bit for the target CPU
@@ -54,8 +81,8 @@ fn setThreadAffinityLinux(cpu_id: u32) !void {
 
     cpu_set_bytes[byte_index] |= @as(u8, 1) << bit_offset;
 
-    const tid = c.pthread_self();
-    const result = c.pthread_setaffinity_np(tid, @sizeOf(c.cpu_set_t), &cpu_set);
+    const tid = std.c.pthread_self();
+    const result = glibc.pthread_setaffinity_np(tid, @sizeOf(glibc.cpu_set_t), &cpu_set);
 
     if (result != 0) {
         return error.SetAffinityFailed;
@@ -91,27 +118,20 @@ fn setThreadAffinityDarwin(cpu_id: u32) !void {
     // macOS uses thread affinity policy, which is advisory
     // We'll use mach thread_policy_set with THREAD_AFFINITY_POLICY
 
-    const c = @cImport({
-        @cInclude("mach/mach.h");
-        @cInclude("mach/thread_policy.h");
-        @cInclude("pthread.h");
-    });
-
     // Get mach thread port
-    const mach_port = c.pthread_mach_thread_np(c.pthread_self());
+    const mach_port = mach.pthread_mach_thread_np(std.c.pthread_self());
 
     // Set affinity tag (advisory)
-    var policy: c.thread_affinity_policy_data_t = undefined;
-    policy.affinity_tag = @intCast(cpu_id);
+    const policy: mach.thread_affinity_policy = .{ .affinity_tag = @intCast(cpu_id) };
 
-    const result = c.thread_policy_set(
+    const result = mach.thread_policy_set(
         mach_port,
-        c.THREAD_AFFINITY_POLICY,
+        mach.THREAD_AFFINITY_POLICY,
         @ptrCast(&policy),
-        c.THREAD_AFFINITY_POLICY_COUNT,
+        mach.THREAD_AFFINITY_POLICY_COUNT,
     );
 
-    if (result != c.KERN_SUCCESS) {
+    if (result != mach.KERN_SUCCESS) {
         return error.SetAffinityFailed;
     }
 }
@@ -144,15 +164,9 @@ fn setThreadAffinityMaskLinux(cpu_ids: []const u32) !void {
         return error.EmptyAffinityMask;
     }
 
-    const c = @cImport({
-        @cDefine("_GNU_SOURCE", "");
-        @cInclude("sched.h");
-        @cInclude("pthread.h");
-    });
-
     // CPU_ZERO and CPU_SET macros cannot be translated by Zig's translate-c
     // Use direct bit manipulation on cpu_set_t
-    var cpu_set: c.cpu_set_t = undefined;
+    var cpu_set: glibc.cpu_set_t = undefined;
     @memset(std.mem.asBytes(&cpu_set), 0);
 
     const bits_per_byte = 8;
@@ -169,8 +183,8 @@ fn setThreadAffinityMaskLinux(cpu_ids: []const u32) !void {
         cpu_set_bytes[byte_index] |= @as(u8, 1) << bit_offset;
     }
 
-    const tid = c.pthread_self();
-    const result = c.pthread_setaffinity_np(tid, @sizeOf(c.cpu_set_t), &cpu_set);
+    const tid = std.c.pthread_self();
+    const result = glibc.pthread_setaffinity_np(tid, @sizeOf(glibc.cpu_set_t), &cpu_set);
 
     if (result != 0) {
         return error.SetAffinityFailed;
@@ -222,12 +236,7 @@ pub fn getCurrentCpu() ?u32 {
 }
 
 fn getCurrentCpuLinux() ?u32 {
-    const c = @cImport({
-        @cDefine("_GNU_SOURCE", "");
-        @cInclude("sched.h");
-    });
-
-    const cpu = c.sched_getcpu();
+    const cpu = glibc.sched_getcpu();
     if (cpu < 0) return null;
     return @intCast(cpu);
 }
@@ -425,9 +434,10 @@ test "affinity: setThreadAffinityToPreferredNumaNode fallback" {
 }
 
 test "affinity: setThreadAffinityToCurrentNumaNode" {
+    const io = std.testing.io;
     const testing = std.testing;
 
-    var topology = try numa.detectTopology(testing.allocator);
+    var topology = try numa.detectTopology(io, testing.allocator);
     defer topology.deinit();
 
     // Try to set affinity to current NUMA node

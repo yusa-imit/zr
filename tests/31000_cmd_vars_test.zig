@@ -81,7 +81,7 @@ test "31000: basic cmd var — execute shell command and use stdout" {
     const config = try writeTmpConfig(allocator, tmp.dir, BASIC_CMD_VAR_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "show_version" }, tmp_path);
@@ -103,7 +103,7 @@ test "31001: static + cmd vars together — mix static strings and cmd vars in s
     const config = try writeTmpConfig(allocator, tmp.dir, STATIC_AND_CMD_VARS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "combined" }, tmp_path);
@@ -126,7 +126,7 @@ test "31002: on_error = empty (default) — failed cmd results in empty string v
     const config = try writeTmpConfig(allocator, tmp.dir, ON_ERROR_EMPTY_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "show_fail" }, tmp_path);
@@ -146,7 +146,7 @@ test "31003: on_error = fail — failed cmd causes config load failure with exit
     const config = try writeTmpConfig(allocator, tmp.dir, ON_ERROR_FAIL_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "show_fail" }, tmp_path);
@@ -170,7 +170,7 @@ test "31004: cmd var in task env field — variable evaluated before env substit
     const config = try writeTmpConfig(allocator, tmp.dir, CMD_VAR_IN_ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "connect" }, tmp_path);
@@ -190,7 +190,7 @@ test "31005: cmd var with whitespace trimming — leading/trailing spaces remove
     const config = try writeTmpConfig(allocator, tmp.dir, CMD_VAR_WITH_WHITESPACE_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "show_trimmed" }, tmp_path);

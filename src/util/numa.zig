@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("fs_util.zig");
 const platform = @import("platform.zig");
 
 /// NUMA node information
@@ -138,7 +139,7 @@ fn bindMemoryLinux(ptr: [*]u8, len: usize, node_id: u32) !void {
 
     // Create nodemask with single bit set for our target node
     // Linux uses a bitmask where bit N represents NUMA node N
-    var nodemask: [16]u64 = [_]u64{0} ** 16; // Support up to 1024 nodes (16 * 64 bits)
+    var nodemask: [16]u64 = @splat(0); // Support up to 1024 nodes (16 * 64 bits)
     const word_idx = node_id / 64;
     const bit_idx = node_id % 64;
 
@@ -181,14 +182,14 @@ fn bindMemoryWindows(ptr: [*]u8, len: usize, node_id: u32) !void {
 
 /// Get total system memory in MB (cross-platform).
 /// Returns 0 on failure or if detection is unavailable.
-fn getTotalSystemMemory() !u64 {
+fn getTotalSystemMemory(io: std.Io) !u64 {
     const builtin = @import("builtin");
     const os_tag = builtin.os.tag;
 
     if (os_tag == .linux) {
         // Parse /proc/meminfo for MemTotal
         const allocator = std.heap.page_allocator;
-        const result = parseMeminfoFile(allocator, "/proc/meminfo") catch return 0;
+        const result = parseMeminfoFile(io, allocator, "/proc/meminfo") catch return 0;
         return result;
     } else if (os_tag == .macos) {
         // Use sysctl to get hw.memsize (bytes)
@@ -235,24 +236,24 @@ fn getTotalSystemMemory() !u64 {
 
 /// Detect NUMA topology on the current system.
 /// Returns a single-node topology on systems without NUMA or on detection failure.
-pub fn detectTopology(allocator: std.mem.Allocator) !NumaTopology {
+pub fn detectTopology(io: std.Io, allocator: std.mem.Allocator) !NumaTopology {
     const builtin = @import("builtin");
     const os_tag = builtin.os.tag;
 
     if (os_tag == .linux) {
-        return detectLinux(allocator);
+        return detectLinux(io, allocator);
     } else if (os_tag == .windows) {
-        return detectWindows(allocator);
+        return detectWindows(io, allocator);
     } else if (os_tag == .macos) {
         // macOS doesn't expose NUMA APIs (unified memory architecture)
-        return detectFallback(allocator);
+        return detectFallback(io, allocator);
     } else {
-        return detectFallback(allocator);
+        return detectFallback(io, allocator);
     }
 }
 
 /// Fallback: Create a single-node topology with all CPUs.
-fn detectFallback(allocator: std.mem.Allocator) !NumaTopology {
+fn detectFallback(io: std.Io, allocator: std.mem.Allocator) !NumaTopology {
     const cpu_count = try std.Thread.getCpuCount();
     const cpu_ids = try allocator.alloc(u32, cpu_count);
     for (cpu_ids, 0..) |*id, i| {
@@ -260,7 +261,7 @@ fn detectFallback(allocator: std.mem.Allocator) !NumaTopology {
     }
 
     // Get total system memory (best-effort)
-    const memory_mb = getTotalSystemMemory() catch 0;
+    const memory_mb = getTotalSystemMemory(io) catch 0;
 
     const nodes = try allocator.alloc(NumaNode, 1);
     nodes[0] = .{
@@ -277,17 +278,17 @@ fn detectFallback(allocator: std.mem.Allocator) !NumaTopology {
 }
 
 /// Detect NUMA topology on Linux by parsing /sys/devices/system/node/.
-fn detectLinux(allocator: std.mem.Allocator) !NumaTopology {
+fn detectLinux(io: std.Io, allocator: std.mem.Allocator) !NumaTopology {
     const node_dir = "/sys/devices/system/node";
 
     // Try to open the node directory
-    var dir = std.fs.openDirAbsolute(node_dir, .{ .iterate = true }) catch {
+    var dir = std.Io.Dir.openDirAbsolute(io, node_dir, .{ .iterate = true }) catch {
         // NUMA not available or unsupported, fall back to single node
-        return detectFallback(allocator);
+        return detectFallback(io, allocator);
     };
-    defer dir.close();
+    defer dir.close(io);
 
-    var nodes_list: std.ArrayListUnmanaged(NumaNode) = .{};
+    var nodes_list: std.ArrayListUnmanaged(NumaNode) = .empty;
     errdefer {
         for (nodes_list.items) |node| node.deinit(allocator);
         nodes_list.deinit(allocator);
@@ -297,7 +298,7 @@ fn detectLinux(allocator: std.mem.Allocator) !NumaTopology {
 
     // Iterate over node directories (node0, node1, ...)
     var iter = dir.iterate();
-    while (try iter.next()) |entry| {
+    while (try iter.next(io)) |entry| {
         if (entry.kind != .directory) continue;
         if (!std.mem.startsWith(u8, entry.name, "node")) continue;
 
@@ -308,7 +309,7 @@ fn detectLinux(allocator: std.mem.Allocator) !NumaTopology {
         var cpulist_path_buf: [256]u8 = undefined;
         const cpulist_path = std.fmt.bufPrint(&cpulist_path_buf, "{s}/{s}/cpulist", .{ node_dir, entry.name }) catch continue;
 
-        const cpulist_content = dir.readFileAlloc(allocator, cpulist_path, 1024) catch continue;
+        const cpulist_content = fs_util.readFileAlloc(io, dir, allocator, cpulist_path, 1024) catch continue;
         defer allocator.free(cpulist_content);
 
         // Parse cpulist (e.g., "0-3,8-11" means CPUs 0,1,2,3,8,9,10,11)
@@ -320,7 +321,7 @@ fn detectLinux(allocator: std.mem.Allocator) !NumaTopology {
         // Parse memory info from /sys/devices/system/node/nodeN/meminfo
         var meminfo_path_buf: [256]u8 = undefined;
         const meminfo_path = std.fmt.bufPrint(&meminfo_path_buf, "/sys/devices/system/node/{s}/meminfo", .{entry.name}) catch continue;
-        const memory_mb = parseMeminfoFile(allocator, meminfo_path) catch 0;
+        const memory_mb = parseMeminfoFile(io, allocator, meminfo_path) catch 0;
 
         try nodes_list.append(allocator, .{
             .id = node_id,
@@ -331,7 +332,7 @@ fn detectLinux(allocator: std.mem.Allocator) !NumaTopology {
 
     if (nodes_list.items.len == 0) {
         // No NUMA nodes detected, fall back to single node
-        return detectFallback(allocator);
+        return detectFallback(io, allocator);
     }
 
     return NumaTopology{
@@ -368,11 +369,11 @@ fn parseMeminfo(allocator: std.mem.Allocator, content: []const u8) !u64 {
 
 /// Read and parse meminfo file at the given path.
 /// Returns memory in MB, or 0 if file doesn't exist or on error.
-fn parseMeminfoFile(allocator: std.mem.Allocator, path: []const u8) !u64 {
-    const file = std.fs.openFileAbsolute(path, .{}) catch return 0;
-    defer file.close();
+fn parseMeminfoFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !u64 {
+    const file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch return 0;
+    defer file.close(io);
 
-    const content = file.readToEndAlloc(allocator, 8192) catch return 0;
+    const content = fs_util.readToEndAlloc(io, file, allocator, 8192) catch return 0;
     defer allocator.free(content);
 
     return try parseMeminfo(allocator, content);
@@ -380,7 +381,7 @@ fn parseMeminfoFile(allocator: std.mem.Allocator, path: []const u8) !u64 {
 
 /// Parse Linux cpulist format (e.g., "0-3,8-11" → [0,1,2,3,8,9,10,11]).
 fn parseCpuList(allocator: std.mem.Allocator, cpulist: []const u8) ![]u32 {
-    var result: std.ArrayListUnmanaged(u32) = .{};
+    var result: std.ArrayListUnmanaged(u32) = .empty;
     errdefer result.deinit(allocator);
 
     var ranges = std.mem.splitScalar(u8, cpulist, ',');
@@ -433,7 +434,7 @@ fn getWindowsNodeMemory(node_number: u32) u64 {
 }
 
 /// Detect NUMA topology on Windows using GetLogicalProcessorInformationEx.
-fn detectWindows(allocator: std.mem.Allocator) !NumaTopology {
+fn detectWindows(io: std.Io, allocator: std.mem.Allocator) !NumaTopology {
     const windows = std.os.windows;
 
     // Windows API constants
@@ -454,7 +455,7 @@ fn detectWindows(allocator: std.mem.Allocator) !NumaTopology {
 
     if (buffer_size == 0) {
         // API not available or no NUMA nodes, fall back
-        return detectFallback(allocator);
+        return detectFallback(io, allocator);
     }
 
     // Allocate buffer
@@ -465,11 +466,11 @@ fn detectWindows(allocator: std.mem.Allocator) !NumaTopology {
     const success = kernel32(RelationNumaNode, @ptrCast(buffer.ptr), &buffer_size);
     if (success == 0) {
         // Call failed, fall back
-        return detectFallback(allocator);
+        return detectFallback(io, allocator);
     }
 
     // Parse the returned buffer
-    var nodes_list: std.ArrayListUnmanaged(NumaNode) = .{};
+    var nodes_list: std.ArrayListUnmanaged(NumaNode) = .empty;
     errdefer {
         for (nodes_list.items) |node| node.deinit(allocator);
         nodes_list.deinit(allocator);
@@ -536,7 +537,7 @@ fn detectWindows(allocator: std.mem.Allocator) !NumaTopology {
         const mask = mask_ptr.*;
 
         // Convert mask to CPU IDs (each bit represents a logical processor)
-        var cpu_ids: std.ArrayListUnmanaged(u32) = .{};
+        var cpu_ids: std.ArrayListUnmanaged(u32) = .empty;
         errdefer cpu_ids.deinit(allocator);
 
         for (0..64) |bit| {
@@ -564,7 +565,7 @@ fn detectWindows(allocator: std.mem.Allocator) !NumaTopology {
 
     if (nodes_list.items.len == 0) {
         // No NUMA nodes detected, fall back
-        return detectFallback(allocator);
+        return detectFallback(io, allocator);
     }
 
     return NumaTopology{
@@ -682,9 +683,10 @@ test "parseCpuList: mixed ranges and singles" {
 }
 
 test "detectTopology returns single node on non-NUMA fallback" {
+    const io = std.testing.io;
     const testing = std.testing;
 
-    var topology = try detectTopology(testing.allocator);
+    var topology = try detectTopology(io, testing.allocator);
     defer topology.deinit();
 
     // All systems have at least one NUMA node
@@ -697,10 +699,11 @@ test "detectTopology returns single node on non-NUMA fallback" {
 }
 
 test "detectTopology allocates all system CPUs" {
+    const io = std.testing.io;
     const testing = std.testing;
 
     const expected_cpu_count = try std.Thread.getCpuCount();
-    var topology = try detectTopology(testing.allocator);
+    var topology = try detectTopology(io, testing.allocator);
     defer topology.deinit();
 
     // Total CPUs should match system count
@@ -1107,11 +1110,12 @@ test "NUMA nodes can have zero memory_mb (unknown)" {
 }
 
 test "detectTopology handles allocation failure gracefully" {
+    const io = std.testing.io;
     const allocator = std.testing.failing_allocator;
 
     // This test ensures that if memory allocation fails, the function
     // returns an error rather than crashing
-    const result = detectTopology(allocator);
+    const result = detectTopology(io, allocator);
 
     // Should get an allocation error
     try std.testing.expectError(error.OutOfMemory, result);
@@ -1165,9 +1169,10 @@ test "getCpuNode finds CPUs with high ID values" {
 }
 
 test "Topology suitable for affinity queries" {
+    const io = std.testing.io;
     const testing = std.testing;
 
-    var topology = try detectTopology(testing.allocator);
+    var topology = try detectTopology(io, testing.allocator);
     defer topology.deinit();
 
     // Verify topology is valid for affinity queries
@@ -1181,9 +1186,10 @@ test "Topology suitable for affinity queries" {
 }
 
 test "Fallback topology has deterministic node ID" {
+    const io = std.testing.io;
     const testing = std.testing;
 
-    var topology = try detectTopology(testing.allocator);
+    var topology = try detectTopology(io, testing.allocator);
     defer topology.deinit();
 
     // Fallback always uses node ID 0
@@ -1214,9 +1220,10 @@ test "parseMeminfo handles MemTotal with varying whitespace" {
 }
 
 test "parseMeminfo returns 0 for missing file" {
+    const io = std.testing.io;
     const testing = std.testing;
 
-    const result = try parseMeminfoFile(testing.allocator, "/nonexistent/path/meminfo");
+    const result = try parseMeminfoFile(io, testing.allocator, "/nonexistent/path/meminfo");
 
     try testing.expectEqual(@as(u64, 0), result);
 }

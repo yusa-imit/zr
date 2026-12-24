@@ -9,7 +9,7 @@ test "34: analytics shows analytics report" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "analytics", "--no-open" }, tmp_path);
@@ -26,14 +26,14 @@ test "84: analytics with --json flag outputs JSON format" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task a few times to create history
     for (0..3) |_| {
         var run_result = try runZr(allocator, &.{ "--config", config, "run", "hello" }, tmp_path);
         defer run_result.deinit();
-        std.Thread.sleep(100_000_000); // 100ms delay
+        try io.sleep(.fromNanoseconds(100_000_000), .awake); // 100ms delay
     }
 
     // Get analytics in JSON format
@@ -51,7 +51,7 @@ test "130: analytics with --limit flag restricts history range" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task to create history
@@ -76,11 +76,11 @@ test "318: analytics with --format=json and no history reports no data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // No prior runs — analytics should report no execution history
     var result = try runZr(allocator, &.{ "analytics", "--format=json" }, tmp_path);
@@ -95,11 +95,11 @@ test "353: analytics with --limit 0 handles edge case gracefully" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Run task to create history
     var run_result = try runZr(allocator, &.{ "run", "hello" }, tmp_path);
@@ -118,11 +118,11 @@ test "362: analytics with --output flag saves report to file" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Run task to generate history
     var run_result = try runZr(allocator, &.{ "run", "hello" }, tmp_path);
@@ -142,11 +142,11 @@ test "363: analytics --json outputs structured data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Run task to generate history
     var run_result = try runZr(allocator, &.{ "run", "hello" }, tmp_path);
@@ -165,11 +165,11 @@ test "368: analytics with combined --json and --limit flags" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Run task multiple times
     for (0..3) |_| {
@@ -191,7 +191,7 @@ test "447: analytics with --output flag saves report to file" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const analytics_toml =
         \\[tasks.build]
@@ -199,9 +199,9 @@ test "447: analytics with --output flag saves report to file" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(analytics_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, analytics_toml);
 
     // Run a task first to generate history
     var run_result = try runZr(allocator, &.{ "run", "build" }, tmp_path);
@@ -219,7 +219,7 @@ test "488: analytics with --format json, --limit, and --output combines all flag
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const analytics_toml =
@@ -228,9 +228,9 @@ test "488: analytics with --format json, --limit, and --output combines all flag
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(analytics_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, analytics_toml);
 
     // Run task to create history
     var run_result = try runZr(allocator, &.{ "run", "build" }, tmp_path);
@@ -246,7 +246,7 @@ test "531: analytics with --format json and empty history shows informative mess
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -271,7 +271,7 @@ test "570: analytics with --output and --limit flags combined" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -294,7 +294,7 @@ test "570: analytics with --output and --limit flags combined" {
 
     // Check if output file was created (analytics may or may not create file)
     const file_exists = blk: {
-        tmp.dir.access(output_file, .{}) catch break :blk false;
+        tmp.dir.access(io, output_file, .{}) catch break :blk false;
         break :blk true;
     };
     try std.testing.expect(file_exists == true or file_exists == false); // Either is valid
@@ -304,7 +304,7 @@ test "620: analytics with combined --format json --output and --limit flags" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -334,7 +334,7 @@ test "671: analytics with --limit=0 shows all historical data" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -362,7 +362,7 @@ test "874: analytics JSON includes resource usage metrics (peak_memory, avg_cpu)
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -393,7 +393,7 @@ test "875: history file stores resource usage fields" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -413,7 +413,7 @@ test "875: history file stores resource usage fields" {
     const history_path = try std.fs.path.join(allocator, &.{ tmp_path, ".zr_history" });
     defer allocator.free(history_path);
 
-    const history_content = try std.fs.cwd().readFileAlloc(allocator, history_path, 1024 * 1024);
+    const history_content = try std.Io.Dir.cwd().readFileAlloc(io, history_path, allocator, .limited(1024 * 1024));
     defer allocator.free(history_content);
 
     // History format: timestamp\tname\tstatus\tduration\tcount\tretries\tpeak_mem\tavg_cpu
@@ -437,7 +437,7 @@ test "958: analytics with --tui flag invokes TUI mode" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -471,7 +471,7 @@ test "analytics --help: exits 0 and shows usage" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "analytics", "--help" }, tmp_path);

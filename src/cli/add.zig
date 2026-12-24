@@ -8,6 +8,7 @@ const parser = @import("../config/parser.zig");
 /// Interactive add command for creating tasks, workflows, and profiles.
 /// Usage: zr add <task|workflow|profile> [name] [--interactive]
 pub fn cmdAdd(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     config_path: []const u8,
@@ -58,9 +59,9 @@ pub fn cmdAdd(
         }
 
         if (std.mem.eql(u8, add_type, "task")) {
-            return add_interactive.addTaskInteractive(allocator, name, config_path, w, ew, use_color);
+            return add_interactive.addTaskInteractive(io, allocator, name, config_path, w, ew, use_color);
         } else if (std.mem.eql(u8, add_type, "workflow")) {
-            return add_interactive.addWorkflowInteractive(allocator, name, config_path, w, ew, use_color);
+            return add_interactive.addWorkflowInteractive(io, allocator, name, config_path, w, ew, use_color);
         } else {
             try color.printError(ew, use_color, "[Add]: interactive mode not yet supported for '{s}'\n\n  Hint: Use 'task' or 'workflow'\n", .{add_type});
             return 1;
@@ -68,11 +69,11 @@ pub fn cmdAdd(
     }
 
     if (std.mem.eql(u8, add_type, "task")) {
-        return addTask(allocator, name, config_path, w, ew, use_color);
+        return addTask(io, allocator, name, config_path, w, ew, use_color);
     } else if (std.mem.eql(u8, add_type, "workflow")) {
-        return addWorkflow(allocator, name, config_path, w, ew, use_color);
+        return addWorkflow(io, allocator, name, config_path, w, ew, use_color);
     } else if (std.mem.eql(u8, add_type, "profile")) {
-        return addProfile(allocator, name, config_path, w, ew, use_color);
+        return addProfile(io, allocator, name, config_path, w, ew, use_color);
     } else {
         try color.printError(ew, use_color, "[Add]: unknown type '{s}'\n\n  Hint: zr add task | zr add workflow | zr add profile\n", .{add_type});
         return 1;
@@ -85,7 +86,7 @@ fn prompt(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool
     try w.writeAll(": ");
     try w.flush(); // CRITICAL: flush before reading stdin on Windows
 
-    const stdin = std.fs.File.stdin();
+    const stdin = std.Io.File.stdin();
 
     var line_buf: [line_input.line_bytes_max]u8 = undefined;
     const read = line_input.readLine(&stdin, &line_buf) catch |err| switch (err) {
@@ -124,6 +125,7 @@ fn promptBool(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: 
 
 /// Interactive task creation.
 fn addTask(
+    io: std.Io,
     allocator: std.mem.Allocator,
     name_arg: ?[]const u8,
     config_path: []const u8,
@@ -175,7 +177,7 @@ fn addTask(
     defer if (deps) |d| allocator.free(d);
 
     // Build TOML entry
-    var toml_entry = std.ArrayList(u8){};
+    var toml_entry = std.ArrayList(u8).empty;
     defer toml_entry.deinit(allocator);
 
     try toml_entry.writer(allocator).print("\n[tasks.{s}]\n", .{task_name});
@@ -208,18 +210,18 @@ fn addTask(
     }
 
     // Append to config file
-    const config_file = std.fs.cwd().openFile(config_path, .{ .mode = .read_write }) catch |err| {
+    const config_file = std.Io.Dir.cwd().openFile(io, config_path, .{ .mode = .read_write }) catch |err| {
         if (err == error.FileNotFound) {
             try color.printError(ew, use_color, "[Add]: config file not found: {s}\n\n  Hint: Run 'zr init' first\n", .{config_path});
             return 1;
         }
         return err;
     };
-    defer config_file.close();
+    defer config_file.close(io);
 
     // Seek to end and append
     try config_file.seekFromEnd(0);
-    try config_file.writeAll(toml_entry.items);
+    try config_file.writeStreamingAll(io, toml_entry.items);
 
     try color.printSuccess(w, use_color, "Task '{s}' added to {s}\n", .{ task_name, config_path });
 
@@ -228,6 +230,7 @@ fn addTask(
 
 /// Interactive workflow creation.
 fn addWorkflow(
+    io: std.Io,
     allocator: std.mem.Allocator,
     name_arg: ?[]const u8,
     config_path: []const u8,
@@ -263,7 +266,7 @@ fn addWorkflow(
     // Get stages
     try color.printBold(w, use_color, "Add stages (one per line, empty line to finish)\n", .{});
     try w.flush(); // CRITICAL: flush before prompts on Windows
-    var stages = std.ArrayList([]const u8){};
+    var stages = std.ArrayList([]const u8).empty;
     defer {
         for (stages.items) |stage| {
             allocator.free(stage);
@@ -292,7 +295,7 @@ fn addWorkflow(
     }
 
     // Build TOML entry
-    var toml_entry = std.ArrayList(u8){};
+    var toml_entry = std.ArrayList(u8).empty;
     defer toml_entry.deinit(allocator);
 
     try toml_entry.writer(allocator).print("\n[[workflows.{s}.stages]]\n", .{workflow_name});
@@ -319,18 +322,18 @@ fn addWorkflow(
     }
 
     // Append to config file
-    const config_file = std.fs.cwd().openFile(config_path, .{ .mode = .read_write }) catch |err| {
+    const config_file = std.Io.Dir.cwd().openFile(io, config_path, .{ .mode = .read_write }) catch |err| {
         if (err == error.FileNotFound) {
             try color.printError(ew, use_color, "[Add]: config file not found: {s}\n\n  Hint: Run 'zr init' first\n", .{config_path});
             return 1;
         }
         return err;
     };
-    defer config_file.close();
+    defer config_file.close(io);
 
     // Seek to end and append
     try config_file.seekFromEnd(0);
-    try config_file.writeAll(toml_entry.items);
+    try config_file.writeStreamingAll(io, toml_entry.items);
 
     try color.printSuccess(w, use_color, "Workflow '{s}' added to {s}\n", .{ workflow_name, config_path });
 
@@ -339,6 +342,7 @@ fn addWorkflow(
 
 /// Interactive profile creation.
 fn addProfile(
+    io: std.Io,
     allocator: std.mem.Allocator,
     name_arg: ?[]const u8,
     config_path: []const u8,
@@ -364,7 +368,7 @@ fn addProfile(
 
     // Get environment variables
     const has_env = try promptBool(allocator, w, ew, use_color, "Add environment variables? (y/n)");
-    var env_vars = std.ArrayList(struct { key: []const u8, value: []const u8 }){};
+    var env_vars = std.ArrayList(struct { key: []const u8, value: []const u8 }).empty;
     defer {
         for (env_vars.items) |item| {
             allocator.free(item.key);
@@ -402,7 +406,7 @@ fn addProfile(
     }
 
     // Build TOML entry
-    var toml_entry = std.ArrayList(u8){};
+    var toml_entry = std.ArrayList(u8).empty;
     defer toml_entry.deinit(allocator);
 
     try toml_entry.writer(allocator).print("\n[profiles.{s}]\n", .{profile_name});
@@ -418,18 +422,18 @@ fn addProfile(
     }
 
     // Append to config file
-    const config_file = std.fs.cwd().openFile(config_path, .{ .mode = .read_write }) catch |err| {
+    const config_file = std.Io.Dir.cwd().openFile(io, config_path, .{ .mode = .read_write }) catch |err| {
         if (err == error.FileNotFound) {
             try color.printError(ew, use_color, "[Add]: config file not found: {s}\n\n  Hint: Run 'zr init' first\n", .{config_path});
             return 1;
         }
         return err;
     };
-    defer config_file.close();
+    defer config_file.close(io);
 
     // Seek to end and append
     try config_file.seekFromEnd(0);
-    try config_file.writeAll(toml_entry.items);
+    try config_file.writeStreamingAll(io, toml_entry.items);
 
     try color.printSuccess(w, use_color, "Profile '{s}' added to {s}\n", .{ profile_name, config_path });
 
@@ -451,7 +455,7 @@ fn escapeTomlString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
     if (!needs_escape) return s;
 
     // Build escaped string
-    var result = std.ArrayList(u8){};
+    var result = std.ArrayList(u8).empty;
     defer result.deinit(allocator);
 
     for (s) |c| {

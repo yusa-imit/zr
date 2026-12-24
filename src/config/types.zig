@@ -1075,7 +1075,7 @@ pub const Config = struct {
         template_str: []const u8,
         params: std.StringHashMap([]const u8),
     ) ![]const u8 {
-        var result = std.ArrayList(u8){};
+        var result = std.ArrayList(u8).empty;
         errdefer result.deinit(allocator);
 
         var i: usize = 0;

@@ -5,11 +5,13 @@
 //! caller-supplied writers; the config and the resolved path are freed before returning.
 
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
 
 pub fn cmdWhich(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
     config_path: []const u8,
@@ -17,7 +19,7 @@ pub fn cmdWhich(
     err_writer: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    var config = (try common.loadConfig(allocator, config_path, null, err_writer, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, config_path, null, err_writer, use_color)) orelse return 1;
     defer config.deinit();
 
     // Check if task exists
@@ -34,7 +36,7 @@ pub fn cmdWhich(
     // Find which file defined this task
     // For now, we only track the main config file
     // Future: track imports and show imported file + line number
-    const abs_config_path = try std.fs.realpathAlloc(allocator, config_path);
+    const abs_config_path = try fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, config_path);
     defer allocator.free(abs_config_path);
 
     try color.printInfo(w, use_color, "{s}", .{task_name});
@@ -76,6 +78,7 @@ pub fn cmdWhich(
 // --- Tests ---
 
 test "cmdWhich: shows task location and details" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -87,9 +90,9 @@ test "cmdWhich: shows task location and details" {
         \\description = "Build the project"
         \\tags = ["build", "dev"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -100,7 +103,7 @@ test "cmdWhich: shows task location and details" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdWhich(allocator, "build", config_path, &out_w, &err_w, false);
+    const code = try cmdWhich(io, allocator, "build", config_path, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -110,6 +113,7 @@ test "cmdWhich: shows task location and details" {
 }
 
 test "cmdWhich: nonexistent task returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -119,9 +123,9 @@ test "cmdWhich: nonexistent task returns error" {
         \\[tasks.build]
         \\cmd = "make"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -132,7 +136,7 @@ test "cmdWhich: nonexistent task returns error" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdWhich(allocator, "nonexistent", config_path, &out_w, &err_w, false);
+    const code = try cmdWhich(io, allocator, "nonexistent", config_path, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const err_written = err_buf[0..err_w.end];

@@ -1,4 +1,5 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
 const fs = std.fs;
 const mem = std.mem;
 const Allocator = mem.Allocator;
@@ -124,7 +125,7 @@ pub const AliasConfig = struct {
     pub fn expand(self: *AliasConfig, allocator: Allocator, name: []const u8) !?std.ArrayList([]const u8) {
         const alias_command = self.aliases.get(name) orelse return null;
 
-        var args = std.ArrayList([]const u8){};
+        var args = std.ArrayList([]const u8).empty;
         errdefer {
             for (args.items) |arg| allocator.free(arg);
             args.deinit(allocator);
@@ -149,12 +150,12 @@ fn getAliasFilePath(allocator: Allocator) ![]const u8 {
 
 /// Get the user's home directory
 fn getHomeDir(allocator: Allocator) ![]const u8 {
-    if (std.process.getEnvVarOwned(allocator, "HOME")) |home| {
+    if (environ.getOwned(allocator, "HOME")) |home| {
         return home;
     } else |_| {}
 
     // Windows fallback
-    if (std.process.getEnvVarOwned(allocator, "USERPROFILE")) |profile| {
+    if (environ.getOwned(allocator, "USERPROFILE")) |profile| {
         return profile;
     } else |_| {}
 

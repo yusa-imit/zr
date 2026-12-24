@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const provider = @import("provider.zig");
 const types = @import("../toolchain/types.zig");
 const ToolVersion = types.ToolVersion;
@@ -48,9 +49,9 @@ fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platfo
     return .{ .url = url, .archive_type = archive_type };
 }
 
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     const url = "https://go.dev/VERSION?m=text";
-    const content = try provider.fetchUrl(allocator, url);
+    const content = try provider.fetchUrl(io, allocator, url);
     defer allocator.free(content);
 
     var lines = std.mem.splitScalar(u8, content, '\n');
@@ -82,14 +83,14 @@ fn getEnvironmentVars(allocator: std.mem.Allocator, install_dir: []const u8) !st
     return env_map;
 }
 
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch {
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch {
         return .{ .detected = false, .confidence = 0, .files_found = &.{} };
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var confidence: u8 = 0;
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     defer files.deinit(allocator);
 
     const markers = [_]struct { file: []const u8, points: u8 }{
@@ -99,7 +100,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     };
 
     for (markers) |marker| {
-        if (dir.access(marker.file, .{})) |_| {
+        if (dir.access(io, marker.file, .{})) |_| {
             confidence += marker.points;
             try files.append(allocator, marker.file);
         } else |err| {
@@ -115,11 +116,11 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
 }
 
 /// Extract common Go tasks (build, test, run, etc.)
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch return &.{};
-    defer dir.close();
+fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return &.{};
+    defer dir.close(io);
 
-    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     errdefer {
         for (tasks.items) |task| {
             allocator.free(task.name);
@@ -133,9 +134,9 @@ fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageP
     var module_name: ?[]const u8 = null;
     defer if (module_name) |name| allocator.free(name);
 
-    if (dir.openFile("go.mod", .{})) |file| {
-        defer file.close();
-        if (file.readToEndAlloc(allocator, 1024 * 1024)) |content| {
+    if (dir.openFile(io, "go.mod", .{})) |file| {
+        defer file.close(io);
+        if (fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024)) |content| {
             defer allocator.free(content);
             module_name = try extractModuleName(allocator, content);
         } else |_| {}
@@ -185,7 +186,7 @@ fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageP
     });
 
     // If there's a main package, add run task
-    if (try hasMainPackage(dir)) {
+    if (try hasMainPackage(io, dir)) {
         try tasks.append(allocator, .{
             .name = try allocator.dupe(u8, "run"),
             .command = try allocator.dupe(u8, "go run ."),
@@ -212,13 +213,13 @@ fn extractModuleName(allocator: std.mem.Allocator, content: []const u8) !?[]cons
 }
 
 /// Check if directory contains a main package (main.go with package main)
-fn hasMainPackage(dir: std.fs.Dir) !bool {
-    const file = dir.openFile("main.go", .{}) catch return false;
-    defer file.close();
+fn hasMainPackage(io: std.Io, dir: std.Io.Dir) !bool {
+    const file = dir.openFile(io, "main.go", .{}) catch return false;
+    defer file.close(io);
 
     // Read first 256 bytes to check for "package main"
     var buf: [256]u8 = undefined;
-    const bytes_read = try file.readAll(&buf);
+    const bytes_read = try fs_util.readAll(io, file, &buf);
     const content = buf[0..bytes_read];
 
     return std.mem.indexOf(u8, content, "package main") != null;

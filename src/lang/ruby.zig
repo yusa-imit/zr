@@ -39,10 +39,10 @@ fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platfo
     return .{ .url = url, .archive_type = .tar_gz };
 }
 
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     // Fetch latest stable version from ruby-lang.org
     const url = "https://www.ruby-lang.org/en/downloads/";
-    const content = try provider.fetchUrl(allocator, url);
+    const content = try provider.fetchUrl(io, allocator, url);
     defer allocator.free(content);
 
     // For simplicity, default to 3.3 (latest stable as of 2026)
@@ -55,14 +55,14 @@ fn getBinaryPath(allocator: std.mem.Allocator, platform: PlatformInfo) ![]const 
     return try allocator.dupe(u8, "bin/ruby");
 }
 
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch {
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch {
         return .{ .detected = false, .confidence = 0, .files_found = &.{} };
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var confidence: u8 = 0;
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     defer files.deinit(allocator);
 
     const markers = [_]struct { file: []const u8, points: u8 }{
@@ -75,7 +75,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     };
 
     for (markers) |marker| {
-        if (dir.access(marker.file, .{})) |_| {
+        if (dir.access(io, marker.file, .{})) |_| {
             confidence += marker.points;
             try files.append(allocator, marker.file);
         } else |err| {
@@ -91,11 +91,11 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
 }
 
 /// Extract common Ruby tasks (bundle, rake, test, etc.)
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch return &.{};
-    defer dir.close();
+fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return &.{};
+    defer dir.close(io);
 
-    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     errdefer {
         for (tasks.items) |task| {
             allocator.free(task.name);
@@ -107,7 +107,7 @@ fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageP
 
     // Check for Rakefile to extract Rake tasks
     const has_rakefile = blk: {
-        dir.access("Rakefile", .{}) catch |err| {
+        dir.access(io, "Rakefile", .{}) catch |err| {
             if (err == error.FileNotFound) break :blk false;
             return err;
         };
@@ -115,7 +115,7 @@ fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageP
     };
 
     const has_gemfile = blk: {
-        dir.access("Gemfile", .{}) catch |err| {
+        dir.access(io, "Gemfile", .{}) catch |err| {
             if (err == error.FileNotFound) break :blk false;
             return err;
         };
@@ -153,7 +153,7 @@ fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageP
 
     // RSpec tests
     const has_spec = blk: {
-        dir.access("spec", .{}) catch |err| {
+        dir.access(io, "spec", .{}) catch |err| {
             if (err == error.FileNotFound) break :blk false;
             return err;
         };
@@ -170,7 +170,7 @@ fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageP
 
     // Rails-specific tasks
     const has_rails = blk: {
-        dir.access("bin/rails", .{}) catch |err| {
+        dir.access(io, "bin/rails", .{}) catch |err| {
             if (err == error.FileNotFound) break :blk false;
             return err;
         };
@@ -217,7 +217,7 @@ test "RubyProvider extractTasks" {
     const allocator = std.testing.allocator;
 
     // Test with non-existent directory (should return empty array)
-    const tasks = try RubyProvider.extractTasks.?(allocator, "/nonexistent");
+    const tasks = try RubyProvider.extractTasks.?(std.testing.io, allocator, "/nonexistent");
     defer {
         for (tasks) |task| {
             allocator.free(task.name);

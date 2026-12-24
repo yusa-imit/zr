@@ -31,7 +31,7 @@ test "8000: basic single mixin inheritance" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // List tasks to verify mixin inheritance
@@ -71,7 +71,7 @@ test "8001: multiple mixins composition" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Verify deploy task has dependencies from both mixins
@@ -105,7 +105,7 @@ test "8002: task overrides mixin values" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task and verify task-level values override mixin
@@ -144,7 +144,7 @@ test "8003: nested mixins" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Deploy should inherit from extended, which inherits from base
@@ -179,7 +179,7 @@ test "8004: circular mixin detection" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Should fail with cycle detection error
@@ -205,7 +205,7 @@ test "8005: nonexistent mixin reference" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Should fail with undefined mixin error
@@ -234,7 +234,7 @@ test "8006: env merging semantics" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Child overrides: A should be child_a, C from parent should exist, D from child should exist
@@ -275,7 +275,7 @@ test "8007: deps concatenation" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // test should run all steps: step1, step2 (from mixin), step3 (from task)
@@ -320,7 +320,7 @@ test "8008: tags union" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // List with JSON output to verify all tags present (no duplicates)
@@ -369,7 +369,7 @@ test "8009: complex nesting (3-level chain)" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Deploy should inherit all levels: setup, build deps
@@ -410,7 +410,7 @@ test "8010: mixin with templates" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Task should inherit template from mixin
@@ -443,18 +443,18 @@ test "8011: mixin + workspace inheritance" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
+    try tmp.dir.createDir(io, "member", .default_dir);
     const member_toml =
         \\[tasks.test]
         \\cmd = "echo testing"
         \\mixins = ["test_mixin"]
         \\
     ;
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll(member_toml);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, member_toml);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -487,7 +487,7 @@ test "8012: empty mixin (no-op)" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Empty mixin should not affect task
@@ -534,7 +534,7 @@ test "8013: mixin with all supported fields" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // List to verify comprehensive mixin fields are inherited
@@ -572,7 +572,7 @@ test "8014: multiple tasks sharing same mixin" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // List should show all three tasks with ci_base mixin
@@ -612,7 +612,7 @@ test "8015: order of application (mixin1, mixin2, task)" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task - task-level cmd should win over both mixins
@@ -644,7 +644,7 @@ test "8016: mixin with conditional deps" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Test should have conditional dep from mixin
@@ -678,7 +678,7 @@ test "8017: mixin with hooks" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Hooks from mixin should be applied to task
@@ -712,7 +712,7 @@ test "8018: mixin with retry config" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Test should inherit retry config from mixin
@@ -742,7 +742,7 @@ test "8019: JSON output includes mixin info" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // JSON output should include all composed tags from mixin and task

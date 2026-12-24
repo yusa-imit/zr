@@ -42,7 +42,7 @@ fn generateTaskList(allocator: std.mem.Allocator, size: DatasetSize) ![][]const 
         .large => 1000,
     };
 
-    var tasks: std.ArrayList([]const u8) = .{};
+    var tasks: std.ArrayList([]const u8) = .empty;
     errdefer {
         for (tasks.items) |task| allocator.free(task);
         tasks.deinit(allocator);
@@ -70,7 +70,7 @@ fn generateGraphNodes(allocator: std.mem.Allocator, size: DatasetSize) ![]TestGr
         .large => 500,
     };
 
-    var nodes: std.ArrayList(TestGraphNode) = .{};
+    var nodes: std.ArrayList(TestGraphNode) = .empty;
     errdefer {
         for (nodes.items) |*node| node.deinit(allocator);
         nodes.deinit(allocator);
@@ -123,7 +123,7 @@ fn generateTaskStates(allocator: std.mem.Allocator, size: DatasetSize) ![]TestTa
         .large => 1000,
     };
 
-    var states: std.ArrayList(TestTaskState) = .{};
+    var states: std.ArrayList(TestTaskState) = .empty;
     errdefer {
         for (states.items) |*state| state.deinit(allocator);
         states.deinit(allocator);
@@ -189,7 +189,7 @@ fn simulateKeyboardSpam(profiler: *TuiProfiler, count: usize) !void {
     var i: usize = 0;
     while (i < count) : (i += 1) {
         var guard = profiler.trackEvent("key", i % 10); // Queue depth 0-9
-        std.Thread.sleep(100_000); // 0.1ms per event
+        try io.sleep(.fromNanoseconds(100_000), .awake); // 0.1ms per event
         try guard.end();
     }
 }
@@ -199,7 +199,7 @@ fn simulateMouseDrag(profiler: *TuiProfiler, count: usize) !void {
     var i: usize = 0;
     while (i < count) : (i += 1) {
         var guard = profiler.trackEvent("mouse", 0);
-        std.Thread.sleep(50_000); // 0.05ms per event (faster than keyboard)
+        try io.sleep(.fromNanoseconds(50_000), .awake); // 0.05ms per event (faster than keyboard)
         try guard.end();
     }
 }
@@ -759,7 +759,7 @@ test "TUI stress test: window resize events" {
         const buffer_size = @as(usize, new_width) * @as(usize, new_height) * 16; // ~16 bytes per cell
         try profiler.trackMemory("buffer_resize", buffer_size);
 
-        std.Thread.sleep(500_000); // 0.5ms per resize
+        try io.sleep(.fromNanoseconds(500_000), .awake); // 0.5ms per resize
         try guard.end();
     }
 

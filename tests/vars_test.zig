@@ -91,7 +91,7 @@ test "14000: vars: basic substitution in cmd" {
     const config = try writeTmpConfig(allocator, tmp.dir, BASIC_VARS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
@@ -111,7 +111,7 @@ test "14001: vars: substitution in env values" {
     const config = try writeTmpConfig(allocator, tmp.dir, VARS_IN_ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "publish" }, tmp_path);
@@ -131,7 +131,7 @@ test "14002: vars: substitution in cwd" {
     const config = try writeTmpConfig(allocator, tmp.dir, VARS_IN_CWD_TOML_FMT);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "work" }, tmp_path);
@@ -151,7 +151,7 @@ test "14003: vars: undefined variable left as-is" {
     const config = try writeTmpConfig(allocator, tmp.dir, UNDEFINED_VAR_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "undefined" }, tmp_path);
@@ -171,7 +171,7 @@ test "14004: vars: empty [vars] section works normally" {
     const config = try writeTmpConfig(allocator, tmp.dir, EMPTY_VARS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "hello" }, tmp_path);
@@ -190,7 +190,7 @@ test "14005: vars: runtime param overrides var with same name" {
     const config = try writeTmpConfig(allocator, tmp.dir, RUNTIME_OVERRIDE_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with runtime param key=override to override the default var value
@@ -213,7 +213,7 @@ test "14006: vars: multiple vars in single cmd" {
     const config = try writeTmpConfig(allocator, tmp.dir, MULTIPLE_VARS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "multi" }, tmp_path);
@@ -234,7 +234,7 @@ test "14007: vars: var with no tasks uses no {{}} placeholders" {
     const config = try writeTmpConfig(allocator, tmp.dir, NO_PLACEHOLDERS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "simple" }, tmp_path);
@@ -261,7 +261,7 @@ test "14008: vars: validate works when [vars] precedes [tasks]" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Bug regression: parser was not resetting in_vars when entering [tasks.X],
@@ -294,7 +294,7 @@ test "14009: vars: validate works when [vars] precedes [workspace.shared_tasks.N
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Bug regression: parser was not resetting in_vars when entering [workspace.shared_tasks.NAME],
@@ -324,7 +324,7 @@ test "14010: vars: validate works when [vars] precedes [templates.NAME]" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Bug regression: parser was not resetting in_vars when entering [templates.NAME],
@@ -355,7 +355,7 @@ test "14011: vars: validate works when [vars] precedes [mixins.NAME]" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Bug regression: parser was not resetting in_vars when entering [mixins.NAME],
@@ -395,7 +395,7 @@ test "14012: vars: {{VAR}} substitution works in parallel task execution" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "all", "--jobs", "3" }, tmp_path);
@@ -436,7 +436,7 @@ test "14013: vars: runtime --param substitution works in parallel task execution
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(

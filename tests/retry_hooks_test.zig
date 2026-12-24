@@ -87,10 +87,10 @@ test "979: failure hook with exponential backoff retry" {
     const config = try writeTmpConfig(allocator, tmp.dir, FAILURE_HOOK_BACKOFF_TOML);
     defer allocator.free(config);
 
-    const start = std.time.milliTimestamp();
+    const start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     var result = try runZr(allocator, &.{ "--config", config, "run", "flaky" }, null);
     defer result.deinit();
-    const elapsed = std.time.milliTimestamp() - start;
+    const elapsed = std.Io.Timestamp.now(io, .real).toMilliseconds() - start;
 
     // Task should fail after exhausting retries
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -149,11 +149,11 @@ test "982: success after retry triggers success hook, not failure hook" {
     defer allocator.free(config);
 
     // Clean up marker file from potential previous test runs
-    std.fs.deleteFileAbsolute("/tmp/zr_retry_success_marker") catch {};
+    std.Io.Dir.deleteFileAbsolute(io, "/tmp/zr_retry_success_marker") catch {};
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "eventually_succeeds" }, null);
     defer result.deinit();
-    defer std.fs.deleteFileAbsolute("/tmp/zr_retry_success_marker") catch {};
+    defer std.Io.Dir.deleteFileAbsolute(io, "/tmp/zr_retry_success_marker") catch {};
 
     // Task should eventually succeed after 1 retry
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);

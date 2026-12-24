@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 
 const TaskMetadata = struct {
     tags: std.ArrayList([]const u8),
@@ -7,7 +8,7 @@ const TaskMetadata = struct {
 
     fn init(allocator: std.mem.Allocator) TaskMetadata {
         return .{
-            .tags = std.ArrayList([]const u8){},
+            .tags = std.ArrayList([]const u8).empty,
             .env = std.StringHashMap([]const u8).init(allocator),
             .parallel = false,
         };
@@ -34,14 +35,14 @@ const TaskMetadata = struct {
 /// - Tag inference from target names (test, build, deploy, etc.)
 /// - Environment variable extraction from variable assignments
 /// - Parallel/sequential pattern detection
-pub fn parseToZrToml(allocator: std.mem.Allocator, makefile_path: []const u8) ![]const u8 {
-    const file = try std.fs.cwd().openFile(makefile_path, .{});
-    defer file.close();
+pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, makefile_path: []const u8) ![]const u8 {
+    const file = try std.Io.Dir.cwd().openFile(io, makefile_path, .{});
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 10 * 1024 * 1024); // Max 10MB
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024); // Max 10MB
     defer allocator.free(content);
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     const writer = buf.writer(allocator);
 
     try writer.writeAll(
@@ -56,9 +57,9 @@ pub fn parseToZrToml(allocator: std.mem.Allocator, makefile_path: []const u8) ![
 
     var lines = std.mem.splitScalar(u8, content, '\n');
     var current_target: ?[]const u8 = null;
-    var current_deps = std.ArrayList([]const u8){};
+    var current_deps = std.ArrayList([]const u8).empty;
     defer current_deps.deinit(allocator);
-    var current_commands = std.ArrayList([]const u8){};
+    var current_commands = std.ArrayList([]const u8).empty;
     defer current_commands.deinit(allocator);
     var current_metadata = TaskMetadata.init(allocator);
     defer current_metadata.deinit(allocator);
@@ -75,11 +76,11 @@ pub fn parseToZrToml(allocator: std.mem.Allocator, makefile_path: []const u8) ![
     }
 
     while (lines.next()) |line_raw| {
-        const line = std.mem.trimRight(u8, line_raw, " \t\r\n");
+        const line = std.mem.trimEnd(u8, line_raw, " \t\r\n");
 
         // Skip empty lines and comments
         if (line.len == 0) continue;
-        const trimmed = std.mem.trimLeft(u8, line, " \t");
+        const trimmed = std.mem.trimStart(u8, line, " \t");
         if (trimmed.len > 0 and trimmed[0] == '#') continue;
 
         // Parse variable assignments (VAR = value or VAR := value)
@@ -204,7 +205,7 @@ fn writeTask(
             try writer.print("cmd = \"{s}\"\n", .{escaped});
         } else {
             // Multiple commands: join with &&
-            var joined = std.ArrayList(u8){};
+            var joined = std.ArrayList(u8).empty;
             defer joined.deinit(allocator);
             const j_writer = joined.writer(allocator);
             for (commands, 0..) |cmd, idx| {
@@ -273,7 +274,7 @@ fn writeTaskWithMetadata(
         } else {
             // Multiple commands: check if parallel
             const joiner = if (metadata.parallel) " & " else " && ";
-            var joined = std.ArrayList(u8){};
+            var joined = std.ArrayList(u8).empty;
             defer joined.deinit(allocator);
             const j_writer = joined.writer(allocator);
             for (commands, 0..) |cmd, idx| {
@@ -292,7 +293,7 @@ fn writeTaskWithMetadata(
 }
 
 fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     const writer = buf.writer(allocator);
     for (s) |c| {
         if (c == '"') {
@@ -390,6 +391,7 @@ fn analyzeCommand(allocator: std.mem.Allocator, cmd: []const u8, metadata: *Task
 }
 
 test "parseToZrToml handles simple Makefile" {
+    const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -399,15 +401,15 @@ test "parseToZrToml handles simple Makefile" {
         "test: build\n\tgo test ./...\n\n" ++
         "clean:\n\trm -rf app dist/\n";
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "Makefile",
         .data = makefile_content,
     });
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const makefile_path = try tmp.dir.realpath("Makefile", &path_buf);
+    const makefile_path = path_buf[0..try tmp.dir.realPathFile(io, "Makefile", &path_buf)];
 
-    const result = try parseToZrToml(std.testing.allocator, makefile_path);
+    const result = try parseToZrToml(io, std.testing.allocator, makefile_path);
     defer std.testing.allocator.free(result);
 
     try std.testing.expect(std.mem.indexOf(u8, result, "[tasks.build]") != null);
@@ -418,6 +420,7 @@ test "parseToZrToml handles simple Makefile" {
 }
 
 test "parseToZrToml with semantic analysis - tags and env vars" {
+    const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -429,15 +432,15 @@ test "parseToZrToml with semantic analysis - tags and env vars" {
         "deploy: build\n\tNODE_ENV=production kubectl apply -f k8s/\n\techo \"Deployed to production\"\n\n" ++
         "dev:\n\tnpm run watch &\n\tnpm run serve &\n";
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "Makefile",
         .data = makefile_content,
     });
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const makefile_path = try tmp.dir.realpath("Makefile", &path_buf);
+    const makefile_path = path_buf[0..try tmp.dir.realPathFile(io, "Makefile", &path_buf)];
 
-    const result = try parseToZrToml(std.testing.allocator, makefile_path);
+    const result = try parseToZrToml(io, std.testing.allocator, makefile_path);
     defer std.testing.allocator.free(result);
 
     // Verify task inference

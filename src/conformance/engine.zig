@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const types = @import("types.zig");
 const glob_util = @import("../util/glob.zig");
 
@@ -11,12 +12,13 @@ const RuleType = types.RuleType;
 
 /// Check all conformance rules against files in the workspace.
 pub fn checkConformance(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config: *const ConformanceConfig,
     workspace_root: []const u8,
 ) !ConformanceResult {
     var result = ConformanceResult.init(allocator);
-    var violations_list = std.ArrayList(ConformanceViolation){};
+    var violations_list = std.ArrayList(ConformanceViolation).empty;
     errdefer {
         for (violations_list.items) |*v| {
             allocator.free(v.rule_id);
@@ -30,7 +32,7 @@ pub fn checkConformance(
     // For each rule, find matching files and check them
     for (config.rules) |*rule| {
         // Find files matching the scope pattern
-        const matching_files = try findMatchingFiles(allocator, workspace_root, rule.scope, config.ignore);
+        const matching_files = try findMatchingFiles(io, allocator, workspace_root, rule.scope, config.ignore);
         defer {
             for (matching_files) |file| allocator.free(file);
             allocator.free(matching_files);
@@ -38,7 +40,7 @@ pub fn checkConformance(
 
         // Check each file against the rule
         for (matching_files) |file_path| {
-            const violation = try checkFileAgainstRule(allocator, file_path, rule, workspace_root);
+            const violation = try checkFileAgainstRule(io, allocator, file_path, rule, workspace_root);
             if (violation) |v| {
                 try violations_list.append(allocator, v);
 
@@ -61,25 +63,26 @@ pub fn checkConformance(
 
 /// Find files matching a glob pattern, excluding ignored paths.
 fn findMatchingFiles(
+    io: std.Io,
     allocator: std.mem.Allocator,
     workspace_root: []const u8,
     pattern: []const u8,
     ignore_patterns: []const []const u8,
 ) ![]const []const u8 {
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     errdefer {
         for (files.items) |f| allocator.free(f);
         files.deinit(allocator);
     }
 
     // Walk the workspace directory
-    var dir = try std.fs.openDirAbsolute(workspace_root, .{ .iterate = true });
-    defer dir.close();
+    var dir = try std.Io.Dir.openDirAbsolute(io, workspace_root, .{ .iterate = true });
+    defer dir.close(io);
 
     var walker = try dir.walk(allocator);
     defer walker.deinit();
 
-    while (try walker.next()) |entry| {
+    while (try walker.next(io)) |entry| {
         if (entry.kind != .file) continue;
 
         // Build full path
@@ -114,15 +117,16 @@ fn findMatchingFiles(
 
 /// Check a single file against a rule, returning a violation if any.
 fn checkFileAgainstRule(
+    io: std.Io,
     allocator: std.mem.Allocator,
     file_path: []const u8,
     rule: *const ConformanceRule,
     workspace_root: []const u8,
 ) !?ConformanceViolation {
     switch (rule.type) {
-        .import_pattern => return try checkImportPattern(allocator, file_path, rule),
+        .import_pattern => return try checkImportPattern(io, allocator, file_path, rule),
         .file_naming => return try checkFileNaming(allocator, file_path, rule),
-        .file_size => return try checkFileSize(allocator, file_path, rule),
+        .file_size => return try checkFileSize(io, allocator, file_path, rule),
         .directory_depth => return try checkDirectoryDepth(allocator, file_path, rule, workspace_root),
         .file_extension => return try checkFileExtension(allocator, file_path, rule),
     }
@@ -130,6 +134,7 @@ fn checkFileAgainstRule(
 
 /// Check import pattern rule (basic implementation - checks for pattern in file content).
 fn checkImportPattern(
+    io: std.Io,
     allocator: std.mem.Allocator,
     file_path: []const u8,
     rule: *const ConformanceRule,
@@ -137,10 +142,10 @@ fn checkImportPattern(
     const pattern = rule.pattern orelse return null;
 
     // Read file content
-    const file = std.fs.openFileAbsolute(file_path, .{}) catch return null;
-    defer file.close();
+    const file = std.Io.Dir.openFileAbsolute(io, file_path, .{}) catch return null;
+    defer file.close(io);
 
-    const content = file.readToEndAlloc(allocator, 10 * 1024 * 1024) catch return null;
+    const content = fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024) catch return null;
     defer allocator.free(content);
 
     // Check if banned pattern appears in imports
@@ -206,6 +211,7 @@ fn checkFileNaming(
 
 /// Check file size limit.
 fn checkFileSize(
+    io: std.Io,
     allocator: std.mem.Allocator,
     file_path: []const u8,
     rule: *const ConformanceRule,
@@ -214,10 +220,10 @@ fn checkFileSize(
     const max_bytes_str = rule.config.get("max_bytes") orelse return null;
     const max_bytes = std.fmt.parseInt(usize, max_bytes_str, 10) catch return null;
 
-    const file = std.fs.openFileAbsolute(file_path, .{}) catch return null;
-    defer file.close();
+    const file = std.Io.Dir.openFileAbsolute(io, file_path, .{}) catch return null;
+    defer file.close(io);
 
-    const stat = file.stat() catch return null;
+    const stat = file.stat(io) catch return null;
 
     if (stat.size > max_bytes) {
         const message = try std.fmt.allocPrint(
@@ -353,17 +359,18 @@ fn checkFileExtension(
 }
 
 test "checkImportPattern - no violation" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create a test file with clean imports
     const tmp = std.testing.tmpDir(.{});
     var dir = tmp.dir;
-    const test_file = try dir.createFile("test.js", .{});
-    defer test_file.close();
-    try test_file.writeAll("import { foo } from './bar';\n");
+    const test_file = try dir.createFile(io, "test.js", .{});
+    defer test_file.close(io);
+    try test_file.writeStreamingAll(io, "import { foo } from './bar';\n");
 
     var buf: [1024]u8 = undefined;
-    const file_path = try dir.realpath("test.js", &buf);
+    const file_path = buf[0..try dir.realPathFile(io, "test.js", &buf)];
 
     var rule = ConformanceRule.init(
         allocator,
@@ -376,20 +383,21 @@ test "checkImportPattern - no violation" {
     rule.pattern = try allocator.dupe(u8, "react");
     defer rule.deinit();
 
-    const violation = try checkImportPattern(allocator, file_path, &rule);
+    const violation = try checkImportPattern(io, allocator, file_path, &rule);
     try std.testing.expectEqual(@as(?ConformanceViolation, null), violation);
 }
 
 test "checkFileNaming - violation" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const tmp = std.testing.tmpDir(.{});
     var dir = tmp.dir;
-    const test_file = try dir.createFile("badname.js", .{});
-    defer test_file.close();
+    const test_file = try dir.createFile(io, "badname.js", .{});
+    defer test_file.close(io);
 
     var buf: [1024]u8 = undefined;
-    const file_path = try dir.realpath("badname.js", &buf);
+    const file_path = buf[0..try dir.realPathFile(io, "badname.js", &buf)];
 
     var rule = ConformanceRule.init(
         allocator,

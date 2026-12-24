@@ -45,7 +45,7 @@ test "79: show with tags display" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "show", "hello" }, tmp_path);
@@ -85,7 +85,7 @@ test "137: show command with complex task configuration" {
     const config = try writeTmpConfig(allocator, tmp.dir, complex_show_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "show", "complex" }, tmp_path);
@@ -101,7 +101,7 @@ test "203: show with --format json outputs structured data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const complex_toml =
         \\[tasks.test]
@@ -117,9 +117,9 @@ test "203: show with --format json outputs structured data" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(complex_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, complex_toml);
 
     var result = try runZr(allocator, &.{ "show", "test", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -136,7 +136,7 @@ test "219: show command displays task configuration details" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create config with detailed task
     const show_toml =
@@ -147,9 +147,9 @@ test "219: show command displays task configuration details" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Show task details
     var result = try runZr(allocator, &.{ "show", "test-unit" }, tmp_path);
@@ -164,7 +164,7 @@ test "254: show with nonexistent --format value reports error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.test]
@@ -172,9 +172,9 @@ test "254: show with nonexistent --format value reports error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     var result = try runZr(allocator, &.{ "show", "test", "--format", "invalid_format" }, tmp_path);
     defer result.deinit();
@@ -188,7 +188,7 @@ test "260: show with --format toml outputs task definition in TOML" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.test]
@@ -197,9 +197,9 @@ test "260: show with --format toml outputs task definition in TOML" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     var result = try runZr(allocator, &.{ "show", "test", "--format", "toml" }, tmp_path);
     defer result.deinit();
@@ -213,7 +213,7 @@ test "309: show with --format=json outputs structured task metadata" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const detailed_task_toml =
         \\[tasks.complex]
@@ -227,17 +227,17 @@ test "309: show with --format=json outputs structured task metadata" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(detailed_task_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, detailed_task_toml);
 
     var result = try runZr(allocator, &.{ "show", "complex", "--format=json" }, tmp_path);
     defer result.deinit();
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should output JSON metadata (or fail gracefully if format not supported)
     try std.testing.expect(std.mem.indexOf(u8, output, "complex") != null or
-                          std.mem.indexOf(u8, output, "{") != null or
-                          result.exit_code != 0);
+        std.mem.indexOf(u8, output, "{") != null or
+        result.exit_code != 0);
 }
 
 test "330: show command with task that uses all available fields" {
@@ -246,7 +246,7 @@ test "330: show command with task that uses all available fields" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const full_task_toml =
         \\[tasks.full]
@@ -264,9 +264,9 @@ test "330: show command with task that uses all available fields" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(full_task_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, full_task_toml);
 
     var result = try runZr(allocator, &.{ "show", "full" }, tmp_path);
     defer result.deinit();
@@ -283,11 +283,11 @@ test "373: show command with --help flag displays help message" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Test --help flag
     var result = try runZr(allocator, &.{ "show", "--help" }, tmp_path);
@@ -305,11 +305,11 @@ test "374: show command with -h flag displays help message" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Test -h flag
     var result = try runZr(allocator, &.{ "show", "-h" }, tmp_path);
@@ -326,7 +326,7 @@ test "445: show command with task containing all possible fields" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const comprehensive_toml =
         \\[tasks.comprehensive]
@@ -378,7 +378,7 @@ test "475: show with nonexistent task returns error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.exists]
@@ -386,9 +386,9 @@ test "475: show with nonexistent task returns error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     var result = try runZr(allocator, &.{ "show", "nonexistent" }, tmp_path);
     defer result.deinit();
@@ -402,7 +402,7 @@ test "479: show command with toolchain field displays toolchain info" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toolchain_toml =
@@ -413,9 +413,9 @@ test "479: show command with toolchain field displays toolchain info" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toolchain_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toolchain_toml);
 
     var result = try runZr(allocator, &.{ "show", "multi" }, tmp_path);
     defer result.deinit();
@@ -428,7 +428,7 @@ test "555: show with nonexistent task shows helpful error with suggestions" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -455,7 +455,7 @@ test "593: show with --format toml shows unsupported format error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -485,16 +485,16 @@ test "948: show with --output flag when output_file exists" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create an output file with captured task output
     const output_file_path = try std.fs.path.join(allocator, &.{ tmp_path, "task_output.txt" });
     defer allocator.free(output_file_path);
 
-    const output_file = try tmp.dir.createFile("task_output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("Task output line 1\nTask output line 2\nBuild successful!");
+    const output_file = try tmp.dir.createFile(io, "task_output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "Task output line 1\nTask output line 2\nBuild successful!");
 
     // Create config with task that has output_file configured
     const show_output_toml =
@@ -506,9 +506,9 @@ test "948: show with --output flag when output_file exists" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_output_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_output_toml);
 
     // Show task with --output flag should display the captured output
     var result = try runZr(allocator, &.{ "show", "build", "--output" }, tmp_path);
@@ -519,8 +519,8 @@ test "948: show with --output flag when output_file exists" {
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should contain the captured output
     try std.testing.expect(std.mem.indexOf(u8, output, "Task output line 1") != null or
-                          std.mem.indexOf(u8, output, "Build successful") != null or
-                          std.mem.indexOf(u8, output, "task_output.txt") != null);
+        std.mem.indexOf(u8, output, "Build successful") != null or
+        std.mem.indexOf(u8, output, "task_output.txt") != null);
 }
 
 test "949: show with --output flag when output_file doesn't exist (task configured but file not there)" {
@@ -528,7 +528,7 @@ test "949: show with --output flag when output_file doesn't exist (task configur
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with task that has output_file configured but file doesn't exist
@@ -541,9 +541,9 @@ test "949: show with --output flag when output_file doesn't exist (task configur
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_output_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_output_toml);
 
     // Show task with --output flag when file doesn't exist should fail
     var result = try runZr(allocator, &.{ "show", "test", "--output" }, tmp_path);
@@ -554,9 +554,9 @@ test "949: show with --output flag when output_file doesn't exist (task configur
     const error_output = if (result.stderr.len > 0) result.stderr else result.stdout;
     // Should contain error about missing file or file not found
     try std.testing.expect(std.mem.indexOf(u8, error_output, "not found") != null or
-                          std.mem.indexOf(u8, error_output, "No such file") != null or
-                          std.mem.indexOf(u8, error_output, "cannot open") != null or
-                          std.mem.indexOf(u8, error_output, "nonexistent") != null);
+        std.mem.indexOf(u8, error_output, "No such file") != null or
+        std.mem.indexOf(u8, error_output, "cannot open") != null or
+        std.mem.indexOf(u8, error_output, "nonexistent") != null);
 }
 
 test "950: show with --output flag when task has no output_file configured (error message)" {
@@ -564,7 +564,7 @@ test "950: show with --output flag when task has no output_file configured (erro
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with task that has NO output_file configured
@@ -575,9 +575,9 @@ test "950: show with --output flag when task has no output_file configured (erro
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_output_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_output_toml);
 
     // Show task with --output flag but no output_file configured should fail
     var result = try runZr(allocator, &.{ "show", "lint", "--output" }, tmp_path);
@@ -588,9 +588,9 @@ test "950: show with --output flag when task has no output_file configured (erro
     const error_output = if (result.stderr.len > 0) result.stderr else result.stdout;
     // Should contain error about output not configured
     try std.testing.expect(std.mem.indexOf(u8, error_output, "output_file") != null or
-                          std.mem.indexOf(u8, error_output, "not configured") != null or
-                          std.mem.indexOf(u8, error_output, "no output") != null or
-                          std.mem.indexOf(u8, error_output, "not enabled") != null);
+        std.mem.indexOf(u8, error_output, "not configured") != null or
+        std.mem.indexOf(u8, error_output, "no output") != null or
+        std.mem.indexOf(u8, error_output, "not enabled") != null);
 }
 
 test "961: show with --output --search filters output by pattern" {
@@ -598,13 +598,13 @@ test "961: show with --output --search filters output by pattern" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create output file with multiple lines
-    const output_file = try tmp.dir.createFile("build_output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("Building project...\nERROR: Compilation failed\nWARNING: Deprecated API used\nERROR: Missing dependency\nBuild completed with errors\n");
+    const output_file = try tmp.dir.createFile(io, "build_output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "Building project...\nERROR: Compilation failed\nWARNING: Deprecated API used\nERROR: Missing dependency\nBuild completed with errors\n");
 
     const show_toml =
         \\[tasks.build]
@@ -613,9 +613,9 @@ test "961: show with --output --search filters output by pattern" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Search for ERROR
     var result = try runZr(allocator, &.{ "show", "build", "--output", "--search", "ERROR" }, tmp_path);
@@ -634,12 +634,12 @@ test "962: show with --output --filter filters output by pattern" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    const output_file = try tmp.dir.createFile("test_output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("Test 1: PASS\nTest 2: FAIL\nTest 3: PASS\nTest 4: FAIL\nAll tests completed\n");
+    const output_file = try tmp.dir.createFile(io, "test_output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "Test 1: PASS\nTest 2: FAIL\nTest 3: PASS\nTest 4: FAIL\nAll tests completed\n");
 
     const show_toml =
         \\[tasks.test]
@@ -648,9 +648,9 @@ test "962: show with --output --filter filters output by pattern" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Filter for FAIL
     var result = try runZr(allocator, &.{ "show", "test", "--output", "--filter", "FAIL" }, tmp_path);
@@ -668,12 +668,12 @@ test "963: show with --output --head limits to first N lines" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    const output_file = try tmp.dir.createFile("log_output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8\nLine 9\nLine 10\n");
+    const output_file = try tmp.dir.createFile(io, "log_output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "Line 1\nLine 2\nLine 3\nLine 4\nLine 5\nLine 6\nLine 7\nLine 8\nLine 9\nLine 10\n");
 
     const show_toml =
         \\[tasks.log]
@@ -682,9 +682,9 @@ test "963: show with --output --head limits to first N lines" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Head 3 lines
     var result = try runZr(allocator, &.{ "show", "log", "--output", "--head", "3" }, tmp_path);
@@ -704,12 +704,12 @@ test "964: show with --output --tail limits to last N lines" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    const output_file = try tmp.dir.createFile("deploy_output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("Step 1: Prepare\nStep 2: Build\nStep 3: Test\nStep 4: Package\nStep 5: Deploy\nStep 6: Verify\nStep 7: Complete\n");
+    const output_file = try tmp.dir.createFile(io, "deploy_output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "Step 1: Prepare\nStep 2: Build\nStep 3: Test\nStep 4: Package\nStep 5: Deploy\nStep 6: Verify\nStep 7: Complete\n");
 
     const show_toml =
         \\[tasks.deploy]
@@ -718,9 +718,9 @@ test "964: show with --output --tail limits to last N lines" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Tail 3 lines
     var result = try runZr(allocator, &.{ "show", "deploy", "--output", "--tail", "3" }, tmp_path);
@@ -740,12 +740,12 @@ test "965: show with --output --search and --head combines filters" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    const output_file = try tmp.dir.createFile("combined_output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("DEBUG: Starting\nINFO: Processing item 1\nINFO: Processing item 2\nINFO: Processing item 3\nINFO: Processing item 4\nINFO: Processing item 5\nDEBUG: Done\n");
+    const output_file = try tmp.dir.createFile(io, "combined_output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "DEBUG: Starting\nINFO: Processing item 1\nINFO: Processing item 2\nINFO: Processing item 3\nINFO: Processing item 4\nINFO: Processing item 5\nDEBUG: Done\n");
 
     const show_toml =
         \\[tasks.process]
@@ -754,9 +754,9 @@ test "965: show with --output --search and --head combines filters" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Search for INFO and show only first 2
     var result = try runZr(allocator, &.{ "show", "process", "--output", "--search", "INFO", "--head", "2" }, tmp_path);
@@ -775,12 +775,12 @@ test "966: show with --output --filter and --tail combines filters" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    const output_file = try tmp.dir.createFile("warnings_output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("INFO: Start\nWARN: Issue 1\nWARN: Issue 2\nWARN: Issue 3\nWARN: Issue 4\nWARN: Issue 5\nINFO: End\n");
+    const output_file = try tmp.dir.createFile(io, "warnings_output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "INFO: Start\nWARN: Issue 1\nWARN: Issue 2\nWARN: Issue 3\nWARN: Issue 4\nWARN: Issue 5\nINFO: End\n");
 
     const show_toml =
         \\[tasks.check]
@@ -789,9 +789,9 @@ test "966: show with --output --filter and --tail combines filters" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Filter for WARN and show only last 2
     var result = try runZr(allocator, &.{ "show", "check", "--output", "--filter", "WARN", "--tail", "2" }, tmp_path);
@@ -810,12 +810,12 @@ test "967: show with --output --search with no matches returns empty output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    const output_file = try tmp.dir.createFile("nomatch_output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("Line 1: Info\nLine 2: Debug\nLine 3: Trace\n");
+    const output_file = try tmp.dir.createFile(io, "nomatch_output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "Line 1: Info\nLine 2: Debug\nLine 3: Trace\n");
 
     const show_toml =
         \\[tasks.run]
@@ -824,9 +824,9 @@ test "967: show with --output --search with no matches returns empty output" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Search for pattern that doesn't exist
     var result = try runZr(allocator, &.{ "show", "run", "--output", "--search", "NONEXISTENT" }, tmp_path);

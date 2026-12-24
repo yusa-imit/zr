@@ -77,11 +77,11 @@ test "30000: basic two-task sequential run succeeds" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with build and test tasks
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = TWO_TASK_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = TWO_TASK_TOML });
 
     // Run: zr run build,test
     var result = try runZr(allocator, &.{ "run", "build,test" }, tmp_path);
@@ -104,11 +104,11 @@ test "30001: three tasks run in order" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with tasks a, b, c
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = THREE_TASK_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = THREE_TASK_TOML });
 
     // Run: zr run a,b,c
     var result = try runZr(allocator, &.{ "run", "a,b,c" }, tmp_path);
@@ -134,11 +134,11 @@ test "30002: without --fail-fast, all tasks run even if first fails" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with fail and ok tasks
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = FAIL_THEN_OK_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = FAIL_THEN_OK_TOML });
 
     // Run: zr run fail,ok (without --fail-fast)
     var result = try runZr(allocator, &.{ "run", "fail,ok" }, tmp_path);
@@ -155,11 +155,11 @@ test "30003: with --fail-fast, stops after first failure" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with fail and ok tasks
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = FAIL_FAST_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = FAIL_FAST_TOML });
 
     // Run: zr run fail,ok --fail-fast
     var result = try runZr(allocator, &.{ "run", "fail,ok", "--fail-fast" }, tmp_path);
@@ -176,11 +176,11 @@ test "30004: unknown task in list returns error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with only build task (no nonexistent task)
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = NONEXISTENT_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = NONEXISTENT_TOML });
 
     // Run: zr run build,nonexistent
     var result = try runZr(allocator, &.{ "run", "build,nonexistent" }, tmp_path);
@@ -200,11 +200,11 @@ test "30005: trailing comma edge case" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with build and test tasks
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = TWO_TASK_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = TWO_TASK_TOML });
 
     // Run: zr run build, (trailing comma, should run only build)
     // Note: implementation should handle trailing/leading commas gracefully
@@ -222,11 +222,11 @@ test "30006: --dry-run works with comma list" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with build and test tasks
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = TWO_TASK_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = TWO_TASK_TOML });
 
     // Run: zr run --dry-run build,test
     var result = try runZr(allocator, &.{ "run", "--dry-run", "build,test" }, tmp_path);
@@ -247,11 +247,11 @@ test "30007: all tasks in list succeed → overall exit 0" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with three successful tasks
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = THREE_SUCCESS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = THREE_SUCCESS_TOML });
 
     // Run: zr run task1,task2,task3
     var result = try runZr(allocator, &.{ "run", "task1,task2,task3" }, tmp_path);

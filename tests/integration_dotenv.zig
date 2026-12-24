@@ -24,7 +24,7 @@ test "dotenv: basic .env file loaded into task environment" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -33,7 +33,7 @@ test "dotenv: basic .env file loaded into task environment" {
         \\OTHER_VAR=hello_world
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config with task that uses env vars
     const config_toml =
@@ -59,7 +59,7 @@ test "dotenv: task-specific env overrides .env values" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -67,7 +67,7 @@ test "dotenv: task-specific env overrides .env values" {
         \\MY_VAR=from_dotenv
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config with task that overrides MY_VAR
     const config_toml =
@@ -94,7 +94,7 @@ test "dotenv: load_dotenv = false disables .env loading" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -102,7 +102,7 @@ test "dotenv: load_dotenv = false disables .env loading" {
         \\MY_VAR=from_dotenv
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config with load_dotenv disabled
     const config_toml =
@@ -129,7 +129,7 @@ test "dotenv: missing .env file silently ignored" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // No .env file created
@@ -156,7 +156,7 @@ test "dotenv: malformed .env file silently ignored" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create malformed .env file
@@ -164,7 +164,7 @@ test "dotenv: malformed .env file silently ignored" {
         \\INVALID LINE WITHOUT EQUALS
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config (should not fail)
     const config_toml =
@@ -187,7 +187,7 @@ test "varsubst: basic variable substitution in cmd" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -195,7 +195,7 @@ test "varsubst: basic variable substitution in cmd" {
         \\PROJECT=myapp
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config with ${VAR} in cmd
     const config_toml =
@@ -221,7 +221,7 @@ test "varsubst: variable substitution in cwd" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -229,7 +229,7 @@ test "varsubst: variable substitution in cwd" {
         \\WORKDIR=/tmp/work
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config with ${VAR} in cwd
     const config_toml =
@@ -255,7 +255,7 @@ test "varsubst: variable substitution in env values" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -263,7 +263,7 @@ test "varsubst: variable substitution in env values" {
         \\BASE_PATH=/usr/local
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config with ${VAR} in env value
     const config_toml =
@@ -289,7 +289,7 @@ test "varsubst: multiple variables in one string" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -298,7 +298,7 @@ test "varsubst: multiple variables in one string" {
         \\HOST=localhost
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config with multiple ${VAR} in cmd
     const config_toml =
@@ -323,7 +323,7 @@ test "varsubst: undefined variable expands to empty string" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // No .env file with NONEXISTENT var
@@ -351,7 +351,7 @@ test "varsubst: escaped dollar sign not expanded" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -359,7 +359,7 @@ test "varsubst: escaped dollar sign not expanded" {
         \\VAR=value
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config with escaped ${VAR}
     const config_toml =
@@ -390,7 +390,7 @@ test "dotenv+varsubst: .env and variable substitution work together" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file with BASE_URL
@@ -399,7 +399,7 @@ test "dotenv+varsubst: .env and variable substitution work together" {
         \\API_KEY=secret123
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config that uses ${BASE_URL} from .env
     const config_toml =
@@ -426,7 +426,7 @@ test "dotenv+varsubst: task env overrides .env for substitution" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -434,7 +434,7 @@ test "dotenv+varsubst: task env overrides .env for substitution" {
         \\PREFIX=from_dotenv
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config where task env overrides PREFIX, then uses it in cmd
     const config_toml =
@@ -461,7 +461,7 @@ test "dotenv: comments and empty lines in .env file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file with comments and empty lines
@@ -474,7 +474,7 @@ test "dotenv: comments and empty lines in .env file" {
         \\
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config
     const config_toml =
@@ -500,7 +500,7 @@ test "dotenv: quoted values in .env file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file with quoted values
@@ -509,7 +509,7 @@ test "dotenv: quoted values in .env file" {
         \\DOUBLE="double quoted value"
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = dotenv_content });
 
     // Create config
     const config_toml =

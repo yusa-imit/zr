@@ -1,11 +1,13 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
 const fs = std.fs;
 const mem = std.mem;
 const Allocator = mem.Allocator;
 
 /// Parse abbreviations from ~/.zrconfig TOML file.
 /// Returns a map of abbreviation -> expanded command.
-pub fn parseAbbreviationConfig(allocator: Allocator, config_path: []const u8) !std.StringHashMap([]const u8) {
+pub fn parseAbbreviationConfig(io: std.Io, allocator: Allocator, config_path: []const u8) !std.StringHashMap([]const u8) {
     var abbrevs = std.StringHashMap([]const u8).init(allocator);
     errdefer {
         var it = abbrevs.iterator();
@@ -16,13 +18,13 @@ pub fn parseAbbreviationConfig(allocator: Allocator, config_path: []const u8) !s
         abbrevs.deinit();
     }
 
-    const file = std.fs.cwd().openFile(config_path, .{}) catch |err| {
+    const file = std.Io.Dir.cwd().openFile(io, config_path, .{}) catch |err| {
         if (err == error.FileNotFound) return error.FileNotFound;
         return err;
     };
-    defer file.close();
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 10 * 1024 * 1024); // 10MB max
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024); // 10MB max
     defer allocator.free(content);
 
     // Simple TOML parser for [alias] section
@@ -84,7 +86,7 @@ pub fn expandAbbreviation(
 ) !?std.ArrayListUnmanaged([]const u8) {
     const expansion = abbreviations.get(abbrev) orelse return null;
 
-    var tokens: std.ArrayListUnmanaged([]const u8) = .{};
+    var tokens: std.ArrayListUnmanaged([]const u8) = .empty;
     errdefer {
         for (tokens.items) |t| allocator.free(t);
         tokens.deinit(allocator);
@@ -119,12 +121,12 @@ pub fn getConfigPath(allocator: Allocator) ![]const u8 {
 
 /// Get the user's home directory
 fn getHomeDir(allocator: Allocator) ![]const u8 {
-    if (std.process.getEnvVarOwned(allocator, "HOME")) |home| {
+    if (environ.getOwned(allocator, "HOME")) |home| {
         return home;
     } else |_| {}
 
     // Windows fallback
-    if (std.process.getEnvVarOwned(allocator, "USERPROFILE")) |profile| {
+    if (environ.getOwned(allocator, "USERPROFILE")) |profile| {
         return profile;
     } else |_| {}
 
@@ -136,6 +138,7 @@ fn getHomeDir(allocator: Allocator) ![]const u8 {
 // ============================================================================
 
 test "parseAbbreviationConfig: empty file" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create temp directory and file
@@ -143,14 +146,14 @@ test "parseAbbreviationConfig: empty file" {
     defer tmp_dir.cleanup();
 
     const config_content = "";
-    const config_file = try tmp_dir.dir.createFile("test_config.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config_content);
+    const config_file = try tmp_dir.dir.createFile(io, "test_config.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config_content);
 
-    const config_path = try tmp_dir.dir.realpathAlloc(allocator, "test_config.toml");
+    const config_path = try tmp_dir.dir.realPathFileAlloc(io, "test_config.toml", allocator);
     defer allocator.free(config_path);
 
-    var abbrevs = try parseAbbreviationConfig(allocator, config_path);
+    var abbrevs = try parseAbbreviationConfig(io, allocator, config_path);
     defer {
         var it = abbrevs.iterator();
         while (it.next()) |entry| {
@@ -164,6 +167,7 @@ test "parseAbbreviationConfig: empty file" {
 }
 
 test "parseAbbreviationConfig: simple abbreviations" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
@@ -175,14 +179,14 @@ test "parseAbbreviationConfig: simple abbreviations" {
         \\t = "run test"
         \\d = "run dev"
     ;
-    const config_file = try tmp_dir.dir.createFile("test_config.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config_content);
+    const config_file = try tmp_dir.dir.createFile(io, "test_config.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config_content);
 
-    const config_path = try tmp_dir.dir.realpathAlloc(allocator, "test_config.toml");
+    const config_path = try tmp_dir.dir.realPathFileAlloc(io, "test_config.toml", allocator);
     defer allocator.free(config_path);
 
-    var abbrevs = try parseAbbreviationConfig(allocator, config_path);
+    var abbrevs = try parseAbbreviationConfig(io, allocator, config_path);
     defer {
         var it = abbrevs.iterator();
         while (it.next()) |entry| {
@@ -199,32 +203,35 @@ test "parseAbbreviationConfig: simple abbreviations" {
 }
 
 test "parseAbbreviationConfig: file not found" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const result = parseAbbreviationConfig(allocator, "/nonexistent/path/config.toml");
+    const result = parseAbbreviationConfig(io, allocator, "/nonexistent/path/config.toml");
     try std.testing.expectError(error.FileNotFound, result);
 }
 
 test "parseAbbreviationConfig: malformed TOML" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
     const config_content = "[alias\nb = \"run build"; // Malformed
-    const config_file = try tmp_dir.dir.createFile("test_config.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config_content);
+    const config_file = try tmp_dir.dir.createFile(io, "test_config.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config_content);
 
-    const config_path = try tmp_dir.dir.realpathAlloc(allocator, "test_config.toml");
+    const config_path = try tmp_dir.dir.realPathFileAlloc(io, "test_config.toml", allocator);
     defer allocator.free(config_path);
 
-    const result = parseAbbreviationConfig(allocator, config_path);
+    const result = parseAbbreviationConfig(io, allocator, config_path);
     // Should return an error for malformed TOML
     try std.testing.expectError(error.InvalidToml, result);
 }
 
 test "parseAbbreviationConfig: no alias section" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
@@ -234,14 +241,14 @@ test "parseAbbreviationConfig: no alias section" {
         \\[other]
         \\foo = "bar"
     ;
-    const config_file = try tmp_dir.dir.createFile("test_config.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config_content);
+    const config_file = try tmp_dir.dir.createFile(io, "test_config.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config_content);
 
-    const config_path = try tmp_dir.dir.realpathAlloc(allocator, "test_config.toml");
+    const config_path = try tmp_dir.dir.realPathFileAlloc(io, "test_config.toml", allocator);
     defer allocator.free(config_path);
 
-    var abbrevs = try parseAbbreviationConfig(allocator, config_path);
+    var abbrevs = try parseAbbreviationConfig(io, allocator, config_path);
     defer {
         var it = abbrevs.iterator();
         while (it.next()) |entry| {

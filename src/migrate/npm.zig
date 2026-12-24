@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 
 /// Parse a package.json and extract scripts section
 /// Handles common npm patterns:
@@ -6,11 +7,11 @@ const std = @import("std");
 /// - Parallel patterns: "dev": "npm-run-all --parallel watch:*"
 /// - Sequential patterns: "test": "eslint . && jest"
 /// - Pre/post hooks: "prebuild", "postbuild"
-pub fn parseToZrToml(allocator: std.mem.Allocator, package_json_path: []const u8) ![]const u8 {
-    const file = try std.fs.cwd().openFile(package_json_path, .{});
-    defer file.close();
+pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, package_json_path: []const u8) ![]const u8 {
+    const file = try std.Io.Dir.cwd().openFile(io, package_json_path, .{});
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 10 * 1024 * 1024); // Max 10MB
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024); // Max 10MB
     defer allocator.free(content);
 
     // Parse JSON
@@ -36,7 +37,7 @@ pub fn parseToZrToml(allocator: std.mem.Allocator, package_json_path: []const u8
 
     if (scripts_obj != .object) return error.InvalidScripts;
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     errdefer buf.deinit(allocator);
     const writer = buf.writer(allocator);
 
@@ -79,7 +80,7 @@ pub fn parseToZrToml(allocator: std.mem.Allocator, package_json_path: []const u8
 
         var script = Script{
             .command = try allocator.dupe(u8, command),
-            .deps = std.ArrayList([]const u8){},
+            .deps = std.ArrayList([]const u8).empty,
         };
 
         // Detect dependencies from command patterns
@@ -106,7 +107,7 @@ pub fn parseToZrToml(allocator: std.mem.Allocator, package_json_path: []const u8
                 if (cmd_value == .string) {
                     const hook_script = Script{
                         .command = try allocator.dupe(u8, cmd_value.string),
-                        .deps = std.ArrayList([]const u8){},
+                        .deps = std.ArrayList([]const u8).empty,
                     };
                     try scripts.put(hook_name, hook_script);
                 }
@@ -125,7 +126,7 @@ pub fn parseToZrToml(allocator: std.mem.Allocator, package_json_path: []const u8
                 if (cmd_value == .string) {
                     var post_hook_script = Script{
                         .command = try allocator.dupe(u8, cmd_value.string),
-                        .deps = std.ArrayList([]const u8){},
+                        .deps = std.ArrayList([]const u8).empty,
                     };
                     // Post hooks depend on the main task
                     try post_hook_script.deps.append(allocator, try allocator.dupe(u8, main_name));
@@ -175,7 +176,8 @@ fn analyzeCommandDeps(allocator: std.mem.Allocator, script: *Script, command: []
     // Detect run-s/run-p patterns (npm-run-all sequential/parallel)
     if (std.mem.indexOf(u8, command, "run-s ") != null or
         std.mem.indexOf(u8, command, "npm-run-all -s ") != null or
-        std.mem.indexOf(u8, command, "npm-run-all --serial ") != null) {
+        std.mem.indexOf(u8, command, "npm-run-all --serial ") != null)
+    {
         // Sequential execution - extract task names as dependencies
         try extractRunAllDeps(allocator, script, command, "run-s ");
         try extractRunAllDeps(allocator, script, command, "npm-run-all -s ");
@@ -246,7 +248,7 @@ fn writeTask(
 }
 
 fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     errdefer buf.deinit(allocator);
     const writer = buf.writer(allocator);
     for (s) |c| {
@@ -262,6 +264,7 @@ fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
 }
 
 test "parseToZrToml handles simple package.json" {
+    const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -276,15 +279,15 @@ test "parseToZrToml handles simple package.json" {
         \\}
     ;
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "package.json",
         .data = package_json_content,
     });
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const package_path = try tmp.dir.realpath("package.json", &path_buf);
+    const package_path = path_buf[0..try tmp.dir.realPathFile(io, "package.json", &path_buf)];
 
-    const result = try parseToZrToml(std.testing.allocator, package_path);
+    const result = try parseToZrToml(io, std.testing.allocator, package_path);
     defer std.testing.allocator.free(result);
 
     try std.testing.expect(std.mem.indexOf(u8, result, "[tasks.build]") != null);
@@ -294,6 +297,7 @@ test "parseToZrToml handles simple package.json" {
 }
 
 test "parseToZrToml handles pre/post hooks" {
+    const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -307,15 +311,15 @@ test "parseToZrToml handles pre/post hooks" {
         \\}
     ;
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "package.json",
         .data = package_json_content,
     });
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const package_path = try tmp.dir.realpath("package.json", &path_buf);
+    const package_path = path_buf[0..try tmp.dir.realPathFile(io, "package.json", &path_buf)];
 
-    const result = try parseToZrToml(std.testing.allocator, package_path);
+    const result = try parseToZrToml(io, std.testing.allocator, package_path);
     defer std.testing.allocator.free(result);
 
     try std.testing.expect(std.mem.indexOf(u8, result, "[tasks.build]") != null);
@@ -327,6 +331,7 @@ test "parseToZrToml handles pre/post hooks" {
 }
 
 test "parseToZrToml detects npm run dependencies" {
+    const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -340,15 +345,15 @@ test "parseToZrToml detects npm run dependencies" {
         \\}
     ;
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "package.json",
         .data = package_json_content,
     });
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const package_path = try tmp.dir.realpath("package.json", &path_buf);
+    const package_path = path_buf[0..try tmp.dir.realPathFile(io, "package.json", &path_buf)];
 
-    const result = try parseToZrToml(std.testing.allocator, package_path);
+    const result = try parseToZrToml(io, std.testing.allocator, package_path);
     defer std.testing.allocator.free(result);
 
     // Should have detected clean and compile as dependencies
@@ -356,6 +361,7 @@ test "parseToZrToml detects npm run dependencies" {
 }
 
 test "parseToZrToml handles empty package.json" {
+    const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -365,15 +371,15 @@ test "parseToZrToml handles empty package.json" {
         \\}
     ;
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "package.json",
         .data = package_json_content,
     });
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const package_path = try tmp.dir.realpath("package.json", &path_buf);
+    const package_path = path_buf[0..try tmp.dir.realPathFile(io, "package.json", &path_buf)];
 
-    const result = try parseToZrToml(std.testing.allocator, package_path);
+    const result = try parseToZrToml(io, std.testing.allocator, package_path);
     defer std.testing.allocator.free(result);
 
     // Should return minimal template with header

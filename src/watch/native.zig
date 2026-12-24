@@ -105,20 +105,20 @@ const LinuxBackend = if (builtin.os.tag == .linux) struct {
         std.posix.close(self.fd);
     }
 
-    fn addWatchRecursive(self: *@This(), root: []const u8) !void {
+    fn addWatchRecursive(self: *@This(), io: std.Io, root: []const u8) !void {
         // Add watch for the root itself
         try self.addWatch(root);
 
         // Recursively add watches for subdirectories
-        const stat = std.fs.cwd().statFile(root) catch return;
+        const stat = std.Io.Dir.cwd().statFile(io, root, .{}) catch return;
         if (stat.kind != .directory) return;
 
-        var dir = std.fs.cwd().openDir(root, .{ .iterate = true }) catch return;
-        defer dir.close();
+        var dir = std.Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch return;
+        defer dir.close(io);
         var walker = try dir.walk(self.allocator);
         defer walker.deinit();
 
-        while (try walker.next()) |entry| {
+        while (try walker.next(io)) |entry| {
             if (entry.kind != .directory) continue;
             if (shouldSkip(entry.basename)) continue;
 
@@ -144,7 +144,7 @@ const LinuxBackend = if (builtin.os.tag == .linux) struct {
         try self.path_to_wd.put(owned_path, wd);
     }
 
-    pub fn waitForEvent(self: *@This()) !NativeWatcher.WatchEvent {
+    pub fn waitForEvent(self: *@This(), io: std.Io) !NativeWatcher.WatchEvent {
         while (true) {
             const n = try std.posix.read(self.fd, self.buffer);
             if (n == 0) continue;
@@ -187,7 +187,7 @@ const LinuxBackend = if (builtin.os.tag == .linux) struct {
 
                 // If a new directory was created, watch it recursively
                 if (kind == .created) {
-                    const stat = std.fs.cwd().statFile(full_path) catch |err| switch (err) {
+                    const stat = std.Io.Dir.cwd().statFile(io, full_path, .{}) catch |err| switch (err) {
                         error.FileNotFound => {
                             // File was deleted before we could stat it
                             continue;
@@ -246,7 +246,7 @@ const MacOSBackend = if (builtin.os.tag == .macos) struct {
 
         var fd_to_path = std.AutoHashMap(std.posix.fd_t, []const u8).init(allocator);
         errdefer fd_to_path.deinit();
-        var watch_fds = std.ArrayList(std.posix.fd_t){};
+        var watch_fds = std.ArrayList(std.posix.fd_t).empty;
         errdefer watch_fds.deinit(allocator);
 
         var self = @This(){
@@ -277,18 +277,18 @@ const MacOSBackend = if (builtin.os.tag == .macos) struct {
         std.posix.close(self.kq);
     }
 
-    fn addWatchRecursive(self: *@This(), root: []const u8) !void {
+    fn addWatchRecursive(self: *@This(), io: std.Io, root: []const u8) !void {
         try self.addWatch(root);
 
-        const stat = std.fs.cwd().statFile(root) catch return;
+        const stat = std.Io.Dir.cwd().statFile(io, root, .{}) catch return;
         if (stat.kind != .directory) return;
 
-        var dir = std.fs.cwd().openDir(root, .{ .iterate = true }) catch return;
-        defer dir.close();
+        var dir = std.Io.Dir.cwd().openDir(io, root, .{ .iterate = true }) catch return;
+        defer dir.close(io);
         var walker = try dir.walk(self.allocator);
         defer walker.deinit();
 
-        while (try walker.next()) |entry| {
+        while (try walker.next(io)) |entry| {
             if (shouldSkip(entry.basename)) continue;
 
             const full_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ root, entry.path });
@@ -374,9 +374,9 @@ const WindowsBackend = if (builtin.os.tag == .windows) struct {
     const BUFFER_SIZE = 4096;
 
     pub fn init(allocator: std.mem.Allocator, watch_paths: []const []const u8) !@This() {
-        var handles = std.ArrayList(std.os.windows.HANDLE){};
+        var handles = std.ArrayList(std.os.windows.HANDLE).empty;
         errdefer handles.deinit(allocator);
-        var paths_list = std.ArrayList([]const u8){};
+        var paths_list = std.ArrayList([]const u8).empty;
         errdefer paths_list.deinit(allocator);
 
         const buffer = try allocator.alignedAlloc(u8, .@"4", BUFFER_SIZE);
@@ -431,7 +431,7 @@ const WindowsBackend = if (builtin.os.tag == .windows) struct {
         try self.paths.append(self.allocator, owned_path);
     }
 
-    pub fn waitForEvent(self: *@This()) !NativeWatcher.WatchEvent {
+    pub fn waitForEvent(self: *@This(), io: std.Io) !NativeWatcher.WatchEvent {
         const FILE_NOTIFY_CHANGE_FILE_NAME = 0x00000001;
         const FILE_NOTIFY_CHANGE_DIR_NAME = 0x00000002;
         const FILE_NOTIFY_CHANGE_SIZE = 0x00000008;
@@ -502,7 +502,7 @@ const WindowsBackend = if (builtin.os.tag == .windows) struct {
             }
 
             // Sleep briefly to avoid busy-waiting
-            std.Thread.sleep(10 * std.time.ns_per_ms);
+            try io.sleep(.fromNanoseconds(10 * std.time.ns_per_ms), .awake);
         }
     }
 } else struct {
@@ -540,6 +540,7 @@ fn shouldSkip(basename: []const u8) bool {
 // ============================================================================
 
 test "native watcher compiles" {
+    const io = std.testing.io;
     // This test ensures the backend compiles for the current platform
     // and verifies basic initialization state
     const allocator = std.testing.allocator;
@@ -548,7 +549,7 @@ test "native watcher compiles" {
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const paths = [_][]const u8{tmp_path};

@@ -1,4 +1,6 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const environ = @import("../util/environ.zig");
 const types = @import("../analytics/types.zig");
 const collector = @import("../analytics/collector.zig");
 const html_gen = @import("../analytics/html.zig");
@@ -6,7 +8,7 @@ const json_gen = @import("../analytics/json.zig");
 const platform = @import("../util/platform.zig");
 const analytics_tui = @import("analytics_tui.zig");
 
-pub fn cmdAnalytics(allocator: std.mem.Allocator, args: []const []const u8, global_json: bool, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+pub fn cmdAnalytics(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, global_json: bool, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
     var json_output = global_json;
     var output_path: ?[]const u8 = null;
     var limit: ?usize = null;
@@ -60,7 +62,7 @@ pub fn cmdAnalytics(allocator: std.mem.Allocator, args: []const []const u8, glob
     // If TUI mode requested, delegate to TUI module
     if (tui_mode) {
         // Filter out --tui flag before passing to TUI module
-        var filtered_args = std.ArrayList([]const u8){};
+        var filtered_args = std.ArrayList([]const u8).empty;
         defer filtered_args.deinit(allocator);
 
         for (args) |arg| {
@@ -69,11 +71,11 @@ pub fn cmdAnalytics(allocator: std.mem.Allocator, args: []const []const u8, glob
             }
         }
 
-        return analytics_tui.cmdAnalyticsTui(allocator, filtered_args.items, w, ew);
+        return analytics_tui.cmdAnalyticsTui(io, allocator, filtered_args.items, w, ew);
     }
 
     // Collect analytics data
-    var report = collector.collectAnalytics(allocator, limit) catch |err| {
+    var report = collector.collectAnalytics(io, allocator, limit) catch |err| {
         try ew.print("✗ [Analytics]: failed to collect analytics: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -100,13 +102,13 @@ pub fn cmdAnalytics(allocator: std.mem.Allocator, args: []const []const u8, glob
     // Output or save
     if (output_path) |path| {
         // Write to file
-        const file = std.fs.cwd().createFile(path, .{}) catch |err| {
+        const file = std.Io.Dir.cwd().createFile(io, path, .{}) catch |err| {
             try ew.print("✗ [Analytics]: failed to create output file: {s}\n", .{@errorName(err)});
             return 1;
         };
-        defer file.close();
+        defer file.close(io);
 
-        file.writeAll(content) catch |err| {
+        file.writeStreamingAll(io, content) catch |err| {
             try ew.print("✗ [Analytics]: failed to write output file: {s}\n", .{@errorName(err)});
             return 1;
         };
@@ -115,50 +117,50 @@ pub fn cmdAnalytics(allocator: std.mem.Allocator, args: []const []const u8, glob
 
         // Open in browser if HTML (unless --no-open or non-interactive context)
         if (!json_output and !no_open) {
-            if (std.fs.File.stdout().isTty()) {
-                try openInBrowser(path, w);
+            if (std.Io.File.stdout().isTty(io)) {
+                try openInBrowser(io, path, w);
             } else {
                 try w.print("  (Skipping browser open in non-interactive context.)\n", .{});
             }
         }
     } else if (json_output) {
         // Print JSON to stdout
-        const stdout = std.fs.File.stdout();
-        try stdout.writeAll(content);
+        const stdout = std.Io.File.stdout();
+        try stdout.writeStreamingAll(io, content);
     } else {
         // Get system temp directory
         const builtin = @import("builtin");
         const tmp_dir_path = switch (builtin.os.tag) {
-            .windows => std.process.getEnvVarOwned(allocator, "TEMP") catch
-                        std.process.getEnvVarOwned(allocator, "TMP") catch
-                        try allocator.dupe(u8, "C:\\Windows\\Temp"),
-            else => std.process.getEnvVarOwned(allocator, "TMPDIR") catch
-                    try allocator.dupe(u8, "/tmp"),
+            .windows => environ.getOwned(allocator, "TEMP") catch
+                environ.getOwned(allocator, "TMP") catch
+                try allocator.dupe(u8, "C:\\Windows\\Temp"),
+            else => environ.getOwned(allocator, "TMPDIR") catch
+                try allocator.dupe(u8, "/tmp"),
         };
         defer allocator.free(tmp_dir_path);
 
         // Save to temp file and open in browser (platform-agnostic)
-        const temp_filename = try std.fmt.allocPrint(allocator, "zr-analytics-{d}.html", .{std.time.timestamp()});
+        const temp_filename = try std.fmt.allocPrint(allocator, "zr-analytics-{d}.html", .{std.Io.Timestamp.now(io, .real).toSeconds()});
         defer allocator.free(temp_filename);
 
         const temp_path_for_write = try std.fs.path.join(allocator, &[_][]const u8{ tmp_dir_path, temp_filename });
         defer allocator.free(temp_path_for_write);
 
-        const file = std.fs.cwd().createFile(temp_path_for_write, .{}) catch |err| {
+        const file = std.Io.Dir.cwd().createFile(io, temp_path_for_write, .{}) catch |err| {
             try ew.print("✗ [Analytics]: failed to create temporary file: {s}\n", .{@errorName(err)});
             return 1;
         };
-        defer file.close();
+        defer file.close(io);
 
-        file.writeAll(content) catch |err| {
+        file.writeStreamingAll(io, content) catch |err| {
             try ew.print("✗ [Analytics]: failed to write temporary file: {s}\n", .{@errorName(err)});
             return 1;
         };
 
         try w.print("✓ Report generated: {s}\n", .{temp_path_for_write});
         if (!no_open) {
-            if (std.fs.File.stdout().isTty()) {
-                try openInBrowser(temp_path_for_write, w);
+            if (std.Io.File.stdout().isTty(io)) {
+                try openInBrowser(io, temp_path_for_write, w);
             } else {
                 try w.print("  (Skipping browser open in non-interactive context. Use --no-open to suppress this message.)\n", .{});
             }
@@ -168,7 +170,7 @@ pub fn cmdAnalytics(allocator: std.mem.Allocator, args: []const []const u8, glob
     return 0;
 }
 
-fn openInBrowser(path: []const u8, w: *std.Io.Writer) !void {
+fn openInBrowser(io: std.Io, path: []const u8, w: *std.Io.Writer) !void {
     const builtin = @import("builtin");
 
     const cmd = switch (builtin.os.tag) {
@@ -181,12 +183,12 @@ fn openInBrowser(path: []const u8, w: *std.Io.Writer) !void {
         },
     };
 
-    var child = std.process.Child.init(&.{ cmd, path }, std.heap.page_allocator);
-    child.stdin_behavior = .Ignore;
-    child.stdout_behavior = .Ignore;
-    child.stderr_behavior = .Ignore;
-
-    _ = child.spawnAndWait() catch {
+    _ = subprocess.spawnAndWait(io, std.heap.page_allocator, .{
+        .argv = &.{ cmd, path },
+        .stdin = .ignore,
+        .stdout = .ignore,
+        .stderr = .ignore,
+    }) catch {
         try w.print("Note: Failed to open browser automatically. View the report at: {s}\n", .{path});
         return;
     };
@@ -231,51 +233,54 @@ fn printHelp(w: *std.Io.Writer) !void {
 }
 
 test "cmdAnalytics help" {
+    const io = std.testing.io;
     // Verifies that --help flag returns exit code 0
     // Help content is verified by integration tests
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const result = try cmdAnalytics(allocator, &.{"--help"}, false, &out_w.interface, &err_w.interface);
+    const result = try cmdAnalytics(io, allocator, &.{"--help"}, false, &out_w.interface, &err_w.interface);
     try std.testing.expectEqual(@as(u8, 0), result);
 }
 
 test "cmdAnalytics writes help to writer when --help provided" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{"--help"};
 
     // This should FAIL until cmdAnalytics is refactored to accept writers
-    const code = try cmdAnalytics(allocator, &args, false, &out_w.interface, &err_w.interface);
+    const code = try cmdAnalytics(io, allocator, &args, false, &out_w.interface, &err_w.interface);
 
     // Help should exit with 0
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "cmdAnalytics writes error to ew when unknown flag provided" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{"--unknown-flag"};
 
     // This should FAIL until cmdAnalytics is refactored to accept writers
-    const code = try cmdAnalytics(allocator, &args, false, &out_w.interface, &err_w.interface);
+    const code = try cmdAnalytics(io, allocator, &args, false, &out_w.interface, &err_w.interface);
 
     // Unknown flag should exit with 1
     try std.testing.expectEqual(@as(u8, 1), code);

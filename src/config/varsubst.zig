@@ -1,4 +1,5 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
 const mem = std.mem;
 const Allocator = mem.Allocator;
 
@@ -21,7 +22,7 @@ pub fn substitute(
     input: []const u8,
     env: *std.StringHashMap([]const u8),
 ) ![]const u8 {
-    var result = std.ArrayList(u8){};
+    var result = std.ArrayList(u8).empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
@@ -61,7 +62,7 @@ pub fn substitute(
                     const var_value = if (env.get(var_name)) |v|
                         v
                     else
-                        (std.process.getEnvVarOwned(allocator, var_name) catch null) orelse "";
+                        (environ.getOwned(allocator, var_name) catch null) orelse "";
 
                     // If we got the value from process env, we need to free it
                     const from_process_env = env.get(var_name) == null and var_value.len > 0;
@@ -104,7 +105,7 @@ fn isValidEnvVarName(name: []const u8) bool {
 // ============================================================================
 
 test "varsubst basic substitution with map" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -119,7 +120,7 @@ test "varsubst basic substitution with map" {
 }
 
 test "varsubst multiple variables in one string" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -136,7 +137,7 @@ test "varsubst multiple variables in one string" {
 }
 
 test "varsubst text before and after variable" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -152,7 +153,7 @@ test "varsubst text before and after variable" {
 }
 
 test "varsubst escaped dollar sign prevents expansion" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -168,7 +169,7 @@ test "varsubst escaped dollar sign prevents expansion" {
 }
 
 test "varsubst partial match without braces not expanded" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -185,7 +186,7 @@ test "varsubst partial match without braces not expanded" {
 }
 
 test "varsubst undefined variable expands to empty string" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -199,7 +200,7 @@ test "varsubst undefined variable expands to empty string" {
 }
 
 test "varsubst empty variable name kept as-is" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -213,7 +214,7 @@ test "varsubst empty variable name kept as-is" {
 }
 
 test "varsubst adjacent variables" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -230,7 +231,7 @@ test "varsubst adjacent variables" {
 }
 
 test "varsubst special characters in variable names (underscores)" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -246,7 +247,7 @@ test "varsubst special characters in variable names (underscores)" {
 }
 
 test "varsubst special characters in variable names (numbers)" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -262,7 +263,7 @@ test "varsubst special characters in variable names (numbers)" {
 }
 
 test "varsubst no closing brace outputs literal" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -277,7 +278,7 @@ test "varsubst no closing brace outputs literal" {
 }
 
 test "varsubst multiple escapes in sequence" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -293,7 +294,7 @@ test "varsubst multiple escapes in sequence" {
 }
 
 test "varsubst empty input string" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -307,7 +308,7 @@ test "varsubst empty input string" {
 }
 
 test "varsubst no variables in input" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -321,7 +322,7 @@ test "varsubst no variables in input" {
 }
 
 test "varsubst variable at start" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -337,7 +338,7 @@ test "varsubst variable at start" {
 }
 
 test "varsubst variable at end" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -353,7 +354,7 @@ test "varsubst variable at end" {
 }
 
 test "varsubst map takes precedence over process env" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -371,7 +372,7 @@ test "varsubst map takes precedence over process env" {
 }
 
 test "varsubst paths with variables" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -388,7 +389,7 @@ test "varsubst paths with variables" {
 }
 
 test "varsubst escaped at end of string" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -402,7 +403,7 @@ test "varsubst escaped at end of string" {
 }
 
 test "varsubst only variable" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -418,7 +419,7 @@ test "varsubst only variable" {
 }
 
 test "varsubst variable name with hyphen kept as-is (not a valid POSIX env var name)" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -434,7 +435,7 @@ test "varsubst variable name with hyphen kept as-is (not a valid POSIX env var n
 }
 
 test "varsubst consecutive escape sequences" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -448,7 +449,7 @@ test "varsubst consecutive escape sequences" {
 }
 
 test "varsubst mixed escaped and unescaped" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -464,7 +465,7 @@ test "varsubst mixed escaped and unescaped" {
 }
 
 test "varsubst long variable name" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -480,7 +481,7 @@ test "varsubst long variable name" {
 }
 
 test "varsubst variable value is empty string in map" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -496,7 +497,7 @@ test "varsubst variable value is empty string in map" {
 }
 
 test "varsubst variable value with spaces" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -512,7 +513,7 @@ test "varsubst variable value with spaces" {
 }
 
 test "varsubst variable value with special characters" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -528,7 +529,7 @@ test "varsubst variable value with special characters" {
 }
 
 test "varsubst three consecutive variables" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -546,7 +547,7 @@ test "varsubst three consecutive variables" {
 }
 
 test "varsubst escaped escape sequence" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -561,7 +562,7 @@ test "varsubst escaped escape sequence" {
 }
 
 test "varsubst case sensitive variable names" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -578,7 +579,7 @@ test "varsubst case sensitive variable names" {
 }
 
 test "varsubst dollar at very end" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -592,7 +593,7 @@ test "varsubst dollar at very end" {
 }
 
 test "varsubst escaped at very end" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -606,7 +607,7 @@ test "varsubst escaped at very end" {
 }
 
 test "varsubst memory cleanup with allocation" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -625,7 +626,7 @@ test "varsubst memory cleanup with allocation" {
 }
 
 test "varsubst malformed patterns don't crash" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -643,7 +644,7 @@ test "varsubst malformed patterns don't crash" {
 }
 
 test "varsubst whitespace preservation in values" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 

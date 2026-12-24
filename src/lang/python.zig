@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const provider = @import("provider.zig");
 const types = @import("../toolchain/types.zig");
 const ToolVersion = types.ToolVersion;
@@ -50,7 +51,7 @@ fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platfo
     return .{ .url = url, .archive_type = .tar_gz };
 }
 
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchLatestVersion(_: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     _ = allocator;
     return ToolVersion{ .major = 3, .minor = 12, .patch = 7 };
 }
@@ -63,14 +64,14 @@ fn getBinaryPath(allocator: std.mem.Allocator, platform: PlatformInfo) ![]const 
     }
 }
 
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch {
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch {
         return .{ .detected = false, .confidence = 0, .files_found = &.{} };
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var confidence: u8 = 0;
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     defer files.deinit(allocator);
 
     const markers = [_]struct { file: []const u8, points: u8 }{
@@ -83,7 +84,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     };
 
     for (markers) |marker| {
-        if (dir.access(marker.file, .{})) |_| {
+        if (dir.access(io, marker.file, .{})) |_| {
             confidence += marker.points;
             try files.append(allocator, marker.file);
         } else |err| {
@@ -99,11 +100,11 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
 }
 
 /// Extract common Python tasks from pyproject.toml, setup.py, or infer from requirements.txt
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch return &.{};
-    defer dir.close();
+fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return &.{};
+    defer dir.close(io);
 
-    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     errdefer {
         for (tasks.items) |task| {
             allocator.free(task.name);
@@ -114,9 +115,9 @@ fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageP
     }
 
     // Try pyproject.toml (Poetry/Hatch/PDM scripts)
-    if (dir.openFile("pyproject.toml", .{})) |file| {
-        defer file.close();
-        if (file.readToEndAlloc(allocator, 1024 * 1024)) |content| {
+    if (dir.openFile(io, "pyproject.toml", .{})) |file| {
+        defer file.close(io);
+        if (fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024)) |content| {
             defer allocator.free(content);
             try extractFromPyprojectToml(allocator, content, &tasks);
         } else |_| {
@@ -320,8 +321,9 @@ test "getEnvironmentVars is null" {
 }
 
 test "fetchLatestVersion returns hardcoded 3.12.7" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    const version = try fetchLatestVersion(allocator);
+    const version = try fetchLatestVersion(io, allocator);
 
     try testing.expectEqual(@as(u32, 3), version.major);
     try testing.expectEqual(@as(u32, 12), version.minor);

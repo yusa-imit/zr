@@ -150,7 +150,6 @@ pub fn cmdGenerate(
 
 /// List available templates
 pub fn cmdList(allocator: Allocator, stdout: anytype, use_color: bool) !u8 {
-
     var registry = Registry.init(allocator);
     defer registry.deinit();
     try registry.registerBuiltins();
@@ -220,7 +219,7 @@ test "detectPlatform with no CI files" {
 
 test "printHelp executes without error" {
     const testing = std.testing;
-    var buffer: std.ArrayList(u8) = .{};
+    var buffer: std.ArrayList(u8) = .empty;
     defer buffer.deinit(testing.allocator);
 
     try printHelp(buffer.writer(testing.allocator));

@@ -8,12 +8,13 @@
 //! says so and exits 0. A release without an asset for this platform fails the command.
 
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const output = @import("../output/color.zig");
 const checker = @import("../upgrade/checker.zig");
 const installer = @import("../upgrade/installer.zig");
 const types = @import("../upgrade/types.zig");
 
-pub fn cmdUpgrade(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+pub fn cmdUpgrade(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
     var options = types.UpgradeOptions{};
 
     // Parse arguments
@@ -42,10 +43,10 @@ pub fn cmdUpgrade(allocator: std.mem.Allocator, args: []const []const u8, w: *st
         }
     }
 
-    return try runUpgrade(allocator, options, w, ew);
+    return try runUpgrade(io, allocator, options, w, ew);
 }
 
-fn runUpgrade(allocator: std.mem.Allocator, options: types.UpgradeOptions, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+fn runUpgrade(io: std.Io, allocator: std.mem.Allocator, options: types.UpgradeOptions, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
     _ = ew; // Not used in runUpgrade
     // Check for updates
     try w.print("Checking for updates...\n", .{});
@@ -78,9 +79,9 @@ fn runUpgrade(allocator: std.mem.Allocator, options: types.UpgradeOptions, w: *s
         // Confirm before installing
         try w.print("Do you want to upgrade? [y/N]: ", .{});
 
-        const stdin_file = std.fs.File.stdin();
+        const stdin_file = std.Io.File.stdin();
         var buf: [256]u8 = undefined;
-        const bytes_read = try stdin_file.read(&buf);
+        const bytes_read = try fs_util.read(io, stdin_file, &buf);
         const input = std.mem.trim(u8, buf[0..bytes_read], " \t\r\n");
 
         if (!std.mem.eql(u8, input, "y") and !std.mem.eql(u8, input, "Y")) {
@@ -89,7 +90,7 @@ fn runUpgrade(allocator: std.mem.Allocator, options: types.UpgradeOptions, w: *s
         }
 
         // Install the update
-        try installer.installRelease(allocator, release, options.verbose);
+        try installer.installRelease(io, allocator, release, options.verbose);
 
         try w.print("\n{s}{s}✓ Upgrade complete!{s}\n", .{ green, bold, reset });
         try w.print("Run 'zr --version' to verify.\n", .{});
@@ -136,15 +137,16 @@ fn printHelp(ew: *std.Io.Writer) !void {
 }
 
 test "cmdUpgrade help" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
     const args = [_][]const u8{"--help"};
-    const exit_code = try cmdUpgrade(allocator, &args, &out_w.interface, &err_w.interface);
+    const exit_code = try cmdUpgrade(io, allocator, &args, &out_w.interface, &err_w.interface);
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }
 
@@ -157,33 +159,35 @@ test "UpgradeOptions defaults" {
 }
 
 test "cmdUpgrade writes help to writer when --help provided" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = &[_][]const u8{"--help"};
 
     // This should FAIL until cmdUpgrade is refactored to accept writers
-    const code = try cmdUpgrade(allocator, args, &out_w.interface, &err_w.interface);
+    const code = try cmdUpgrade(io, allocator, args, &out_w.interface, &err_w.interface);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "cmdUpgrade writes error to ew when unknown option provided" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = &[_][]const u8{"--unknown-option"};
 
     // This should FAIL until cmdUpgrade is refactored to accept writers
-    const code = try cmdUpgrade(allocator, args, &out_w.interface, &err_w.interface);
+    const code = try cmdUpgrade(io, allocator, args, &out_w.interface, &err_w.interface);
     try std.testing.expectEqual(@as(u8, 1), code);
 }

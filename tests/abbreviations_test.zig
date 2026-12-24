@@ -13,12 +13,12 @@ test "abbreviation: simple expansion (zr b -> zr run build)" {
         \\[tasks.build]
         \\cmd = "echo 'Building...'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
     // Create ~/.zrconfig with abbreviations
-    const home = try std.process.getEnvVarOwned(allocator, "HOME");
+    const home = try std.testing.environ.getAlloc(allocator, "HOME");
     defer allocator.free(home);
 
     const config_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zrconfig" });
@@ -29,18 +29,18 @@ test "abbreviation: simple expansion (zr b -> zr run build)" {
     defer allocator.free(backup_path);
 
     var backed_up = false;
-    std.fs.renameAbsolute(config_path, backup_path) catch |err| {
+    std.Io.Dir.renameAbsolute(config_path, backup_path, io) catch |err| {
         if (err != error.FileNotFound) return err;
     };
-    if (std.fs.openFileAbsolute(backup_path, .{})) |_| {
+    if (std.Io.Dir.openFileAbsolute(io, backup_path, .{})) |_| {
         backed_up = true;
     } else |_| {}
 
     defer {
         if (backed_up) {
-            std.fs.renameAbsolute(backup_path, config_path) catch {};
+            std.Io.Dir.renameAbsolute(backup_path, config_path, io) catch {};
         } else {
-            std.fs.deleteFileAbsolute(config_path) catch {};
+            std.Io.Dir.deleteFileAbsolute(io, config_path) catch {};
         }
     }
 
@@ -50,12 +50,12 @@ test "abbreviation: simple expansion (zr b -> zr run build)" {
         \\b = "run build"
         \\t = "run test"
     ;
-    const config_file = try std.fs.createFileAbsolute(config_path, .{});
-    defer config_file.close();
-    try config_file.writeAll(config_content);
+    const config_file = try std.Io.Dir.createFileAbsolute(io, config_path, .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config_content);
 
     // Get absolute path to temp directory
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr b` and verify it expands to `zr run build`
@@ -78,11 +78,11 @@ test "abbreviation: flag pass-through (zr b --verbose)" {
         \\[tasks.build]
         \\cmd = "echo 'Building with verbose'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const home = try std.process.getEnvVarOwned(allocator, "HOME");
+    const home = try std.testing.environ.getAlloc(allocator, "HOME");
     defer allocator.free(home);
 
     const config_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zrconfig" });
@@ -92,18 +92,18 @@ test "abbreviation: flag pass-through (zr b --verbose)" {
     defer allocator.free(backup_path);
 
     var backed_up = false;
-    std.fs.renameAbsolute(config_path, backup_path) catch |err| {
+    std.Io.Dir.renameAbsolute(config_path, backup_path, io) catch |err| {
         if (err != error.FileNotFound) return err;
     };
-    if (std.fs.openFileAbsolute(backup_path, .{})) |_| {
+    if (std.Io.Dir.openFileAbsolute(io, backup_path, .{})) |_| {
         backed_up = true;
     } else |_| {}
 
     defer {
         if (backed_up) {
-            std.fs.renameAbsolute(backup_path, config_path) catch {};
+            std.Io.Dir.renameAbsolute(backup_path, config_path, io) catch {};
         } else {
-            std.fs.deleteFileAbsolute(config_path) catch {};
+            std.Io.Dir.deleteFileAbsolute(io, config_path) catch {};
         }
     }
 
@@ -111,11 +111,11 @@ test "abbreviation: flag pass-through (zr b --verbose)" {
         \\[alias]
         \\b = "run build"
     ;
-    const config_file = try std.fs.createFileAbsolute(config_path, .{});
-    defer config_file.close();
-    try config_file.writeAll(config_content);
+    const config_file = try std.Io.Dir.createFileAbsolute(io, config_path, .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config_content);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr b --verbose` and verify --verbose flag is parsed correctly
@@ -138,11 +138,11 @@ test "abbreviation: unknown abbreviation error" {
         \\[tasks.build]
         \\cmd = "echo 'Building...'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const home = try std.process.getEnvVarOwned(allocator, "HOME");
+    const home = try std.testing.environ.getAlloc(allocator, "HOME");
     defer allocator.free(home);
 
     const config_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zrconfig" });
@@ -152,18 +152,18 @@ test "abbreviation: unknown abbreviation error" {
     defer allocator.free(backup_path);
 
     var backed_up = false;
-    std.fs.renameAbsolute(config_path, backup_path) catch |err| {
+    std.Io.Dir.renameAbsolute(config_path, backup_path, io) catch |err| {
         if (err != error.FileNotFound) return err;
     };
-    if (std.fs.openFileAbsolute(backup_path, .{})) |_| {
+    if (std.Io.Dir.openFileAbsolute(io, backup_path, .{})) |_| {
         backed_up = true;
     } else |_| {}
 
     defer {
         if (backed_up) {
-            std.fs.renameAbsolute(backup_path, config_path) catch {};
+            std.Io.Dir.renameAbsolute(backup_path, config_path, io) catch {};
         } else {
-            std.fs.deleteFileAbsolute(config_path) catch {};
+            std.Io.Dir.deleteFileAbsolute(io, config_path) catch {};
         }
     }
 
@@ -171,11 +171,11 @@ test "abbreviation: unknown abbreviation error" {
         \\[alias]
         \\b = "run build"
     ;
-    const config_file = try std.fs.createFileAbsolute(config_path, .{});
-    defer config_file.close();
-    try config_file.writeAll(config_content);
+    const config_file = try std.Io.Dir.createFileAbsolute(io, config_path, .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config_content);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr xyz` (unknown abbreviation)
@@ -199,11 +199,11 @@ test "abbreviation: builtin command takes precedence" {
         \\[tasks.build]
         \\cmd = "echo 'Building...'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const home = try std.process.getEnvVarOwned(allocator, "HOME");
+    const home = try std.testing.environ.getAlloc(allocator, "HOME");
     defer allocator.free(home);
 
     const config_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zrconfig" });
@@ -213,18 +213,18 @@ test "abbreviation: builtin command takes precedence" {
     defer allocator.free(backup_path);
 
     var backed_up = false;
-    std.fs.renameAbsolute(config_path, backup_path) catch |err| {
+    std.Io.Dir.renameAbsolute(config_path, backup_path, io) catch |err| {
         if (err != error.FileNotFound) return err;
     };
-    if (std.fs.openFileAbsolute(backup_path, .{})) |_| {
+    if (std.Io.Dir.openFileAbsolute(io, backup_path, .{})) |_| {
         backed_up = true;
     } else |_| {}
 
     defer {
         if (backed_up) {
-            std.fs.renameAbsolute(backup_path, config_path) catch {};
+            std.Io.Dir.renameAbsolute(backup_path, config_path, io) catch {};
         } else {
-            std.fs.deleteFileAbsolute(config_path) catch {};
+            std.Io.Dir.deleteFileAbsolute(io, config_path) catch {};
         }
     }
 
@@ -233,11 +233,11 @@ test "abbreviation: builtin command takes precedence" {
         \\[alias]
         \\list = "run build"
     ;
-    const config_file = try std.fs.createFileAbsolute(config_path, .{});
-    defer config_file.close();
-    try config_file.writeAll(config_content);
+    const config_file = try std.Io.Dir.createFileAbsolute(io, config_path, .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config_content);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr list` - should invoke builtin list command, not abbreviation
@@ -264,20 +264,20 @@ test "abbreviation: no config file" {
         \\[tasks.build]
         \\cmd = "echo 'Building...'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const home = try std.process.getEnvVarOwned(allocator, "HOME");
+    const home = try std.testing.environ.getAlloc(allocator, "HOME");
     defer allocator.free(home);
 
     const config_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zrconfig" });
     defer allocator.free(config_path);
 
     // Ensure config does NOT exist
-    std.fs.deleteFileAbsolute(config_path) catch {};
+    std.Io.Dir.deleteFileAbsolute(io, config_path) catch {};
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr b` - should fail because no abbreviations defined

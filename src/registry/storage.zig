@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 
 /// Plugin metadata entry in the registry.
 pub const PluginEntry = struct {
@@ -38,9 +39,9 @@ pub const Storage = struct {
     data_dir: []const u8,
     plugins: std.StringHashMapUnmanaged(PluginEntry),
 
-    pub fn init(allocator: std.mem.Allocator, data_dir: []const u8) !Storage {
+    pub fn init(io: std.Io, allocator: std.mem.Allocator, data_dir: []const u8) !Storage {
         // Create data directory if it doesn't exist.
-        std.fs.cwd().makePath(data_dir) catch |err| switch (err) {
+        std.Io.Dir.cwd().createDirPath(io, data_dir) catch |err| switch (err) {
             error.PathAlreadyExists => {},
             else => return err,
         };
@@ -52,7 +53,7 @@ pub const Storage = struct {
         };
 
         // Load plugins from disk.
-        try storage.load();
+        try storage.load(io);
 
         return storage;
     }
@@ -70,7 +71,7 @@ pub const Storage = struct {
     }
 
     /// Load plugins from JSON file.
-    fn load(self: *Storage) !void {
+    fn load(self: *Storage, io: std.Io) !void {
         const json_path = try std.fmt.allocPrint(
             self.allocator,
             "{s}/plugins.json",
@@ -78,16 +79,16 @@ pub const Storage = struct {
         );
         defer self.allocator.free(json_path);
 
-        const file = std.fs.cwd().openFile(json_path, .{}) catch |err| switch (err) {
+        const file = std.Io.Dir.cwd().openFile(io, json_path, .{}) catch |err| switch (err) {
             error.FileNotFound => {
                 // No plugins yet, start with empty registry.
                 return;
             },
             else => return err,
         };
-        defer file.close();
+        defer file.close(io);
 
-        const content = try file.readToEndAlloc(self.allocator, 10 * 1024 * 1024); // 10MB max
+        const content = try fs_util.readToEndAlloc(io, file, self.allocator, 10 * 1024 * 1024); // 10MB max
         defer self.allocator.free(content);
 
         // Parse JSON array of plugins.
@@ -283,37 +284,40 @@ pub const Storage = struct {
 // ---------------------------------------------------------------------------
 
 test "Storage: init and deinit" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const data_dir = try tmp.dir.realpathAlloc(allocator, ".");
+    const data_dir = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(data_dir);
 
-    var storage = try Storage.init(allocator, data_dir);
+    var storage = try Storage.init(io, allocator, data_dir);
     defer storage.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), storage.count());
 }
 
 test "Storage: load empty plugins.json" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     // Create empty array.
-    try tmp.dir.writeFile(.{ .sub_path = "plugins.json", .data = "[]" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins.json", .data = "[]" });
 
-    const data_dir = try tmp.dir.realpathAlloc(allocator, ".");
+    const data_dir = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(data_dir);
 
-    var storage = try Storage.init(allocator, data_dir);
+    var storage = try Storage.init(io, allocator, data_dir);
     defer storage.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), storage.count());
 }
 
 test "Storage: load single plugin" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -335,12 +339,12 @@ test "Storage: load single plugin" {
         \\}]
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "plugins.json", .data = json });
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins.json", .data = json });
 
-    const data_dir = try tmp.dir.realpathAlloc(allocator, ".");
+    const data_dir = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(data_dir);
 
-    var storage = try Storage.init(allocator, data_dir);
+    var storage = try Storage.init(io, allocator, data_dir);
     defer storage.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), storage.count());
@@ -352,6 +356,7 @@ test "Storage: load single plugin" {
 }
 
 test "Storage: search by name" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -363,12 +368,12 @@ test "Storage: search by name" {
         \\]
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "plugins.json", .data = json });
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins.json", .data = json });
 
-    const data_dir = try tmp.dir.realpathAlloc(allocator, ".");
+    const data_dir = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(data_dir);
 
-    var storage = try Storage.init(allocator, data_dir);
+    var storage = try Storage.init(io, allocator, data_dir);
     defer storage.deinit();
 
     const results = try storage.search("dock", 10, 0);
@@ -379,6 +384,7 @@ test "Storage: search by name" {
 }
 
 test "Storage: list with pagination" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -391,12 +397,12 @@ test "Storage: list with pagination" {
         \\]
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "plugins.json", .data = json });
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugins.json", .data = json });
 
-    const data_dir = try tmp.dir.realpathAlloc(allocator, ".");
+    const data_dir = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(data_dir);
 
-    var storage = try Storage.init(allocator, data_dir);
+    var storage = try Storage.init(io, allocator, data_dir);
     defer storage.deinit();
 
     // First page.

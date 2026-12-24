@@ -45,7 +45,7 @@ pub fn detectCycle(allocator: std.mem.Allocator, dag: *const DAG) !CycleDetectio
     }
 
     // Queue for nodes with in-degree 0 (no dependencies)
-    var queue = std.ArrayList([]const u8){};
+    var queue = std.ArrayList([]const u8).empty;
     defer queue.deinit(allocator);
 
     var degree_it = in_degree.iterator();
@@ -88,7 +88,7 @@ pub fn detectCycle(allocator: std.mem.Allocator, dag: *const DAG) !CycleDetectio
     }
 
     // There's a cycle - find nodes involved (those still with in-degree > 0)
-    var cycle_nodes = std.ArrayList([]const u8){};
+    var cycle_nodes = std.ArrayList([]const u8).empty;
     errdefer cycle_nodes.deinit(allocator);
 
     degree_it = in_degree.iterator();

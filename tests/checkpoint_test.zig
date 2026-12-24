@@ -22,7 +22,7 @@ test "checkpoint: save and resume" {
     defer allocator.free(config);
 
     // Clean checkpoint dir
-    std.fs.cwd().deleteTree(".zr/checkpoints") catch {};
+    std.Io.Dir.cwd().deleteTree(io, ".zr/checkpoints") catch {};
 
     // Run the task
     const result = try runZr(allocator, &.{ "--config", config, "run", "simple" }, null);
@@ -46,11 +46,11 @@ test "checkpoint: resume protocol" {
     defer tmp.cleanup();
 
     // Manually create a checkpoint file
-    std.fs.cwd().makePath(".zr/checkpoints") catch {};
-    const checkpoint_file = try std.fs.cwd().createFile(".zr/checkpoints/resume-task.json", .{});
-    defer checkpoint_file.close();
+    std.Io.Dir.cwd().createDirPath(io, ".zr/checkpoints") catch {};
+    const checkpoint_file = try std.Io.Dir.cwd().createFile(io, ".zr/checkpoints/resume-task.json", .{});
+    defer checkpoint_file.close(io);
 
-    try checkpoint_file.writeAll("{\"task_name\":\"resume-task\",\"started_at\":1000,\"checkpointed_at\":2000,\"progress_pct\":75,\"state\":{\"step\":5},\"metadata\":{}}");
+    try checkpoint_file.writeStreamingAll(io, "{\"task_name\":\"resume-task\",\"started_at\":1000,\"checkpointed_at\":2000,\"progress_pct\":75,\"state\":{\"step\":5},\"metadata\":{}}");
 
     const config = try writeTmpConfig(allocator, tmp.dir,
         \\[tasks.resume-task]
@@ -76,7 +76,7 @@ test "checkpoint: resume protocol" {
     // The actual value check requires more complex test infrastructure
 
     // Clean up
-    std.fs.cwd().deleteTree(".zr/checkpoints") catch {};
+    std.Io.Dir.cwd().deleteTree(io, ".zr/checkpoints") catch {};
 }
 
 // Test 940: Checkpoint storage backend

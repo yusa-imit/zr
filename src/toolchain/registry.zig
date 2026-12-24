@@ -1,4 +1,6 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const fs_util = @import("../util/fs_util.zig");
 const types = @import("types.zig");
 const ToolKind = types.ToolKind;
 const ToolVersion = types.ToolVersion;
@@ -6,9 +8,9 @@ const lang_registry = @import("../lang/registry.zig");
 
 /// Fetch the latest stable version for a given toolchain from its official registry.
 /// Now delegates to the LanguageProvider system
-pub fn fetchLatestVersion(allocator: std.mem.Allocator, kind: ToolKind) !ToolVersion {
+pub fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator, kind: ToolKind) !ToolVersion {
     const provider = lang_registry.getProvider(kind);
-    return try provider.fetchLatestVersion(allocator);
+    return try provider.fetchLatestVersion(io, allocator);
 }
 
 /// Resolve a partial version specification to a complete version
@@ -16,7 +18,7 @@ pub fn fetchLatestVersion(allocator: std.mem.Allocator, kind: ToolKind) !ToolVer
 /// - "20" → "20.18.1" (latest 20.x)
 /// - "20.11" → "20.11.1" (latest 20.11.x)
 /// - "20.11.1" → "20.11.1" (exact match)
-pub fn resolvePartialVersion(allocator: std.mem.Allocator, kind: ToolKind, partial: ToolVersion) !ToolVersion {
+pub fn resolvePartialVersion(io: std.Io, allocator: std.mem.Allocator, kind: ToolKind, partial: ToolVersion) !ToolVersion {
     // If patch version is provided, it's already complete
     if (partial.patch != null) {
         return partial;
@@ -28,7 +30,7 @@ pub fn resolvePartialVersion(allocator: std.mem.Allocator, kind: ToolKind, parti
         else => return error.PartialVersionNotSupported, // Other toolchains: future work
     };
 
-    const json_data = try fetchUrl(allocator, url);
+    const json_data = try fetchUrl(io, allocator, url);
     defer allocator.free(json_data);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_data, .{});
@@ -90,9 +92,9 @@ pub fn resolvePartialVersion(allocator: std.mem.Allocator, kind: ToolKind, parti
 }
 
 /// Fetch latest Node.js LTS version from nodejs.org/dist/index.json
-fn fetchNodeLatest(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchNodeLatest(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     const url = "https://nodejs.org/dist/index.json";
-    const json_data = try fetchUrl(allocator, url);
+    const json_data = try fetchUrl(io, allocator, url);
     defer allocator.free(json_data);
 
     // Parse JSON to find first LTS version
@@ -148,9 +150,9 @@ fn fetchPythonLatest(allocator: std.mem.Allocator) !ToolVersion {
 }
 
 /// Fetch latest Zig version from ziglang.org/download/index.json
-fn fetchZigLatest(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchZigLatest(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     const url = "https://ziglang.org/download/index.json";
-    const json_data = try fetchUrl(allocator, url);
+    const json_data = try fetchUrl(io, allocator, url);
     defer allocator.free(json_data);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_data, .{});
@@ -174,9 +176,9 @@ fn fetchZigLatest(allocator: std.mem.Allocator) !ToolVersion {
 }
 
 /// Fetch latest Go version from go.dev/dl/?mode=json
-fn fetchGoLatest(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchGoLatest(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     const url = "https://go.dev/dl/?mode=json";
-    const json_data = try fetchUrl(allocator, url);
+    const json_data = try fetchUrl(io, allocator, url);
     defer allocator.free(json_data);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_data, .{});
@@ -213,9 +215,9 @@ fn fetchRustLatest(allocator: std.mem.Allocator) !ToolVersion {
 }
 
 /// Fetch latest Deno version from GitHub API
-fn fetchDenoLatest(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchDenoLatest(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     const url = "https://api.github.com/repos/denoland/deno/releases/latest";
-    const json_data = try fetchUrl(allocator, url);
+    const json_data = try fetchUrl(io, allocator, url);
     defer allocator.free(json_data);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_data, .{});
@@ -240,9 +242,9 @@ fn fetchDenoLatest(allocator: std.mem.Allocator) !ToolVersion {
 }
 
 /// Fetch latest Bun version from GitHub API
-fn fetchBunLatest(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchBunLatest(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     const url = "https://api.github.com/repos/oven-sh/bun/releases/latest";
-    const json_data = try fetchUrl(allocator, url);
+    const json_data = try fetchUrl(io, allocator, url);
     defer allocator.free(json_data);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_data, .{});
@@ -275,21 +277,21 @@ fn fetchJavaLatest(allocator: std.mem.Allocator) !ToolVersion {
 }
 
 /// Fetch URL content using curl (simple HTTP client)
-fn fetchUrl(allocator: std.mem.Allocator, url: []const u8) ![]u8 {
+fn fetchUrl(io: std.Io, allocator: std.mem.Allocator, url: []const u8) ![]u8 {
     // Use curl for HTTP requests
     const argv = &[_][]const u8{ "curl", "-s", "-L", url };
 
-    var child = std.process.Child.init(argv, allocator);
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Ignore;
-
-    try child.spawn();
+    var child = try subprocess.spawn(io, allocator, .{
+        .argv = argv,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    });
 
     const stdout = child.stdout.?;
-    const output = try stdout.readToEndAlloc(allocator, 10 * 1024 * 1024); // 10MB max
+    const output = try fs_util.readToEndAlloc(io, stdout, allocator, 10 * 1024 * 1024); // 10MB max
 
-    const term = try child.wait();
-    if (term != .Exited or term.Exited != 0) {
+    const term = try child.wait(io);
+    if (term != .exited or term.exited != 0) {
         allocator.free(output);
         return error.CurlFailed;
     }
@@ -324,9 +326,10 @@ test "ToolVersion parse" {
 }
 
 test "resolvePartialVersion returns exact version if patch is provided" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const exact = ToolVersion{ .major = 20, .minor = 11, .patch = 1 };
-    const resolved = try resolvePartialVersion(allocator, .node, exact);
+    const resolved = try resolvePartialVersion(io, allocator, .node, exact);
 
     try std.testing.expectEqual(exact.major, resolved.major);
     try std.testing.expectEqual(exact.minor, resolved.minor);
@@ -334,18 +337,20 @@ test "resolvePartialVersion returns exact version if patch is provided" {
 }
 
 test "resolvePartialVersion returns error for unsupported toolchain" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const partial = ToolVersion{ .major = 3, .minor = 12, .patch = null };
-    const result = resolvePartialVersion(allocator, .python, partial);
+    const result = resolvePartialVersion(io, allocator, .python, partial);
 
     try std.testing.expectError(error.PartialVersionNotSupported, result);
 }
 
 test "resolvePartialVersion resolves node partial version (requires network)" {
+    const io = std.testing.io;
     // Skip this test in CI or without network
     const allocator = std.testing.allocator;
     const partial = ToolVersion{ .major = 20, .minor = 11, .patch = null };
-    const resolved = resolvePartialVersion(allocator, .node, partial) catch |err| {
+    const resolved = resolvePartialVersion(io, allocator, .node, partial) catch |err| {
         // Network errors are acceptable in tests
         if (err == error.CurlFailed or err == error.VersionNotFound) {
             return;
@@ -361,10 +366,11 @@ test "resolvePartialVersion resolves node partial version (requires network)" {
 }
 
 test "resolvePartialVersion resolves node major-only version (requires network)" {
+    const io = std.testing.io;
     // Skip this test in CI or without network
     const allocator = std.testing.allocator;
     const partial = ToolVersion{ .major = 20, .minor = null, .patch = null };
-    const resolved = resolvePartialVersion(allocator, .node, partial) catch |err| {
+    const resolved = resolvePartialVersion(io, allocator, .node, partial) catch |err| {
         // Network errors are acceptable in tests
         if (err == error.CurlFailed or err == error.VersionNotFound) {
             return;

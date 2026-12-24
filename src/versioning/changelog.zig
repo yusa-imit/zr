@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const conventional = @import("conventional.zig");
 const CommitType = conventional.CommitType;
 const ConventionalCommit = conventional.ConventionalCommit;
@@ -7,32 +8,33 @@ const assert = stdx.assert;
 
 /// Generate CHANGELOG.md content from commits
 pub fn generateChangelog(
+    io: std.Io,
     allocator: std.mem.Allocator,
     version: []const u8,
     commits: []const ConventionalCommit,
     date: ?[]const u8,
 ) ![]const u8 {
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     errdefer output.deinit(allocator);
 
     const writer = output.writer(allocator);
 
     // Header
-    const date_str = date orelse try getCurrentDate(allocator);
+    const date_str = date orelse try getCurrentDate(io, allocator);
     defer if (date == null) allocator.free(date_str);
 
     try writer.print("## [{s}] - {s}\n\n", .{ version, date_str });
 
     // Group commits by type
-    var breaking = std.ArrayList(*const ConventionalCommit){};
+    var breaking = std.ArrayList(*const ConventionalCommit).empty;
     defer breaking.deinit(allocator);
-    var features = std.ArrayList(*const ConventionalCommit){};
+    var features = std.ArrayList(*const ConventionalCommit).empty;
     defer features.deinit(allocator);
-    var fixes = std.ArrayList(*const ConventionalCommit){};
+    var fixes = std.ArrayList(*const ConventionalCommit).empty;
     defer fixes.deinit(allocator);
-    var perf = std.ArrayList(*const ConventionalCommit){};
+    var perf = std.ArrayList(*const ConventionalCommit).empty;
     defer perf.deinit(allocator);
-    var other = std.ArrayList(*const ConventionalCommit){};
+    var other = std.ArrayList(*const ConventionalCommit).empty;
     defer other.deinit(allocator);
 
     for (commits) |*commit| {
@@ -131,8 +133,8 @@ fn yearFromDaysSinceEpoch(days_since_epoch: u64) struct { year: u32, days_left: 
     return .{ .year = year, .days_left = days_left };
 }
 
-fn getCurrentDate(allocator: std.mem.Allocator) ![]const u8 {
-    const timestamp = std.time.timestamp();
+fn getCurrentDate(io: std.Io, allocator: std.mem.Allocator) ![]const u8 {
+    const timestamp = std.Io.Timestamp.now(io, .real).toSeconds();
     const epoch_seconds = @as(u64, @intCast(timestamp));
 
     // Calculate year, month, day from epoch seconds
@@ -169,26 +171,27 @@ fn isLeapYear(year: u32) bool {
 
 /// Prepend new version section to existing CHANGELOG.md
 pub fn prependToChangelog(
+    io: std.Io,
     allocator: std.mem.Allocator,
     changelog_path: []const u8,
     new_section: []const u8,
 ) !void {
     // Read existing changelog (if it exists)
     var existing_content: []const u8 = "";
-    const file = std.fs.cwd().openFile(changelog_path, .{}) catch |err| {
+    const file = std.Io.Dir.cwd().openFile(io, changelog_path, .{}) catch |err| {
         if (err == error.FileNotFound) {
             // Create new changelog
             const header = "# Changelog\n\nAll notable changes to this project will be documented in this file.\n\n";
             const full_content = try std.fmt.allocPrint(allocator, "{s}{s}", .{ header, new_section });
             defer allocator.free(full_content);
-            try std.fs.cwd().writeFile(.{ .sub_path = changelog_path, .data = full_content });
+            try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = changelog_path, .data = full_content });
             return;
         }
         return err;
     };
-    defer file.close();
+    defer file.close(io);
 
-    existing_content = try file.readToEndAlloc(allocator, 10 * 1024 * 1024); // 10MB max
+    existing_content = try fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024); // 10MB max
     defer allocator.free(existing_content);
 
     // Find where to insert (after first header)
@@ -216,17 +219,18 @@ pub fn prependToChangelog(
     defer allocator.free(new_content);
 
     // Write back
-    try std.fs.cwd().writeFile(.{ .sub_path = changelog_path, .data = new_content });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = changelog_path, .data = new_content });
 }
 
 test "generateChangelog basic" {
+    const io = std.testing.io;
     var commits = [_]ConventionalCommit{
         try ConventionalCommit.init(std.testing.allocator, .feat, null, "add feature", null, false, "abc1234"),
         try ConventionalCommit.init(std.testing.allocator, .fix, "api", "fix bug", null, false, "def5678"),
     };
     defer for (&commits) |*c| c.deinit();
 
-    const changelog = try generateChangelog(std.testing.allocator, "1.0.0", &commits, "2026-02-22");
+    const changelog = try generateChangelog(io, std.testing.allocator, "1.0.0", &commits, "2026-02-22");
     defer std.testing.allocator.free(changelog);
 
     try std.testing.expect(std.mem.indexOf(u8, changelog, "## [1.0.0] - 2026-02-22") != null);
@@ -237,12 +241,13 @@ test "generateChangelog basic" {
 }
 
 test "generateChangelog breaking" {
+    const io = std.testing.io;
     var commits = [_]ConventionalCommit{
         try ConventionalCommit.init(std.testing.allocator, .feat, null, "breaking change", null, true, "abc1234"),
     };
     defer for (&commits) |*c| c.deinit();
 
-    const changelog = try generateChangelog(std.testing.allocator, "2.0.0", &commits, "2026-02-22");
+    const changelog = try generateChangelog(io, std.testing.allocator, "2.0.0", &commits, "2026-02-22");
     defer std.testing.allocator.free(changelog);
 
     try std.testing.expect(std.mem.indexOf(u8, changelog, "### ⚠ BREAKING CHANGES") != null);
@@ -250,7 +255,8 @@ test "generateChangelog breaking" {
 }
 
 test "getCurrentDate" {
-    const date = try getCurrentDate(std.testing.allocator);
+    const io = std.testing.io;
+    const date = try getCurrentDate(io, std.testing.allocator);
     defer std.testing.allocator.free(date);
 
     // Should be in YYYY-MM-DD format

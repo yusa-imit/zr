@@ -52,7 +52,7 @@ test "8: run --dry-run does not execute" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Task creates a marker file — dry-run should NOT create it
@@ -71,7 +71,7 @@ test "8: run --dry-run does not execute" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Marker file should NOT exist (dry-run skips execution)
-    tmp.dir.access("dry_marker", .{}) catch |err| {
+    tmp.dir.access(io, "dry_marker", .{}) catch |err| {
         if (err == error.FileNotFound) return; // expected — test passes
         return error.TestUnexpectedResult;
     };
@@ -141,7 +141,7 @@ test "45: run task with dependencies executes all" {
     const config = try writeTmpConfig(allocator, tmp.dir, chained_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "task3" }, tmp_path);
@@ -160,7 +160,7 @@ test "46: --jobs flag limits parallelism" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--jobs", "1", "--config", config, "run", "hello" }, tmp_path);
@@ -176,7 +176,7 @@ test "47: --quiet suppresses output" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--quiet", "--config", config, "run", "hello" }, tmp_path);
@@ -193,7 +193,7 @@ test "48: --verbose shows detailed output" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--verbose", "--config", config, "run", "hello" }, tmp_path);
@@ -206,7 +206,7 @@ test "50: missing config file reports error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", "/nonexistent/zr.toml", "list" }, tmp_path);
@@ -237,7 +237,7 @@ test "56: circular dependency detection" {
     const config = try writeTmpConfig(allocator, tmp.dir, circular_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "a" }, tmp_path);
@@ -263,7 +263,7 @@ test "57: task with circular self-reference" {
     const config = try writeTmpConfig(allocator, tmp.dir, self_dep_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "loop" }, tmp_path);
@@ -282,7 +282,7 @@ test "60: run with --profile and nonexistent profile" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "--profile", "nonexistent", "run", "hello" }, tmp_path);
@@ -301,7 +301,7 @@ test "101: --jobs flag with invalid numeric value fails" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--jobs", "abc", "--config", config, "run", "hello" }, tmp_path);
@@ -318,7 +318,7 @@ test "102: --jobs flag with zero value fails" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--jobs", "0", "--config", config, "run", "hello" }, tmp_path);
@@ -341,7 +341,7 @@ test "105: run with malformed config file reports error" {
     const config = try writeTmpConfig(allocator, tmp.dir, malformed_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "hello" }, tmp_path);
@@ -365,7 +365,7 @@ test "106: malformed workflow section header reports error" {
     const config = try writeTmpConfig(allocator, tmp.dir, malformed_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "workflows" }, tmp_path);
@@ -388,7 +388,7 @@ test "107: malformed plugin section header reports error" {
     const config = try writeTmpConfig(allocator, tmp.dir, malformed_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
@@ -411,7 +411,7 @@ test "108: malformed profile section header reports error" {
     const config = try writeTmpConfig(allocator, tmp.dir, malformed_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
@@ -434,7 +434,7 @@ test "109: malformed template section header reports error" {
     const config = try writeTmpConfig(allocator, tmp.dir, malformed_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
@@ -460,7 +460,7 @@ test "112: matrix task expansion creates multiple task instances" {
     const config = try writeTmpConfig(allocator, tmp.dir, matrix_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "test" }, tmp_path);
@@ -485,7 +485,7 @@ test "113: run with retry attempts failed task multiple times" {
     const config = try writeTmpConfig(allocator, tmp.dir, retry_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "flaky" }, tmp_path);
@@ -512,7 +512,7 @@ test "114: run --dry-run shows execution plan with dependencies" {
     const config = try writeTmpConfig(allocator, tmp.dir, deps_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "test", "--dry-run" }, tmp_path);
@@ -538,7 +538,7 @@ test "117: run with allow_failure continues on error" {
     const config = try writeTmpConfig(allocator, tmp.dir, allow_failure_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "might_fail" }, tmp_path);
@@ -569,7 +569,7 @@ test "118: task with deps_serial runs dependencies sequentially" {
     const config = try writeTmpConfig(allocator, tmp.dir, serial_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "main" }, tmp_path);
@@ -587,7 +587,7 @@ test "119: run with --monitor flag displays resource usage" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "hello", "--monitor" }, tmp_path);
@@ -614,7 +614,7 @@ test "133: task with condition, retry, and timeout" {
     const config = try writeTmpConfig(allocator, tmp.dir, complex_task_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "flaky" }, tmp_path);
@@ -641,7 +641,7 @@ test "158: run with --profile that includes environment overrides" {
     const config = try writeTmpConfig(allocator, tmp.dir, profile_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--profile", "formal", "hello" }, tmp_path);
@@ -667,7 +667,7 @@ test "169: run with cache enabled stores task results" {
     const config = try writeTmpConfig(allocator, tmp.dir, cache_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task first time (populates cache)
@@ -690,12 +690,12 @@ test "194: run with --jobs flag and multiple tasks" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create config with multiple independent tasks
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.a]
         \\cmd = "echo a"
         \\
@@ -721,12 +721,12 @@ test "198: run with nonexistent --profile errors gracefully" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create basic config without any profiles
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Try to run with nonexistent profile
     var result = try runZr(allocator, &.{ "run", "hello", "--profile", "nonexistent" }, tmp_path);
@@ -744,11 +744,11 @@ test "204: run with --monitor flag displays resource usage" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Run with --monitor flag
     var result = try runZr(allocator, &.{ "run", "hello", "--monitor" }, tmp_path);
@@ -765,7 +765,7 @@ test "208: run with deps_serial executes dependencies sequentially" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const serial_deps_toml =
         \\[tasks.dep1]
@@ -781,9 +781,9 @@ test "208: run with deps_serial executes dependencies sequentially" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(serial_deps_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, serial_deps_toml);
 
     var result = try runZr(allocator, &.{ "run", "main" }, tmp_path);
     defer result.deinit();
@@ -799,7 +799,7 @@ test "209: run with timeout terminates long-running tasks" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const allow_failure_toml =
         \\[tasks.failing]
@@ -812,9 +812,9 @@ test "209: run with timeout terminates long-running tasks" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(allow_failure_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, allow_failure_toml);
 
     var result = try runZr(allocator, &.{ "run", "succeeding" }, tmp_path);
     defer result.deinit();
@@ -830,7 +830,7 @@ test "210: run with condition evaluates platform checks correctly" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create task that only runs on current platform
     const current_os = switch (builtin.os.tag) {
@@ -852,9 +852,9 @@ test "210: run with condition evaluates platform checks correctly" {
         \\
     , .{ current_os, current_os });
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(conditional_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, conditional_toml);
 
     // Run platform-specific task
     var result1 = try runZr(allocator, &.{ "run", "platform-specific" }, tmp_path);
@@ -874,7 +874,7 @@ test "212: run with complex dependency chains" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create complex dependency graph: A -> B -> C, A -> D -> C
     const complex_toml =
@@ -895,9 +895,9 @@ test "212: run with complex dependency chains" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(complex_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, complex_toml);
 
     // Run top-level task
     var result = try runZr(allocator, &.{ "run", "A" }, tmp_path);
@@ -916,7 +916,7 @@ test "222: run with both --jobs and --profile flags combined" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create config with profile and multiple tasks
     const combined_toml =
@@ -937,9 +937,9 @@ test "222: run with both --jobs and --profile flags combined" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(combined_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, combined_toml);
 
     // Run with combined flags
     var result = try runZr(allocator, &.{ "run", "c", "--profile", "test", "--jobs", "2" }, tmp_path);
@@ -953,7 +953,7 @@ test "229: run with max_concurrent limits parallel task execution" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create task with max_concurrent limit
     const concurrent_toml =
@@ -966,9 +966,9 @@ test "229: run with max_concurrent limits parallel task execution" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(concurrent_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, concurrent_toml);
 
     // Run matrix task with concurrency limit
     var result = try runZr(allocator, &.{ "run", "limited" }, tmp_path);
@@ -983,7 +983,7 @@ test "231: run with allow_failure continues execution after task failure" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const allow_failure_toml =
         \\[tasks.flaky]
@@ -996,9 +996,9 @@ test "231: run with allow_failure continues execution after task failure" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(allow_failure_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, allow_failure_toml);
 
     // Task with allow_failure should not block dependents
     var result = try runZr(allocator, &.{ "run", "stable" }, tmp_path);
@@ -1013,7 +1013,7 @@ test "241: matrix with multiple dimensions expands to all combinations" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const matrix_toml =
         \\[tasks.test]
@@ -1022,11 +1022,11 @@ test "241: matrix with multiple dimensions expands to all combinations" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(matrix_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, matrix_toml);
 
-    var result = try runZr(allocator, &.{ "list" }, tmp_path);
+    var result = try runZr(allocator, &.{"list"}, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should expand to 4 tasks: linux-x64, linux-arm64, macos-x64, macos-arm64
@@ -1040,7 +1040,7 @@ test "249: run with resource limits enforces memory constraints" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const resource_toml =
         \\[tasks.memory-test]
@@ -1049,9 +1049,9 @@ test "249: run with resource limits enforces memory constraints" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(resource_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, resource_toml);
 
     var result = try runZr(allocator, &.{ "run", "memory-test" }, tmp_path);
     defer result.deinit();
@@ -1065,7 +1065,7 @@ test "251: run with timeout enforces time limit on long-running tasks" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const timeout_toml =
         \\[tasks.slow]
@@ -1074,9 +1074,9 @@ test "251: run with timeout enforces time limit on long-running tasks" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(timeout_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, timeout_toml);
 
     var result = try runZr(allocator, &.{ "run", "slow" }, tmp_path);
     defer result.deinit();
@@ -1090,7 +1090,7 @@ test "255: run with condition = 'always' executes even when deps fail" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const condition_toml =
         \\[tasks.fail]
@@ -1103,9 +1103,9 @@ test "255: run with condition = 'always' executes even when deps fail" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(condition_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, condition_toml);
 
     var result = try runZr(allocator, &.{ "run", "always" }, tmp_path);
     defer result.deinit();
@@ -1120,7 +1120,7 @@ test "261: run with multiple independent task failures continues execution" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const multi_fail_toml =
         \\[tasks.fail1]
@@ -1136,9 +1136,9 @@ test "261: run with multiple independent task failures continues execution" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(multi_fail_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, multi_fail_toml);
 
     var result = try runZr(allocator, &.{ "run", "main" }, tmp_path);
     defer result.deinit();
@@ -1152,7 +1152,7 @@ test "265: run with empty command string is now supported (v1.19.0)" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const empty_cmd_toml =
         \\[tasks.bad]
@@ -1160,9 +1160,9 @@ test "265: run with empty command string is now supported (v1.19.0)" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(empty_cmd_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, empty_cmd_toml);
 
     var result = try runZr(allocator, &.{ "run", "bad" }, tmp_path);
     defer result.deinit();
@@ -1176,7 +1176,7 @@ test "270: run with conflicting flags --dry-run and --monitor reports error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.test]
@@ -1184,9 +1184,9 @@ test "270: run with conflicting flags --dry-run and --monitor reports error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     var result = try runZr(allocator, &.{ "run", "test", "--dry-run", "--monitor" }, tmp_path);
     defer result.deinit();
@@ -1200,7 +1200,7 @@ test "272: complex flag combination run --jobs=1 --profile=prod --dry-run --verb
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const profile_toml =
         \\[profiles.prod]
@@ -1211,9 +1211,9 @@ test "272: complex flag combination run --jobs=1 --profile=prod --dry-run --verb
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(profile_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, profile_toml);
 
     var result = try runZr(allocator, &.{ "run", "deploy", "--jobs=1", "--profile=prod", "--dry-run", "--verbose" }, tmp_path);
     defer result.deinit();
@@ -1229,10 +1229,10 @@ test "278: run with path containing spaces and special characters" {
     defer tmp.cleanup();
 
     var buf: [512]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create subdirectory with spaces
-    try tmp.dir.makeDir("my project");
+    try tmp.dir.createDir(io, "my project", .default_dir);
     const project_path = try std.fmt.allocPrint(allocator, "{s}/my project", .{tmp_path});
     defer allocator.free(project_path);
 
@@ -1242,10 +1242,10 @@ test "278: run with path containing spaces and special characters" {
         \\
     ;
 
-    const subdir = try std.fs.openDirAbsolute(project_path, .{});
-    const zr_toml = try subdir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const subdir = try std.Io.Dir.openDirAbsolute(io, project_path, .{});
+    const zr_toml = try subdir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     var result = try runZr(allocator, &.{ "run", "test" }, project_path);
     defer result.deinit();
@@ -1258,7 +1258,7 @@ test "281: run with --jobs=0 shows validation error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.hello]
@@ -1266,9 +1266,9 @@ test "281: run with --jobs=0 shows validation error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     var result = try runZr(allocator, &.{ "run", "hello", "--jobs=0" }, tmp_path);
     defer result.deinit();
@@ -1286,7 +1286,7 @@ test "285: run with --profile flag sets profile-specific environment" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const profile_toml =
         \\[profiles.prod]
@@ -1297,9 +1297,9 @@ test "285: run with --profile flag sets profile-specific environment" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(profile_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, profile_toml);
 
     var result = try runZr(allocator, &.{ "run", "check", "--profile=prod" }, tmp_path);
     defer result.deinit();
@@ -1314,7 +1314,7 @@ test "287: run with dependency chain of 5+ tasks executes in correct order" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const chain_toml =
         \\[tasks.a]
@@ -1338,9 +1338,9 @@ test "287: run with dependency chain of 5+ tasks executes in correct order" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(chain_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, chain_toml);
 
     var result = try runZr(allocator, &.{ "run", "e" }, tmp_path);
     defer result.deinit();
@@ -1358,7 +1358,7 @@ test "289: run with task that produces multiline output captures all lines" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const multiline_toml =
         \\[tasks.multi]
@@ -1366,9 +1366,9 @@ test "289: run with task that produces multiline output captures all lines" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(multiline_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, multiline_toml);
 
     var result = try runZr(allocator, &.{ "run", "multi" }, tmp_path);
     defer result.deinit();
@@ -1385,7 +1385,7 @@ test "291: run with task producing very large output (>100KB) captures all data"
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const large_output_toml =
         \\[tasks.large]
@@ -1393,9 +1393,9 @@ test "291: run with task producing very large output (>100KB) captures all data"
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(large_output_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, large_output_toml);
 
     var result = try runZr(allocator, &.{ "run", "large" }, tmp_path);
     defer result.deinit();
@@ -1411,7 +1411,7 @@ test "292: run with task name containing hyphens and underscores" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const special_names_toml =
         \\[tasks.build-prod]
@@ -1426,9 +1426,9 @@ test "292: run with task name containing hyphens and underscores" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(special_names_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, special_names_toml);
 
     var result = try runZr(allocator, &.{ "run", "deploy-to-staging_v2" }, tmp_path);
     defer result.deinit();
@@ -1443,7 +1443,7 @@ test "295: run with command containing shell special characters escaped correctl
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const special_chars_toml =
         \\[tasks.special]
@@ -1451,9 +1451,9 @@ test "295: run with command containing shell special characters escaped correctl
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(special_chars_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, special_chars_toml);
 
     var result = try runZr(allocator, &.{ "run", "special" }, tmp_path);
     defer result.deinit();
@@ -1469,7 +1469,7 @@ test "301: run with --dry-run and complex dependency chain shows execution plan"
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const complex_deps_toml =
         \\[tasks.fetch]
@@ -1493,9 +1493,9 @@ test "301: run with --dry-run and complex dependency chain shows execution plan"
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(complex_deps_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, complex_deps_toml);
 
     var result = try runZr(allocator, &.{ "run", "package", "--dry-run" }, tmp_path);
     defer result.deinit();
@@ -1511,7 +1511,7 @@ test "305: run with task that has very long output (10KB+) captures all data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const long_output_toml =
         \\[tasks.verbose]
@@ -1519,9 +1519,9 @@ test "305: run with task that has very long output (10KB+) captures all data" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(long_output_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, long_output_toml);
 
     var result = try runZr(allocator, &.{ "run", "verbose" }, tmp_path);
     defer result.deinit();
@@ -1536,12 +1536,12 @@ test "310: run with task using file interpolation in environment variables" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create a file with content
-    const config_file = try tmp.dir.createFile("config.txt", .{});
-    defer config_file.close();
-    try config_file.writeAll("production");
+    const config_file = try tmp.dir.createFile(io, "config.txt", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, "production");
 
     const interpolation_toml =
         \\[tasks.deploy]
@@ -1550,9 +1550,9 @@ test "310: run with task using file interpolation in environment variables" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(interpolation_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, interpolation_toml);
 
     var result = try runZr(allocator, &.{ "run", "deploy" }, tmp_path);
     defer result.deinit();
@@ -1568,7 +1568,7 @@ test "320: run with multiple flags combined works correctly" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const multi_task_toml =
         \\[tasks.task1]
@@ -1580,9 +1580,9 @@ test "320: run with multiple flags combined works correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(multi_task_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, multi_task_toml);
 
     // Combine run-specific flags with global flags
     var result = try runZr(allocator, &.{ "run", "task2", "--dry-run", "--jobs=1" }, tmp_path);
@@ -1599,10 +1599,10 @@ test "321: run with very deeply nested task dependencies (20+ levels)" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create a config with 25 levels of dependencies
-    var config_buf = std.ArrayList(u8){};
+    var config_buf = std.ArrayList(u8).empty;
     defer config_buf.deinit(allocator);
     try config_buf.appendSlice(allocator, "[tasks.task0]\ncmd = \"echo task0\"\n\n");
     var i: u32 = 1;
@@ -1610,9 +1610,9 @@ test "321: run with very deeply nested task dependencies (20+ levels)" {
         try config_buf.writer(allocator).print("[tasks.task{d}]\ncmd = \"echo task{d}\"\ndeps = [\"task{d}\"]\n\n", .{ i, i, i - 1 });
     }
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(config_buf.items);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, config_buf.items);
 
     var result = try runZr(allocator, &.{ "run", "task24" }, tmp_path);
     defer result.deinit();
@@ -1628,10 +1628,10 @@ test "325: run with task that changes working directory (cwd field)" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create a subdirectory
-    try tmp.dir.makeDir("subdir");
+    try tmp.dir.createDir(io, "subdir", .default_dir);
 
     const cwd_toml =
         \\[tasks.check]
@@ -1640,9 +1640,9 @@ test "325: run with task that changes working directory (cwd field)" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(cwd_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, cwd_toml);
 
     var result = try runZr(allocator, &.{ "run", "check" }, tmp_path);
     defer result.deinit();
@@ -1657,7 +1657,7 @@ test "331: run with conflicting --quiet and --verbose flags" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const basic_toml =
         \\[tasks.test]
@@ -1665,9 +1665,9 @@ test "331: run with conflicting --quiet and --verbose flags" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(basic_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, basic_toml);
 
     // Both --quiet and --verbose are accepted, but behavior should be defined
     // (typically verbose takes precedence or last flag wins)
@@ -1683,7 +1683,7 @@ test "336: run with --config pointing to nonexistent file" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Try to run with nonexistent config file
     var result = try runZr(allocator, &.{ "run", "test", "--config", "nonexistent.toml" }, tmp_path);
@@ -1701,7 +1701,7 @@ test "341: run with profile flag overrides multiple task environment variables" 
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const profile_toml =
         \\[tasks.show-env]
@@ -1713,9 +1713,9 @@ test "341: run with profile flag overrides multiple task environment variables" 
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(profile_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, profile_toml);
 
     var result = try runZr(allocator, &.{ "run", "show-env", "--profile", "production" }, tmp_path);
     defer result.deinit();
@@ -1732,7 +1732,7 @@ test "347: run with task that uses matrix and env together expands correctly" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const matrix_env_toml =
         \\[tasks.test]
@@ -1742,12 +1742,12 @@ test "347: run with task that uses matrix and env together expands correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(matrix_env_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, matrix_env_toml);
 
     // List should show 4 matrix expansion variants
-    var result = try runZr(allocator, &.{ "list" }, tmp_path);
+    var result = try runZr(allocator, &.{"list"}, tmp_path);
     defer result.deinit();
     try std.testing.expect(result.exit_code == 0);
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
@@ -1761,11 +1761,11 @@ test "356: run with --monitor flag completes successfully and shows task output"
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     var result = try runZr(allocator, &.{ "run", "hello", "--monitor" }, tmp_path);
     defer result.deinit();
@@ -1781,32 +1781,29 @@ test "367: run --affected with base ref filters to changed workspace members" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Initialize git repo
     {
-        const git_init = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_init = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "init" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_init.stdout);
         allocator.free(git_init.stderr);
     }
     {
-        const git_config1 = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config1 = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.name", "Test User" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_config1.stdout);
         allocator.free(git_config1.stderr);
     }
     {
-        const git_config2 = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config2 = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.email", "test@example.com" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_config2.stdout);
         allocator.free(git_config2.stderr);
@@ -1821,30 +1818,28 @@ test "367: run --affected with base ref filters to changed workspace members" {
         \\command = "echo root"
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(zr_toml);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, zr_toml);
 
-    try tmp.dir.makeDir("pkg1");
-    const pkg_config = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg_config.close();
-    try pkg_config.writeAll("[task.test]\ncommand = \"echo pkg1\"\n");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    const pkg_config = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg_config.close(io);
+    try pkg_config.writeStreamingAll(io, "[task.test]\ncommand = \"echo pkg1\"\n");
 
     // Initial commit
     {
-        const git_add = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_add = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "add", "." },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_add.stdout);
         allocator.free(git_add.stderr);
     }
     {
-        const git_commit = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_commit = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "commit", "-m", "initial" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_commit.stdout);
         allocator.free(git_commit.stderr);
@@ -1864,11 +1859,11 @@ test "382: run with --jobs and --quiet flags combined" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.task1]
         \\cmd = "echo task1"
         \\
@@ -1889,11 +1884,11 @@ test "385: run multiple tasks with mixed success and failure" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.success1]
         \\cmd = "echo success1"
         \\
@@ -1925,11 +1920,11 @@ test "387: run same task multiple times concurrently (via different invocations)
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.task1]
         \\cmd = "echo run1"
         \\
@@ -1951,11 +1946,11 @@ test "395: run with --profile and --monitor flags combined" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.test]
         \\cmd = "echo test"
         \\
@@ -1977,11 +1972,11 @@ test "404: run with invalid --jobs value shows error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Try invalid jobs value
     var result = try runZr(allocator, &.{ "run", "hello", "--jobs", "-1" }, tmp_path);
@@ -1996,7 +1991,7 @@ test "406: run with matrix task and profile override combined" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const matrix_profile_toml =
         \\[tasks.test]
@@ -2015,9 +2010,9 @@ test "406: run with matrix task and profile override combined" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(matrix_profile_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, matrix_profile_toml);
 
     var result = try runZr(allocator, &.{ "run", "test", "--profile", "eu" }, tmp_path);
     defer result.deinit();
@@ -2032,7 +2027,7 @@ test "412: run with matrix task expands multiple dimensions correctly" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const matrix_env_toml =
         \\[tasks.deploy]
@@ -2043,9 +2038,9 @@ test "412: run with matrix task expands multiple dimensions correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(matrix_env_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, matrix_env_toml);
 
     var result = try runZr(allocator, &.{ "run", "deploy" }, tmp_path);
     defer result.deinit();
@@ -2060,7 +2055,7 @@ test "417: task with all optional fields populated validates successfully" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const full_task_toml =
         \\[tasks.comprehensive]
@@ -2111,7 +2106,7 @@ test "420: matrix expansion with 3 dimensions creates correct combinations" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const matrix_3d_toml =
         \\[tasks.test.matrix]
@@ -2144,7 +2139,7 @@ test "421: run with --dry-run and matrix shows all expanded task instances" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const matrix_dry_toml =
         \\[tasks.build.matrix]
@@ -2173,7 +2168,7 @@ test "426: run with very long task name (>256 chars) handles gracefully" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const long_name_toml =
         \\[tasks.build]
@@ -2201,7 +2196,7 @@ test "430: run with --profile flag and profile containing invalid env var syntax
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const profile_toml =
         \\[tasks.build]
@@ -2229,7 +2224,7 @@ test "434: run with task name containing only special characters" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const special_toml =
         \\[tasks."@!#$"]
@@ -2256,7 +2251,7 @@ test "436: run with --format=json and empty task output" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const silent_toml =
         \\[tasks.silent]
@@ -2281,7 +2276,7 @@ test "440: run with task that has both deps and deps_serial" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const mixed_deps_toml =
         \\[tasks.prepare]
@@ -2315,29 +2310,26 @@ test "454: run with --affected flag and invalid base ref shows error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Initialize git repo
-    const git_init = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_init = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_init.stdout);
     defer allocator.free(git_init.stderr);
 
-    const git_email = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_email = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_email.stdout);
     defer allocator.free(git_email.stderr);
 
-    const git_name = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_name = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.name", "Test User" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_name.stdout);
     defer allocator.free(git_name.stderr);
@@ -2348,22 +2340,20 @@ test "454: run with --affected flag and invalid base ref shows error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(affected_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, affected_toml);
 
-    const git_add = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_add = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "add", "." },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_add.stdout);
     defer allocator.free(git_add.stderr);
 
-    const git_commit = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_commit = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "commit", "-m", "initial" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_commit.stdout);
     defer allocator.free(git_commit.stderr);
@@ -2382,7 +2372,7 @@ test "466: run with --no-color flag disables colored output" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const color_toml =
         \\[tasks.hello]
@@ -2390,9 +2380,9 @@ test "466: run with --no-color flag disables colored output" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(color_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, color_toml);
 
     var result = try runZr(allocator, &.{ "run", "hello", "--no-color" }, tmp_path);
     defer result.deinit();
@@ -2408,7 +2398,7 @@ test "474: run with nested task dependencies executes in correct order" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const nested_toml =
         \\[tasks.init]
@@ -2428,9 +2418,9 @@ test "474: run with nested task dependencies executes in correct order" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(nested_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, nested_toml);
 
     var result = try runZr(allocator, &.{ "run", "deploy" }, tmp_path);
     defer result.deinit();
@@ -2447,7 +2437,7 @@ test "476: run with --format flag and invalid output destination" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const simple_toml =
@@ -2456,9 +2446,9 @@ test "476: run with --format flag and invalid output destination" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     var result = try runZr(allocator, &.{ "--format", "json", "run", "hello" }, tmp_path);
     defer result.deinit();
@@ -2471,7 +2461,7 @@ test "484: run with condition using env variable and platform check" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const condition_toml =
@@ -2481,9 +2471,9 @@ test "484: run with condition using env variable and platform check" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(condition_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, condition_toml);
 
     var result = try runZr(allocator, &.{ "run", "conditional", "--dry-run" }, tmp_path);
     defer result.deinit();
@@ -2495,30 +2485,27 @@ test "503: run with --profile + --affected + --jobs combines all filtering and e
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Init git repo
-    const git_init = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_init = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_init.stdout);
     defer allocator.free(git_init.stderr);
 
-    const git_config1 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config1 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.name", "Test User" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_config1.stdout);
     defer allocator.free(git_config1.stderr);
 
-    const git_config2 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config2 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_config2.stdout);
     defer allocator.free(git_config2.stderr);
@@ -2538,17 +2525,17 @@ test "503: run with --profile + --affected + --jobs combines all filtering and e
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     // Create workspace member
-    try tmp.dir.makeDir("packages");
-    var packages_dir = try tmp.dir.openDir("packages", .{});
-    defer packages_dir.close();
-    try packages_dir.makeDir("app");
-    var app_dir = try packages_dir.openDir("app", .{});
-    defer app_dir.close();
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    var packages_dir = try tmp.dir.openDir(io, "packages", .{});
+    defer packages_dir.close(io);
+    try packages_dir.createDir(io, "app", .default_dir);
+    var app_dir = try packages_dir.openDir(io, "app", .{});
+    defer app_dir.close(io);
 
     const member_toml =
         \\[tasks.build]
@@ -2556,22 +2543,20 @@ test "503: run with --profile + --affected + --jobs combines all filtering and e
         \\
     ;
 
-    const app_zr = try app_dir.createFile("zr.toml", .{});
-    defer app_zr.close();
-    try app_zr.writeAll(member_toml);
+    const app_zr = try app_dir.createFile(io, "zr.toml", .{});
+    defer app_zr.close(io);
+    try app_zr.writeStreamingAll(io, member_toml);
 
-    const git_add = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_add = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "add", "." },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_add.stdout);
     defer allocator.free(git_add.stderr);
 
-    const git_commit = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_commit = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "commit", "-m", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_commit.stdout);
     defer allocator.free(git_commit.stderr);
@@ -2586,7 +2571,7 @@ test "506: run with multiple --profile flags takes last value" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2601,9 +2586,9 @@ test "506: run with multiple --profile flags takes last value" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "run", "test", "--profile", "dev", "--profile", "prod" }, tmp_path);
     defer result.deinit();
@@ -2616,7 +2601,7 @@ test "508: run with invalid --config path shows clear error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "run", "build", "--config", "/nonexistent/path/zr.toml" }, tmp_path);
@@ -2631,7 +2616,7 @@ test "514: run with --verbose and --quiet flags shows verbose wins" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2640,9 +2625,9 @@ test "514: run with --verbose and --quiet flags shows verbose wins" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "run", "test", "--verbose", "--quiet" }, tmp_path);
     defer result.deinit();
@@ -2656,7 +2641,7 @@ test "517: run with --profile referencing nonexistent profile shows error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2665,9 +2650,9 @@ test "517: run with --profile referencing nonexistent profile shows error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     // Run with nonexistent profile (should error)
     var result = try runZr(allocator, &.{ "run", "test", "--profile", "nonexistent" }, tmp_path);
@@ -2682,7 +2667,7 @@ test "522: run with --dry-run and --verbose shows execution plan" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2695,9 +2680,9 @@ test "522: run with --dry-run and --verbose shows execution plan" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "run", "test", "--dry-run", "--verbose" }, tmp_path);
     defer result.deinit();
@@ -2710,7 +2695,7 @@ test "537: run with --dry-run and nested dependencies shows full execution tree"
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2749,7 +2734,7 @@ test "547: run with --format toml shows TOML structured output" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2771,7 +2756,7 @@ test "551: run with circular task dependencies detects cycle and shows path" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2804,7 +2789,7 @@ test "557: run with --monitor and --format json combines resource tracking with 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2827,7 +2812,7 @@ test "562: run with --monitor shows live resource usage during task execution" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2848,7 +2833,7 @@ test "576: run with --jobs higher than available CPUs caps at system limit" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2876,7 +2861,7 @@ test "579: matrix with env vars in task name creates unique task identifiers" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2900,7 +2885,7 @@ test "580: run with condition using compound expressions evaluates correctly" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2923,7 +2908,7 @@ test "586: run with both --verbose and --quiet flags tests precedence" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2945,7 +2930,7 @@ test "590: run with task having both matrix and template expansion" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2973,7 +2958,7 @@ test "599: run with --dry-run and --verbose shows detailed execution plan" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3004,7 +2989,7 @@ test "631: run with env vars substitutes values in command" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3023,14 +3008,14 @@ test "631: run with env vars substitutes values in command" {
     // Should execute with env var substitution
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Hello World") != null or
-                           std.mem.indexOf(u8, result.stderr, "Hello World") != null);
+        std.mem.indexOf(u8, result.stderr, "Hello World") != null);
 }
 
 test "646: run task with very large output (>1MB) handles buffering correctly" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create task that outputs >1MB of data
@@ -3055,7 +3040,7 @@ test "647: concurrent run commands access cache safely without race conditions" 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3090,7 +3075,7 @@ test "648: task that modifies its own config file during execution" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3113,7 +3098,7 @@ test "649: recursive task execution (task that calls zr itself)" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3140,7 +3125,7 @@ test "650: environment variable with equals sign in value" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3165,7 +3150,7 @@ test "653: task with same dependency in both deps and deps_serial" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3195,7 +3180,7 @@ test "657: run with --jobs=1 forces sequential execution" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3228,7 +3213,7 @@ test "658: task with condition using complex boolean logic" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3253,7 +3238,7 @@ test "663: run with multiple --profile flags uses last value" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const profiles_toml =
@@ -3279,14 +3264,14 @@ test "663: run with multiple --profile flags uses last value" {
     const output = result.stdout;
     // MODE should be "prod" (last profile)
     try std.testing.expect(std.mem.indexOf(u8, output, "prod") != null or
-                            std.mem.indexOf(u8, output, "MODE") != null);
+        std.mem.indexOf(u8, output, "MODE") != null);
 }
 
 test "668: run with --jobs and --parallel shows deprecation or redundancy handling" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3313,7 +3298,7 @@ test "682: run with --dry-run and --monitor shows execution plan without resourc
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3342,33 +3327,30 @@ test "686: run with --affected and nonexistent base ref shows helpful error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Initialize git repo
     {
-        const git_init = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_init = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "init" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         defer allocator.free(git_init.stdout);
         defer allocator.free(git_init.stderr);
     }
     {
-        const git_config = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.name", "Test" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         defer allocator.free(git_config.stdout);
         defer allocator.free(git_config.stderr);
     }
     {
-        const git_email = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_email = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         defer allocator.free(git_email.stdout);
         defer allocator.free(git_email.stderr);
@@ -3384,19 +3366,17 @@ test "686: run with --affected and nonexistent base ref shows helpful error" {
     defer allocator.free(config);
 
     {
-        const git_add = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_add = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "add", "." },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         defer allocator.free(git_add.stdout);
         defer allocator.free(git_add.stderr);
     }
     {
-        const git_commit = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_commit = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "commit", "-m", "initial" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         defer allocator.free(git_commit.stdout);
         defer allocator.free(git_commit.stderr);
@@ -3414,7 +3394,7 @@ test "689: run with task that has both deps and deps_serial executes correctly" 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3453,7 +3433,7 @@ test "694: run with task having resource limits enforces constraints" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3481,7 +3461,7 @@ test "699: run with --jobs=0 shows validation error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -3517,7 +3497,7 @@ test "706: run with empty deps array executes task without dependencies" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -3526,9 +3506,9 @@ test "706: run with empty deps array executes task without dependencies" {
         \\deps = []
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "run", "test" }, tmp_path);
     defer result.deinit();
@@ -3541,7 +3521,7 @@ test "708: run with circular deps_serial chain fails" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -3558,9 +3538,9 @@ test "708: run with circular deps_serial chain fails" {
         \\deps_serial = ["a"]
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "run", "a" }, tmp_path);
     defer result.deinit();
@@ -3573,7 +3553,7 @@ test "709: run with task having both timeout and retry validates correctly" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -3583,9 +3563,9 @@ test "709: run with task having both timeout and retry validates correctly" {
         \\retry = 2
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "run", "flaky" }, tmp_path);
     defer result.deinit();
@@ -3597,7 +3577,7 @@ test "711: run with --jobs exceeding system cores succeeds" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -3605,9 +3585,9 @@ test "711: run with --jobs exceeding system cores succeeds" {
         \\cmd = "echo test"
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "run", "test", "--jobs=9999" }, tmp_path);
     defer result.deinit();
@@ -3619,7 +3599,7 @@ test "714: run with task containing invalid expression syntax shows error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -3628,9 +3608,9 @@ test "714: run with task containing invalid expression syntax shows error" {
         \\condition = "platform == "
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "run", "test" }, tmp_path);
     defer result.deinit();
@@ -3647,7 +3627,7 @@ test "715: run with deep dependency chain executes tasks in correct order" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a 10-level deep dependency chain: task10 -> task9 -> ... -> task1
@@ -3692,9 +3672,9 @@ test "715: run with deep dependency chain executes tasks in correct order" {
         \\deps = ["task9"]
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "run", "task10" }, tmp_path);
     defer result.deinit();
@@ -3715,7 +3695,7 @@ test "716: run with deps_if where condition is true" {
     const config = try writeTmpConfig(allocator, tmp.dir, DEPS_IF_TOML);
     defer allocator.free(config);
 
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("RUN_LINT", "true");
     try env_map.put("RUN_TESTS", "false");
@@ -3737,7 +3717,7 @@ test "717: run with deps_if where condition is false" {
     const config = try writeTmpConfig(allocator, tmp.dir, DEPS_IF_TOML);
     defer allocator.free(config);
 
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("RUN_LINT", "false");
     try env_map.put("RUN_TESTS", "false");
@@ -3772,14 +3752,14 @@ test "719: run with deps_optional where task doesn't exist" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    
+
     const toml =
         \\[tasks.build]
         \\cmd = "echo building"
         \\deps_optional = ["nonexistent"]
         \\
     ;
-    
+
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
@@ -3798,7 +3778,7 @@ test "720: run with combined deps, deps_serial, deps_if, deps_optional" {
     const config = try writeTmpConfig(allocator, tmp.dir, DEPS_COMBINED_TOML);
     defer allocator.free(config);
 
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("WITH_FORMAT", "yes");
 
@@ -3819,7 +3799,7 @@ test "3807: run --dry-run shows duration estimates when history exists" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create simple config with a task
@@ -3841,7 +3821,7 @@ test "3807: run --dry-run shows duration estimates when history exists" {
         .{},
     );
     defer allocator.free(history_content);
-    try tmp.dir.writeFile(.{ .sub_path = ".zr_history", .data = history_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".zr_history", .data = history_content });
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "sample", "--dry-run" }, tmp_path);
     defer result.deinit();
@@ -3871,7 +3851,7 @@ test "3808: run --dry-run without history shows no estimates" {
     const config = try writeTmpConfig(allocator, tmp.dir, toml_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // No history file — estimates should not appear
@@ -3889,17 +3869,16 @@ test "3808: run --dry-run without history shows no estimates" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "newtest") != null);
 }
 
-
 test "3810: run --dir filters tasks by cwd prefix" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.makeDir("frontend");
-    try tmp.dir.makeDir("backend");
+    try tmp.dir.createDir(io, "frontend", .default_dir);
+    try tmp.dir.createDir(io, "backend", .default_dir);
 
     const frontend_path = try std.fmt.allocPrint(allocator, "{s}/frontend", .{tmp_path});
     defer allocator.free(frontend_path);
@@ -3942,7 +3921,7 @@ test "3811: run --dir with no matching tasks reports error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml_content =
@@ -3969,7 +3948,7 @@ test "run --help: exits 0 and shows focused run-specific usage" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "run", "--help" }, tmp_path);

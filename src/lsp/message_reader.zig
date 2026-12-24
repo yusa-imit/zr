@@ -244,7 +244,7 @@ test "next rejects a header block one byte past header_bytes_max" {
 }
 
 test "next rejects a header that never ends without growing" {
-    const input = "a" ** (4 * header_bytes_max);
+    const input = &@as([4 * header_bytes_max]u8, @splat('a'));
     var source: ChunkSource = .{ .data = input, .chunk_size = 8192 };
     var reader: MessageReader = .{};
 

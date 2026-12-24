@@ -31,7 +31,7 @@ test "junit: --junit creates XML file on success" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const junit_file = try std.fs.path.join(testing.allocator, &.{ tmp_path, "results.xml" });
@@ -43,7 +43,7 @@ test "junit: --junit creates XML file on success" {
     try testing.expect(result.exit_code == 0);
 
     // Verify XML file exists and is readable
-    const xml_content = try tmp.dir.readFileAlloc(testing.allocator, "results.xml", 65536);
+    const xml_content = try tmp.dir.readFileAlloc(io, "results.xml", testing.allocator, .limited(65536));
     defer testing.allocator.free(xml_content);
 
     // Verify XML structure
@@ -67,7 +67,7 @@ test "junit: --junit records failure with exit code" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const junit_file = try std.fs.path.join(testing.allocator, &.{ tmp_path, "results.xml" });
@@ -79,7 +79,7 @@ test "junit: --junit records failure with exit code" {
     try testing.expect(result.exit_code == 1);
 
     // Verify XML file exists
-    const xml_content = try tmp.dir.readFileAlloc(testing.allocator, "results.xml", 65536);
+    const xml_content = try tmp.dir.readFileAlloc(io, "results.xml", testing.allocator, .limited(65536));
     defer testing.allocator.free(xml_content);
 
     // Verify failure element
@@ -105,7 +105,7 @@ test "junit: --junit with dependency chain records all tasks" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const junit_file = try std.fs.path.join(testing.allocator, &.{ tmp_path, "results.xml" });
@@ -116,7 +116,7 @@ test "junit: --junit with dependency chain records all tasks" {
 
     try testing.expect(result.exit_code == 0);
 
-    const xml_content = try tmp.dir.readFileAlloc(testing.allocator, "results.xml", 65536);
+    const xml_content = try tmp.dir.readFileAlloc(io, "results.xml", testing.allocator, .limited(65536));
     defer testing.allocator.free(xml_content);
 
     // Verify both tasks appear in the report
@@ -138,7 +138,7 @@ test "junit: --junit= form works (equals sign syntax)" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const junit_arg = try std.fmt.allocPrint(testing.allocator, "--junit={s}/report.xml", .{tmp_path});
@@ -150,7 +150,7 @@ test "junit: --junit= form works (equals sign syntax)" {
     try testing.expect(result.exit_code == 0);
 
     // Verify XML file exists
-    const xml_content = try tmp.dir.readFileAlloc(testing.allocator, "report.xml", 65536);
+    const xml_content = try tmp.dir.readFileAlloc(io, "report.xml", testing.allocator, .limited(65536));
     defer testing.allocator.free(xml_content);
 
     try testing.expect(std.mem.indexOf(u8, xml_content, "<testsuites") != null);
@@ -169,7 +169,7 @@ test "junit: --junit includes time attribute" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const junit_file = try std.fs.path.join(testing.allocator, &.{ tmp_path, "results.xml" });
@@ -180,7 +180,7 @@ test "junit: --junit includes time attribute" {
 
     try testing.expect(result.exit_code == 0);
 
-    const xml_content = try tmp.dir.readFileAlloc(testing.allocator, "results.xml", 65536);
+    const xml_content = try tmp.dir.readFileAlloc(io, "results.xml", testing.allocator, .limited(65536));
     defer testing.allocator.free(xml_content);
 
     // Verify time attributes exist in testcase element
@@ -200,11 +200,11 @@ test "junit: --junit overwrites existing file" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Create initial junk file
-    try tmp.dir.writeFile(.{ .sub_path = "results.xml", .data = "JUNK_CONTENT_SHOULD_BE_OVERWRITTEN" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "results.xml", .data = "JUNK_CONTENT_SHOULD_BE_OVERWRITTEN" });
 
     const junit_file = try std.fs.path.join(testing.allocator, &.{ tmp_path, "results.xml" });
     defer testing.allocator.free(junit_file);
@@ -214,7 +214,7 @@ test "junit: --junit overwrites existing file" {
 
     try testing.expect(result.exit_code == 0);
 
-    const xml_content = try tmp.dir.readFileAlloc(testing.allocator, "results.xml", 65536);
+    const xml_content = try tmp.dir.readFileAlloc(io, "results.xml", testing.allocator, .limited(65536));
     defer testing.allocator.free(xml_content);
 
     // Verify file was overwritten with valid XML
@@ -235,7 +235,7 @@ test "junit: --junit requires a file path (error case)" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run without providing a file path after --junit
@@ -267,7 +267,7 @@ test "junit: --junit multiple tasks via dependency chain all appear" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const junit_file = try std.fs.path.join(testing.allocator, &.{ tmp_path, "results.xml" });
@@ -278,7 +278,7 @@ test "junit: --junit multiple tasks via dependency chain all appear" {
 
     try testing.expect(result.exit_code == 0);
 
-    const xml_content = try tmp.dir.readFileAlloc(testing.allocator, "results.xml", 65536);
+    const xml_content = try tmp.dir.readFileAlloc(io, "results.xml", testing.allocator, .limited(65536));
     defer testing.allocator.free(xml_content);
 
     // Verify all 3 tasks appear in the report

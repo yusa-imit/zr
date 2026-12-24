@@ -55,7 +55,7 @@ fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platfo
     return .{ .url = url, .archive_type = .tar_gz };
 }
 
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchLatestVersion(_: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     _ = allocator;
     return ToolVersion{ .major = 21, .minor = 0, .patch = 1 };
 }
@@ -78,14 +78,14 @@ fn getEnvironmentVars(allocator: std.mem.Allocator, install_dir: []const u8) !st
     return env_map;
 }
 
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch {
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch {
         return .{ .detected = false, .confidence = 0, .files_found = &.{} };
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var confidence: u8 = 0;
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     defer files.deinit(allocator);
 
     const markers = [_]struct { file: []const u8, points: u8 }{
@@ -98,7 +98,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     };
 
     for (markers) |marker| {
-        if (dir.access(marker.file, .{})) |_| {
+        if (dir.access(io, marker.file, .{})) |_| {
             confidence += marker.points;
             try files.append(allocator, marker.file);
         } else |err| {
@@ -114,11 +114,11 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
 }
 
 /// Extract common Java tasks based on build tool (Maven or Gradle)
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch return &.{};
-    defer dir.close();
+fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return &.{};
+    defer dir.close(io);
 
-    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     errdefer {
         for (tasks.items) |task| {
             allocator.free(task.name);
@@ -129,11 +129,11 @@ fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageP
     }
 
     // Detect build tool
-    const is_maven = (dir.access("pom.xml", .{}) catch null) != null;
-    const is_gradle = (dir.access("build.gradle", .{}) catch null) != null or
-        (dir.access("build.gradle.kts", .{}) catch null) != null;
-    const has_gradle_wrapper = (dir.access("gradlew", .{}) catch null) != null;
-    const has_maven_wrapper = (dir.access("mvnw", .{}) catch null) != null;
+    const is_maven = (dir.access(io, "pom.xml", .{}) catch null) != null;
+    const is_gradle = (dir.access(io, "build.gradle", .{}) catch null) != null or
+        (dir.access(io, "build.gradle.kts", .{}) catch null) != null;
+    const has_gradle_wrapper = (dir.access(io, "gradlew", .{}) catch null) != null;
+    const has_maven_wrapper = (dir.access(io, "mvnw", .{}) catch null) != null;
 
     if (is_maven) {
         const mvn_cmd = if (has_maven_wrapper) "./mvnw" else "mvn";
@@ -346,8 +346,9 @@ test "getEnvironmentVars sets JAVA_HOME" {
 }
 
 test "fetchLatestVersion returns hardcoded 21.0.1" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
-    const version = try fetchLatestVersion(allocator);
+    const version = try fetchLatestVersion(io, allocator);
 
     try testing.expectEqual(@as(u32, 21), version.major);
     try testing.expectEqual(@as(u32, 0), version.minor);

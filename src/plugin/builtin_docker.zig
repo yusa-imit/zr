@@ -7,6 +7,8 @@
 /// - Multi-platform builds
 /// - Build context optimization
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const fs_util = @import("../util/fs_util.zig");
 const platform = @import("../util/platform.zig");
 
 /// Docker plugin configuration.
@@ -22,27 +24,28 @@ pub const DockerPlugin = struct {
 
     /// Verify Docker daemon is available on initialization.
     /// Returns true if Docker is running and accessible.
-    pub fn onInit(allocator: std.mem.Allocator, config: ?DockerPlugin) !bool {
+    pub fn onInit(io: std.Io, allocator: std.mem.Allocator, config: ?DockerPlugin) !bool {
         _ = config; // Config validation happens during parsing
 
         // Check if Docker daemon is available by running `docker version`
         const argv = [_][]const u8{ "docker", "version", "--format", "{{.Server.Version}}" };
-        var child = std.process.Child.init(&argv, allocator);
-        child.stdout_behavior = .Pipe;
-        child.stderr_behavior = .Ignore;
 
-        child.spawn() catch {
+        var child = subprocess.spawn(io, allocator, .{
+            .argv = &argv,
+            .stdout = .pipe,
+            .stderr = .ignore,
+        }) catch {
             // Docker CLI not available or daemon not running
             return false;
         };
 
         // Read and discard output (we just care if the command succeeds)
         var stdout_buf: [256]u8 = undefined;
-        _ = (child.stdout orelse return false).readAll(&stdout_buf) catch return false;
+        _ = fs_util.readAll(io, (child.stdout orelse return false), &stdout_buf) catch return false;
 
-        const term = child.wait() catch return false;
+        const term = child.wait(io) catch return false;
         return switch (term) {
-            .Exited => |code| code == 0,
+            .exited => |code| code == 0,
             else => false,
         };
     }
@@ -259,10 +262,11 @@ pub const PruneOptions = struct {
 // ---------------------------------------------------------------------------
 
 test "DockerPlugin: onInit with Docker available" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // This test will pass if Docker daemon is running, skip otherwise
-    const available = DockerPlugin.onInit(allocator, null) catch false;
+    const available = DockerPlugin.onInit(io, allocator, null) catch false;
     if (!available) {
         return error.SkipZigTest; // Skip if Docker not available
     }

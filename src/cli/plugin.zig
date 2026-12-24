@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
@@ -6,6 +7,7 @@ const plugin_loader = @import("../plugin/loader.zig");
 const platform = @import("../util/platform.zig");
 
 pub fn cmdPlugin(
+    io: std.Io,
     allocator: std.mem.Allocator,
     sub: []const u8,
     args: []const []const u8,
@@ -29,7 +31,7 @@ pub fn cmdPlugin(
         try w.writeAll("  zr plugin create <name>         Scaffold a new plugin template directory\n");
         return 0;
     } else if (std.mem.eql(u8, sub, "list")) {
-        var config = (try common.loadConfig(allocator, config_path, null, ew, use_color)) orelse return 1;
+        var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse return 1;
         defer config.deinit();
 
         if (json_output) {
@@ -66,8 +68,7 @@ pub fn cmdPlugin(
         // zr plugin install <path|git-url> [<name>]
         // args: [zr, plugin, install, <source>, [<name>]]
         if (args.len < 4) {
-            try color.printError(ew, use_color,
-                "plugin install: missing <path|url>\n\n  Hint: zr plugin install ./my-plugin [name]\n        zr plugin install https://github.com/user/plugin [name]\n", .{});
+            try color.printError(ew, use_color, "plugin install: missing <path|url>\n\n  Hint: zr plugin install ./my-plugin [name]\n        zr plugin install https://github.com/user/plugin [name]\n", .{});
             return 1;
         }
         const src_path = args[3];
@@ -99,26 +100,21 @@ pub fn cmdPlugin(
             // Registry install path: "registry:org/name@version"
             const registry_source = src_path["registry:".len..];
             const name_override: ?[]const u8 = if (args.len >= 5) args[4] else null;
-            const dest = plugin_loader.installRegistryPlugin(allocator, registry_source, name_override) catch |err| switch (err) {
+            const dest = plugin_loader.installRegistryPlugin(io, allocator, registry_source, name_override) catch |err| switch (err) {
                 plugin_loader.RegistryInstallError.AlreadyInstalled => {
-                    try color.printError(ew, use_color,
-                        "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n",
-                        .{ plugin_name, plugin_name });
+                    try color.printError(ew, use_color, "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n", .{ plugin_name, plugin_name });
                     return 1;
                 },
                 plugin_loader.RegistryInstallError.GitNotFound => {
-                    try color.printError(ew, use_color,
-                        "plugin install: 'git' not found in PATH\n\n  Hint: Install git to use registry installs\n", .{});
+                    try color.printError(ew, use_color, "plugin install: 'git' not found in PATH\n\n  Hint: Install git to use registry installs\n", .{});
                     return 1;
                 },
                 plugin_loader.RegistryInstallError.CloneFailed => {
-                    try color.printError(ew, use_color,
-                        "plugin install: registry install failed for '{s}'\n\n  Hint: Check the registry ref and your network connection\n        Format: registry:org/name@version\n", .{src_path});
+                    try color.printError(ew, use_color, "plugin install: registry install failed for '{s}'\n\n  Hint: Check the registry ref and your network connection\n        Format: registry:org/name@version\n", .{src_path});
                     return 1;
                 },
                 plugin_loader.RegistryInstallError.InvalidRef => {
-                    try color.printError(ew, use_color,
-                        "plugin install: invalid registry ref '{s}'\n\n  Hint: Format: registry:org/name@version or registry:name@version\n", .{src_path});
+                    try color.printError(ew, use_color, "plugin install: invalid registry ref '{s}'\n\n  Hint: Format: registry:org/name@version or registry:name@version\n", .{src_path});
                     return 1;
                 },
                 else => return err,
@@ -130,21 +126,17 @@ pub fn cmdPlugin(
 
         if (is_git_url) {
             // Git install path.
-            const dest = plugin_loader.installGitPlugin(allocator, src_path, plugin_name) catch |err| switch (err) {
+            const dest = plugin_loader.installGitPlugin(io, allocator, src_path, plugin_name) catch |err| switch (err) {
                 plugin_loader.GitInstallError.AlreadyInstalled => {
-                    try color.printError(ew, use_color,
-                        "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n",
-                        .{ plugin_name, plugin_name });
+                    try color.printError(ew, use_color, "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n", .{ plugin_name, plugin_name });
                     return 1;
                 },
                 plugin_loader.GitInstallError.GitNotFound => {
-                    try color.printError(ew, use_color,
-                        "plugin install: 'git' not found in PATH\n\n  Hint: Install git to use git URL installs\n", .{});
+                    try color.printError(ew, use_color, "plugin install: 'git' not found in PATH\n\n  Hint: Install git to use git URL installs\n", .{});
                     return 1;
                 },
                 plugin_loader.GitInstallError.CloneFailed => {
-                    try color.printError(ew, use_color,
-                        "plugin install: git clone failed for '{s}'\n\n  Hint: Check the URL and your network connection\n", .{src_path});
+                    try color.printError(ew, use_color, "plugin install: git clone failed for '{s}'\n\n  Hint: Check the URL and your network connection\n", .{src_path});
                     return 1;
                 },
                 else => return err,
@@ -160,21 +152,18 @@ pub fn cmdPlugin(
         const abs_src = if (std.fs.path.isAbsolute(src_path))
             try allocator.dupe(u8, src_path)
         else blk: {
-            const cwd = try std.fs.cwd().realpathAlloc(allocator, src_path);
+            const cwd = try fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, src_path);
             break :blk cwd;
         };
         defer allocator.free(abs_src);
 
-        const dest = plugin_loader.installLocalPlugin(allocator, abs_src, plugin_name) catch |err| switch (err) {
+        const dest = plugin_loader.installLocalPlugin(io, allocator, abs_src, plugin_name) catch |err| switch (err) {
             plugin_loader.InstallError.SourceNotFound => {
-                try color.printError(ew, use_color,
-                    "plugin install: path not found: {s}\n", .{src_path});
+                try color.printError(ew, use_color, "plugin install: path not found: {s}\n", .{src_path});
                 return 1;
             },
             plugin_loader.InstallError.AlreadyInstalled => {
-                try color.printError(ew, use_color,
-                    "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n",
-                    .{ plugin_name, plugin_name });
+                try color.printError(ew, use_color, "plugin install: '{s}' is already installed\n\n  Hint: Run 'zr plugin remove {s}' first\n", .{ plugin_name, plugin_name });
                 return 1;
             },
             else => return err,
@@ -186,15 +175,13 @@ pub fn cmdPlugin(
     } else if (std.mem.eql(u8, sub, "remove")) {
         // args: [zr, plugin, remove, <name>]
         if (args.len < 4) {
-            try color.printError(ew, use_color,
-                "plugin remove: missing <name>\n\n  Hint: zr plugin remove <name>\n", .{});
+            try color.printError(ew, use_color, "plugin remove: missing <name>\n\n  Hint: zr plugin remove <name>\n", .{});
             return 1;
         }
         const plugin_name = args[3];
-        plugin_loader.removePlugin(allocator, plugin_name) catch |err| switch (err) {
+        plugin_loader.removePlugin(io, allocator, plugin_name) catch |err| switch (err) {
             error.PluginNotFound => {
-                try color.printError(ew, use_color,
-                    "plugin remove: plugin '{s}' is not installed\n", .{plugin_name});
+                try color.printError(ew, use_color, "plugin remove: plugin '{s}' is not installed\n", .{plugin_name});
                 return 1;
             },
             else => return err,
@@ -204,8 +191,7 @@ pub fn cmdPlugin(
     } else if (std.mem.eql(u8, sub, "info")) {
         // args: [zr, plugin, info, <name>]
         if (args.len < 4) {
-            try color.printError(ew, use_color,
-                "plugin info: missing <name>\n\n  Hint: zr plugin info <name>\n", .{});
+            try color.printError(ew, use_color, "plugin info: missing <name>\n\n  Hint: zr plugin info <name>\n", .{});
             return 1;
         }
         const plugin_name = args[3];
@@ -214,14 +200,12 @@ pub fn cmdPlugin(
         defer allocator.free(plugin_dir);
 
         // Check the plugin dir exists.
-        std.fs.accessAbsolute(plugin_dir, .{}) catch {
-            try color.printError(ew, use_color,
-                "plugin info: plugin '{s}' is not installed\n\n  Hint: Install it with 'zr plugin install <path> {s}'\n",
-                .{ plugin_name, plugin_name });
+        std.Io.Dir.accessAbsolute(io, plugin_dir, .{}) catch {
+            try color.printError(ew, use_color, "plugin info: plugin '{s}' is not installed\n\n  Hint: Install it with 'zr plugin install <path> {s}'\n", .{ plugin_name, plugin_name });
             return 1;
         };
 
-        const meta_opt = try plugin_loader.readPluginMeta(allocator, plugin_dir);
+        const meta_opt = try plugin_loader.readPluginMeta(io, allocator, plugin_dir);
         if (meta_opt) |meta_val| {
             var meta = meta_val;
             defer meta.deinit();
@@ -264,35 +248,28 @@ pub fn cmdPlugin(
         // args: [zr, plugin, update, <name>, [<path>]]
         // If no path given, try git pull (git-installed plugins).
         if (args.len < 4) {
-            try color.printError(ew, use_color,
-                "plugin update: usage: zr plugin update <name> [<path>]\n", .{});
+            try color.printError(ew, use_color, "plugin update: usage: zr plugin update <name> [<path>]\n", .{});
             return 1;
         }
         const plugin_name = args[3];
 
         if (args.len < 5) {
             // No source path — attempt git pull for git-installed plugins.
-            plugin_loader.updateGitPlugin(allocator, plugin_name) catch |err| switch (err) {
+            plugin_loader.updateGitPlugin(io, allocator, plugin_name) catch |err| switch (err) {
                 plugin_loader.GitUpdateError.PluginNotFound => {
-                    try color.printError(ew, use_color,
-                        "plugin update: plugin '{s}' is not installed\n\n  Hint: Install it first with 'zr plugin install <url> {s}'\n",
-                        .{ plugin_name, plugin_name });
+                    try color.printError(ew, use_color, "plugin update: plugin '{s}' is not installed\n\n  Hint: Install it first with 'zr plugin install <url> {s}'\n", .{ plugin_name, plugin_name });
                     return 1;
                 },
                 plugin_loader.GitUpdateError.NotAGitPlugin => {
-                    try color.printError(ew, use_color,
-                        "plugin update: '{s}' was not installed from a git URL\n\n  Hint: Provide a source path: zr plugin update {s} <path>\n",
-                        .{ plugin_name, plugin_name });
+                    try color.printError(ew, use_color, "plugin update: '{s}' was not installed from a git URL\n\n  Hint: Provide a source path: zr plugin update {s} <path>\n", .{ plugin_name, plugin_name });
                     return 1;
                 },
                 plugin_loader.GitUpdateError.GitNotFound => {
-                    try color.printError(ew, use_color,
-                        "plugin update: 'git' not found in PATH\n\n  Hint: Install git to update git plugins\n", .{});
+                    try color.printError(ew, use_color, "plugin update: 'git' not found in PATH\n\n  Hint: Install git to update git plugins\n", .{});
                     return 1;
                 },
                 plugin_loader.GitUpdateError.PullFailed => {
-                    try color.printError(ew, use_color,
-                        "plugin update: git pull failed for '{s}'\n\n  Hint: Check your network connection\n", .{plugin_name});
+                    try color.printError(ew, use_color, "plugin update: git pull failed for '{s}'\n\n  Hint: Check your network connection\n", .{plugin_name});
                     return 1;
                 },
                 else => return err,
@@ -306,21 +283,17 @@ pub fn cmdPlugin(
         // Resolve to absolute path.
         var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
         const abs_src = std.fs.realpath(src_path, &abs_buf) catch {
-            try color.printError(ew, use_color,
-                "plugin update: path not found: {s}\n", .{src_path});
+            try color.printError(ew, use_color, "plugin update: path not found: {s}\n", .{src_path});
             return 1;
         };
 
-        const dest = plugin_loader.updateLocalPlugin(allocator, plugin_name, abs_src) catch |err| switch (err) {
+        const dest = plugin_loader.updateLocalPlugin(io, allocator, plugin_name, abs_src) catch |err| switch (err) {
             error.PluginNotFound => {
-                try color.printError(ew, use_color,
-                    "plugin update: plugin '{s}' is not installed\n\n  Hint: Install it first with 'zr plugin install {s} {s}'\n",
-                    .{ plugin_name, src_path, plugin_name });
+                try color.printError(ew, use_color, "plugin update: plugin '{s}' is not installed\n\n  Hint: Install it first with 'zr plugin install {s} {s}'\n", .{ plugin_name, src_path, plugin_name });
                 return 1;
             },
             plugin_loader.InstallError.SourceNotFound => {
-                try color.printError(ew, use_color,
-                    "plugin update: path not found: {s}\n", .{src_path});
+                try color.printError(ew, use_color, "plugin update: path not found: {s}\n", .{src_path});
                 return 1;
             },
             else => return err,
@@ -406,7 +379,7 @@ pub fn cmdPlugin(
             }
         } else {
             // Local installed plugins search.
-            const results = try plugin_loader.searchInstalledPlugins(allocator, query);
+            const results = try plugin_loader.searchInstalledPlugins(io, allocator, query);
             defer {
                 for (results) |*r| {
                     var rc = r.*;
@@ -458,11 +431,11 @@ pub fn cmdPlugin(
         try color.printBold(w, use_color, "Built-in plugins\n", .{});
         try w.print("  Use source = \"builtin:<name>\" in your zr.toml [plugins.X] section.\n\n", .{});
         const entries = [_][3][]const u8{
-            .{ "env",    "Environment variable management; loads .env files automatically.",      "env_file, overwrite" },
-            .{ "git",    "Git integration: branch info, changed files, commit message access.",  "n/a" },
+            .{ "env", "Environment variable management; loads .env files automatically.", "env_file, overwrite" },
+            .{ "git", "Git integration: branch info, changed files, commit message access.", "n/a" },
             .{ "notify", "Webhook notifications (Slack, Discord, Teams) after task completion.", "webhook_url, message, username, on_failure_only" },
-            .{ "cache",  "Task output caching on local filesystem (built-in cache store).",      "n/a" },
-            .{ "docker", "Docker integration: build/push helpers, layer cache optimization.",    "n/a" },
+            .{ "cache", "Task output caching on local filesystem (built-in cache store).", "n/a" },
+            .{ "docker", "Docker integration: build/push helpers, layer cache optimization.", "n/a" },
         };
         for (entries) |e| {
             try color.printBold(w, use_color, "  {s}\n", .{e[0]});
@@ -474,8 +447,7 @@ pub fn cmdPlugin(
         // zr plugin create <name> [--output-dir <dir>]
         // args: [zr, plugin, create, <name>, [--output-dir, <dir>]]
         if (args.len < 4) {
-            try color.printError(ew, use_color,
-                "plugin create: missing <name>\n\n  Hint: zr plugin create my-plugin [--output-dir ./plugins]\n", .{});
+            try color.printError(ew, use_color, "plugin create: missing <name>\n\n  Hint: zr plugin create my-plugin [--output-dir ./plugins]\n", .{});
             return 1;
         }
         const plugin_name = args[3];
@@ -483,8 +455,7 @@ pub fn cmdPlugin(
         // Validate name: alphanumeric, hyphens, underscores only.
         for (plugin_name) |c| {
             if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_') {
-                try color.printError(ew, use_color,
-                    "plugin create: invalid plugin name '{s}'\n\n  Hint: Use only letters, digits, hyphens, and underscores\n", .{plugin_name});
+                try color.printError(ew, use_color, "plugin create: invalid plugin name '{s}'\n\n  Hint: Use only letters, digits, hyphens, and underscores\n", .{plugin_name});
                 return 1;
             }
         }
@@ -495,8 +466,7 @@ pub fn cmdPlugin(
         while (i < args.len) : (i += 1) {
             if (std.mem.eql(u8, args[i], "--output-dir") or std.mem.eql(u8, args[i], "-o")) {
                 if (i + 1 >= args.len) {
-                    try color.printError(ew, use_color,
-                        "plugin create: --output-dir requires a path argument\n", .{});
+                    try color.printError(ew, use_color, "plugin create: --output-dir requires a path argument\n", .{});
                     return 1;
                 }
                 output_dir_path = args[i + 1];
@@ -504,21 +474,20 @@ pub fn cmdPlugin(
             }
         }
 
-        const code = try cmdPluginCreate(allocator, plugin_name, output_dir_path, w, ew, use_color);
+        const code = try cmdPluginCreate(io, allocator, plugin_name, output_dir_path, w, ew, use_color);
         return code;
     } else if (sub.len == 0) {
-        try color.printError(ew, use_color,
-            "plugin: missing subcommand\n\n  Hint: zr plugin list | search | install | remove | update | info | builtins | create\n", .{});
+        try color.printError(ew, use_color, "plugin: missing subcommand\n\n  Hint: zr plugin list | search | install | remove | update | info | builtins | create\n", .{});
         return 1;
     } else {
-        try color.printError(ew, use_color,
-            "plugin: unknown subcommand '{s}'\n\n  Hint: zr plugin list | search | install | remove | update | info | builtins | create\n", .{sub});
+        try color.printError(ew, use_color, "plugin: unknown subcommand '{s}'\n\n  Hint: zr plugin list | search | install | remove | update | info | builtins | create\n", .{sub});
         return 1;
     }
 }
 
 /// Create a plugin scaffold directory with template files.
 fn cmdPluginCreate(
+    io: std.Io,
     allocator: std.mem.Allocator,
     plugin_name: []const u8,
     output_dir_path: []const u8,
@@ -530,9 +499,8 @@ fn cmdPluginCreate(
     const abs_output = if (std.fs.path.isAbsolute(output_dir_path))
         try allocator.dupe(u8, output_dir_path)
     else blk: {
-        const cwd = std.fs.cwd().realpathAlloc(allocator, output_dir_path) catch {
-            try color.printError(ew, use_color,
-                "plugin create: output directory not found: {s}\n", .{output_dir_path});
+        const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, output_dir_path) catch {
+            try color.printError(ew, use_color, "plugin create: output directory not found: {s}\n", .{output_dir_path});
             return 1;
         };
         break :blk cwd;
@@ -544,31 +512,28 @@ fn cmdPluginCreate(
 
     // Refuse to overwrite existing directory.
     const dir_exists: bool = blk: {
-        std.fs.accessAbsolute(plugin_dir, .{}) catch |err| {
+        std.Io.Dir.accessAbsolute(io, plugin_dir, .{}) catch |err| {
             if (err == error.FileNotFound) break :blk false;
             break :blk true;
         };
         break :blk true;
     };
     if (dir_exists) {
-        try color.printError(ew, use_color,
-            "plugin create: directory already exists: {s}\n\n  Hint: Choose a different name or remove the existing directory\n", .{plugin_dir});
+        try color.printError(ew, use_color, "plugin create: directory already exists: {s}\n\n  Hint: Choose a different name or remove the existing directory\n", .{plugin_dir});
         return 1;
     }
 
     // Create the plugin directory.
-    std.fs.makeDirAbsolute(plugin_dir) catch |err| {
-        try color.printError(ew, use_color,
-            "plugin create: failed to create directory '{s}': {s}\n", .{ plugin_dir, @errorName(err) });
+    std.Io.Dir.createDirAbsolute(io, plugin_dir, .default_dir) catch |err| {
+        try color.printError(ew, use_color, "plugin create: failed to create directory '{s}': {s}\n", .{ plugin_dir, @errorName(err) });
         return 1;
     };
 
-    var dest_dir = std.fs.openDirAbsolute(plugin_dir, .{}) catch |err| {
-        try color.printError(ew, use_color,
-            "plugin create: failed to open directory '{s}': {s}\n", .{ plugin_dir, @errorName(err) });
+    var dest_dir = std.Io.Dir.openDirAbsolute(io, plugin_dir, .{}) catch |err| {
+        try color.printError(ew, use_color, "plugin create: failed to open directory '{s}': {s}\n", .{ plugin_dir, @errorName(err) });
         return 1;
     };
-    defer dest_dir.close();
+    defer dest_dir.close(io);
 
     // Write plugin.toml
     const toml_content = try std.fmt.allocPrint(allocator,
@@ -579,7 +544,7 @@ fn cmdPluginCreate(
         \\
     , .{plugin_name});
     defer allocator.free(toml_content);
-    dest_dir.writeFile(.{ .sub_path = "plugin.toml", .data = toml_content }) catch |err| {
+    dest_dir.writeFile(io, .{ .sub_path = "plugin.toml", .data = toml_content }) catch |err| {
         try color.printError(ew, use_color, "plugin create: failed to write plugin.toml: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -628,7 +593,7 @@ fn cmdPluginCreate(
         \\#endif
         \\
     ;
-    dest_dir.writeFile(.{ .sub_path = "plugin.h", .data = header_content }) catch |err| {
+    dest_dir.writeFile(io, .{ .sub_path = "plugin.h", .data = header_content }) catch |err| {
         try color.printError(ew, use_color, "plugin create: failed to write plugin.h: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -656,14 +621,13 @@ fn cmdPluginCreate(
         \\
     , .{ plugin_name, plugin_name, plugin_name });
     defer allocator.free(impl_content);
-    dest_dir.writeFile(.{ .sub_path = "plugin_impl.c", .data = impl_content }) catch |err| {
+    dest_dir.writeFile(io, .{ .sub_path = "plugin_impl.c", .data = impl_content }) catch |err| {
         try color.printError(ew, use_color, "plugin create: failed to write plugin_impl.c: {s}\n", .{@errorName(err)});
         return 1;
     };
 
     // Write Makefile — use \t for tab (required by make; not allowed in Zig multiline literals).
-    const makefile_content = try std.fmt.allocPrint(allocator,
-        ".PHONY: all clean\n\n" ++
+    const makefile_content = try std.fmt.allocPrint(allocator, ".PHONY: all clean\n\n" ++
         "# Detect OS for shared library extension\n" ++
         "UNAME := $(shell uname)\n" ++
         "ifeq ($(UNAME), Darwin)\n" ++
@@ -679,10 +643,9 @@ fn cmdPluginCreate(
         "clean:\n" ++
         "\trm -f *.dylib *.so\n\n" ++
         "install: all\n" ++
-        "\tzr plugin install . {s}\n",
-        .{ plugin_name, plugin_name, plugin_name });
+        "\tzr plugin install . {s}\n", .{ plugin_name, plugin_name, plugin_name });
     defer allocator.free(makefile_content);
-    dest_dir.writeFile(.{ .sub_path = "Makefile", .data = makefile_content }) catch |err| {
+    dest_dir.writeFile(io, .{ .sub_path = "Makefile", .data = makefile_content }) catch |err| {
         try color.printError(ew, use_color, "plugin create: failed to write Makefile: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -724,7 +687,7 @@ fn cmdPluginCreate(
         \\
     , .{ plugin_name, plugin_name, plugin_name, plugin_name, plugin_name });
     defer allocator.free(readme_content);
-    dest_dir.writeFile(.{ .sub_path = "README.md", .data = readme_content }) catch |err| {
+    dest_dir.writeFile(io, .{ .sub_path = "README.md", .data = readme_content }) catch |err| {
         try color.printError(ew, use_color, "plugin create: failed to write README.md: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -744,115 +707,121 @@ fn cmdPluginCreate(
 }
 
 test "plugin update: missing name returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "update" };
-    const code = try cmdPlugin(allocator, "update", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdPlugin(io, allocator, "update", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "plugin update: not-installed plugin returns error (no-path form)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "update", "zr-test-noexist-gitupdate-12345" };
-    const code = try cmdPlugin(allocator, "update", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdPlugin(io, allocator, "update", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "plugin update: local plugin without git_url returns NotAGitPlugin error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const plugin_name = "zr-test-plugin-gitupdate-local-77777";
 
     // Create and install a local plugin (no git_url).
     var tmp_src = std.testing.tmpDir(.{});
     defer tmp_src.cleanup();
-    try tmp_src.dir.writeFile(.{
+    try tmp_src.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"local\"\nversion = \"1.0.0\"\n",
     });
-    try tmp_src.dir.writeFile(.{ .sub_path = "plugin.dylib", .data = "dummy" });
-    const src = try tmp_src.dir.realpathAlloc(allocator, ".");
+    try tmp_src.dir.writeFile(io, .{ .sub_path = "plugin.dylib", .data = "dummy" });
+    const src = try tmp_src.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(src);
 
-    plugin_loader.removePlugin(allocator, plugin_name) catch {};
-    const dest = try plugin_loader.installLocalPlugin(allocator, src, plugin_name);
+    plugin_loader.removePlugin(io, allocator, plugin_name) catch {};
+    const dest = try plugin_loader.installLocalPlugin(io, allocator, src, plugin_name);
     allocator.free(dest);
-    defer plugin_loader.removePlugin(allocator, plugin_name) catch {};
+    defer plugin_loader.removePlugin(io, allocator, plugin_name) catch {};
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "update", plugin_name };
-    const code = try cmdPlugin(allocator, "update", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdPlugin(io, allocator, "update", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "plugin search: no query returns all installed or empty message" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "search" };
-    const code = try cmdPlugin(allocator, "search", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdPlugin(io, allocator, "search", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "plugin search: query with no matches returns empty message" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "search", "zr-test-unlikely-query-xyzxyz12345" };
-    const code = try cmdPlugin(allocator, "search", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdPlugin(io, allocator, "search", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "plugin search: installed plugin appears in results" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const plugin_name = "zr-test-search-99991";
 
     // Create a test plugin directory.
     var tmp_src = std.testing.tmpDir(.{});
     defer tmp_src.cleanup();
-    try tmp_src.dir.writeFile(.{
+    try tmp_src.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"searchable\"\nversion = \"1.0.0\"\ndescription = \"A searchable plugin\"\nauthor = \"tester\"\n",
     });
-    try tmp_src.dir.writeFile(.{ .sub_path = "plugin.dylib", .data = "dummy" });
-    const src = try tmp_src.dir.realpathAlloc(allocator, ".");
+    try tmp_src.dir.writeFile(io, .{ .sub_path = "plugin.dylib", .data = "dummy" });
+    const src = try tmp_src.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(src);
 
-    plugin_loader.removePlugin(allocator, plugin_name) catch {};
-    const dest = try plugin_loader.installLocalPlugin(allocator, src, plugin_name);
+    plugin_loader.removePlugin(io, allocator, plugin_name) catch {};
+    const dest = try plugin_loader.installLocalPlugin(io, allocator, src, plugin_name);
     allocator.free(dest);
-    defer plugin_loader.removePlugin(allocator, plugin_name) catch {};
+    defer plugin_loader.removePlugin(io, allocator, plugin_name) catch {};
 
     // Search for something that matches the description.
-    const results = try plugin_loader.searchInstalledPlugins(allocator, "searchable");
+    const results = try plugin_loader.searchInstalledPlugins(io, allocator, "searchable");
     defer {
         for (results) |*r| {
             var rc = r.*;
@@ -874,34 +843,37 @@ test "plugin search: installed plugin appears in results" {
 }
 
 test "plugin search: json output flag" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "search", "zr-test-unlikely-xyzxyz99999" };
-    const code = try cmdPlugin(allocator, "search", &args, "zr.toml", true, &out_w.interface, &err_w.interface, false);
+    const code = try cmdPlugin(io, allocator, "search", &args, "zr.toml", true, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "plugin builtins: lists all built-in plugins" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out: [4096]u8 = undefined;
     var err: [512]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    const stderr_file = std.fs.File.stderr();
-    var out_w = stdout.writer(&out);
-    var err_w = stderr_file.writer(&err);
+    const stdout = std.Io.File.stdout();
+    const stderr_file = std.Io.File.stderr();
+    var out_w = stdout.writer(io, &out);
+    var err_w = stderr_file.writer(io, &err);
 
     const args = [_][]const u8{ "zr", "plugin", "builtins" };
-    const code = try cmdPlugin(allocator, "builtins", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdPlugin(io, allocator, "builtins", &args, "zr.toml", false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "plugin builtins: builtin source kind loads from PluginRegistry" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const configs = [_]plugin_loader.PluginConfig{
@@ -923,15 +895,16 @@ test "plugin builtins: builtin source kind loads from PluginRegistry" {
     defer registry.deinit();
 
     var buf: [512]u8 = undefined;
-    const devnull = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
-    var w = devnull.writer(&buf);
+    const devnull = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
+    var w = devnull.writer(io, &buf);
 
-    try registry.loadAll(&configs, &w.interface);
+    try registry.loadAll(io, &configs, &w.interface);
     try std.testing.expectEqual(@as(usize, 2), registry.count());
 }
 
 test "plugin create: missing name returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var out_w = std.Io.Writer.fixed(&out_buf);
@@ -939,13 +912,14 @@ test "plugin create: missing name returns error" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "create" };
-    const code = try cmdPlugin(allocator, "create", &args, "zr.toml", false, &out_w, &err_w, false);
+    const code = try cmdPlugin(io, allocator, "create", &args, "zr.toml", false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), code);
     const err_out = err_buf[0..err_w.end];
     try std.testing.expect(std.mem.indexOf(u8, err_out, "missing") != null);
 }
 
 test "plugin create: invalid name returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var out_w = std.Io.Writer.fixed(&out_buf);
@@ -953,18 +927,19 @@ test "plugin create: invalid name returns error" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "create", "my plugin!" };
-    const code = try cmdPlugin(allocator, "create", &args, "zr.toml", false, &out_w, &err_w, false);
+    const code = try cmdPlugin(io, allocator, "create", &args, "zr.toml", false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), code);
     const err_out = err_buf[0..err_w.end];
     try std.testing.expect(std.mem.indexOf(u8, err_out, "invalid") != null);
 }
 
 test "plugin create: creates scaffold files in temp dir" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var out_buf: [4096]u8 = undefined;
@@ -972,25 +947,25 @@ test "plugin create: creates scaffold files in temp dir" {
     var err_buf: [512]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdPluginCreate(allocator, "my-plugin", tmp_path, &out_w, &err_w, false);
+    const code = try cmdPluginCreate(io, allocator, "my-plugin", tmp_path, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     // Verify all scaffold files were created.
     // cmdPluginCreate returning 0 above already guarantees these exact files exist, so
     // access() cannot fail here.
-    tmp.dir.access("my-plugin/plugin.toml", .{}) catch unreachable;
-    tmp.dir.access("my-plugin/plugin.h", .{}) catch unreachable;
-    tmp.dir.access("my-plugin/plugin_impl.c", .{}) catch unreachable;
-    tmp.dir.access("my-plugin/Makefile", .{}) catch unreachable;
-    tmp.dir.access("my-plugin/README.md", .{}) catch unreachable;
+    tmp.dir.access(io, "my-plugin/plugin.toml", .{}) catch unreachable;
+    tmp.dir.access(io, "my-plugin/plugin.h", .{}) catch unreachable;
+    tmp.dir.access(io, "my-plugin/plugin_impl.c", .{}) catch unreachable;
+    tmp.dir.access(io, "my-plugin/Makefile", .{}) catch unreachable;
+    tmp.dir.access(io, "my-plugin/README.md", .{}) catch unreachable;
 
     // Verify plugin.toml contains the name.
-    const toml = try tmp.dir.readFileAlloc(allocator, "my-plugin/plugin.toml", 4096);
+    const toml = try fs_util.readFileAlloc(io, tmp.dir, allocator, "my-plugin/plugin.toml", 4096);
     defer allocator.free(toml);
     try std.testing.expect(std.mem.indexOf(u8, toml, "my-plugin") != null);
 
     // Verify plugin.h contains hook declarations.
-    const header = try tmp.dir.readFileAlloc(allocator, "my-plugin/plugin.h", 4096);
+    const header = try fs_util.readFileAlloc(io, tmp.dir, allocator, "my-plugin/plugin.h", 4096);
     defer allocator.free(header);
     try std.testing.expect(std.mem.indexOf(u8, header, "zr_on_init") != null);
     try std.testing.expect(std.mem.indexOf(u8, header, "zr_on_before_task") != null);
@@ -1002,33 +977,35 @@ test "plugin create: creates scaffold files in temp dir" {
 }
 
 test "plugin create: refuses to overwrite existing directory" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Pre-create the plugin directory.
-    try tmp.dir.makePath("existing-plugin");
+    try tmp.dir.createDirPath(io, "existing-plugin");
 
     var out_buf: [512]u8 = undefined;
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_buf: [512]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdPluginCreate(allocator, "existing-plugin", tmp_path, &out_w, &err_w, false);
+    const code = try cmdPluginCreate(io, allocator, "existing-plugin", tmp_path, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), code);
     const err_out = err_buf[0..err_w.end];
     try std.testing.expect(std.mem.indexOf(u8, err_out, "already exists") != null);
 }
 
 test "plugin create: --output-dir flag parsed correctly" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var out_buf: [4096]u8 = undefined;
@@ -1037,8 +1014,8 @@ test "plugin create: --output-dir flag parsed correctly" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const args = [_][]const u8{ "zr", "plugin", "create", "flagged-plugin", "--output-dir", tmp_path };
-    const code = try cmdPlugin(allocator, "create", &args, "zr.toml", false, &out_w, &err_w, false);
+    const code = try cmdPlugin(io, allocator, "create", &args, "zr.toml", false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
     // cmdPlugin returning 0 above already guarantees this file exists.
-    tmp.dir.access("flagged-plugin/plugin.toml", .{}) catch unreachable;
+    tmp.dir.access(io, "flagged-plugin/plugin.toml", .{}) catch unreachable;
 }

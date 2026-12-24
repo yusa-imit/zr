@@ -71,7 +71,7 @@ pub const readRegistryRef = registry.readRegistryRef;
 
 /// Load a single native plugin from a local path.
 /// `cfg` must outlive the returned Plugin (name slice is duped).
-pub fn loadNative(allocator: std.mem.Allocator, cfg: *const PluginConfig) !Plugin {
+pub fn loadNative(io: std.Io, allocator: std.mem.Allocator, cfg: *const PluginConfig) !Plugin {
     const base_path = try install.resolveLocalPath(allocator, cfg.source);
     defer allocator.free(base_path);
 
@@ -83,7 +83,7 @@ pub fn loadNative(allocator: std.mem.Allocator, cfg: *const PluginConfig) !Plugi
         if (is_lib) {
             break :blk try allocator.dupe(u8, base_path);
         } else {
-            break :blk try install.findLibInDir(allocator, base_path);
+            break :blk try install.findLibInDir(io, allocator, base_path);
         }
     };
     defer allocator.free(lib_path);
@@ -133,6 +133,7 @@ pub const PluginRegistry = struct {
     /// - registry: loaded from ~/.zr/plugins/<name> if installed; warning if not.
     pub fn loadAll(
         self: *PluginRegistry,
+        io: std.Io,
         configs: []const PluginConfig,
         w: *std.Io.Writer,
     ) !void {
@@ -152,7 +153,7 @@ pub const PluginRegistry = struct {
                     }
                 },
                 .local => {
-                    const plugin = loadNative(self.allocator, cfg) catch |err| {
+                    const plugin = loadNative(io, self.allocator, cfg) catch |err| {
                         try w.print("[plugin] warning: failed to load '{s}': {s}\n", .{
                             cfg.name, @errorName(err),
                         });
@@ -168,7 +169,7 @@ pub const PluginRegistry = struct {
                     defer self.allocator.free(installed_path);
 
                     const is_installed = blk: {
-                        std.fs.accessAbsolute(installed_path, .{}) catch {
+                        std.Io.Dir.accessAbsolute(io, installed_path, .{}) catch {
                             break :blk false;
                         };
                         break :blk true;
@@ -182,7 +183,7 @@ pub const PluginRegistry = struct {
                             .source = installed_path,
                             .config = cfg.config,
                         };
-                        const plugin = loadNative(self.allocator, &synthetic) catch |err| {
+                        const plugin = loadNative(io, self.allocator, &synthetic) catch |err| {
                             try w.print("[plugin] warning: failed to load installed '{s}': {s}\n", .{
                                 cfg.name, @errorName(err),
                             });
@@ -201,27 +202,27 @@ pub const PluginRegistry = struct {
     }
 
     /// Call on_init for all loaded plugins (native + built-in).
-    pub fn callInit(self: *PluginRegistry) void {
+    pub fn callInit(self: *PluginRegistry, io: std.Io) void {
         for (self.plugins.items) |*p| {
             if (p.on_init) |f| f();
         }
-        for (self.builtins.items) |*b| b.onInit();
+        for (self.builtins.items) |*b| b.onInit(io);
     }
 
     /// Call on_before_task for all loaded plugins (native + built-in).
-    pub fn callBeforeTask(self: *PluginRegistry, task_name: []const u8) void {
+    pub fn callBeforeTask(self: *PluginRegistry, io: std.Io, task_name: []const u8) void {
         for (self.plugins.items) |*p| {
             if (p.on_before_task) |f| f(task_name.ptr, task_name.len);
         }
-        for (self.builtins.items) |*b| b.onBeforeTask(task_name);
+        for (self.builtins.items) |*b| b.onBeforeTask(io, task_name);
     }
 
     /// Call on_after_task for all loaded plugins (native + built-in).
-    pub fn callAfterTask(self: *PluginRegistry, task_name: []const u8, exit_code: c_int) void {
+    pub fn callAfterTask(self: *PluginRegistry, io: std.Io, task_name: []const u8, exit_code: c_int) void {
         for (self.plugins.items) |*p| {
             if (p.on_after_task) |f| f(task_name.ptr, task_name.len, exit_code);
         }
-        for (self.builtins.items) |*b| b.onAfterTask(task_name, @intCast(exit_code));
+        for (self.builtins.items) |*b| b.onAfterTask(io, task_name, @intCast(exit_code));
     }
 
     /// Number of successfully loaded plugins (native + built-in).
@@ -296,6 +297,7 @@ test "PluginRegistry.init and deinit (empty)" {
 }
 
 test "PluginRegistry.loadAll: uninstalled registry/git sources produce info message" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var reg = PluginRegistry.init(allocator);
     defer reg.deinit();
@@ -317,16 +319,17 @@ test "PluginRegistry.loadAll: uninstalled registry/git sources produce info mess
     };
 
     var buf: [4096]u8 = undefined;
-    const devnull = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
-    var w = devnull.writer(&buf);
+    const devnull = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
+    var w = devnull.writer(io, &buf);
 
-    try reg.loadAll(&configs, &w.interface);
+    try reg.loadAll(io, &configs, &w.interface);
     // Neither is installed, so neither should be loaded.
     try std.testing.expectEqual(@as(usize, 0), reg.count());
 }
 
 test "PluginRegistry.callInit, callBeforeTask, callAfterTask on empty registry" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var reg = PluginRegistry.init(allocator);
     defer reg.deinit();
@@ -335,11 +338,10 @@ test "PluginRegistry.callInit, callBeforeTask, callAfterTask on empty registry" 
     try std.testing.expectEqual(@as(usize, 0), reg.count());
 
     // Should be no-ops without panicking (function calls return void, so no return value to check)
-    reg.callInit();
-    reg.callBeforeTask("build");
-    reg.callAfterTask("build", 0);
+    reg.callInit(io);
+    reg.callBeforeTask(io, "build");
+    reg.callAfterTask(io, "build", 0);
 
     // Verify empty state after calls (no plugins added)
     try std.testing.expectEqual(@as(usize, 0), reg.count());
 }
-

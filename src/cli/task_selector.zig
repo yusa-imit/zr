@@ -40,7 +40,7 @@ pub fn selectTasks(
     tasks: std.StringHashMap(types.Task),
     filter: TaskFilter,
 ) !SelectionResult {
-    var matched = std.ArrayList([]const u8){};
+    var matched = std.ArrayList([]const u8).empty;
     errdefer {
         for (matched.items) |name| allocator.free(name);
         matched.deinit(allocator);
@@ -121,7 +121,7 @@ pub fn selectTasks(
 /// Parse comma-separated tag list into owned slice.
 /// Caller owns returned slice and must free each string + the slice itself.
 pub fn parseTags(allocator: std.mem.Allocator, tags_str: []const u8) ![][]const u8 {
-    var tags = std.ArrayList([]const u8){};
+    var tags = std.ArrayList([]const u8).empty;
     errdefer {
         for (tags.items) |tag| allocator.free(tag);
         tags.deinit(allocator);

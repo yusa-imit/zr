@@ -9,7 +9,7 @@ pub const VariableMap = std.StringHashMap([]const u8);
 
 /// Render template with variable substitution
 pub fn render(allocator: Allocator, template: Template, variables: VariableMap) ![]u8 {
-    var result: std.ArrayList(u8) = .{};
+    var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;

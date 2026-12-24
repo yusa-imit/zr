@@ -23,7 +23,7 @@ test "artifact: task with artifacts field declares output files" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "build" }, tmp_path);
@@ -48,7 +48,7 @@ test "artifact: successful task collects matching artifacts automatically" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "build" }, tmp_path);
@@ -60,12 +60,12 @@ test "artifact: successful task collects matching artifacts automatically" {
     const artifacts_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/build", .{tmp_path});
     defer allocator.free(artifacts_dir);
 
-    var dir = std.fs.openDirAbsolute(artifacts_dir, .{}) catch {
+    var dir = std.Io.Dir.openDirAbsolute(io, artifacts_dir, .{}) catch {
         // Directory should exist after artifact collection
         try std.testing.expect(false); // Force failure if directory doesn't exist
         return;
     };
-    defer dir.close();
+    defer dir.close(io);
 }
 
 test "artifact: artifact storage uses .zr/artifacts/<task>/<timestamp>/ structure" {
@@ -84,7 +84,7 @@ test "artifact: artifact storage uses .zr/artifacts/<task>/<timestamp>/ structur
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "compile" }, tmp_path);
@@ -96,12 +96,12 @@ test "artifact: artifact storage uses .zr/artifacts/<task>/<timestamp>/ structur
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/compile", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var dir = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch {
+    var dir = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch {
         // If directory doesn't exist, test will fail at verify step
         try std.testing.expect(false);
         return;
     };
-    defer dir.close();
+    defer dir.close(io);
 
     // Should have at least one timestamp directory
     var iter = dir.iterateAssumeFirstIteration();
@@ -132,7 +132,7 @@ test "artifact: manifest.json stores artifact metadata" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "package" }, tmp_path);
@@ -144,10 +144,10 @@ test "artifact: manifest.json stores artifact metadata" {
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/package", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var base = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch {
+    var base = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch {
         return; // Directory should exist
     };
-    defer base.close();
+    defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
     var manifest_found = false;
@@ -162,10 +162,10 @@ test "artifact: manifest.json stores artifact metadata" {
     }
 
     if (manifest_found) {
-        var timestamp_dir = base.openDir(first_timestamp, .{}) catch return;
-        defer timestamp_dir.close();
+        var timestamp_dir = base.openDir(io, first_timestamp, .{}) catch return;
+        defer timestamp_dir.close(io);
 
-        _ = timestamp_dir.openFile("manifest.json", .{}) catch return;
+        _ = timestamp_dir.openFile(io, "manifest.json", .{}) catch return;
     }
 }
 
@@ -187,7 +187,7 @@ test "artifact: glob pattern *.wasm matches single level" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "build_wasm" }, tmp_path);
@@ -212,7 +212,7 @@ test "artifact: glob pattern **/*.html matches nested directories" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "gen_coverage" }, tmp_path);
@@ -237,7 +237,7 @@ test "artifact: glob pattern with ? matches single character" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "build_bin" }, tmp_path);
@@ -264,7 +264,7 @@ test "artifact: 'zr artifacts get <task>' lists collected artifacts" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // First run task to collect artifacts
@@ -298,7 +298,7 @@ test "artifact: 'zr artifacts get <task> --latest' retrieves most recent artifac
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task first
@@ -332,7 +332,7 @@ test "artifact: metadata includes timestamp field" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "build_meta" }, tmp_path);
@@ -344,16 +344,16 @@ test "artifact: metadata includes timestamp field" {
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/build_meta", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var base = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch return;
-    defer base.close();
+    var base = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch return;
+    defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var ts_dir = base.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer ts_dir.close();
+            var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer ts_dir.close(io);
 
-            const manifest_content = ts_dir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest_content = ts_dir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest_content);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest_content, "timestamp") != null or
@@ -378,7 +378,7 @@ test "artifact: metadata includes exit code field" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "finish" }, tmp_path);
@@ -389,16 +389,16 @@ test "artifact: metadata includes exit code field" {
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/finish", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var base = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch return;
-    defer base.close();
+    var base = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch return;
+    defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var ts_dir = base.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer ts_dir.close();
+            var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer ts_dir.close(io);
 
-            const manifest_content = ts_dir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest_content = ts_dir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest_content);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest_content, "exit_code") != null or
@@ -423,7 +423,7 @@ test "artifact: metadata includes duration field" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "slow_task" }, tmp_path);
@@ -434,16 +434,16 @@ test "artifact: metadata includes duration field" {
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/slow_task", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var base = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch return;
-    defer base.close();
+    var base = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch return;
+    defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var ts_dir = base.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer ts_dir.close();
+            var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer ts_dir.close(io);
 
-            const manifest_content = ts_dir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest_content = ts_dir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest_content);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest_content, "duration") != null or
@@ -471,7 +471,7 @@ test "artifact: time-based retention 'artifact_retention = \"7d\"' auto-cleanup 
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "daily_build" }, tmp_path);
@@ -497,7 +497,7 @@ test "artifact: count-based retention 'artifact_retention = { count = 10 }' keep
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "version_build" }, tmp_path);
@@ -528,7 +528,7 @@ test "artifact: 'zr list --show-artifacts' displays tasks with artifact counts" 
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task to collect artifacts
@@ -563,7 +563,7 @@ test "artifact: 'zr artifacts clean --older-than 30d' removes old artifacts" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var run_result = try runZr(allocator, &.{ "--config", config_path, "run", "old_build" }, tmp_path);
@@ -599,7 +599,7 @@ test "artifact: 'zr artifacts clean --task <task>' removes artifacts for specifi
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run both tasks
@@ -638,7 +638,7 @@ test "artifact: compression creates .gz files when compress_artifacts = true" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "compress_test" }, tmp_path);
@@ -650,8 +650,8 @@ test "artifact: compression creates .gz files when compress_artifacts = true" {
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/compress_test", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var base = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch return;
-    defer base.close();
+    var base = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch return;
+    defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
@@ -660,7 +660,7 @@ test "artifact: compression creates .gz files when compress_artifacts = true" {
             // original directory structure under the timestamp dir, so we verify via manifest.
             const manifest_path = try std.fmt.allocPrint(allocator, "{s}/{s}/manifest.json", .{ base_dir, entry.name });
             defer allocator.free(manifest_path);
-            const manifest = std.fs.cwd().readFileAlloc(allocator, manifest_path, 8192) catch return;
+            const manifest = std.Io.Dir.cwd().readFileAlloc(io, manifest_path, allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
             try std.testing.expect(std.mem.indexOf(u8, manifest, ".gz") != null);
         }
@@ -684,7 +684,7 @@ test "artifact: compression disabled with compress_artifacts = false" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "no_compress" }, tmp_path);
@@ -696,8 +696,8 @@ test "artifact: compression disabled with compress_artifacts = false" {
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/no_compress", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var base = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch return;
-    defer base.close();
+    var base = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch return;
+    defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
@@ -706,7 +706,7 @@ test "artifact: compression disabled with compress_artifacts = false" {
             // Artifacts are stored in subdirs matching source structure; verify via manifest.
             const manifest_path = try std.fmt.allocPrint(allocator, "{s}/{s}/manifest.json", .{ base_dir, entry.name });
             defer allocator.free(manifest_path);
-            const manifest = std.fs.cwd().readFileAlloc(allocator, manifest_path, 8192) catch return;
+            const manifest = std.Io.Dir.cwd().readFileAlloc(io, manifest_path, allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
             // Manifest should list .txt file without .gz extension
             try std.testing.expect(std.mem.indexOf(u8, manifest, ".txt") != null);
@@ -732,7 +732,7 @@ test "artifact: retention policy count_based keeps only N latest artifacts" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task 4 times to generate 4 artifacts
@@ -747,8 +747,8 @@ test "artifact: retention policy count_based keeps only N latest artifacts" {
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/retention_count", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var base = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch return;
-    defer base.close();
+    var base = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch return;
+    defer base.close(io);
 
     var artifact_count: usize = 0;
     var iter = base.iterateAssumeFirstIteration();
@@ -779,7 +779,7 @@ test "artifact: retention policy time_based = \"manual\" does not auto-delete" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task twice
@@ -794,8 +794,8 @@ test "artifact: retention policy time_based = \"manual\" does not auto-delete" {
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/manual_retention", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var base = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch return;
-    defer base.close();
+    var base = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch return;
+    defer base.close(io);
 
     var artifact_count: usize = 0;
     var iter = base.iterateAssumeFirstIteration();
@@ -825,7 +825,7 @@ test "artifact: compression enabled by default for artifact storage" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "large_build" }, tmp_path);
@@ -837,14 +837,14 @@ test "artifact: compression enabled by default for artifact storage" {
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/large_build", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var base = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch return;
-    defer base.close();
+    var base = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch return;
+    defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var ts_dir = base.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer ts_dir.close();
+            var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer ts_dir.close(io);
 
             // Look for .gz files or compressed artifacts
             var inner_iter = ts_dir.iterateAssumeFirstIteration();
@@ -879,7 +879,7 @@ test "artifact: compression can be disabled in config" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "no_compress" }, tmp_path);
@@ -906,7 +906,7 @@ test "artifact: failed task does not collect artifacts" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "failing_build" }, tmp_path);
@@ -919,10 +919,10 @@ test "artifact: failed task does not collect artifacts" {
     defer allocator.free(artifacts_dir);
 
     // Directory might not exist or be empty
-    var dir = std.fs.openDirAbsolute(artifacts_dir, .{}) catch {
+    var dir = std.Io.Dir.openDirAbsolute(io, artifacts_dir, .{}) catch {
         return; // Expected if directory doesn't exist
     };
-    defer dir.close();
+    defer dir.close(io);
 }
 
 test "artifact: no-match artifact pattern does not error" {
@@ -941,7 +941,7 @@ test "artifact: no-match artifact pattern does not error" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "no_match" }, tmp_path);
@@ -969,7 +969,7 @@ test "artifact: multiple artifact patterns per task" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "multi_artifact" }, tmp_path);
@@ -994,7 +994,7 @@ test "artifact: nested directory artifacts" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "nested" }, tmp_path);
@@ -1024,7 +1024,7 @@ test "artifact: metadata captures task parameters used" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "param_build", "release_type", "stable" }, tmp_path);
@@ -1035,16 +1035,16 @@ test "artifact: metadata captures task parameters used" {
     const base_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/artifacts/param_build", .{tmp_path});
     defer allocator.free(base_dir);
 
-    var base = std.fs.openDirAbsolute(base_dir, .{ .iterate = true }) catch return;
-    defer base.close();
+    var base = std.Io.Dir.openDirAbsolute(io, base_dir, .{ .iterate = true }) catch return;
+    defer base.close(io);
 
     var iter = base.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var ts_dir = base.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer ts_dir.close();
+            var ts_dir = base.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer ts_dir.close(io);
 
-            const manifest = ts_dir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest = ts_dir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
 
             // Manifest captures core metadata: task name, exit code, duration, files.
@@ -1072,7 +1072,7 @@ test "artifact: tasks without artifacts field work normally" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "simple" }, tmp_path);
@@ -1100,7 +1100,7 @@ test "artifact: artifacts field is optional in config" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result_no = try runZr(allocator, &.{ "--config", config_path, "run", "task_no_artifacts" }, tmp_path);
@@ -1120,7 +1120,7 @@ test "artifact: unknown subcommand fails gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "artifacts", "invalid-command" }, tmp_path);
@@ -1134,7 +1134,7 @@ test "artifact: 'zr artifacts' without subcommand shows help" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{"artifacts"}, tmp_path);

@@ -64,10 +64,10 @@ test "800: deps check with satisfied constraints" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "check" }, tmp_path);
     defer result.deinit();
@@ -82,7 +82,7 @@ test "801: deps check with unsatisfied constraint returns error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a constraint for a very new version that likely doesn't exist
@@ -92,7 +92,7 @@ test "801: deps check with unsatisfied constraint returns error" {
         \\requires = { node = "^99.0.0" }
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = unsatisfied_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = unsatisfied_toml });
 
     var result = try runZr(allocator, &.{ "deps", "check" }, tmp_path);
     defer result.deinit();
@@ -108,10 +108,10 @@ test "802: deps install lists missing tools" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "install" }, tmp_path);
     defer result.deinit();
@@ -127,10 +127,10 @@ test "803: deps outdated shows available updates" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "outdated" }, tmp_path);
     defer result.deinit();
@@ -146,10 +146,10 @@ test "804: deps lock generates lock file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "lock" }, tmp_path);
     defer result.deinit();
@@ -159,14 +159,14 @@ test "804: deps lock generates lock file" {
         std.mem.indexOf(u8, result.stdout, "generated") != null);
 
     // Verify that a lock file was created
-    const lock_file = tmp.dir.openFile(".zr-lock.toml", .{}) catch |err| {
+    const lock_file = tmp.dir.openFile(io, ".zr-lock.toml", .{}) catch |err| {
         if (err == error.FileNotFound) {
             // Lock file may not be created if mock implementation
             return;
         }
         return err;
     };
-    defer lock_file.close();
+    defer lock_file.close(io);
 }
 
 test "805: deps check with specific task" {
@@ -174,10 +174,10 @@ test "805: deps check with specific task" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "check", "--task=lint" }, tmp_path);
     defer result.deinit();
@@ -192,10 +192,10 @@ test "806: deps check with JSON output format" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "check", "--json" }, tmp_path);
     defer result.deinit();
@@ -210,10 +210,10 @@ test "807: deps install with auto-install flag" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "install", "--install-deps" }, tmp_path);
     defer result.deinit();
@@ -228,10 +228,10 @@ test "808: deps no dependencies defined" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = SIMPLE_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SIMPLE_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "check" }, tmp_path);
     defer result.deinit();
@@ -247,10 +247,10 @@ test "809: deps multiple tasks with different constraints" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = MULTIPLE_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = MULTIPLE_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "check" }, tmp_path);
     defer result.deinit();
@@ -266,10 +266,10 @@ test "810: deps conflicting constraints error reporting" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = CONFLICTING_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = CONFLICTING_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "check" }, tmp_path);
     defer result.deinit();
@@ -285,10 +285,10 @@ test "811: deps lock with update flag" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "lock", "--update" }, tmp_path);
     defer result.deinit();
@@ -352,10 +352,10 @@ test "817: deps check invalid task name error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "check", "--task=nonexistent" }, tmp_path);
     defer result.deinit();
@@ -370,10 +370,10 @@ test "818: deps with complex constraints" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = COMPLEX_CONSTRAINTS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = COMPLEX_CONSTRAINTS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "check" }, tmp_path);
     defer result.deinit();
@@ -390,10 +390,10 @@ test "819: deps outdated with JSON output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "outdated", "--json" }, tmp_path);
     defer result.deinit();
@@ -408,10 +408,10 @@ test "820: deps install with JSON output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "install", "--json" }, tmp_path);
     defer result.deinit();
@@ -426,7 +426,7 @@ test "821: deps check missing config file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Don't create zr.toml
@@ -444,10 +444,10 @@ test "822: deps lock creates lock file with metadata" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "lock" }, tmp_path);
     defer result.deinit();
@@ -455,7 +455,7 @@ test "822: deps lock creates lock file with metadata" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Check if lock file contains expected metadata
-    const lock_file_content = tmp.dir.readFileAlloc(allocator, ".zr-lock.toml", 8192) catch blk: {
+    const lock_file_content = tmp.dir.readFileAlloc(io, ".zr-lock.toml", allocator, .limited(8192)) catch blk: {
         // File might not exist in test implementation
         break :blk "";
     };
@@ -472,7 +472,7 @@ test "823: deps check task with all constraints satisfied" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const simple_toml =
@@ -481,7 +481,7 @@ test "823: deps check task with all constraints satisfied" {
         \\requires = { bash = "^4.0.0" }
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = simple_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = simple_toml });
 
     var result = try runZr(allocator, &.{ "deps", "check", "--task=simple" }, tmp_path);
     defer result.deinit();
@@ -495,10 +495,10 @@ test "824: deps multiple tasks with JSON output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = MULTIPLE_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = MULTIPLE_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "check", "--json" }, tmp_path);
     defer result.deinit();
@@ -524,10 +524,10 @@ test "826: deps lock with json output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "lock", "--json" }, tmp_path);
     defer result.deinit();
@@ -542,7 +542,7 @@ test "827: deps check respects multiple constraints" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const multi_constraint_toml =
@@ -551,7 +551,7 @@ test "827: deps check respects multiple constraints" {
         \\requires = { node = ">=16.0.0", npm = "^6.0.0 || ^7.0.0 || ^8.0.0" }
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = multi_constraint_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = multi_constraint_toml });
 
     var result = try runZr(allocator, &.{ "deps", "check" }, tmp_path);
     defer result.deinit();
@@ -565,10 +565,10 @@ test "828: deps outdated with task filter" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = MULTIPLE_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = MULTIPLE_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "outdated", "--task=frontend" }, tmp_path);
     defer result.deinit();
@@ -583,10 +583,10 @@ test "829: deps install shows version requirements" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = COMPLEX_CONSTRAINTS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = COMPLEX_CONSTRAINTS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "install" }, tmp_path);
     defer result.deinit();
@@ -614,7 +614,7 @@ test "831: deps install --install-deps with missing config file errors" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Don't create zr.toml
@@ -634,11 +634,11 @@ test "832: deps install --install-deps with no dependencies shows summary" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with tasks but no requires
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = SIMPLE_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SIMPLE_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "install", "--install-deps" }, tmp_path);
     defer result.deinit();
@@ -653,11 +653,11 @@ test "833: deps install without --install-deps still lists dependencies" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with dependencies
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "install" }, tmp_path);
     defer result.deinit();
@@ -673,11 +673,11 @@ test "834: deps install --install-deps accepts the flag and processes dependenci
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with dependencies
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "install", "--install-deps" }, tmp_path);
     defer result.deinit();
@@ -693,11 +693,11 @@ test "835: deps lock --update with no existing lock file generates fresh lock" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with node dep (likely installed on test system)
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     var result = try runZr(allocator, &.{ "deps", "lock", "--update" }, tmp_path);
     defer result.deinit();
@@ -715,10 +715,10 @@ test "836: deps lock --update with existing lock file reports changes or unchang
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_DEPS_TOML });
 
     // Generate initial lock file first
     var lock_result = try runZr(allocator, &.{ "deps", "lock" }, tmp_path);
@@ -741,7 +741,7 @@ test "837: deps lock --update with no config file errors" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // No zr.toml

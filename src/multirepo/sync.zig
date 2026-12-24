@@ -1,4 +1,6 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const fs_util = @import("../util/fs_util.zig");
 const types = @import("../config/types.zig");
 const RepoConfig = types.RepoConfig;
 const RepoWorkspaceConfig = types.RepoWorkspaceConfig;
@@ -27,8 +29,8 @@ pub const RepoStatus = struct {
 };
 
 /// Sync all repositories in the workspace.
-pub fn syncRepos(allocator: std.mem.Allocator, config: *const RepoWorkspaceConfig, options: SyncOptions) ![]RepoStatus {
-    var statuses = std.ArrayList(RepoStatus){};
+pub fn syncRepos(io: std.Io, allocator: std.mem.Allocator, config: *const RepoWorkspaceConfig, options: SyncOptions) ![]RepoStatus {
+    var statuses = std.ArrayList(RepoStatus).empty;
     errdefer {
         for (statuses.items) |*status| {
             if (status.message) |msg| allocator.free(msg);
@@ -37,7 +39,7 @@ pub fn syncRepos(allocator: std.mem.Allocator, config: *const RepoWorkspaceConfi
     }
 
     for (config.repos) |repo| {
-        const status = try syncSingleRepo(allocator, &repo, options);
+        const status = try syncSingleRepo(io, allocator, &repo, options);
         try statuses.append(allocator, status);
     }
 
@@ -45,9 +47,9 @@ pub fn syncRepos(allocator: std.mem.Allocator, config: *const RepoWorkspaceConfi
 }
 
 /// Sync a single repository (clone or pull).
-fn syncSingleRepo(allocator: std.mem.Allocator, repo: *const RepoConfig, options: SyncOptions) !RepoStatus {
+fn syncSingleRepo(io: std.Io, allocator: std.mem.Allocator, repo: *const RepoConfig, options: SyncOptions) !RepoStatus {
     // Check if repo already exists
-    const exists = checkRepoExists(repo.path);
+    const exists = checkRepoExists(io, repo.path);
 
     if (exists and options.clone_missing) {
         return RepoStatus{
@@ -63,7 +65,7 @@ fn syncSingleRepo(allocator: std.mem.Allocator, repo: *const RepoConfig, options
             std.debug.print("Cloning {s} from {s} to {s}...\n", .{ repo.name, repo.url, repo.path });
         }
 
-        const result = cloneRepo(allocator, repo);
+        const result = cloneRepo(io, allocator, repo);
         return if (result) |_|
             RepoStatus{
                 .name = repo.name,
@@ -82,7 +84,7 @@ fn syncSingleRepo(allocator: std.mem.Allocator, repo: *const RepoConfig, options
             std.debug.print("Pulling {s} in {s}...\n", .{ repo.name, repo.path });
         }
 
-        const result = pullRepo(allocator, repo);
+        const result = pullRepo(io, allocator, repo);
         return if (result) |pulled|
             if (pulled)
                 RepoStatus{
@@ -111,13 +113,13 @@ fn syncSingleRepo(allocator: std.mem.Allocator, repo: *const RepoConfig, options
     };
 }
 
-fn checkRepoExists(path: []const u8) bool {
-    std.fs.cwd().access(path, .{}) catch return false;
+fn checkRepoExists(io: std.Io, path: []const u8) bool {
+    std.Io.Dir.cwd().access(io, path, .{}) catch return false;
     return true;
 }
 
-fn cloneRepo(allocator: std.mem.Allocator, repo: *const RepoConfig) !void {
-    var argv = std.ArrayList([]const u8){};
+fn cloneRepo(io: std.Io, allocator: std.mem.Allocator, repo: *const RepoConfig) !void {
+    var argv = std.ArrayList([]const u8).empty;
     defer argv.deinit(allocator);
 
     try argv.append(allocator, "git");
@@ -127,23 +129,23 @@ fn cloneRepo(allocator: std.mem.Allocator, repo: *const RepoConfig) !void {
     try argv.append(allocator, repo.url);
     try argv.append(allocator, repo.path);
 
-    var child = std.process.Child.init(argv.items, allocator);
-    child.stdin_behavior = .Ignore;
-    child.stdout_behavior = .Ignore;
-    child.stderr_behavior = .Ignore;
-
-    const term = try child.spawnAndWait();
+    const term = try subprocess.spawnAndWait(io, allocator, .{
+        .argv = argv.items,
+        .stdin = .ignore,
+        .stdout = .ignore,
+        .stderr = .ignore,
+    });
 
     switch (term) {
-        .Exited => |code| {
+        .exited => |code| {
             if (code != 0) return error.GitCloneFailed;
         },
         else => return error.GitCloneFailed,
     }
 }
 
-fn pullRepo(allocator: std.mem.Allocator, repo: *const RepoConfig) !bool {
-    var argv = std.ArrayList([]const u8){};
+fn pullRepo(io: std.Io, allocator: std.mem.Allocator, repo: *const RepoConfig) !bool {
+    var argv = std.ArrayList([]const u8).empty;
     defer argv.deinit(allocator);
 
     try argv.append(allocator, "git");
@@ -153,20 +155,20 @@ fn pullRepo(allocator: std.mem.Allocator, repo: *const RepoConfig) !bool {
     try argv.append(allocator, "origin");
     try argv.append(allocator, repo.branch);
 
-    var child = std.process.Child.init(argv.items, allocator);
-    child.stdin_behavior = .Ignore;
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Ignore;
+    var child = try subprocess.spawn(io, allocator, .{
+        .argv = argv.items,
+        .stdin = .ignore,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    });
 
-    try child.spawn();
-
-    const stdout = try child.stdout.?.readToEndAlloc(allocator, 1024 * 1024);
+    const stdout = try fs_util.readToEndAlloc(io, child.stdout.?, allocator, 1024 * 1024);
     defer allocator.free(stdout);
 
-    const term = try child.wait();
+    const term = try child.wait(io);
 
     switch (term) {
-        .Exited => |code| {
+        .exited => |code| {
             if (code != 0) return error.GitPullFailed;
             // Check if already up-to-date
             return !std.mem.containsAtLeast(u8, stdout, 1, "Already up to date");
@@ -178,11 +180,13 @@ fn pullRepo(allocator: std.mem.Allocator, repo: *const RepoConfig) !bool {
 // ========== TESTS ==========
 
 test "checkRepoExists: existing directory" {
-    const exists = checkRepoExists(".");
+    const io = std.testing.io;
+    const exists = checkRepoExists(io, ".");
     try std.testing.expect(exists);
 }
 
 test "checkRepoExists: non-existing directory" {
-    const exists = checkRepoExists("/this/does/not/exist/hopefully");
+    const io = std.testing.io;
+    const exists = checkRepoExists(io, "/this/does/not/exist/hopefully");
     try std.testing.expect(!exists);
 }

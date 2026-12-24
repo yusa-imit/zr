@@ -33,7 +33,7 @@ test "725: doctor runs basic checks without zr.toml" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{"doctor"}, tmp_path);
@@ -50,10 +50,10 @@ test "726: doctor checks git availability" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     var result = try runZr(allocator, &.{"doctor"}, tmp_path);
     defer result.deinit();
@@ -68,10 +68,10 @@ test "727: doctor runs with valid config" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     var result = try runZr(allocator, &.{"doctor"}, tmp_path);
     defer result.deinit();
@@ -85,10 +85,10 @@ test "728: doctor checks docker when used in tasks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = DOCKER_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = DOCKER_TOML });
 
     var result = try runZr(allocator, &.{"doctor"}, tmp_path);
     defer result.deinit();
@@ -103,10 +103,10 @@ test "729: doctor with custom config path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "custom.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "custom.toml", .data = BASIC_TOML });
 
     var result = try runZr(allocator, &.{ "doctor", "--config=custom.toml" }, tmp_path);
     defer result.deinit();
@@ -120,10 +120,10 @@ test "730: doctor succeeds with passing checks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     var result = try runZr(allocator, &.{"doctor"}, tmp_path);
     defer result.deinit();

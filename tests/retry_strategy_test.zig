@@ -64,10 +64,10 @@ test "970: retry with custom backoff multiplier" {
     const config = try writeTmpConfig(allocator, tmp.dir, BACKOFF_MULTIPLIER_TOML);
     defer allocator.free(config);
 
-    const start = std.time.milliTimestamp();
+    const start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     var result = try runZr(allocator, &.{ "--config", config, "run", "flaky" }, null);
     defer result.deinit();
-    const elapsed = std.time.milliTimestamp() - start;
+    const elapsed = std.Io.Timestamp.now(io, .real).toMilliseconds() - start;
 
     // Task should fail after exhausting retries
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -88,10 +88,10 @@ test "971: retry with jitter enabled" {
     const config = try writeTmpConfig(allocator, tmp.dir, JITTER_TOML);
     defer allocator.free(config);
 
-    const start = std.time.milliTimestamp();
+    const start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     var result = try runZr(allocator, &.{ "--config", config, "run", "flaky" }, null);
     defer result.deinit();
-    const elapsed = std.time.milliTimestamp() - start;
+    const elapsed = std.Io.Timestamp.now(io, .real).toMilliseconds() - start;
 
     // Task should fail after exhausting retries
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -109,10 +109,10 @@ test "972: retry with max_backoff_ms ceiling" {
     const config = try writeTmpConfig(allocator, tmp.dir, MAX_BACKOFF_TOML);
     defer allocator.free(config);
 
-    const start = std.time.milliTimestamp();
+    const start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     var result = try runZr(allocator, &.{ "--config", config, "run", "flaky" }, null);
     defer result.deinit();
-    const elapsed = std.time.milliTimestamp() - start;
+    const elapsed = std.Io.Timestamp.now(io, .real).toMilliseconds() - start;
 
     // Task should fail after exhausting retries
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -137,11 +137,11 @@ test "973: retry_on_codes - retry when exit code matches" {
     const config = try writeTmpConfig(allocator, tmp.dir, RETRY_ON_CODES_TOML);
     defer allocator.free(config);
 
-    const start = std.time.milliTimestamp();
+    const start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     // Task exit_2 should retry (exit code 2 is in on_codes = [2, 3])
     var result = try runZr(allocator, &.{ "--config", config, "run", "exit_2" }, null);
     defer result.deinit();
-    const elapsed = std.time.milliTimestamp() - start;
+    const elapsed = std.Io.Timestamp.now(io, .real).toMilliseconds() - start;
 
     // Should fail after exhausting retries (max=3). `zr run`'s own process
     // exit code is the generic failure code 1, not the underlying task's
@@ -222,10 +222,10 @@ test "977: combined retry strategy - backoff multiplier + max_backoff + jitter" 
     const config = try writeTmpConfig(allocator, tmp.dir, COMBINED_TOML);
     defer allocator.free(config);
 
-    const start = std.time.milliTimestamp();
+    const start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     var result = try runZr(allocator, &.{ "--config", config, "run", "flaky" }, null);
     defer result.deinit();
-    const elapsed = std.time.milliTimestamp() - start;
+    const elapsed = std.Io.Timestamp.now(io, .real).toMilliseconds() - start;
 
     // Task should fail after exhausting retries
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);

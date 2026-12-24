@@ -1,4 +1,6 @@
 const std = @import("std");
+const subprocess = @import("subprocess.zig");
+const environ = @import("environ.zig");
 const builtin = @import("builtin");
 
 /// Configuration for pager behavior
@@ -43,7 +45,7 @@ pub fn shouldUsePager(output_lines: usize, terminal_height: ?usize, config: Page
 /// Returns null if pager is explicitly disabled (ZR_PAGER="")
 pub fn getPagerCommand(allocator: std.mem.Allocator) !?[]const u8 {
     // Check ZR_PAGER first (explicit override)
-    if (std.process.getEnvVarOwned(allocator, "ZR_PAGER")) |pager| {
+    if (environ.getOwned(allocator, "ZR_PAGER")) |pager| {
         defer allocator.free(pager);
 
         // Empty ZR_PAGER means explicitly disabled
@@ -58,7 +60,7 @@ pub fn getPagerCommand(allocator: std.mem.Allocator) !?[]const u8 {
     }
 
     // Check PAGER environment variable
-    if (std.process.getEnvVarOwned(allocator, "PAGER")) |pager| {
+    if (environ.getOwned(allocator, "PAGER")) |pager| {
         defer allocator.free(pager);
 
         if (pager.len > 0) {
@@ -74,12 +76,12 @@ pub fn getPagerCommand(allocator: std.mem.Allocator) !?[]const u8 {
 
 /// Check if stdout is connected to a terminal (TTY)
 pub fn isTerminal() bool {
-    const stdout = std.fs.File.stdout();
+    const stdout = std.Io.File.stdout();
     return isTtyInternal(stdout);
 }
 
 /// Internal TTY check using std.fs.File
-fn isTtyInternal(file: std.fs.File) bool {
+fn isTtyInternal(file: std.Io.File) bool {
     const is_tty = switch (builtin.os.tag) {
         .linux, .macos => blk: {
             const posix = std.posix;
@@ -98,13 +100,13 @@ fn isTtyInternal(file: std.fs.File) bool {
 
 /// Spawn pager process with stdin from caller
 /// The returned child process must be waited on by caller
-pub fn spawnPager(allocator: std.mem.Allocator, pager_cmd: []const u8) !std.process.Child {
+pub fn spawnPager(io: std.Io, allocator: std.mem.Allocator, pager_cmd: []const u8) !std.process.Child {
     // Parse pager command (simple split on first space for command + args)
     var parts = std.mem.tokenizeSequence(u8, pager_cmd, " ");
     const program = parts.next() orelse return error.InvalidPagerCommand;
 
     // Add additional arguments if present
-    var args = std.ArrayList([]const u8){};
+    var args = std.ArrayList([]const u8).empty;
     defer args.deinit(allocator);
 
     try args.append(allocator, program);
@@ -113,20 +115,17 @@ pub fn spawnPager(allocator: std.mem.Allocator, pager_cmd: []const u8) !std.proc
     }
 
     // Create child with full args
-    var child = std.process.Child.init(args.items, allocator);
-    child.stdin_behavior = .Pipe;
-    child.stdout_behavior = .Inherit;
-    child.stderr_behavior = .Inherit;
-
-    try child.spawn();
-    return child;
+    return subprocess.spawn(io, allocator, .{
+        .argv = args.items,
+        .stdin = .pipe,
+    });
 }
 
 /// Get terminal height (row count) if available
 /// Returns null if unable to determine
 pub fn getTerminalHeight() ?usize {
     // Try LINES environment variable first
-    if (std.process.getEnvVarOwned(std.heap.page_allocator, "LINES")) |lines_str| {
+    if (environ.getOwned(std.heap.page_allocator, "LINES")) |lines_str| {
         defer std.heap.page_allocator.free(lines_str);
 
         if (std.fmt.parseInt(usize, lines_str, 10)) |height| {
@@ -254,10 +253,11 @@ test "countLines handles single newline" {
 }
 
 test "spawnPager requires valid pager command" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const invalid = "";
 
-    const result = spawnPager(allocator, invalid);
+    const result = spawnPager(io, allocator, invalid);
     try std.testing.expectError(error.InvalidPagerCommand, result);
 }
 

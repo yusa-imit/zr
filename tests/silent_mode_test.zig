@@ -18,7 +18,7 @@ test "silent mode: successful task suppresses output" {
     const config = try writeTmpConfig(allocator, tmp.dir, silent_success_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "quiet" }, tmp_path);
@@ -47,7 +47,7 @@ test "silent mode: failed task shows buffered output" {
     const config = try writeTmpConfig(allocator, tmp.dir, silent_fail_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "noisy-failure" }, tmp_path);
@@ -76,7 +76,7 @@ test "silent mode: non-silent task shows output normally" {
     const config = try writeTmpConfig(allocator, tmp.dir, non_silent_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "verbose" }, tmp_path);
@@ -110,7 +110,7 @@ test "silent mode: mixed silent and non-silent tasks in workflow" {
     const config = try writeTmpConfig(allocator, tmp.dir, mixed_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "loud-build" }, tmp_path);
@@ -143,7 +143,7 @@ test "silent mode: default false when field omitted" {
     const config = try writeTmpConfig(allocator, tmp.dir, default_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "default-noisy" }, tmp_path);
@@ -173,7 +173,7 @@ test "silent mode: explicit silent = false shows output" {
     const config = try writeTmpConfig(allocator, tmp.dir, explicit_false_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "explicit" }, tmp_path);
@@ -212,7 +212,7 @@ test "silent mode: multiple silent tasks all suppress output on success" {
     const config = try writeTmpConfig(allocator, tmp.dir, multi_silent_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "aggregate" }, tmp_path);
@@ -248,7 +248,7 @@ test "silent mode: JSON output includes silent field" {
     const config = try writeTmpConfig(allocator, tmp.dir, json_test_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--format=json" }, tmp_path);

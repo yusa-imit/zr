@@ -13,10 +13,10 @@ pub const ProjectContext = struct {
         return .{
             .allocator = allocator,
             .project_graph = ProjectGraph.init(allocator),
-            .task_catalog = std.ArrayList(PackageTaskInfo){},
-            .ownership_mapping = std.ArrayList(OwnershipEntry){},
+            .task_catalog = std.ArrayList(PackageTaskInfo).empty,
+            .ownership_mapping = std.ArrayList(OwnershipEntry).empty,
             .recent_changes = RecentChanges.init(allocator),
-            .toolchains = std.ArrayList(ToolchainInfo){},
+            .toolchains = std.ArrayList(ToolchainInfo).empty,
         };
     }
 
@@ -58,7 +58,7 @@ pub const ProjectGraph = struct {
     pub fn init(allocator: std.mem.Allocator) ProjectGraph {
         return .{
             .allocator = allocator,
-            .packages = std.ArrayList(PackageNode){},
+            .packages = std.ArrayList(PackageNode).empty,
         };
     }
 
@@ -83,8 +83,8 @@ pub const PackageNode = struct {
             .allocator = allocator,
             .name = try allocator.dupe(u8, name),
             .path = try allocator.dupe(u8, path),
-            .dependencies = std.ArrayList([]const u8){},
-            .tags = std.ArrayList([]const u8){},
+            .dependencies = std.ArrayList([]const u8).empty,
+            .tags = std.ArrayList([]const u8).empty,
         };
     }
 
@@ -114,7 +114,7 @@ pub const PackageTaskInfo = struct {
         return .{
             .allocator = allocator,
             .package_name = try allocator.dupe(u8, package_name),
-            .tasks = std.ArrayList(TaskInfo){},
+            .tasks = std.ArrayList(TaskInfo).empty,
         };
     }
 
@@ -142,7 +142,7 @@ pub const TaskInfo = struct {
             .name = try allocator.dupe(u8, name),
             .cmd = try allocator.dupe(u8, cmd),
             .description = if (description) |desc| try allocator.dupe(u8, desc) else null,
-            .dependencies = std.ArrayList([]const u8){},
+            .dependencies = std.ArrayList([]const u8).empty,
         };
     }
 
@@ -177,7 +177,7 @@ pub const RecentChanges = struct {
     pub fn init(allocator: std.mem.Allocator) RecentChanges {
         return .{
             .allocator = allocator,
-            .affected_packages = std.ArrayList([]const u8){},
+            .affected_packages = std.ArrayList([]const u8).empty,
             .commit_count = 0,
             .files_changed = 0,
             .time_range_days = 7, // Default: last 7 days
@@ -219,7 +219,7 @@ test "ProjectContext init/deinit" {
     try std.testing.expectEqualStrings("mypackage", ctx.task_catalog.items[0].package_name);
 
     // Add ownership entry and verify
-    var owners = std.ArrayList([]const u8){};
+    var owners = std.ArrayList([]const u8).empty;
     try owners.append(allocator, try allocator.dupe(u8, "alice"));
     try ctx.ownership_mapping.append(allocator, .{
         .path = try allocator.dupe(u8, "src/main.ts"),

@@ -29,15 +29,15 @@ fn readReply(source: anytype, buffer: []u8) !Reply {
 }
 
 /// List all available templates in the configuration.
-pub fn listTemplates(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
+pub fn listTemplates(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8) !u8 {
     _ = args; // No additional arguments needed for list
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     defer out_w.interface.flush() catch {};
 
-    var config = loader.loadFromFile(allocator, "zr.toml") catch |err| {
+    var config = loader.loadFromFile(io, allocator, "zr.toml") catch |err| {
         if (err == error.FileNotFound) {
             try out_w.interface.print("No templates available (no zr.toml found)\n", .{});
             return 0;
@@ -83,15 +83,15 @@ pub fn listTemplates(allocator: std.mem.Allocator, args: []const []const u8) !u8
 }
 
 /// Show detailed information about a specific template.
-pub fn showTemplate(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
+pub fn showTemplate(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8) !u8 {
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     defer out_w.interface.flush() catch {};
 
     var err_buf: [2048]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
     defer err_w.interface.flush() catch {};
 
     if (args.len == 0) {
@@ -101,7 +101,7 @@ pub fn showTemplate(allocator: std.mem.Allocator, args: []const []const u8) !u8 
 
     const template_name = args[0];
 
-    var config = try loader.loadFromFile(allocator, "zr.toml");
+    var config = try loader.loadFromFile(io, allocator, "zr.toml");
     defer config.deinit();
 
     const template = config.templates.get(template_name) orelse {
@@ -208,15 +208,15 @@ pub fn showTemplate(allocator: std.mem.Allocator, args: []const []const u8) !u8 
 }
 
 /// Apply a template to create a new task interactively.
-pub fn applyTemplate(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
+pub fn applyTemplate(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8) !u8 {
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     defer out_w.interface.flush() catch {};
 
     var err_buf: [2048]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
     defer err_w.interface.flush() catch {};
 
     if (args.len == 0) {
@@ -232,7 +232,7 @@ pub fn applyTemplate(allocator: std.mem.Allocator, args: []const []const u8) !u8
     const template_name = args[0];
     const task_name = args[1];
 
-    var config = try loader.loadFromFile(allocator, "zr.toml");
+    var config = try loader.loadFromFile(io, allocator, "zr.toml");
     defer config.deinit();
 
     const template = config.templates.get(template_name) orelse {
@@ -240,10 +240,10 @@ pub fn applyTemplate(allocator: std.mem.Allocator, args: []const []const u8) !u8
         return 1;
     };
 
-    var stdin_mut = std.fs.File.stdin();
+    var stdin_mut = std.Io.File.stdin();
 
     // Collect parameter values interactively
-    var params = std.ArrayList([2][]const u8){};
+    var params = std.ArrayList([2][]const u8).empty;
     defer {
         for (params.items) |pair| {
             allocator.free(pair[0]);
@@ -316,13 +316,13 @@ pub fn applyTemplate(allocator: std.mem.Allocator, args: []const []const u8) !u8
     }
 
     // Append to zr.toml
-    const file = try std.fs.cwd().openFile("zr.toml", .{ .mode = .read_write });
-    defer file.close();
+    const file = try std.Io.Dir.cwd().openFile(io, "zr.toml", .{ .mode = .read_write });
+    defer file.close(io);
 
     try file.seekFromEnd(0);
 
     var file_buf: [4096]u8 = undefined;
-    var file_w = file.writer(&file_buf);
+    var file_w = file.writer(io, &file_buf);
 
     try file_w.interface.print("\n[[tasks]]\n", .{});
     try file_w.interface.print("name = \"{s}\"\n", .{task_name});
@@ -347,43 +347,45 @@ pub fn applyTemplate(allocator: std.mem.Allocator, args: []const []const u8) !u8
 }
 
 test "template commands: listTemplates with no templates" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // This test requires a temp zr.toml with no templates
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    try tmp_dir.dir.writeFile(.{ .sub_path = "zr.toml", .data = "# Empty config\n" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "# Empty config\n" });
 
     var buf: [1024]u8 = undefined;
-    const cwd = try tmp_dir.dir.realpath(".", &buf);
-    const old_cwd = try std.fs.cwd().realpathAlloc(allocator, ".");
+    const cwd = buf[0..try tmp_dir.dir.realPathFile(io, ".", &buf)];
+    const old_cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
     defer allocator.free(old_cwd);
 
     try std.posix.chdir(cwd);
     defer std.posix.chdir(old_cwd) catch {};
 
-    const exit_code = try listTemplates(allocator, &[_][]const u8{});
+    const exit_code = try listTemplates(io, allocator, &[_][]const u8{});
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }
 
 test "template commands: showTemplate with non-existent template" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    try tmp_dir.dir.writeFile(.{ .sub_path = "zr.toml", .data = "# Empty config\n" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "# Empty config\n" });
 
     var buf: [1024]u8 = undefined;
-    const cwd = try tmp_dir.dir.realpath(".", &buf);
-    const old_cwd = try std.fs.cwd().realpathAlloc(allocator, ".");
+    const cwd = buf[0..try tmp_dir.dir.realPathFile(io, ".", &buf)];
+    const old_cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
     defer allocator.free(old_cwd);
 
     try std.posix.chdir(cwd);
     defer std.posix.chdir(old_cwd) catch {};
 
-    const exit_code = try showTemplate(allocator, &[_][]const u8{"nonexistent"});
+    const exit_code = try showTemplate(io, allocator, &[_][]const u8{"nonexistent"});
     try std.testing.expectEqual(@as(u8, 1), exit_code);
 }
 
@@ -431,13 +433,13 @@ test "template reply: a line exactly the buffer size is accepted" {
 }
 
 /// List built-in templates (separate from user-defined templates in zr.toml)
-pub fn listBuiltinTemplates(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
+pub fn listBuiltinTemplates(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8) !u8 {
     _ = allocator;
     _ = args;
 
     var out_buf: [8192]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     defer out_w.interface.flush() catch {};
 
     try template_cmd.listTemplates(&out_w.interface, null);
@@ -445,17 +447,17 @@ pub fn listBuiltinTemplates(allocator: std.mem.Allocator, args: []const []const 
 }
 
 /// Show a built-in template
-pub fn showBuiltinTemplate(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
+pub fn showBuiltinTemplate(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8) !u8 {
     _ = allocator;
 
     var out_buf: [8192]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     defer out_w.interface.flush() catch {};
 
     var err_buf: [2048]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
     defer err_w.interface.flush() catch {};
 
     if (args.len == 0) {
@@ -474,15 +476,15 @@ pub fn showBuiltinTemplate(allocator: std.mem.Allocator, args: []const []const u
 }
 
 /// Add a built-in template to the current project
-pub fn addBuiltinTemplate(allocator: std.mem.Allocator, args: []const []const u8) !u8 {
+pub fn addBuiltinTemplate(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8) !u8 {
     var out_buf: [8192]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     defer out_w.interface.flush() catch {};
 
     var err_buf: [2048]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
     defer err_w.interface.flush() catch {};
 
     if (args.len == 0) {

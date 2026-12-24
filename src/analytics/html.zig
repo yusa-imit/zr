@@ -3,7 +3,7 @@ const types = @import("types.zig");
 
 /// Generate HTML report from analytics data
 pub fn generateHtmlReport(allocator: std.mem.Allocator, report: *const types.AnalyticsReport) ![]const u8 {
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     errdefer buf.deinit(allocator);
 
     const writer = buf.writer(allocator);

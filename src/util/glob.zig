@@ -14,11 +14,12 @@ pub fn match(pattern: []const u8, str: []const u8) bool {
 /// Caller owns the returned array and all path strings.
 /// Supports wildcards in both directory and filename components.
 pub fn find(
+    io: std.Io,
     allocator: std.mem.Allocator,
-    base_dir: std.fs.Dir,
+    base_dir: std.Io.Dir,
     pattern: []const u8,
 ) ![][]const u8 {
-    var results = std.ArrayList([]const u8){};
+    var results = std.ArrayList([]const u8).empty;
     errdefer {
         for (results.items) |item| allocator.free(item);
         results.deinit(allocator);
@@ -37,18 +38,18 @@ pub fn find(
 
         if (has_wildcards) {
             // Recursively find matching directories, then search for files
-            const matching_dirs = try findDirs(allocator, base_dir, dir_pattern);
+            const matching_dirs = try findDirs(io, allocator, base_dir, dir_pattern);
             defer {
                 for (matching_dirs) |d| allocator.free(d);
                 allocator.free(matching_dirs);
             }
 
             for (matching_dirs) |dir_path| {
-                var dir = base_dir.openDir(dir_path, .{ .iterate = true }) catch continue;
-                defer dir.close();
+                var dir = base_dir.openDir(io, dir_path, .{ .iterate = true }) catch continue;
+                defer dir.close(io);
 
                 var iter = dir.iterate();
-                while (try iter.next()) |entry| {
+                while (try iter.next(io)) |entry| {
                     if (entry.kind != .file) continue;
 
                     if (match(file_pattern, entry.name)) {
@@ -59,11 +60,11 @@ pub fn find(
             }
         } else {
             // Literal directory path (no wildcards in dirs)
-            var dir = base_dir.openDir(dir_pattern, .{ .iterate = true }) catch return results.toOwnedSlice(allocator);
-            defer dir.close();
+            var dir = base_dir.openDir(io, dir_pattern, .{ .iterate = true }) catch return results.toOwnedSlice(allocator);
+            defer dir.close(io);
 
             var iter = dir.iterate();
-            while (try iter.next()) |entry| {
+            while (try iter.next(io)) |entry| {
                 if (entry.kind != .file) continue;
 
                 if (match(file_pattern, entry.name)) {
@@ -77,11 +78,11 @@ pub fn find(
         // NOTE: We reopen base_dir with explicit .iterate = true permission
         // to avoid EBADF on Linux when the dir fd is in an unexpected state.
         // This fixes a race condition in CI where tmpDir's fd isn't iterable.
-        var iter_dir = try base_dir.openDir(".", .{ .iterate = true });
-        defer iter_dir.close();
+        var iter_dir = try base_dir.openDir(io, ".", .{ .iterate = true });
+        defer iter_dir.close(io);
 
         var iter = iter_dir.iterate();
-        while (try iter.next()) |entry| {
+        while (try iter.next(io)) |entry| {
             if (entry.kind != .file) continue;
 
             if (match(pattern, entry.name)) {
@@ -99,11 +100,12 @@ pub fn find(
 /// Returns an array of directory paths relative to base_dir.
 /// Caller owns the returned array and all path strings.
 pub fn findDirs(
+    io: std.Io,
     allocator: std.mem.Allocator,
-    base_dir: std.fs.Dir,
+    base_dir: std.Io.Dir,
     pattern: []const u8,
 ) ![][]const u8 {
-    var results = std.ArrayList([]const u8){};
+    var results = std.ArrayList([]const u8).empty;
     errdefer {
         for (results.items) |item| allocator.free(item);
         results.deinit(allocator);
@@ -122,20 +124,20 @@ pub fn findDirs(
 
         if (has_wildcards) {
             // Match directories against first component pattern
-            var iter_dir = try base_dir.openDir(".", .{ .iterate = true });
-            defer iter_dir.close();
+            var iter_dir = try base_dir.openDir(io, ".", .{ .iterate = true });
+            defer iter_dir.close(io);
 
             var iter = iter_dir.iterate();
-            while (try iter.next()) |entry| {
+            while (try iter.next(io)) |entry| {
                 if (entry.kind != .directory) continue;
                 if (entry.name[0] == '.') continue; // Skip hidden dirs
 
                 if (match(first_component, entry.name)) {
                     // Recursively search in matched directory
-                    var subdir = base_dir.openDir(entry.name, .{ .iterate = true }) catch continue;
-                    defer subdir.close();
+                    var subdir = base_dir.openDir(io, entry.name, .{ .iterate = true }) catch continue;
+                    defer subdir.close(io);
 
-                    const sub_results = try findDirs(allocator, subdir, rest_pattern);
+                    const sub_results = try findDirs(io, allocator, subdir, rest_pattern);
                     defer {
                         for (sub_results) |r| allocator.free(r);
                         allocator.free(sub_results);
@@ -150,10 +152,10 @@ pub fn findDirs(
             }
         } else {
             // Literal directory name - open it and continue recursively
-            var subdir = base_dir.openDir(first_component, .{ .iterate = true }) catch return results.toOwnedSlice(allocator);
-            defer subdir.close();
+            var subdir = base_dir.openDir(io, first_component, .{ .iterate = true }) catch return results.toOwnedSlice(allocator);
+            defer subdir.close(io);
 
-            const sub_results = try findDirs(allocator, subdir, rest_pattern);
+            const sub_results = try findDirs(io, allocator, subdir, rest_pattern);
             defer {
                 for (sub_results) |r| allocator.free(r);
                 allocator.free(sub_results);
@@ -170,11 +172,11 @@ pub fn findDirs(
         const has_wildcards = std.mem.indexOfAny(u8, pattern, "*?") != null;
 
         if (has_wildcards) {
-            var iter_dir = try base_dir.openDir(".", .{ .iterate = true });
-            defer iter_dir.close();
+            var iter_dir = try base_dir.openDir(io, ".", .{ .iterate = true });
+            defer iter_dir.close(io);
 
             var iter = iter_dir.iterate();
-            while (try iter.next()) |entry| {
+            while (try iter.next(io)) |entry| {
                 if (entry.kind != .directory) continue;
                 if (entry.name[0] == '.') continue; // Skip hidden dirs
 
@@ -185,7 +187,7 @@ pub fn findDirs(
             }
         } else {
             // Literal directory name - just check if it exists
-            base_dir.access(pattern, .{}) catch return results.toOwnedSlice(allocator);
+            base_dir.access(io, pattern, .{}) catch return results.toOwnedSlice(allocator);
             const path = try allocator.dupe(u8, pattern);
             try results.append(allocator, path);
         }
@@ -238,18 +240,19 @@ test "match - edge cases" {
 }
 
 test "find - basic pattern matching" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
     // Create test files
-    try tmp_dir.dir.writeFile(.{ .sub_path = "test1.txt", .data = "content" });
-    try tmp_dir.dir.writeFile(.{ .sub_path = "test2.txt", .data = "content" });
-    try tmp_dir.dir.writeFile(.{ .sub_path = "other.zig", .data = "content" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "test1.txt", .data = "content" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "test2.txt", .data = "content" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "other.zig", .data = "content" });
 
     // Find *.txt files
-    const results = try find(allocator, tmp_dir.dir, "*.txt");
+    const results = try find(io, allocator, tmp_dir.dir, "*.txt");
     defer {
         for (results) |r| allocator.free(r);
         allocator.free(results);
@@ -259,33 +262,35 @@ test "find - basic pattern matching" {
 }
 
 test "find - no matches" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    try tmp_dir.dir.writeFile(.{ .sub_path = "file.txt", .data = "content" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "file.txt", .data = "content" });
 
-    const results = try find(allocator, tmp_dir.dir, "*.zig");
+    const results = try find(io, allocator, tmp_dir.dir, "*.zig");
     defer allocator.free(results);
 
     try std.testing.expectEqual(@as(usize, 0), results.len);
 }
 
 test "find - subdirectory pattern" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
     // Create subdirectory
-    try tmp_dir.dir.makeDir("src");
-    try tmp_dir.dir.writeFile(.{ .sub_path = "src/main.zig", .data = "content" });
-    try tmp_dir.dir.writeFile(.{ .sub_path = "src/util.zig", .data = "content" });
-    try tmp_dir.dir.writeFile(.{ .sub_path = "README.md", .data = "content" });
+    try tmp_dir.dir.createDir(io, "src", .default_dir);
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "src/main.zig", .data = "content" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "src/util.zig", .data = "content" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "README.md", .data = "content" });
 
     // Find src/*.zig files
-    const results = try find(allocator, tmp_dir.dir, "src/*.zig");
+    const results = try find(io, allocator, tmp_dir.dir, "src/*.zig");
     defer {
         for (results) |r| allocator.free(r);
         allocator.free(results);
@@ -301,29 +306,31 @@ test "find - subdirectory pattern" {
 }
 
 test "find - empty directory" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const results = try find(allocator, tmp_dir.dir, "*.txt");
+    const results = try find(io, allocator, tmp_dir.dir, "*.txt");
     defer allocator.free(results);
 
     try std.testing.expectEqual(@as(usize, 0), results.len);
 }
 
 test "findDirs - simple wildcard" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
     // Create test directories
-    try tmp_dir.dir.makeDir("pkg1");
-    try tmp_dir.dir.makeDir("pkg2");
-    try tmp_dir.dir.makeDir("other");
+    try tmp_dir.dir.createDir(io, "pkg1", .default_dir);
+    try tmp_dir.dir.createDir(io, "pkg2", .default_dir);
+    try tmp_dir.dir.createDir(io, "other", .default_dir);
 
-    const results = try findDirs(allocator, tmp_dir.dir, "pkg*");
+    const results = try findDirs(io, allocator, tmp_dir.dir, "pkg*");
     defer {
         for (results) |r| allocator.free(r);
         allocator.free(results);
@@ -333,20 +340,21 @@ test "findDirs - simple wildcard" {
 }
 
 test "findDirs - nested pattern" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
     // Create nested structure: packages/pkg1/src, packages/pkg2/src
-    try tmp_dir.dir.makeDir("packages");
-    try tmp_dir.dir.makeDir("packages/pkg1");
-    try tmp_dir.dir.makeDir("packages/pkg1/src");
-    try tmp_dir.dir.makeDir("packages/pkg2");
-    try tmp_dir.dir.makeDir("packages/pkg2/src");
-    try tmp_dir.dir.makeDir("packages/other");
+    try tmp_dir.dir.createDir(io, "packages", .default_dir);
+    try tmp_dir.dir.createDir(io, "packages/pkg1", .default_dir);
+    try tmp_dir.dir.createDir(io, "packages/pkg1/src", .default_dir);
+    try tmp_dir.dir.createDir(io, "packages/pkg2", .default_dir);
+    try tmp_dir.dir.createDir(io, "packages/pkg2/src", .default_dir);
+    try tmp_dir.dir.createDir(io, "packages/other", .default_dir);
 
-    const results = try findDirs(allocator, tmp_dir.dir, "packages/*/src");
+    const results = try findDirs(io, allocator, tmp_dir.dir, "packages/*/src");
     defer {
         for (results) |r| allocator.free(r);
         allocator.free(results);
@@ -364,14 +372,15 @@ test "findDirs - nested pattern" {
 }
 
 test "findDirs - literal path" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    try tmp_dir.dir.makeDir("src");
+    try tmp_dir.dir.createDir(io, "src", .default_dir);
 
-    const results = try findDirs(allocator, tmp_dir.dir, "src");
+    const results = try findDirs(io, allocator, tmp_dir.dir, "src");
     defer {
         for (results) |r| allocator.free(r);
         allocator.free(results);
@@ -382,32 +391,34 @@ test "findDirs - literal path" {
 }
 
 test "findDirs - nonexistent path" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const results = try findDirs(allocator, tmp_dir.dir, "nonexistent");
+    const results = try findDirs(io, allocator, tmp_dir.dir, "nonexistent");
     defer allocator.free(results);
 
     try std.testing.expectEqual(@as(usize, 0), results.len);
 }
 
 test "find - wildcards in directory path" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
     // Create structure: packages/pkg1/main.zig, packages/pkg2/main.zig
-    try tmp_dir.dir.makeDir("packages");
-    try tmp_dir.dir.makeDir("packages/pkg1");
-    try tmp_dir.dir.makeDir("packages/pkg2");
-    try tmp_dir.dir.writeFile(.{ .sub_path = "packages/pkg1/main.zig", .data = "content" });
-    try tmp_dir.dir.writeFile(.{ .sub_path = "packages/pkg2/main.zig", .data = "content" });
-    try tmp_dir.dir.writeFile(.{ .sub_path = "packages/pkg1/util.zig", .data = "content" });
+    try tmp_dir.dir.createDir(io, "packages", .default_dir);
+    try tmp_dir.dir.createDir(io, "packages/pkg1", .default_dir);
+    try tmp_dir.dir.createDir(io, "packages/pkg2", .default_dir);
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "packages/pkg1/main.zig", .data = "content" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "packages/pkg2/main.zig", .data = "content" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "packages/pkg1/util.zig", .data = "content" });
 
-    const results = try find(allocator, tmp_dir.dir, "packages/*/main.zig");
+    const results = try find(io, allocator, tmp_dir.dir, "packages/*/main.zig");
     defer {
         for (results) |r| allocator.free(r);
         allocator.free(results);
@@ -421,15 +432,16 @@ test "find - wildcards in directory path" {
 }
 
 test "findDirs - skips hidden directories" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    try tmp_dir.dir.makeDir("visible");
-    try tmp_dir.dir.makeDir(".hidden");
+    try tmp_dir.dir.createDir(io, "visible", .default_dir);
+    try tmp_dir.dir.createDir(io, ".hidden", .default_dir);
 
-    const results = try findDirs(allocator, tmp_dir.dir, "*");
+    const results = try findDirs(io, allocator, tmp_dir.dir, "*");
     defer {
         for (results) |r| allocator.free(r);
         allocator.free(results);

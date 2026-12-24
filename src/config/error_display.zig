@@ -28,7 +28,7 @@ pub fn showErrorSnippet(
     use_color: bool,
 ) !void {
     // Split content into lines
-    var lines = std.ArrayList([]const u8){};
+    var lines = std.ArrayList([]const u8).empty;
     defer lines.deinit(std.heap.page_allocator);
 
     var iter = std.mem.splitSequence(u8, toml_content, "\n");
@@ -105,7 +105,7 @@ pub fn showErrorSnippet(
     if (line_num >= 1000) line_prefix_width += 1;
     const caret_spacing = line_prefix_width + caret_col - 1;
 
-    var caret_line = std.ArrayList(u8){};
+    var caret_line = std.ArrayList(u8).empty;
     defer caret_line.deinit(std.heap.page_allocator);
 
     var i: usize = 0;
@@ -122,7 +122,7 @@ test "showErrorSnippet: error on middle line of 3-line file" {
     const allocator = std.testing.allocator;
     const toml_content = "name = \"zr\"\nversion = invalid\ndescription = \"test\"";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     try showErrorSnippet(
@@ -152,7 +152,7 @@ test "showErrorSnippet: error on first line" {
     const allocator = std.testing.allocator;
     const toml_content = "invalid = bad\nname = \"zr\"\nversion = \"1.0\"";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     try showErrorSnippet(
@@ -179,7 +179,7 @@ test "showErrorSnippet: error on last line" {
     const allocator = std.testing.allocator;
     const toml_content = "name = \"zr\"\nversion = \"1.0\"\ndescription = invalid";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     try showErrorSnippet(
@@ -206,7 +206,7 @@ test "showErrorSnippet: single-line file" {
     const allocator = std.testing.allocator;
     const toml_content = "broken = {invalid}";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     try showErrorSnippet(
@@ -234,7 +234,7 @@ test "showErrorSnippet: caret positioning is correct" {
     const allocator = std.testing.allocator;
     const toml_content = "key = value\ninvalid line here\nanother = \"line\"";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     // Error at column 5 (at the "l" in "invalid")
@@ -253,7 +253,7 @@ test "showErrorSnippet: caret positioning is correct" {
     try std.testing.expect(std.mem.indexOf(u8, result, "^") != null);
 
     // Split output by lines to check caret position is reasonable
-    var lines = std.ArrayList([]const u8){};
+    var lines = std.ArrayList([]const u8).empty;
     defer lines.deinit(allocator);
 
     var iter = std.mem.splitSequence(u8, result, "\n");
@@ -279,7 +279,7 @@ test "showErrorSnippet: with color codes when use_color=true" {
     const allocator = std.testing.allocator;
     const toml_content = "name = \"zr\"\ninvalid = bad\nversion = \"1.0\"";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     try showErrorSnippet(
@@ -301,7 +301,7 @@ test "showErrorSnippet: without color codes when use_color=false" {
     const allocator = std.testing.allocator;
     const toml_content = "name = \"zr\"\ninvalid = bad\nversion = \"1.0\"";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     try showErrorSnippet(
@@ -324,7 +324,7 @@ test "showErrorSnippet: custom error message is displayed" {
     const toml_content = "line1 = 1\nerror line\nline3 = 3";
     const custom_msg = "Expected a valid TOML value but got garbage";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     try showErrorSnippet(
@@ -346,7 +346,7 @@ test "showErrorSnippet: handles error at end of line" {
     const allocator = std.testing.allocator;
     const toml_content = "key = value\nbroken = \n[next]";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     try showErrorSnippet(
@@ -371,7 +371,7 @@ test "showErrorSnippet: handles out-of-bounds line gracefully" {
     const allocator = std.testing.allocator;
     const toml_content = "line1 = 1\nline2 = 2";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     // Line 99 doesn't exist
@@ -394,7 +394,7 @@ test "showErrorSnippet: handles out-of-bounds column gracefully" {
     const allocator = std.testing.allocator;
     const toml_content = "key = 1\nshort\nline3";
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
 
     // Column 999 is way beyond line length

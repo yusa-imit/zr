@@ -34,7 +34,7 @@ pub const AdaptiveDebouncer = struct {
         window_seconds: u64,
         max_buffer_size: usize,
     ) !Self {
-        var recent_changes = std.ArrayList(i128){};
+        var recent_changes = std.ArrayList(i128).empty;
         errdefer recent_changes.deinit(allocator);
 
         try recent_changes.ensureTotalCapacity(allocator, max_buffer_size);
@@ -59,18 +59,18 @@ pub const AdaptiveDebouncer = struct {
     }
 
     /// Record a file change at the current time.
-    pub fn recordChange(self: *Self) void {
-        const now_ns = std.time.nanoTimestamp();
-        self.recordChangeAt(now_ns);
+    pub fn recordChange(self: *Self, io: std.Io) void {
+        const now_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
+        self.recordChangeAt(io, now_ns);
     }
 
     /// Record a file change at a specific timestamp (for testing).
-    pub fn recordChangeAt(self: *Self, timestamp_ns: i128) void {
+    pub fn recordChangeAt(self: *Self, io: std.Io, timestamp_ns: i128) void {
         if (self.recent_changes.items.len > 0) {
             self.recent_changes.items[self.buffer_pos] = timestamp_ns;
             self.buffer_pos = (self.buffer_pos + 1) % self.recent_changes.items.len;
         }
-        self.updateDelay();
+        self.updateDelay(io);
     }
 
     /// Get the current adaptive debounce delay in milliseconds.
@@ -88,8 +88,8 @@ pub const AdaptiveDebouncer = struct {
     }
 
     /// Update the adaptive delay based on recent change frequency.
-    fn updateDelay(self: *Self) void {
-        const now_ns = std.time.nanoTimestamp();
+    fn updateDelay(self: *Self, io: std.Io) void {
+        const now_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
         const window_ns = self.window_seconds * std.time.ns_per_s;
 
         // Count changes within the time window
@@ -149,20 +149,21 @@ test "AdaptiveDebouncer initialization with min/max bounds" {
 }
 
 test "AdaptiveDebouncer burst detection increases delay" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var debouncer = try AdaptiveDebouncer.init(allocator, 100, 2000, 60, 100);
     defer debouncer.deinit(allocator);
 
     // Record 6 changes within 5 seconds to trigger burst
     // Timestamps relative to "now", spaced 500ms apart
-    const now_ns = std.time.nanoTimestamp();
+    const now_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
     var i: usize = 0;
     while (i < 6) : (i += 1) {
         // Each change is 500ms in the past from the previous one
         // First at now-2500ms, then now-2000ms, ..., now-500ms (all within 5s)
         const offset_ns = @as(i128, @intCast(5 - i)) * 500_000_000;
         const timestamp_ns = now_ns - offset_ns;
-        debouncer.recordChangeAt(timestamp_ns);
+        debouncer.recordChangeAt(io, timestamp_ns);
     }
 
     const final_delay = debouncer.getDelay();
@@ -171,6 +172,7 @@ test "AdaptiveDebouncer burst detection increases delay" {
 }
 
 test "AdaptiveDebouncer sporadic changes decrease delay" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var debouncer = try AdaptiveDebouncer.init(allocator, 100, 2000, 60, 100);
     defer debouncer.deinit(allocator);
@@ -180,7 +182,7 @@ test "AdaptiveDebouncer sporadic changes decrease delay" {
 
     // Record only 1 change in the time window (sporadic)
     const base_time_ns: i128 = 1_000_000_000;
-    debouncer.recordChangeAt(base_time_ns);
+    debouncer.recordChangeAt(io, base_time_ns);
 
     // After detecting sporadic pattern, delay should be lower
     const new_delay = debouncer.getDelay();
@@ -189,13 +191,14 @@ test "AdaptiveDebouncer sporadic changes decrease delay" {
 }
 
 test "AdaptiveDebouncer respects min bound" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var debouncer = try AdaptiveDebouncer.init(allocator, 100, 2000, 60, 100);
     defer debouncer.deinit(allocator);
 
     // Set delay to min and try to decrease further
     debouncer.current_delay_ms = 100;
-    debouncer.recordChangeAt(1_000_000_000);
+    debouncer.recordChangeAt(io, 1_000_000_000);
 
     // Delay should never go below min
     const delay = debouncer.getDelay();
@@ -203,6 +206,7 @@ test "AdaptiveDebouncer respects min bound" {
 }
 
 test "AdaptiveDebouncer respects max bound" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var debouncer = try AdaptiveDebouncer.init(allocator, 100, 2000, 60, 100);
     defer debouncer.deinit(allocator);
@@ -212,7 +216,7 @@ test "AdaptiveDebouncer respects max bound" {
     var i: usize = 0;
     while (i < 20) : (i += 1) {
         const timestamp_ns = base_time_ns + @as(i128, @intCast(i)) * 100_000_000;
-        debouncer.recordChangeAt(timestamp_ns);
+        debouncer.recordChangeAt(io, timestamp_ns);
     }
 
     // Delay should never exceed max
@@ -221,6 +225,7 @@ test "AdaptiveDebouncer respects max bound" {
 }
 
 test "AdaptiveDebouncer tracks changes in time window" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var debouncer = try AdaptiveDebouncer.init(allocator, 100, 2000, 5, 100); // 5 second window
     defer debouncer.deinit(allocator);
@@ -230,8 +235,8 @@ test "AdaptiveDebouncer tracks changes in time window" {
     const within_window = now_ns - 2 * std.time.ns_per_s; // 2 seconds ago (within 5s window)
     const outside_window = now_ns - 10 * std.time.ns_per_s; // 10 seconds ago (outside 5s window)
 
-    debouncer.recordChangeAt(within_window);
-    debouncer.recordChangeAt(outside_window);
+    debouncer.recordChangeAt(io, within_window);
+    debouncer.recordChangeAt(io, outside_window);
 
     // The updateDelay function should only count changes within the window
     // We verify this indirectly by checking the delay behavior is reasonable
@@ -241,17 +246,18 @@ test "AdaptiveDebouncer tracks changes in time window" {
 }
 
 test "AdaptiveDebouncer reset clears history and resets delay" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var debouncer = try AdaptiveDebouncer.init(allocator, 100, 2000, 60, 100);
     defer debouncer.deinit(allocator);
 
     // Record changes to trigger burst (using the same pattern as burst test)
-    const now_ns = std.time.nanoTimestamp();
+    const now_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
     var i: usize = 0;
     while (i < 6) : (i += 1) {
         const offset_ns = @as(i128, @intCast(5 - i)) * 500_000_000;
         const timestamp_ns = now_ns - offset_ns;
-        debouncer.recordChangeAt(timestamp_ns);
+        debouncer.recordChangeAt(io, timestamp_ns);
     }
 
     const delay_before_reset = debouncer.getDelay();
@@ -265,16 +271,17 @@ test "AdaptiveDebouncer reset clears history and resets delay" {
 }
 
 test "AdaptiveDebouncer smooth ramp (not abrupt jumps)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var debouncer = try AdaptiveDebouncer.init(allocator, 100, 2000, 60, 100);
     defer debouncer.deinit(allocator);
 
     // Record single change
-    debouncer.recordChangeAt(1_000_000_000);
+    debouncer.recordChangeAt(io, 1_000_000_000);
     const delay1 = debouncer.getDelay();
 
     // Record another change within window
-    debouncer.recordChangeAt(1_100_000_000);
+    debouncer.recordChangeAt(io, 1_100_000_000);
     const delay2 = debouncer.getDelay();
 
     // Delays should be either same or differ by a small step (not a big jump)

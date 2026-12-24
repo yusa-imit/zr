@@ -48,7 +48,7 @@ pub const Registry = struct {
         platform: ?Platform,
         template_type: ?TemplateType,
     ) ![]Template {
-        var result: std.ArrayList(Template) = .{};
+        var result: std.ArrayList(Template) = .empty;
         errdefer result.deinit(self.allocator);
 
         for (self.templates.items) |template| {

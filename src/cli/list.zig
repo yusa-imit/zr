@@ -16,18 +16,18 @@ const uptodate = @import("../exec/uptodate.zig");
 const types = @import("../config/types.zig");
 
 /// Get task status: up-to-date (✓), stale (✗), or unknown (?)
-fn getTaskStatus(allocator: std.mem.Allocator, task: types.Task, cwd: ?[]const u8) ![]const u8 {
+fn getTaskStatus(io: std.Io, allocator: std.mem.Allocator, task: types.Task, cwd: ?[]const u8) ![]const u8 {
     if (task.generates.len == 0) {
         return "?"; // Unknown - no generates specified
     }
-    const is_uptodate = try uptodate.isUpToDate(allocator, task.sources, task.generates, cwd);
+    const is_uptodate = try uptodate.isUpToDate(io, allocator, task.sources, task.generates, cwd);
     return if (is_uptodate) "✓" else "✗";
 }
 
 /// Check if cache exists for a task. Returns "cached" or null.
 /// Note: This is a simplified check (just checks if manifest exists).
 /// In the future, could show hit rate, timestamp, etc.
-fn getCacheStatus(allocator: std.mem.Allocator, task: *const types.Task, _: []const u8) !?[]const u8 {
+fn getCacheStatus(io: std.Io, allocator: std.mem.Allocator, task: *const types.Task, _: []const u8) !?[]const u8 {
     // Must match the key algorithm the scheduler actually uses when writing
     // the cache (see scheduler.zig's computeKey/computeKeyWithSources call),
     // not exec/cache_key.zig's CacheKeyGenerator — that's a separate, unrelated
@@ -35,6 +35,7 @@ fn getCacheStatus(allocator: std.mem.Allocator, task: *const types.Task, _: []co
     const task_env_slice: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
     const cache_key = if (task.sources.len > 0)
         cache_store.CacheStore.computeKeyWithSources(
+            io,
             allocator,
             task.cmd,
             task_env_slice,
@@ -54,10 +55,10 @@ fn getCacheStatus(allocator: std.mem.Allocator, task: *const types.Task, _: []co
     defer allocator.free(manifest_path);
 
     // Try to access the manifest file
-    const file = std.fs.cwd().openFile(manifest_path, .{}) catch {
+    const file = std.Io.Dir.cwd().openFile(io, manifest_path, .{}) catch {
         return null; // Manifest doesn't exist, no cache
     };
-    file.close();
+    file.close(io);
 
     return "cached";
 }
@@ -149,6 +150,7 @@ fn printVerboseMetadata(w: anytype, task: types.Task, use_color: bool) !void {
 }
 
 pub fn cmdList(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     json_output: bool,
@@ -178,7 +180,7 @@ pub fn cmdList(
     use_color: bool,
 ) !u8 {
     // verbose flag: shows additional metadata (examples, params, deps) beyond short description
-    var config = (try common.loadConfig(allocator, config_path, null, err_writer, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, config_path, null, err_writer, use_color)) orelse return 1;
     defer config.deinit();
 
     // List profiles only (for shell completion)
@@ -186,7 +188,7 @@ pub fn cmdList(
         var profile_list = std.ArrayList(struct {
             name: []const u8,
             description: ?[]const u8,
-        }){};
+        }).empty;
         defer profile_list.deinit(allocator);
 
         var it = config.profiles.iterator();
@@ -223,7 +225,7 @@ pub fn cmdList(
     // List workspace members only (for shell completion)
     if (members_only) {
         if (config.workspace) |ws| {
-            const members = try workspace_cmd.resolveWorkspaceMembers(allocator, ws, config_path);
+            const members = try workspace_cmd.resolveWorkspaceMembers(io, allocator, ws, config_path);
             defer {
                 for (members) |m| allocator.free(m);
                 allocator.free(members);
@@ -245,7 +247,7 @@ pub fn cmdList(
 
     // Tree mode: render dependency graph
     if (tree_mode and !json_output) {
-        var dag = try common.buildDag(allocator, &config);
+        var dag = try common.buildDag(io, allocator, &config);
         defer dag.deinit();
 
         try graph_ascii.renderGraph(allocator, w, &dag, .{
@@ -255,7 +257,7 @@ pub fn cmdList(
     }
 
     // Collect task names for sorted output
-    var names = std.ArrayList([]const u8){};
+    var names = std.ArrayList([]const u8).empty;
     defer names.deinit(allocator);
 
     // For fuzzy search, collect all candidates first, then rank by distance
@@ -263,7 +265,7 @@ pub fn cmdList(
         name: []const u8,
         distance: usize,
     };
-    var fuzzy_candidates = std.ArrayList(TaskWithScore){};
+    var fuzzy_candidates = std.ArrayList(TaskWithScore).empty;
     defer fuzzy_candidates.deinit(allocator);
 
     var it = config.tasks.keyIterator();
@@ -374,14 +376,14 @@ pub fn cmdList(
         const hist_store = try history_store.Store.init(allocator, history_path);
         defer hist_store.deinit();
 
-        var records_list = hist_store.loadLast(allocator, 1000) catch std.ArrayList(history_store.Record){};
+        var records_list = hist_store.loadLast(io, allocator, 1000) catch std.ArrayList(history_store.Record).empty;
         defer {
             for (records_list.items) |r| r.deinit(allocator);
             records_list.deinit(allocator);
         }
 
         // Collect workflow names too
-        var wf_names = std.ArrayList([]const u8){};
+        var wf_names = std.ArrayList([]const u8).empty;
         defer wf_names.deinit(allocator);
         var wit2 = config.workflows.keyIterator();
         while (wit2.next()) |key| {
@@ -489,7 +491,7 @@ pub fn cmdList(
     const hist_store = try history_store.Store.init(allocator, history_path);
     defer hist_store.deinit();
 
-    var records_list = hist_store.loadLast(allocator, 1000) catch std.ArrayList(history_store.Record){};
+    var records_list = hist_store.loadLast(io, allocator, 1000) catch std.ArrayList(history_store.Record).empty;
     defer {
         for (records_list.items) |r| r.deinit(allocator);
         records_list.deinit(allocator);
@@ -534,7 +536,7 @@ pub fn cmdList(
         }
 
         // Filter names to only include recent tasks
-        var recent_names = std.ArrayList([]const u8){};
+        var recent_names = std.ArrayList([]const u8).empty;
         defer recent_names.deinit(allocator);
         for (names.items) |name| {
             if (recent_tasks.contains(name)) {
@@ -562,7 +564,7 @@ pub fn cmdList(
         }
 
         // Build list of task counts for tasks in our current filtered list
-        var task_counts = std.ArrayList(TaskExecCount){};
+        var task_counts = std.ArrayList(TaskExecCount).empty;
         defer task_counts.deinit(allocator);
 
         for (names.items) |name| {
@@ -591,7 +593,7 @@ pub fn cmdList(
 
     // Apply slow tasks filter if requested (tasks exceeding avg execution time)
     if (slow_threshold_ms) |threshold| {
-        var slow_names = std.ArrayList([]const u8){};
+        var slow_names = std.ArrayList([]const u8).empty;
         defer slow_names.deinit(allocator);
 
         for (names.items) |name| {
@@ -608,7 +610,7 @@ pub fn cmdList(
 
     // Apply full-text search filter if provided (searches name, description, command)
     if (search_description) |search_pattern| {
-        var matched_names = std.ArrayList([]const u8){};
+        var matched_names = std.ArrayList([]const u8).empty;
         defer matched_names.deinit(allocator);
         for (names.items) |name| {
             const task = config.tasks.get(name) orelse continue;
@@ -639,7 +641,7 @@ pub fn cmdList(
                 try exec_counts.put(rec.task_name, c + 1);
             }
             const NC = struct { name: []const u8, count: usize };
-            var nc_list = std.ArrayList(NC){};
+            var nc_list = std.ArrayList(NC).empty;
             defer nc_list.deinit(allocator);
             for (names.items) |name| {
                 try nc_list.append(allocator, .{ .name = name, .count = exec_counts.get(name) orelse 0 });
@@ -654,7 +656,7 @@ pub fn cmdList(
             for (nc_list.items) |nc| try names.append(allocator, nc.name);
         } else if (std.mem.eql(u8, key, "time")) {
             const ND = struct { name: []const u8, avg_ms: u64 };
-            var nd_list = std.ArrayList(ND){};
+            var nd_list = std.ArrayList(ND).empty;
             defer nd_list.deinit(allocator);
             for (names.items) |name| {
                 const avg_ms = if (try history_stats.calculateStats(records_list.items, name, allocator)) |stats|
@@ -681,7 +683,7 @@ pub fn cmdList(
                 try last_run.put(rec.task_name, idx);
             }
             const NT = struct { name: []const u8, has_run: bool, idx: usize };
-            var nt_list = std.ArrayList(NT){};
+            var nt_list = std.ArrayList(NT).empty;
             defer nt_list.deinit(allocator);
             for (names.items) |name| {
                 if (last_run.get(name)) |idx| {
@@ -702,7 +704,7 @@ pub fn cmdList(
         } else if (std.mem.eql(u8, key, "priority")) {
             // Sort by scheduling priority descending (highest first) (v1.105.0)
             const NP = struct { name: []const u8, prio: i32 };
-            var np_list = std.ArrayList(NP){};
+            var np_list = std.ArrayList(NP).empty;
             defer np_list.deinit(allocator);
             for (names.items) |name| {
                 const prio = if (config.tasks.get(name)) |t| t.priority else 0;
@@ -733,7 +735,7 @@ pub fn cmdList(
         }
 
         // Sort tags alphabetically
-        var sorted_tags = std.ArrayList([]const u8){};
+        var sorted_tags = std.ArrayList([]const u8).empty;
         defer sorted_tags.deinit(allocator);
         var tag_it = tag_set.keyIterator();
         while (tag_it.next()) |tag| {
@@ -765,7 +767,7 @@ pub fn cmdList(
 
                 // Show status if --status flag is enabled
                 if (show_status) {
-                    const status = try getTaskStatus(allocator, task, null);
+                    const status = try getTaskStatus(io, allocator, task, null);
                     if (std.mem.eql(u8, status, "✓")) {
                         try color.printSuccess(w, use_color, "[{s}] ", .{status});
                     } else if (std.mem.eql(u8, status, "✗")) {
@@ -809,7 +811,7 @@ pub fn cmdList(
 
                 // Show cache status if --show-cache flag is enabled
                 if (show_cache) {
-                    if (try getCacheStatus(allocator, &task, name)) |_| {
+                    if (try getCacheStatus(io, allocator, &task, name)) |_| {
                         try color.printDim(w, use_color, "  [cached]", .{});
                     }
                 }
@@ -824,7 +826,7 @@ pub fn cmdList(
         }
 
         // Print untagged tasks if any
-        var untagged = std.ArrayList([]const u8){};
+        var untagged = std.ArrayList([]const u8).empty;
         defer untagged.deinit(allocator);
         for (names.items) |name| {
             const task = config.tasks.get(name) orelse continue;
@@ -841,7 +843,7 @@ pub fn cmdList(
 
                 // Show status if --status flag is enabled
                 if (show_status) {
-                    const status = try getTaskStatus(allocator, task, null);
+                    const status = try getTaskStatus(io, allocator, task, null);
                     if (std.mem.eql(u8, status, "✓")) {
                         try color.printSuccess(w, use_color, "[{s}] ", .{status});
                     } else if (std.mem.eql(u8, status, "✗")) {
@@ -885,7 +887,7 @@ pub fn cmdList(
 
                 // Show cache status if --show-cache flag is enabled
                 if (show_cache) {
-                    if (try getCacheStatus(allocator, &task, name)) |_| {
+                    if (try getCacheStatus(io, allocator, &task, name)) |_| {
                         try color.printDim(w, use_color, "  [cached]", .{});
                     }
                 }
@@ -932,7 +934,7 @@ pub fn cmdList(
 
             // Show status if --status flag is enabled
             if (show_status) {
-                const status = try getTaskStatus(allocator, task, null);
+                const status = try getTaskStatus(io, allocator, task, null);
                 if (std.mem.eql(u8, status, "✓")) {
                     try color.printSuccess(w, use_color, "[{s}] ", .{status});
                 } else if (std.mem.eql(u8, status, "✗")) {
@@ -995,7 +997,7 @@ pub fn cmdList(
 
             // Show cache status if --show-cache flag is enabled
             if (show_cache) {
-                if (try getCacheStatus(allocator, &task, name)) |_| {
+                if (try getCacheStatus(io, allocator, &task, name)) |_| {
                     try color.printDim(w, use_color, "  [cached]", .{});
                 }
             }
@@ -1027,7 +1029,7 @@ pub fn cmdList(
         try w.print("\n", .{});
         try color.printHeader(w, use_color, "Workflows:", .{});
 
-        var wf_names = std.ArrayList([]const u8){};
+        var wf_names = std.ArrayList([]const u8).empty;
         defer wf_names.deinit(allocator);
 
         var wit = config.workflows.keyIterator();
@@ -1073,7 +1075,7 @@ pub fn cmdList(
             const run_mod = @import("run.zig");
             var empty_params = std.StringHashMap([]const u8).init(allocator);
             defer empty_params.deinit();
-            try run_mod.printTaskEnvironment(allocator, w, err_writer, use_color, &config, &task, task_name, &empty_params);
+            try run_mod.printTaskEnvironment(io, allocator, w, err_writer, use_color, &config, &task, task_name, &empty_params);
         } else {
             // Multiple tasks - show hint
             try w.print("\n", .{});
@@ -1086,6 +1088,7 @@ pub fn cmdList(
 }
 
 pub fn cmdGraph(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     json_output: bool,
@@ -1094,10 +1097,10 @@ pub fn cmdGraph(
     err_writer: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    var config = (try common.loadConfig(allocator, config_path, null, err_writer, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, config_path, null, err_writer, use_color)) orelse return 1;
     defer config.deinit();
 
-    var dag = try common.buildDag(allocator, &config);
+    var dag = try common.buildDag(io, allocator, &config);
     defer dag.deinit();
 
     // Check for cycles first
@@ -1105,7 +1108,9 @@ pub fn cmdGraph(
     defer cycle_result.deinit(allocator);
 
     if (cycle_result.has_cycle) {
-        try color.printError(err_writer, use_color,
+        try color.printError(
+            err_writer,
+            use_color,
             "graph: Cycle detected in dependency graph\n\n  Hint: Check your deps fields for circular references\n",
             .{},
         );
@@ -1135,7 +1140,7 @@ pub fn cmdGraph(
             try level_obj.writer.writeAll(",\"tasks\":");
 
             // Sort for deterministic output
-            var sorted_level = std.ArrayList([]const u8){};
+            var sorted_level = std.ArrayList([]const u8).empty;
             defer sorted_level.deinit(allocator);
             for (level.items) |name| {
                 try sorted_level.append(allocator, name);
@@ -1174,7 +1179,7 @@ pub fn cmdGraph(
         try color.printDim(w, use_color, "  Level {d}:\n", .{level_idx});
 
         // Sort names within level for deterministic output
-        var sorted_level = std.ArrayList([]const u8){};
+        var sorted_level = std.ArrayList([]const u8).empty;
         defer sorted_level.deinit(allocator);
 
         for (level.items) |name| {
@@ -1206,6 +1211,7 @@ pub fn cmdGraph(
 }
 
 pub fn cmdCache(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     config_path: []const u8,
@@ -1239,8 +1245,7 @@ pub fn cmdCache(
                     target_member_path = args[i + 1];
                     i += 1; // Skip the next argument (the path)
                 } else {
-                    try color.printError(ew, use_color,
-                        "cache: --member requires a path argument\n\n  Hint: zr cache clear --member <path>\n", .{});
+                    try color.printError(ew, use_color, "cache: --member requires a path argument\n\n  Hint: zr cache clear --member <path>\n", .{});
                     return 1;
                 }
             }
@@ -1251,24 +1256,20 @@ pub fn cmdCache(
             const member_config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{path});
             defer allocator.free(member_config_path);
 
-            var member_config = loader.loadFromFile(allocator, member_config_path) catch |err| {
-                try color.printError(ew, use_color,
-                    "cache: failed to load member config at {s}: {}\n", .{ member_config_path, err });
+            var member_config = loader.loadFromFile(io, allocator, member_config_path) catch |err| {
+                try color.printError(ew, use_color, "cache: failed to load member config at {s}: {}\n", .{ member_config_path, err });
                 return 1;
             };
             defer member_config.deinit();
 
-            var store = cache_store.CacheStore.init(allocator) catch |err| {
-                try color.printError(ew, use_color,
-                    "cache: failed to open cache directory: {}\n\n  Hint: Check permissions on ~/.zr/cache/\n",
-                    .{err});
+            var store = cache_store.CacheStore.init(io, allocator) catch |err| {
+                try color.printError(ew, use_color, "cache: failed to open cache directory: {}\n\n  Hint: Check permissions on ~/.zr/cache/\n", .{err});
                 return 1;
             };
             defer store.deinit();
 
-            const removed = store.clearForMember(path, member_config) catch |err| {
-                try color.printError(ew, use_color,
-                    "cache: error clearing cache for member: {}\n", .{err});
+            const removed = store.clearForMember(io, path, member_config) catch |err| {
+                try color.printError(ew, use_color, "cache: error clearing cache for member: {}\n", .{err});
                 return 1;
             };
 
@@ -1278,23 +1279,19 @@ pub fn cmdCache(
 
         if (workspace_mode) {
             // Load workspace configuration
-            var config = loader.loadFromFile(allocator, config_path) catch |err| {
-                try color.printError(ew, use_color,
-                    "cache: failed to load config: {}\n", .{err});
+            var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
+                try color.printError(ew, use_color, "cache: failed to load config: {}\n", .{err});
                 return 1;
             };
             defer config.deinit();
 
             if (config.workspace == null) {
-                try color.printError(ew, use_color,
-                    "cache: no workspace defined in configuration\n\n  Hint: This command requires a workspace configuration\n", .{});
+                try color.printError(ew, use_color, "cache: no workspace defined in configuration\n\n  Hint: This command requires a workspace configuration\n", .{});
                 return 1;
             }
 
-            var store = cache_store.CacheStore.init(allocator) catch |err| {
-                try color.printError(ew, use_color,
-                    "cache: failed to open cache directory: {}\n\n  Hint: Check permissions on ~/.zr/cache/\n",
-                    .{err});
+            var store = cache_store.CacheStore.init(io, allocator) catch |err| {
+                try color.printError(ew, use_color, "cache: failed to open cache directory: {}\n\n  Hint: Check permissions on ~/.zr/cache/\n", .{err});
                 return 1;
             };
             defer store.deinit();
@@ -1303,12 +1300,12 @@ pub fn cmdCache(
             var total_removed: usize = 0;
 
             const members = workspace_cmd.resolveWorkspaceMembers(
+                io,
                 allocator,
                 config.workspace.?,
                 "zr.toml",
             ) catch |err| {
-                try color.printError(ew, use_color,
-                    "cache: failed to resolve workspace members: {}\n", .{err});
+                try color.printError(ew, use_color, "cache: failed to resolve workspace members: {}\n", .{err});
                 return 1;
             };
             defer {
@@ -1321,11 +1318,11 @@ pub fn cmdCache(
                 const member_config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{member_path});
                 defer allocator.free(member_config_path);
 
-                var member_config = loader.loadFromFile(allocator, member_config_path) catch continue;
+                var member_config = loader.loadFromFile(io, allocator, member_config_path) catch continue;
                 defer member_config.deinit();
 
                 // Clear cache for this member
-                const removed = store.clearForMember(member_path, member_config) catch continue;
+                const removed = store.clearForMember(io, member_path, member_config) catch continue;
                 total_removed += removed;
             }
 
@@ -1335,9 +1332,8 @@ pub fn cmdCache(
         var local_store = exec_cache_store.CacheStore.init(allocator);
         defer local_store.deinit();
 
-        const removed = local_store.clearAll() catch |err| {
-            try color.printError(ew, use_color,
-                "cache: error while clearing cache: {}\n", .{err});
+        const removed = local_store.clearAll(io) catch |err| {
+            try color.printError(ew, use_color, "cache: error while clearing cache: {}\n", .{err});
             return 1;
         };
         if (removed == 0) {
@@ -1350,9 +1346,8 @@ pub fn cmdCache(
         var local_store = exec_cache_store.CacheStore.init(allocator);
         defer local_store.deinit();
 
-        const stats = local_store.getLocalStats() catch |err| {
-            try color.printError(ew, use_color,
-                "cache: error reading cache statistics: {}\n", .{err});
+        const stats = local_store.getLocalStats(io) catch |err| {
+            try color.printError(ew, use_color, "cache: error reading cache statistics: {}\n", .{err});
             return 1;
         };
         defer stats.deinit();
@@ -1379,12 +1374,10 @@ pub fn cmdCache(
 
         return 0;
     } else if (sub.len == 0) {
-        try color.printError(ew, use_color,
-            "cache: missing subcommand\n\n  Hint: zr cache clear | zr cache status\n", .{});
+        try color.printError(ew, use_color, "cache: missing subcommand\n\n  Hint: zr cache clear | zr cache status\n", .{});
         return 1;
     } else {
-        try color.printError(ew, use_color,
-            "cache: unknown subcommand '{s}'\n\n  Hint: zr cache clear | zr cache status\n", .{sub});
+        try color.printError(ew, use_color, "cache: unknown subcommand '{s}'\n\n  Hint: zr cache clear | zr cache status\n", .{sub});
         return 1;
     }
 }
@@ -1476,6 +1469,7 @@ test "formatBytes: handles boundary cases" {
 }
 
 test "cmdList: text output lists tasks alphabetically" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1483,9 +1477,9 @@ test "cmdList: text output lists tasks alphabetically" {
 
     // Tasks declared in reverse order to verify alphabetical sort
     const toml = "[tasks.build]\ncmd = \"make\"\n[tasks.alpha]\ncmd = \"echo a\"\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1496,7 +1490,7 @@ test "cmdList: text output lists tasks alphabetically" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(allocator, config_path, false, false, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, false, false, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1508,15 +1502,16 @@ test "cmdList: text output lists tasks alphabetically" {
 }
 
 test "cmdList: json output contains tasks array" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     const toml = "[tasks.build]\ncmd = \"make\"\n[tasks.alpha]\ncmd = \"echo a\"\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1527,7 +1522,7 @@ test "cmdList: json output contains tasks array" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(allocator, config_path, true, false, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, true, false, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1538,20 +1533,22 @@ test "cmdList: json output contains tasks array" {
 }
 
 test "cmdList: missing config file returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdList(allocator, "/nonexistent/path/zr.toml", false, false, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdList(io, allocator, "/nonexistent/path/zr.toml", false, false, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "cmdGraph: text output shows dependency levels" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1559,9 +1556,9 @@ test "cmdGraph: text output shows dependency levels" {
 
     // "test" depends on "build" — two distinct levels
     const toml = "[tasks.build]\ncmd = \"make\"\n[tasks.test]\ncmd = \"test\"\ndeps = [\"build\"]\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1572,7 +1569,7 @@ test "cmdGraph: text output shows dependency levels" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdGraph(allocator, config_path, false, false, &out_w, &err_w, false);
+    const code = try cmdGraph(io, allocator, config_path, false, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1586,15 +1583,16 @@ test "cmdGraph: text output shows dependency levels" {
 }
 
 test "cmdGraph: json output contains levels array" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     const toml = "[tasks.build]\ncmd = \"make\"\n[tasks.test]\ncmd = \"test\"\ndeps = [\"build\"]\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1605,7 +1603,7 @@ test "cmdGraph: json output contains levels array" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdGraph(allocator, config_path, true, false, &out_w, &err_w, false);
+    const code = try cmdGraph(io, allocator, config_path, true, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1613,51 +1611,55 @@ test "cmdGraph: json output contains levels array" {
 }
 
 test "cmdCache: missing subcommand returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{ "zr", "cache" };
-    const code = try cmdCache(allocator, &args, "zr.toml", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCache(io, allocator, &args, "zr.toml", &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "cmdCache: unknown subcommand returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{ "zr", "cache", "unknown" };
-    const code = try cmdCache(allocator, &args, "zr.toml", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCache(io, allocator, &args, "zr.toml", &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "cmdCache: clear subcommand succeeds" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{ "zr", "cache", "clear" };
-    const code = try cmdCache(allocator, &args, "zr.toml", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCache(io, allocator, &args, "zr.toml", &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "cmdList: tree mode renders dependency graph" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1675,52 +1677,54 @@ test "cmdList: tree mode renders dependency graph" {
         \\cmd = "deploy"
         \\deps = ["test"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
     defer allocator.free(config_path);
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdList(allocator, config_path, false, true, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdList(io, allocator, config_path, false, true, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "cmdList: tree mode with no tasks shows empty message" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     const toml = "";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
     defer allocator.free(config_path);
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdList(allocator, config_path, false, true, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdList(io, allocator, config_path, false, true, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "cmdList: filter pattern matches subset of tasks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1736,9 +1740,9 @@ test "cmdList: filter pattern matches subset of tasks" {
         \\[tasks.build]
         \\cmd = "build project"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1749,7 +1753,7 @@ test "cmdList: filter pattern matches subset of tasks" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(allocator, config_path, true, false, "test", null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, true, false, "test", null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1760,6 +1764,7 @@ test "cmdList: filter pattern matches subset of tasks" {
 }
 
 test "cmdList: filter pattern with no matches returns empty list" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1772,9 +1777,9 @@ test "cmdList: filter pattern with no matches returns empty list" {
         \\[tasks.test]
         \\cmd = "test"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1785,7 +1790,7 @@ test "cmdList: filter pattern with no matches returns empty list" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(allocator, config_path, true, false, "nonexistent", null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, true, false, "nonexistent", null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1793,6 +1798,7 @@ test "cmdList: filter pattern with no matches returns empty list" {
 }
 
 test "cmdList: --profiles flag lists profile names" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1808,9 +1814,9 @@ test "cmdList: --profiles flag lists profile names" {
         \\[tasks.build]
         \\cmd = "echo build"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1821,7 +1827,7 @@ test "cmdList: --profiles flag lists profile names" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(allocator, config_path, false, false, null, null, null, true, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, false, false, null, null, null, true, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1830,6 +1836,7 @@ test "cmdList: --profiles flag lists profile names" {
 }
 
 test "cmdList: --profiles flag with no profiles returns empty" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1839,9 +1846,9 @@ test "cmdList: --profiles flag with no profiles returns empty" {
         \\[tasks.build]
         \\cmd = "echo build"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1852,7 +1859,7 @@ test "cmdList: --profiles flag with no profiles returns empty" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(allocator, config_path, false, false, null, null, null, true, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, false, false, null, null, null, true, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];

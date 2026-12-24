@@ -24,7 +24,7 @@ test "imports: basic import from one external file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create imported task file
@@ -64,7 +64,7 @@ test "imports: multiple files imported in order" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create first imported file
@@ -113,7 +113,7 @@ test "imports: main config tasks override imported tasks with same name" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create imported file with 'build' task
@@ -152,7 +152,7 @@ test "imports: circular imports detected and reported as error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create file A that imports file B
@@ -195,11 +195,9 @@ test "imports: circular imports detected and reported as error" {
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     // Error message should mention circular import or cycle
-    try std.testing.expect(
-        std.mem.indexOf(u8, result.stderr, "circular") != null or
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "circular") != null or
         std.mem.indexOf(u8, result.stderr, "cycle") != null or
-        std.mem.indexOf(u8, result.stderr, "import") != null
-    );
+        std.mem.indexOf(u8, result.stderr, "import") != null);
 }
 
 test "imports: missing imported file causes error" {
@@ -207,7 +205,7 @@ test "imports: missing imported file causes error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create main config that imports non-existent file
@@ -228,11 +226,9 @@ test "imports: missing imported file causes error" {
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     // Error should mention file not found or import
-    try std.testing.expect(
-        std.mem.indexOf(u8, result.stderr, "not found") != null or
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "not found") != null or
         std.mem.indexOf(u8, result.stderr, "nonexistent") != null or
-        std.mem.indexOf(u8, result.stderr, "import") != null
-    );
+        std.mem.indexOf(u8, result.stderr, "import") != null);
 }
 
 test "imports: relative paths resolve correctly" {
@@ -240,12 +236,12 @@ test "imports: relative paths resolve correctly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create subdirectory structure
-    try tmp.dir.makePath("tasks");
-    try tmp.dir.makeDir("shared");
+    try tmp.dir.createDirPath(io, "tasks");
+    try tmp.dir.createDir(io, "shared", .default_dir);
 
     // Create common task in shared directory
     const shared_common =
@@ -264,9 +260,9 @@ test "imports: relative paths resolve correctly" {
         \\cmd = "echo local"
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "tasks/zr.toml", .data = tasks_config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "tasks/zr.toml", .data = tasks_config });
 
-    const tmp_path_dup = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path_dup = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path_dup);
 
     const tasks_config_path = try std.fmt.allocPrint(
@@ -290,7 +286,7 @@ test "imports: transitive imports (imported file can have imports)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create base common tasks
@@ -339,7 +335,7 @@ test "imports: empty imports section works" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create main config with empty imports section
@@ -366,7 +362,7 @@ test "imports: config without imports section works as before" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config without imports section at all
@@ -394,7 +390,7 @@ test "imports: workflows can be imported" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create imported file with workflow
@@ -438,7 +434,7 @@ test "imports: profiles can be imported" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create imported file with profile (dotted-table syntax — see
@@ -479,7 +475,7 @@ test "imports: main config preserves its own tasks/workflows/profiles" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create imported file
@@ -532,7 +528,7 @@ test "imports: dependencies work across imported tasks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create imported file with setup task
@@ -569,7 +565,7 @@ test "imports: imported task environment variables accessible" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create imported file with environment variable
@@ -606,7 +602,7 @@ test "imports: config with both [imports] and direct tasks section" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create imported file

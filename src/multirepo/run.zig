@@ -1,4 +1,6 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const environ = @import("../util/environ.zig");
 const types = @import("../config/types.zig");
 const RepoWorkspaceConfig = types.RepoWorkspaceConfig;
 const repo_graph = @import("graph.zig");
@@ -57,6 +59,7 @@ pub const RepoTaskResult = struct {
 ///
 /// Returns a list of results (one per repository).
 pub fn runTaskAcrossRepos(
+    io: std.Io,
     allocator: std.mem.Allocator,
     workspace_config: *const RepoWorkspaceConfig,
     task_name: []const u8,
@@ -76,11 +79,11 @@ pub fn runTaskAcrossRepos(
     }
 
     // Filter repositories based on options
-    var filtered_repos = std.ArrayList([]const u8){};
+    var filtered_repos = std.ArrayList([]const u8).empty;
     defer filtered_repos.deinit(allocator);
 
     for (sorted_repos) |repo_name| {
-        if (try shouldRunInRepo(allocator, &graph, repo_name, options)) {
+        if (try shouldRunInRepo(io, allocator, &graph, repo_name, options)) {
             try filtered_repos.append(allocator, repo_name);
         }
     }
@@ -110,7 +113,7 @@ pub fn runTaskAcrossRepos(
     }
 
     // Execute task in each repository
-    var results = std.ArrayList(RepoTaskResult){};
+    var results = std.ArrayList(RepoTaskResult).empty;
     errdefer {
         for (results.items) |*r| r.deinit(allocator);
         results.deinit(allocator);
@@ -126,6 +129,7 @@ pub fn runTaskAcrossRepos(
         }
 
         const result = try runTaskInRepo(
+            io,
             allocator,
             node.path,
             task_name,
@@ -156,6 +160,7 @@ pub fn runTaskAcrossRepos(
 
 /// Check if a repository has git changes compared to a base reference.
 fn hasGitChanges(
+    io: std.Io,
     allocator: std.mem.Allocator,
     repo_path: []const u8,
     base_ref: []const u8,
@@ -163,13 +168,14 @@ fn hasGitChanges(
     // Check for uncommitted changes first (working directory + staged)
     {
         const args = [_][]const u8{ "git", "diff", "--quiet" };
-        var child = std.process.Child.init(&args, allocator);
-        child.cwd = repo_path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        child.spawn() catch return false;
-        const term = child.wait() catch return false;
-        if (term == .Exited and term.Exited == 1) {
+        var child = subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = repo_path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        }) catch return false;
+        const term = child.wait(io) catch return false;
+        if (term == .exited and term.exited == 1) {
             return true; // Has uncommitted changes
         }
     }
@@ -177,13 +183,14 @@ fn hasGitChanges(
     // Check for staged changes
     {
         const args = [_][]const u8{ "git", "diff", "--quiet", "--cached" };
-        var child = std.process.Child.init(&args, allocator);
-        child.cwd = repo_path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        child.spawn() catch return false;
-        const term = child.wait() catch return false;
-        if (term == .Exited and term.Exited == 1) {
+        var child = subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = repo_path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        }) catch return false;
+        const term = child.wait(io) catch return false;
+        if (term == .exited and term.exited == 1) {
             return true; // Has staged changes
         }
     }
@@ -195,13 +202,14 @@ fn hasGitChanges(
         defer allocator.free(diff_spec);
 
         const args = [_][]const u8{ "git", "diff", "--quiet", diff_spec };
-        var child = std.process.Child.init(&args, allocator);
-        child.cwd = repo_path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        child.spawn() catch return false;
-        const term = child.wait() catch return false;
-        if (term == .Exited and term.Exited == 1) {
+        var child = subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = repo_path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        }) catch return false;
+        const term = child.wait(io) catch return false;
+        if (term == .exited and term.exited == 1) {
             return true; // Has committed changes
         }
     }
@@ -211,6 +219,7 @@ fn hasGitChanges(
 
 /// Determine if a task should run in a specific repository.
 fn shouldRunInRepo(
+    io: std.Io,
     allocator: std.mem.Allocator,
     graph: *const RepoGraph,
     repo_name: []const u8,
@@ -233,7 +242,7 @@ fn shouldRunInRepo(
 
     // Filter by tags
     if (options.tags) |tags_str| {
-        var required_tags = std.ArrayList([]const u8){};
+        var required_tags = std.ArrayList([]const u8).empty;
         defer required_tags.deinit(allocator);
 
         var iter = std.mem.tokenizeScalar(u8, tags_str, ',');
@@ -261,7 +270,7 @@ fn shouldRunInRepo(
 
         // Get changed files in this repo
         const repo_path = node.path;
-        const changed = try hasGitChanges(allocator, repo_path, base_ref);
+        const changed = try hasGitChanges(io, allocator, repo_path, base_ref);
 
         return changed;
     }
@@ -271,6 +280,7 @@ fn shouldRunInRepo(
 
 /// Run a task in a single repository.
 fn runTaskInRepo(
+    io: std.Io,
     allocator: std.mem.Allocator,
     repo_path: []const u8,
     task_name: []const u8,
@@ -281,19 +291,19 @@ fn runTaskInRepo(
     _ = options;
     _ = w;
     _ = ew;
-    const start_time = std.time.milliTimestamp();
+    const start_time = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Load config from repo
     const config_path = try std.fs.path.join(allocator, &.{ repo_path, "zr.toml" });
     defer allocator.free(config_path);
 
-    var config = loader.loadFromFile(allocator, config_path) catch |err| {
+    var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
         const error_msg = try std.fmt.allocPrint(allocator, "failed to load config: {s}", .{@errorName(err)});
         return RepoTaskResult{
             .repo_name = try allocator.dupe(u8, std.fs.path.basename(repo_path)),
             .task_name = try allocator.dupe(u8, task_name),
             .success = false,
-            .duration_ms = @intCast(std.time.milliTimestamp() - start_time),
+            .duration_ms = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds() - start_time),
             .error_message = error_msg,
         };
     };
@@ -306,7 +316,7 @@ fn runTaskInRepo(
             .repo_name = try allocator.dupe(u8, std.fs.path.basename(repo_path)),
             .task_name = try allocator.dupe(u8, task_name),
             .success = false,
-            .duration_ms = @intCast(std.time.milliTimestamp() - start_time),
+            .duration_ms = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds() - start_time),
             .error_message = error_msg,
         };
     };
@@ -315,55 +325,55 @@ fn runTaskInRepo(
     const cwd = try std.fs.path.resolve(allocator, &.{repo_path});
     defer allocator.free(cwd);
 
-    var process = std.process.Child.init(&.{ "sh", "-c", task.cmd }, allocator);
-    process.cwd = cwd;
-
     // Set environment variables
-    var maybe_env_map: ?std.process.EnvMap = null;
+    var maybe_env_map: ?std.process.Environ.Map = null;
     defer if (maybe_env_map) |*m| m.deinit();
 
     if (task.env.len > 0) {
-        maybe_env_map = try std.process.getEnvMap(allocator);
+        maybe_env_map = try environ.createMap(allocator);
 
         // Add task env vars
         for (task.env) |kv| {
             try maybe_env_map.?.put(kv[0], kv[1]);
         }
-
-        process.env_map = &maybe_env_map.?;
     }
 
     // Capture stdout/stderr
-    process.stdout_behavior = .Pipe;
-    process.stderr_behavior = .Pipe;
 
-    const spawn_result = process.spawn();
-    if (spawn_result) |_| {
+    const spawn_result = subprocess.spawn(io, allocator, .{
+        .argv = &.{ "sh", "-c", task.cmd },
+        .cwd = cwd,
+        .env_map = if (maybe_env_map) |*map| map else null,
+        .stdout = .pipe,
+        .stderr = .pipe,
+    });
+    if (spawn_result) |spawned| {
+        var process = spawned;
         // Wait for completion
-        const term = process.wait() catch |err| {
+        const term = process.wait(io) catch |err| {
             const error_msg = try std.fmt.allocPrint(allocator, "wait failed: {s}", .{@errorName(err)});
             return RepoTaskResult{
                 .repo_name = try allocator.dupe(u8, std.fs.path.basename(repo_path)),
                 .task_name = try allocator.dupe(u8, task_name),
                 .success = false,
-                .duration_ms = @intCast(std.time.milliTimestamp() - start_time),
+                .duration_ms = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds() - start_time),
                 .error_message = error_msg,
             };
         };
 
         const success = switch (term) {
-            .Exited => |code| code == 0,
+            .exited => |code| code == 0,
             else => false,
         };
 
-        const duration_ms: u64 = @intCast(std.time.milliTimestamp() - start_time);
+        const duration_ms: u64 = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds() - start_time);
 
         return RepoTaskResult{
             .repo_name = try allocator.dupe(u8, std.fs.path.basename(repo_path)),
             .task_name = try allocator.dupe(u8, task_name),
             .success = success,
             .duration_ms = duration_ms,
-            .error_message = if (!success) try std.fmt.allocPrint(allocator, "exit code: {}", .{term}) else null,
+            .error_message = if (!success) try std.fmt.allocPrint(allocator, "exit code: {any}", .{term}) else null,
         };
     } else |err| {
         const error_msg = try std.fmt.allocPrint(allocator, "spawn failed: {s}", .{@errorName(err)});
@@ -371,7 +381,7 @@ fn runTaskInRepo(
             .repo_name = try allocator.dupe(u8, std.fs.path.basename(repo_path)),
             .task_name = try allocator.dupe(u8, task_name),
             .success = false,
-            .duration_ms = @intCast(std.time.milliTimestamp() - start_time),
+            .duration_ms = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds() - start_time),
             .error_message = error_msg,
         };
     }
@@ -392,6 +402,7 @@ test "RunOptions defaults" {
 }
 
 test "shouldRunInRepo - no filters" {
+    const io = std.testing.io;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -409,11 +420,12 @@ test "shouldRunInRepo - no filters" {
     try graph.nodes.put(node.name, node);
 
     const options = RunOptions{};
-    const result = try shouldRunInRepo(allocator, &graph, "test-repo", options);
+    const result = try shouldRunInRepo(io, allocator, &graph, "test-repo", options);
     try std.testing.expectEqual(true, result);
 }
 
 test "shouldRunInRepo - filter by repo name" {
+    const io = std.testing.io;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -441,19 +453,20 @@ test "shouldRunInRepo - filter by repo name" {
 
     var options = RunOptions{ .repos = "repo-a,repo-b" };
 
-    const result_a = try shouldRunInRepo(allocator, &graph, "repo-a", options);
+    const result_a = try shouldRunInRepo(io, allocator, &graph, "repo-a", options);
     try std.testing.expectEqual(true, result_a);
 
-    const result_b = try shouldRunInRepo(allocator, &graph, "repo-b", options);
+    const result_b = try shouldRunInRepo(io, allocator, &graph, "repo-b", options);
     try std.testing.expectEqual(true, result_b);
 
     // Test exclusion
     options.repos = "repo-a";
-    const result_excluded = try shouldRunInRepo(allocator, &graph, "repo-b", options);
+    const result_excluded = try shouldRunInRepo(io, allocator, &graph, "repo-b", options);
     try std.testing.expectEqual(false, result_excluded);
 }
 
 test "shouldRunInRepo - filter by tags" {
+    const io = std.testing.io;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -487,14 +500,15 @@ test "shouldRunInRepo - filter by tags" {
 
     const options = RunOptions{ .tags = "backend" };
 
-    const result_api = try shouldRunInRepo(allocator, &graph, "api", options);
+    const result_api = try shouldRunInRepo(io, allocator, &graph, "api", options);
     try std.testing.expectEqual(true, result_api);
 
-    const result_web = try shouldRunInRepo(allocator, &graph, "web", options);
+    const result_web = try shouldRunInRepo(io, allocator, &graph, "web", options);
     try std.testing.expectEqual(false, result_web);
 }
 
 test "hasGitChanges - repo with changes" {
+    const io = std.testing.io;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -506,85 +520,91 @@ test "hasGitChanges - repo with changes" {
     // Initialize git repo
     {
         const args = [_][]const u8{ "git", "init" };
-        var child = std.process.Child.init(&args, allocator);
         var buf: [1024]u8 = undefined;
-        const path = try dir.realpath(".", &buf);
-        child.cwd = path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        try child.spawn();
-        _ = try child.wait();
+        const path = buf[0..try dir.realPathFile(io, ".", &buf)];
+        var child = try subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        _ = try child.wait(io);
     }
 
     // Configure git user for this repo
     {
         const args = [_][]const u8{ "git", "config", "user.name", "Test User" };
-        var child = std.process.Child.init(&args, allocator);
         var buf: [1024]u8 = undefined;
-        const path = try dir.realpath(".", &buf);
-        child.cwd = path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        try child.spawn();
-        _ = try child.wait();
+        const path = buf[0..try dir.realPathFile(io, ".", &buf)];
+        var child = try subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        _ = try child.wait(io);
     }
     {
         const args = [_][]const u8{ "git", "config", "user.email", "test@example.com" };
-        var child = std.process.Child.init(&args, allocator);
         var buf: [1024]u8 = undefined;
-        const path = try dir.realpath(".", &buf);
-        child.cwd = path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        try child.spawn();
-        _ = try child.wait();
+        const path = buf[0..try dir.realPathFile(io, ".", &buf)];
+        var child = try subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        _ = try child.wait(io);
     }
 
     // Create initial commit
     {
-        const file = try dir.createFile("test.txt", .{});
-        defer file.close();
-        try file.writeAll("initial");
+        const file = try dir.createFile(io, "test.txt", .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, "initial");
     }
     {
         const args = [_][]const u8{ "git", "add", "test.txt" };
-        var child = std.process.Child.init(&args, allocator);
         var buf: [1024]u8 = undefined;
-        const path = try dir.realpath(".", &buf);
-        child.cwd = path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        try child.spawn();
-        _ = try child.wait();
+        const path = buf[0..try dir.realPathFile(io, ".", &buf)];
+        var child = try subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        _ = try child.wait(io);
     }
     {
         const args = [_][]const u8{ "git", "commit", "-m", "initial" };
-        var child = std.process.Child.init(&args, allocator);
         var buf: [1024]u8 = undefined;
-        const path = try dir.realpath(".", &buf);
-        child.cwd = path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        try child.spawn();
-        _ = try child.wait();
+        const path = buf[0..try dir.realPathFile(io, ".", &buf)];
+        var child = try subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        _ = try child.wait(io);
     }
 
     // Make a change
     {
-        const file = try dir.createFile("test.txt", .{});
-        defer file.close();
-        try file.writeAll("changed");
+        const file = try dir.createFile(io, "test.txt", .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, "changed");
     }
 
     var buf: [1024]u8 = undefined;
-    const path = try dir.realpath(".", &buf);
+    const path = buf[0..try dir.realPathFile(io, ".", &buf)];
 
     // Check if there are changes (should be true)
-    const has_changes = try hasGitChanges(allocator, path, "HEAD");
+    const has_changes = try hasGitChanges(io, allocator, path, "HEAD");
     try std.testing.expectEqual(true, has_changes);
 }
 
 test "hasGitChanges - repo without changes" {
+    const io = std.testing.io;
     var arena = std.heap.ArenaAllocator.init(std.testing.allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -596,73 +616,78 @@ test "hasGitChanges - repo without changes" {
     // Initialize git repo
     {
         const args = [_][]const u8{ "git", "init" };
-        var child = std.process.Child.init(&args, allocator);
         var buf: [1024]u8 = undefined;
-        const path = try dir.realpath(".", &buf);
-        child.cwd = path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        try child.spawn();
-        _ = try child.wait();
+        const path = buf[0..try dir.realPathFile(io, ".", &buf)];
+        var child = try subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        _ = try child.wait(io);
     }
 
     // Configure git user for this repo
     {
         const args = [_][]const u8{ "git", "config", "user.name", "Test User" };
-        var child = std.process.Child.init(&args, allocator);
         var buf: [1024]u8 = undefined;
-        const path = try dir.realpath(".", &buf);
-        child.cwd = path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        try child.spawn();
-        _ = try child.wait();
+        const path = buf[0..try dir.realPathFile(io, ".", &buf)];
+        var child = try subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        _ = try child.wait(io);
     }
     {
         const args = [_][]const u8{ "git", "config", "user.email", "test@example.com" };
-        var child = std.process.Child.init(&args, allocator);
         var buf: [1024]u8 = undefined;
-        const path = try dir.realpath(".", &buf);
-        child.cwd = path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        try child.spawn();
-        _ = try child.wait();
+        const path = buf[0..try dir.realPathFile(io, ".", &buf)];
+        var child = try subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        _ = try child.wait(io);
     }
 
     // Create initial commit
     {
-        const file = try dir.createFile("test.txt", .{});
-        defer file.close();
-        try file.writeAll("initial");
+        const file = try dir.createFile(io, "test.txt", .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, "initial");
     }
     {
         const args = [_][]const u8{ "git", "add", "test.txt" };
-        var child = std.process.Child.init(&args, allocator);
         var buf: [1024]u8 = undefined;
-        const path = try dir.realpath(".", &buf);
-        child.cwd = path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        try child.spawn();
-        _ = try child.wait();
+        const path = buf[0..try dir.realPathFile(io, ".", &buf)];
+        var child = try subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        _ = try child.wait(io);
     }
     {
         const args = [_][]const u8{ "git", "commit", "-m", "initial" };
-        var child = std.process.Child.init(&args, allocator);
         var buf: [1024]u8 = undefined;
-        const path = try dir.realpath(".", &buf);
-        child.cwd = path;
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-        try child.spawn();
-        _ = try child.wait();
+        const path = buf[0..try dir.realPathFile(io, ".", &buf)];
+        var child = try subprocess.spawn(io, allocator, .{
+            .argv = &args,
+            .cwd = path,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
+        _ = try child.wait(io);
     }
 
     var buf: [1024]u8 = undefined;
-    const path = try dir.realpath(".", &buf);
+    const path = buf[0..try dir.realPathFile(io, ".", &buf)];
 
     // Check if there are changes (should be false - no changes made)
-    const has_changes = try hasGitChanges(allocator, path, "HEAD");
+    const has_changes = try hasGitChanges(io, allocator, path, "HEAD");
     try std.testing.expectEqual(false, has_changes);
 }

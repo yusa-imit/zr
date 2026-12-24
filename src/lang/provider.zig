@@ -7,6 +7,7 @@
 //! `ProjectInfo` are owned by whichever provider function returned them.
 
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
 const builtin = @import("builtin");
 const types = @import("../toolchain/types.zig");
 const ToolVersion = types.ToolVersion;
@@ -69,7 +70,7 @@ pub const LanguageProvider = struct {
     resolveDownloadUrl: *const fn (allocator: std.mem.Allocator, version: ToolVersion, platform: PlatformInfo) anyerror!DownloadSpec,
 
     /// Function to fetch latest version from registry
-    fetchLatestVersion: *const fn (allocator: std.mem.Allocator) anyerror!ToolVersion,
+    fetchLatestVersion: *const fn (io: std.Io, allocator: std.mem.Allocator) anyerror!ToolVersion,
 
     /// Function to get binary path within toolchain directory
     /// e.g., for Node: "bin/node", for Python: "bin/python3"
@@ -80,11 +81,11 @@ pub const LanguageProvider = struct {
     getEnvironmentVars: ?*const fn (allocator: std.mem.Allocator, install_dir: []const u8) anyerror!std.StringHashMap([]const u8),
 
     /// Detect if this language is used in a project directory
-    detectProject: *const fn (allocator: std.mem.Allocator, dir_path: []const u8) anyerror!ProjectInfo,
+    detectProject: *const fn (io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) anyerror!ProjectInfo,
 
     /// Extract common tasks from project (e.g., npm scripts, Makefile targets)
     /// Returns null if not implemented
-    extractTasks: ?*const fn (allocator: std.mem.Allocator, dir_path: []const u8) anyerror![]TaskSuggestion,
+    extractTasks: ?*const fn (io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) anyerror![]TaskSuggestion,
 
     /// Suggested task for auto-generation
     pub const TaskSuggestion = struct {
@@ -95,21 +96,20 @@ pub const LanguageProvider = struct {
 };
 
 /// Helper function to fetch URL content using curl
-pub fn fetchUrl(allocator: std.mem.Allocator, url: []const u8) ![]const u8 {
+pub fn fetchUrl(io: std.Io, allocator: std.mem.Allocator, url: []const u8) ![]const u8 {
     var argv = [_][]const u8{
         "curl",
         "-sL", // silent, follow redirects
         url,
     };
 
-    const result = try std.process.Child.run(.{
-        .allocator = allocator,
+    const result = try subprocess.run(io, allocator, .{
         .argv = &argv,
     });
 
     defer allocator.free(result.stderr);
 
-    if (result.term.Exited != 0) {
+    if (result.term.exited != 0) {
         allocator.free(result.stdout);
         return error.CurlFailed;
     }

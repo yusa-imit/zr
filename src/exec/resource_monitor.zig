@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const Allocator = std.mem.Allocator;
 const platform = @import("../util/platform.zig");
 
@@ -44,7 +45,7 @@ pub const TimeWindow = enum {
     pub fn durationMs(self: TimeWindow) i64 {
         return switch (self) {
             .five_minutes => 5 * 60 * 1000, // 5 minutes
-            .one_hour => 60 * 60 * 1000,     // 1 hour
+            .one_hour => 60 * 60 * 1000, // 1 hour
             .twenty_four_hours => 24 * 60 * 60 * 1000, // 24 hours
         };
     }
@@ -194,10 +195,10 @@ pub const ResourceMonitor = struct {
 
     /// Get aggregated metrics over a specific time window
     /// Returns null if no metrics are available in the window
-    pub fn getWindowedMetrics(self: *const Self, window: TimeWindow) ?WindowedMetrics {
+    pub fn getWindowedMetrics(self: *const Self, io: std.Io, window: TimeWindow) ?WindowedMetrics {
         if (self.metrics_buffer.items.len == 0) return null;
 
-        const now = std.time.milliTimestamp();
+        const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
         const window_duration_ms = window.durationMs();
         const window_start_ms = now - window_duration_ms;
 
@@ -242,29 +243,29 @@ pub const ResourceMonitor = struct {
 
     /// Get multiple windowed metrics at once (5min, 1hr, 24hr)
     /// Returns a struct with all three windows
-    pub fn getAllWindowedMetrics(self: *const Self) struct {
+    pub fn getAllWindowedMetrics(self: *const Self, io: std.Io) struct {
         five_min: ?WindowedMetrics,
         one_hour: ?WindowedMetrics,
         twenty_four_hr: ?WindowedMetrics,
     } {
         return .{
-            .five_min = self.getWindowedMetrics(.five_minutes),
-            .one_hour = self.getWindowedMetrics(.one_hour),
-            .twenty_four_hr = self.getWindowedMetrics(.twenty_four_hours),
+            .five_min = self.getWindowedMetrics(io, .five_minutes),
+            .one_hour = self.getWindowedMetrics(io, .one_hour),
+            .twenty_four_hr = self.getWindowedMetrics(io, .twenty_four_hours),
         };
     }
 };
 
 /// Collect current system resource metrics for a process
 /// If monitor is provided, CPU percentage is calculated using previous snapshots
-pub fn collectProcessMetrics(allocator: Allocator, pid: std.posix.pid_t, monitor: ?*ResourceMonitor) !ResourceMetrics {
+pub fn collectProcessMetrics(io: std.Io, allocator: Allocator, pid: std.posix.pid_t, monitor: ?*ResourceMonitor) !ResourceMetrics {
     const builtin = @import("builtin");
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     const os_tag = builtin.os.tag;
 
     if (os_tag == .linux) {
-        return collectLinuxMetrics(allocator, pid, now, monitor);
+        return collectLinuxMetrics(io, allocator, pid, now, monitor);
     } else if (os_tag == .macos) {
         return collectMacOSMetrics(allocator, pid, now, monitor);
     } else {
@@ -280,7 +281,7 @@ pub fn collectProcessMetrics(allocator: Allocator, pid: std.posix.pid_t, monitor
 }
 
 /// Collect metrics on Linux using /proc filesystem
-fn collectLinuxMetrics(allocator: Allocator, pid: std.posix.pid_t, now: i64, monitor: ?*ResourceMonitor) !ResourceMetrics {
+fn collectLinuxMetrics(io: std.Io, allocator: Allocator, pid: std.posix.pid_t, now: i64, monitor: ?*ResourceMonitor) !ResourceMetrics {
     var peak_memory_bytes: u64 = 0;
     var total_io_ops: u64 = 0;
     var memory_breakdown: ?MemoryBreakdown = null;
@@ -294,7 +295,7 @@ fn collectLinuxMetrics(allocator: Allocator, pid: std.posix.pid_t, now: i64, mon
     const status_path = try std.fs.path.join(allocator, &[_][]const u8{ "/proc", pid_str, "status" });
     defer allocator.free(status_path);
 
-    if (std.fs.cwd().readFileAlloc(allocator, status_path, 64 * 1024)) |status_content| {
+    if (fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, status_path, 64 * 1024)) |status_content| {
         defer allocator.free(status_content);
         // Try to get VmRSS (resident set size) - this is the current physical memory
         if (try extractStatusValue(status_content, "VmRSS:")) |vmrss_kb| {
@@ -312,7 +313,7 @@ fn collectLinuxMetrics(allocator: Allocator, pid: std.posix.pid_t, now: i64, mon
     const io_path = try std.fs.path.join(allocator, &[_][]const u8{ "/proc", pid_str, "io" });
     defer allocator.free(io_path);
 
-    if (std.fs.cwd().readFileAlloc(allocator, io_path, 8 * 1024)) |io_content| {
+    if (fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, io_path, 8 * 1024)) |io_content| {
         defer allocator.free(io_content);
         // Parse rchar (read chars) and wchar (write chars)
         if (try extractStatusValue(io_content, "rchar:")) |rchar| {
@@ -332,7 +333,7 @@ fn collectLinuxMetrics(allocator: Allocator, pid: std.posix.pid_t, now: i64, mon
         const stat_path = try std.fs.path.join(allocator, &[_][]const u8{ "/proc", pid_str, "stat" });
         defer allocator.free(stat_path);
 
-        if (std.fs.cwd().readFileAlloc(allocator, stat_path, 8 * 1024)) |stat_content| {
+        if (fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, stat_path, 8 * 1024)) |stat_content| {
             defer allocator.free(stat_content);
 
             // Parse /proc/[pid]/stat to get utime (field 14) and stime (field 15)
@@ -367,15 +368,73 @@ fn collectLinuxMetrics(allocator: Allocator, pid: std.posix.pid_t, now: i64, mon
     };
 }
 
+/// The parts of <sys/proc_info.h>, <libproc.h> and <mach/task_info.h> used below.
+const darwin = struct {
+    const KERN_SUCCESS: c_int = 0;
+    const MACH_TASK_BASIC_INFO: c_uint = 20;
+    const MACH_TASK_BASIC_INFO_COUNT: c_uint =
+        @sizeOf(mach_task_basic_info_data_t) / @sizeOf(c_uint);
+    const PROC_PIDTASKINFO: c_int = 4;
+
+    const mach_port_t = c_uint;
+    const mach_msg_type_number_t = c_uint;
+    const time_value_t = extern struct { seconds: c_int, microseconds: c_int };
+
+    const mach_task_basic_info_data_t = extern struct {
+        // The mach headers pack this struct to 4 bytes.
+        virtual_size: u64 align(4),
+        resident_size: u64 align(4),
+        resident_size_max: u64 align(4),
+        user_time: time_value_t,
+        system_time: time_value_t,
+        policy: c_int,
+        suspend_count: c_int,
+    };
+
+    const proc_taskinfo = extern struct {
+        pti_virtual_size: u64,
+        pti_resident_size: u64,
+        pti_total_user: u64,
+        pti_total_system: u64,
+        pti_threads_user: u64,
+        pti_threads_system: u64,
+        pti_policy: i32,
+        pti_faults: i32,
+        pti_pageins: i32,
+        pti_cow_faults: i32,
+        pti_messages_sent: i32,
+        pti_messages_received: i32,
+        pti_syscalls_mach: i32,
+        pti_syscalls_unix: i32,
+        pti_csw: i32,
+        pti_threadnum: i32,
+        pti_numrunning: i32,
+        pti_priority: i32,
+    };
+
+    const mach_task_self = std.c.mach_task_self;
+    const task_for_pid = std.c.task_for_pid;
+
+    extern "c" fn mach_port_deallocate(task: mach_port_t, name: mach_port_t) c_int;
+    extern "c" fn task_info(
+        task: mach_port_t,
+        flavor: c_uint,
+        info: [*]c_int,
+        count: *mach_msg_type_number_t,
+    ) c_int;
+    extern "c" fn proc_pidinfo(
+        pid: c_int,
+        flavor: c_int,
+        arg: u64,
+        buffer: ?*anyopaque,
+        buffer_size: c_int,
+    ) c_int;
+};
+
 /// Collect metrics on macOS using proc_pidinfo and task_info
 fn collectMacOSMetrics(_: Allocator, pid: std.posix.pid_t, now: i64, monitor: ?*ResourceMonitor) !ResourceMetrics {
     // macOS uses libproc and mach APIs
-    const c = @cImport({
-        @cInclude("sys/proc_info.h");
-        @cInclude("libproc.h");
-        @cInclude("mach/mach.h");
-        @cInclude("mach/task.h");
-    });
+    const c = darwin;
 
     var peak_memory_bytes: u64 = 0;
     var total_io_ops: u64 = 0;
@@ -420,7 +479,7 @@ fn collectMacOSMetrics(_: Allocator, pid: std.posix.pid_t, now: i64, monitor: ?*
     if (bytes_read == @sizeOf(c.proc_taskinfo)) {
         // task_info contains pti_total_user, pti_total_system (nanoseconds)
         // and pti_faults (page faults) - use faults as a proxy for I/O
-        total_io_ops = task_info.pti_faults;
+        total_io_ops = @intCast(@max(0, task_info.pti_faults));
 
         // CPU percentage calculation using pti_total_user and pti_total_system (already in nanoseconds)
         if (monitor) |mon| {
@@ -470,6 +529,7 @@ test "ResourceMonitor: start and stop monitoring" {
 }
 
 test "ResourceMonitor: record metrics" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 10);
     defer monitor.deinit();
@@ -480,7 +540,7 @@ test "ResourceMonitor: record metrics" {
         .peak_memory_bytes = 1024 * 1024,
         .avg_cpu_percent = 50.0,
         .total_io_ops = 100,
-        .timestamp_ms = std.time.milliTimestamp(),
+        .timestamp_ms = std.Io.Timestamp.now(io, .real).toMilliseconds(),
     };
 
     try monitor.recordMetrics(metrics);
@@ -492,6 +552,7 @@ test "ResourceMonitor: record metrics" {
 }
 
 test "ResourceMonitor: circular buffer overflow" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 3);
     defer monitor.deinit();
@@ -505,7 +566,7 @@ test "ResourceMonitor: circular buffer overflow" {
             .peak_memory_bytes = i * 1024,
             .avg_cpu_percent = @floatFromInt(i * 10),
             .total_io_ops = i,
-            .timestamp_ms = std.time.milliTimestamp(),
+            .timestamp_ms = std.Io.Timestamp.now(io, .real).toMilliseconds(),
         };
         try monitor.recordMetrics(metrics);
     }
@@ -559,6 +620,7 @@ test "ResourceMonitor: average metrics calculation" {
 }
 
 test "ResourceMonitor: clear metrics" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 10);
     defer monitor.deinit();
@@ -569,7 +631,7 @@ test "ResourceMonitor: clear metrics" {
         .peak_memory_bytes = 1000,
         .avg_cpu_percent = 10.0,
         .total_io_ops = 100,
-        .timestamp_ms = std.time.milliTimestamp(),
+        .timestamp_ms = std.Io.Timestamp.now(io, .real).toMilliseconds(),
     });
 
     try std.testing.expectEqual(@as(usize, 1), monitor.getMetrics().len);
@@ -823,13 +885,14 @@ test "parse /proc/[pid]/status: handles tab separators correctly" {
 }
 
 test "calculateCpuPercent: returns 0.0 for first measurement" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 10);
     defer monitor.deinit();
 
     const snapshot = CpuTimeSnapshot{
         .total_cpu_ns = 1_000_000_000, // 1 second of CPU time
-        .timestamp_ms = std.time.milliTimestamp(),
+        .timestamp_ms = std.Io.Timestamp.now(io, .real).toMilliseconds(),
     };
 
     const percent = try monitor.calculateCpuPercent(1234, snapshot);
@@ -962,7 +1025,7 @@ test "MemoryBreakdown: zero values" {
 test "MemoryBreakdown: large values" {
     const breakdown = MemoryBreakdown{
         .heap_memory_bytes = 1024 * 1024 * 1024, // 1 GB
-        .stack_memory_bytes = 8 * 1024 * 1024,   // 8 MB
+        .stack_memory_bytes = 8 * 1024 * 1024, // 8 MB
         .mapped_memory_bytes = 256 * 1024 * 1024, // 256 MB
     };
     try std.testing.expectEqual(@as(u64, 1024 * 1024 * 1024), breakdown.heap_memory_bytes);
@@ -1147,9 +1210,9 @@ test "MemoryBreakdown: macOS style initialization (resident_size)" {
     // On macOS, we extract from proc_pidinfo resident_size
     // For testing, demonstrate breakdown creation
     const breakdown = MemoryBreakdown{
-        .heap_memory_bytes = 2048 * 1024,     // Typical heap
-        .stack_memory_bytes = 8192,           // Typical stack
-        .mapped_memory_bytes = 512 * 1024,    // Typical mapped regions
+        .heap_memory_bytes = 2048 * 1024, // Typical heap
+        .stack_memory_bytes = 8192, // Typical stack
+        .mapped_memory_bytes = 512 * 1024, // Typical mapped regions
     };
 
     const total = breakdown.heap_memory_bytes + breakdown.stack_memory_bytes + breakdown.mapped_memory_bytes;
@@ -1234,22 +1297,24 @@ test "TimeWindow: twenty_four_hours duration" {
 }
 
 test "getWindowedMetrics: returns null for empty buffer" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 100);
     defer monitor.deinit();
 
-    const result = monitor.getWindowedMetrics(.five_minutes);
+    const result = monitor.getWindowedMetrics(io, .five_minutes);
     try std.testing.expect(result == null);
 }
 
 test "getWindowedMetrics: five_minutes window with recent metrics" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 100);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Add 3 metrics within the last 5 minutes
     try monitor.recordMetrics(.{
@@ -1273,7 +1338,7 @@ test "getWindowedMetrics: five_minutes window with recent metrics" {
         .timestamp_ms = now,
     });
 
-    const result = monitor.getWindowedMetrics(.five_minutes);
+    const result = monitor.getWindowedMetrics(io, .five_minutes);
     try std.testing.expect(result != null);
 
     const windowed = result.?;
@@ -1296,13 +1361,14 @@ test "getWindowedMetrics: five_minutes window with recent metrics" {
 }
 
 test "getWindowedMetrics: filters out old metrics" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 100);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Add old metric (10 minutes ago, outside 5-minute window)
     try monitor.recordMetrics(.{
@@ -1320,7 +1386,7 @@ test "getWindowedMetrics: filters out old metrics" {
         .timestamp_ms = now - (1 * 60 * 1000),
     });
 
-    const result = monitor.getWindowedMetrics(.five_minutes);
+    const result = monitor.getWindowedMetrics(io, .five_minutes);
     try std.testing.expect(result != null);
 
     const windowed = result.?;
@@ -1330,13 +1396,14 @@ test "getWindowedMetrics: filters out old metrics" {
 }
 
 test "getWindowedMetrics: one_hour window" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 100);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Add metric 30 minutes ago
     try monitor.recordMetrics(.{
@@ -1354,7 +1421,7 @@ test "getWindowedMetrics: one_hour window" {
         .timestamp_ms = now - (10 * 60 * 1000),
     });
 
-    const result = monitor.getWindowedMetrics(.one_hour);
+    const result = monitor.getWindowedMetrics(io, .one_hour);
     try std.testing.expect(result != null);
 
     const windowed = result.?;
@@ -1362,13 +1429,14 @@ test "getWindowedMetrics: one_hour window" {
 }
 
 test "getWindowedMetrics: twenty_four_hours window" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 1000);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Add metric 12 hours ago
     try monitor.recordMetrics(.{
@@ -1386,7 +1454,7 @@ test "getWindowedMetrics: twenty_four_hours window" {
         .timestamp_ms = now - (6 * 60 * 60 * 1000),
     });
 
-    const result = monitor.getWindowedMetrics(.twenty_four_hours);
+    const result = monitor.getWindowedMetrics(io, .twenty_four_hours);
     try std.testing.expect(result != null);
 
     const windowed = result.?;
@@ -1394,13 +1462,14 @@ test "getWindowedMetrics: twenty_four_hours window" {
 }
 
 test "getWindowedMetrics: peak values are correctly tracked" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 100);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Add metrics with varying values
     try monitor.recordMetrics(.{
@@ -1424,7 +1493,7 @@ test "getWindowedMetrics: peak values are correctly tracked" {
         .timestamp_ms = now - (1 * 60 * 1000),
     });
 
-    const result = monitor.getWindowedMetrics(.five_minutes);
+    const result = monitor.getWindowedMetrics(io, .five_minutes);
     try std.testing.expect(result != null);
 
     const windowed = result.?;
@@ -1443,13 +1512,14 @@ test "getWindowedMetrics: peak values are correctly tracked" {
 }
 
 test "getAllWindowedMetrics: returns all three windows" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 1000);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Add metrics at various time points
     try monitor.recordMetrics(.{
@@ -1473,7 +1543,7 @@ test "getAllWindowedMetrics: returns all three windows" {
         .timestamp_ms = now - (12 * 60 * 60 * 1000), // 12 hrs ago (in 24hr window)
     });
 
-    const all_windows = monitor.getAllWindowedMetrics();
+    const all_windows = monitor.getAllWindowedMetrics(io);
 
     // 5-minute window should have 1 metric
     try std.testing.expect(all_windows.five_min != null);
@@ -1489,13 +1559,14 @@ test "getAllWindowedMetrics: returns all three windows" {
 }
 
 test "getWindowedMetrics: window_start and window_end timestamps" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 100);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
     const first_timestamp = now - (3 * 60 * 1000);
 
     try monitor.recordMetrics(.{
@@ -1512,7 +1583,7 @@ test "getWindowedMetrics: window_start and window_end timestamps" {
         .timestamp_ms = now,
     });
 
-    const result = monitor.getWindowedMetrics(.five_minutes);
+    const result = monitor.getWindowedMetrics(io, .five_minutes);
     try std.testing.expect(result != null);
 
     const windowed = result.?;
@@ -1525,13 +1596,14 @@ test "getWindowedMetrics: window_start and window_end timestamps" {
 }
 
 test "getWindowedMetrics: all metrics outside window returns null" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 100);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Add old metrics (all outside 5-minute window)
     try monitor.recordMetrics(.{
@@ -1548,18 +1620,19 @@ test "getWindowedMetrics: all metrics outside window returns null" {
         .timestamp_ms = now - (20 * 60 * 1000), // 20 min ago
     });
 
-    const result = monitor.getWindowedMetrics(.five_minutes);
+    const result = monitor.getWindowedMetrics(io, .five_minutes);
     try std.testing.expect(result == null);
 }
 
 test "getWindowedMetrics: single metric in window" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 100);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     try monitor.recordMetrics(.{
         .peak_memory_bytes = 2000,
@@ -1568,7 +1641,7 @@ test "getWindowedMetrics: single metric in window" {
         .timestamp_ms = now,
     });
 
-    const result = monitor.getWindowedMetrics(.five_minutes);
+    const result = monitor.getWindowedMetrics(io, .five_minutes);
     try std.testing.expect(result != null);
 
     const windowed = result.?;
@@ -1580,13 +1653,14 @@ test "getWindowedMetrics: single metric in window" {
 }
 
 test "getWindowedMetrics: zero I/O operations" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 100);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     try monitor.recordMetrics(.{
         .peak_memory_bytes = 1000,
@@ -1595,7 +1669,7 @@ test "getWindowedMetrics: zero I/O operations" {
         .timestamp_ms = now,
     });
 
-    const result = monitor.getWindowedMetrics(.five_minutes);
+    const result = monitor.getWindowedMetrics(io, .five_minutes);
     try std.testing.expect(result != null);
 
     const windowed = result.?;
@@ -1603,13 +1677,14 @@ test "getWindowedMetrics: zero I/O operations" {
 }
 
 test "getWindowedMetrics: large number of samples" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var monitor = try ResourceMonitor.init(allocator, 1000);
     defer monitor.deinit();
 
     monitor.startMonitoring();
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Add 100 metrics within 5-minute window
     var i: usize = 0;
@@ -1622,7 +1697,7 @@ test "getWindowedMetrics: large number of samples" {
         });
     }
 
-    const result = monitor.getWindowedMetrics(.five_minutes);
+    const result = monitor.getWindowedMetrics(io, .five_minutes);
     try std.testing.expect(result != null);
 
     const windowed = result.?;

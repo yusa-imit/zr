@@ -9,7 +9,7 @@ const types = @import("types.zig");
 
 /// Generate YAML output for project context
 pub fn generateYamlOutput(allocator: std.mem.Allocator, ctx: *const types.ProjectContext) ![]const u8 {
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     errdefer output.deinit(allocator);
 
     const writer = output.writer(allocator);

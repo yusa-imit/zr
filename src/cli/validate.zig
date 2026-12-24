@@ -19,6 +19,7 @@ pub const ValidateOptions = struct {
 
 /// Validate the configuration file.
 pub fn cmdValidate(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     options: ValidateOptions,
@@ -34,6 +35,7 @@ pub fn cmdValidate(
 
     // Try to load and parse the config file
     var config = common.loadConfig(
+        io,
         allocator,
         config_path,
         null, // no profile for validation
@@ -67,7 +69,9 @@ pub fn cmdValidate(
 
         // Check task name validity (no spaces, reasonable length)
         if (std.mem.indexOf(u8, task_name, " ") != null) {
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "✗ Task '{s}': name contains spaces\n  Hint: Use underscores or hyphens instead\n\n",
                 .{task_name},
             );
@@ -75,7 +79,9 @@ pub fn cmdValidate(
         }
 
         if (task_name.len > 64) {
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "✗ Task '{s}': name too long ({d} characters, max 64)\n\n",
                 .{ task_name, task_name.len },
             );
@@ -87,7 +93,9 @@ pub fn cmdValidate(
         const has_deps = task.deps.len > 0;
 
         if (!has_cmd and !has_deps) {
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "✗ Task '{s}': must have 'cmd' or 'deps'\n  Hint: Add a command to execute or dependencies to orchestrate\n\n",
                 .{task_name},
             );
@@ -98,7 +106,9 @@ pub fn cmdValidate(
         if (has_cmd) {
             const trimmed = std.mem.trim(u8, task.cmd, &std.ascii.whitespace);
             if (trimmed.len == 0) {
-                try color.printError(err_writer, use_color,
+                try color.printError(
+                    err_writer,
+                    use_color,
                     "✗ Task '{s}': command is empty or whitespace-only\n  Hint: Remove 'cmd' field or provide a valid command\n\n",
                     .{task_name},
                 );
@@ -110,7 +120,7 @@ pub fn cmdValidate(
         for (task.deps) |dep_name| {
             if (config.tasks.get(dep_name) == null) {
                 // Missing dependency - suggest similar task names
-                var all_task_names_list = std.ArrayList([]const u8){};
+                var all_task_names_list = std.ArrayList([]const u8).empty;
                 defer all_task_names_list.deinit(allocator);
 
                 var dep_names_iter = config.tasks.iterator();
@@ -127,7 +137,9 @@ pub fn cmdValidate(
                 );
                 defer allocator.free(suggestions);
 
-                try color.printError(err_writer, use_color,
+                try color.printError(
+                    err_writer,
+                    use_color,
                     "✗ Task '{s}': dependency '{s}' not found\n",
                     .{ task_name, dep_name },
                 );
@@ -168,7 +180,9 @@ pub fn cmdValidate(
 
         // Check workflow has stages
         if (workflow.stages.len == 0) {
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "✗ Workflow '{s}': no stages defined\n  Hint: Add at least one [[workflows.{s}.stages]] section\n\n",
                 .{ workflow_name, workflow_name },
             );
@@ -184,7 +198,7 @@ pub fn cmdValidate(
             for (stage.tasks) |task_name| {
                 if (config.tasks.get(task_name) == null) {
                     // Missing task in workflow - suggest similar task names
-                    var all_task_names_list = std.ArrayList([]const u8){};
+                    var all_task_names_list = std.ArrayList([]const u8).empty;
                     defer all_task_names_list.deinit(allocator);
 
                     var wf_task_iter = config.tasks.iterator();
@@ -201,7 +215,9 @@ pub fn cmdValidate(
                     );
                     defer allocator.free(suggestions);
 
-                    try color.printError(err_writer, use_color,
+                    try color.printError(
+                        err_writer,
+                        use_color,
                         "✗ Workflow '{s}', stage {d}: task '{s}' not found\n",
                         .{ workflow_name, i, task_name },
                     );
@@ -224,7 +240,9 @@ pub fn cmdValidate(
 
                 // Check for duplicate task in this stage
                 if (stage_tasks.contains(task_name)) {
-                    try color.printError(err_writer, use_color,
+                    try color.printError(
+                        err_writer,
+                        use_color,
                         "✗ Workflow '{s}', stage {d}: task '{s}' appears multiple times\n  Hint: Remove duplicate task references\n\n",
                         .{ workflow_name, i, task_name },
                     );
@@ -237,7 +255,7 @@ pub fn cmdValidate(
     }
 
     // Check for circular dependencies using DAG
-    var all_task_names = std.ArrayList([]const u8){};
+    var all_task_names = std.ArrayList([]const u8).empty;
     defer all_task_names.deinit(allocator);
 
     var all_tasks_iter = config.tasks.iterator();
@@ -254,7 +272,9 @@ pub fn cmdValidate(
         for (task.deps) |dep_name| {
             dag.addEdge(task_name, dep_name) catch |err| {
                 if (err == error.CycleDetected) {
-                    try color.printError(err_writer, use_color,
+                    try color.printError(
+                        err_writer,
+                        use_color,
                         "✗ Circular dependency detected involving task '{s}'\n  Hint: Review your task dependencies to break the cycle\n\n",
                         .{task_name},
                     );
@@ -270,7 +290,9 @@ pub fn cmdValidate(
             // For validation, always add the edge (cycle detection doesn't depend on condition value)
             dag.addEdge(task_name, dep_if.task) catch |err| {
                 if (err == error.CycleDetected) {
-                    try color.printError(err_writer, use_color,
+                    try color.printError(
+                        err_writer,
+                        use_color,
                         "✗ Circular dependency detected involving task '{s}' (conditional)\n  Hint: Review your task dependencies to break the cycle\n\n",
                         .{task_name},
                     );
@@ -286,7 +308,9 @@ pub fn cmdValidate(
             if (config.tasks.contains(dep_name)) {
                 dag.addEdge(task_name, dep_name) catch |err| {
                     if (err == error.CycleDetected) {
-                        try color.printError(err_writer, use_color,
+                        try color.printError(
+                            err_writer,
+                            use_color,
                             "✗ Circular dependency detected involving task '{s}' (optional)\n  Hint: Review your task dependencies to break the cycle\n\n",
                             .{task_name},
                         );
@@ -358,8 +382,10 @@ pub fn cmdValidate(
                 var diag_ctx = expr.DiagContext.init(allocator);
                 defer diag_ctx.deinit();
 
-                expr.checkExpressionSyntax(allocator, condition, &diag_ctx) catch |err| {
-                    try color.printError(err_writer, use_color,
+                expr.checkExpressionSyntax(io, allocator, condition, &diag_ctx) catch |err| {
+                    try color.printError(
+                        err_writer,
+                        use_color,
                         "✗ Task '{s}': invalid expression syntax in 'condition'\n",
                         .{task_name},
                     );
@@ -377,8 +403,10 @@ pub fn cmdValidate(
                 var diag_ctx = expr.DiagContext.init(allocator);
                 defer diag_ctx.deinit();
 
-                expr.checkExpressionSyntax(allocator, dep_if.condition, &diag_ctx) catch |err| {
-                    try color.printError(err_writer, use_color,
+                expr.checkExpressionSyntax(io, allocator, dep_if.condition, &diag_ctx) catch |err| {
+                    try color.printError(
+                        err_writer,
+                        use_color,
                         "✗ Task '{s}': invalid expression syntax in 'deps_if' condition\n",
                         .{task_name},
                     );
@@ -461,7 +489,7 @@ pub fn cmdValidate(
         const hook_tasks = hook.tasks orelse continue;
         for (hook_tasks) |task_name| {
             if (config.tasks.get(task_name) == null) {
-                var all_task_names_list = std.ArrayList([]const u8){};
+                var all_task_names_list = std.ArrayList([]const u8).empty;
                 defer all_task_names_list.deinit(allocator);
                 var hook_task_iter = config.tasks.iterator();
                 while (hook_task_iter.next()) |e| {
@@ -475,7 +503,9 @@ pub fn cmdValidate(
                     3,
                 );
                 defer allocator.free(suggestions);
-                try color.printError(err_writer, use_color,
+                try color.printError(
+                    err_writer,
+                    use_color,
                     "✗ [settings].{s}: task '{s}' not found\n",
                     .{ hook.field, task_name },
                 );
@@ -489,7 +519,9 @@ pub fn cmdValidate(
                     }
                     try err_writer.writeAll("?\n\n");
                 } else {
-                    try color.printDim(err_writer, use_color,
+                    try color.printDim(
+                        err_writer,
+                        use_color,
                         "  Hint: Add a '[tasks.{s}]' section or fix the task name\n\n",
                         .{task_name},
                     );
@@ -503,7 +535,9 @@ pub fn cmdValidate(
     for (config.plugins) |plugin| {
         // Check required fields
         if (plugin.source.len == 0) {
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "✗ Plugin '{s}': missing 'source' field\n  Hint: Add 'source = \"git:https://...\"' or 'source = \"./path/to/plugin\"'\n\n",
                 .{plugin.name},
             );
@@ -711,6 +745,7 @@ fn printSchema(w: *std.Io.Writer, use_color: bool) !void {
 // ---------------------------------------------------------------------------
 
 test "cmdValidate: valid config returns success" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -725,9 +760,9 @@ test "cmdValidate: valid config returns success" {
         \\cmd = "echo test"
         \\deps = ["build"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -738,12 +773,13 @@ test "cmdValidate: valid config returns success" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 0), result);
 }
 
 test "cmdValidate: missing dependency fails validation" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -754,9 +790,9 @@ test "cmdValidate: missing dependency fails validation" {
         \\cmd = "echo test"
         \\deps = ["nonexistent"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -767,12 +803,13 @@ test "cmdValidate: missing dependency fails validation" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 1), result);
 }
 
 test "cmdValidate: task with spaces in name warns" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -782,9 +819,9 @@ test "cmdValidate: task with spaces in name warns" {
         \\[tasks."bad task"]
         \\cmd = "echo test"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -795,13 +832,14 @@ test "cmdValidate: task with spaces in name warns" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     // Should fail due to spaces in task name
     try std.testing.expectEqual(@as(u8, 1), result);
 }
 
 test "cmdValidate: workflow with invalid task reference fails" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -815,9 +853,9 @@ test "cmdValidate: workflow with invalid task reference fails" {
         \\[[workflows.test.stages]]
         \\tasks = ["build", "nonexistent"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -828,13 +866,14 @@ test "cmdValidate: workflow with invalid task reference fails" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     // Should fail due to nonexistent task in workflow
     try std.testing.expectEqual(@as(u8, 1), result);
 }
 
 test "cmdValidate: strict mode treats warnings as errors" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -847,7 +886,7 @@ test "cmdValidate: strict mode treats warnings as errors" {
     // expect --strict to pass on similarly minimal configs. Use a deep
     // dependency chain (>10 levels) instead: a real warning_count-tracked
     // issue that genuinely should fail --strict.
-    var toml_buf = std.ArrayList(u8){};
+    var toml_buf = std.ArrayList(u8).empty;
     defer toml_buf.deinit(allocator);
     const w = toml_buf.writer(allocator);
     try w.writeAll("[tasks.task0]\ncmd = \"echo task0\"\n\n");
@@ -855,9 +894,9 @@ test "cmdValidate: strict mode treats warnings as errors" {
     while (i < 12) : (i += 1) {
         try w.print("[tasks.task{d}]\ncmd = \"echo task{d}\"\ndeps = [\"task{d}\"]\n\n", .{ i, i, i - 1 });
     }
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_buf.items });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_buf.items });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -868,7 +907,7 @@ test "cmdValidate: strict mode treats warnings as errors" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{ .strict = true }, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{ .strict = true }, &out_w, &err_w, false);
 
     // Should fail with warnings in strict mode (warnings treated as errors)
     try std.testing.expectEqual(@as(u8, 1), result);
@@ -879,6 +918,7 @@ test "cmdValidate: strict mode treats warnings as errors" {
 }
 
 test "cmdValidate: schema output" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [8192]u8 = undefined;
@@ -886,7 +926,7 @@ test "cmdValidate: schema output" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, "dummy.toml", .{ .show_schema = true }, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, "dummy.toml", .{ .show_schema = true }, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 0), result);
 
@@ -896,6 +936,7 @@ test "cmdValidate: schema output" {
 }
 
 test "cmdValidate: whitespace-only command fails" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -905,9 +946,9 @@ test "cmdValidate: whitespace-only command fails" {
         \\[tasks.build]
         \\cmd = "   "
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -918,7 +959,7 @@ test "cmdValidate: whitespace-only command fails" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 1), result);
     const err_str = err_buf[0..err_w.end];
@@ -926,6 +967,7 @@ test "cmdValidate: whitespace-only command fails" {
 }
 
 test "cmdValidate: duplicate task in workflow stage fails" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -940,9 +982,9 @@ test "cmdValidate: duplicate task in workflow stage fails" {
         \\name = "test"
         \\tasks = ["build", "build"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -953,7 +995,7 @@ test "cmdValidate: duplicate task in workflow stage fails" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 1), result);
     const err_str = err_buf[0..err_w.end];
@@ -961,6 +1003,7 @@ test "cmdValidate: duplicate task in workflow stage fails" {
 }
 
 test "cmdValidate: deps_if with valid task passes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -974,9 +1017,9 @@ test "cmdValidate: deps_if with valid task passes" {
         \\cmd = "echo build"
         \\deps_if = [{ task = "lint", condition = "platform.is_linux" }]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -987,12 +1030,13 @@ test "cmdValidate: deps_if with valid task passes" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 0), result);
 }
 
 test "cmdValidate: deps_if with missing task passes (no validation)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1003,9 +1047,9 @@ test "cmdValidate: deps_if with missing task passes (no validation)" {
         \\cmd = "echo build"
         \\deps_if = [{ task = "missing_task", condition = "platform.is_linux" }]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1016,13 +1060,14 @@ test "cmdValidate: deps_if with missing task passes (no validation)" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     // deps_if are not validated for existence (by design), so this should pass
     try std.testing.expectEqual(@as(u8, 0), result);
 }
 
 test "cmdValidate: deps_if with multiple conditions passes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1039,9 +1084,9 @@ test "cmdValidate: deps_if with multiple conditions passes" {
         \\cmd = "echo build"
         \\deps_if = [{ task = "lint", condition = "platform.is_linux" }, { task = "test", condition = "env.CI == '1'" }]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1052,12 +1097,13 @@ test "cmdValidate: deps_if with multiple conditions passes" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 0), result);
 }
 
 test "cmdValidate: deps_optional with existing task passes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1071,9 +1117,9 @@ test "cmdValidate: deps_optional with existing task passes" {
         \\cmd = "echo build"
         \\deps_optional = ["format"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1084,12 +1130,13 @@ test "cmdValidate: deps_optional with existing task passes" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 0), result);
 }
 
 test "cmdValidate: deps_optional with missing task passes (ignored)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1100,9 +1147,9 @@ test "cmdValidate: deps_optional with missing task passes (ignored)" {
         \\cmd = "echo build"
         \\deps_optional = ["missing_task"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1113,12 +1160,13 @@ test "cmdValidate: deps_optional with missing task passes (ignored)" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 0), result);
 }
 
 test "cmdValidate: deps_optional with multiple tasks passes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1135,9 +1183,9 @@ test "cmdValidate: deps_optional with multiple tasks passes" {
         \\cmd = "echo build"
         \\deps_optional = ["format", "lint", "missing_task"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -1148,13 +1196,14 @@ test "cmdValidate: deps_optional with multiple tasks passes" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
     // Should pass - format and lint exist, missing_task is ignored
     try std.testing.expectEqual(@as(u8, 0), result);
 }
 
 test "cmdValidate: before_all referencing missing task produces error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1167,9 +1216,9 @@ test "cmdValidate: before_all referencing missing task produces error" {
         \\[tasks.build]
         \\cmd = "echo build"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
     defer allocator.free(config_path);
@@ -1179,7 +1228,7 @@ test "cmdValidate: before_all referencing missing task produces error" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
     try std.testing.expect(result != 0);
     const err_output = err_buf[0..err_w.end];
     try std.testing.expect(std.mem.indexOf(u8, err_output, "before_all") != null);
@@ -1187,6 +1236,7 @@ test "cmdValidate: before_all referencing missing task produces error" {
 }
 
 test "cmdValidate: lifecycle hooks referencing existing tasks passes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -1210,9 +1260,9 @@ test "cmdValidate: lifecycle hooks referencing existing tasks passes" {
         \\[tasks.build]
         \\cmd = "echo build"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
     defer allocator.free(config_path);
@@ -1222,6 +1272,6 @@ test "cmdValidate: lifecycle hooks referencing existing tasks passes" {
     var out_w = std.Io.Writer.fixed(&out_buf);
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const result = try cmdValidate(allocator, config_path, .{}, &out_w, &err_w, false);
+    const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), result);
 }

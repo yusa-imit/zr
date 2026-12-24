@@ -65,7 +65,7 @@ const styles = struct {
 /// Enables Windows Virtual Terminal Processing for ANSI color support.
 /// On Windows, this must be called before using ANSI codes.
 /// Returns true if ANSI codes are supported (always true on non-Windows).
-fn enableWindowsAnsiSupport(file: std.fs.File) bool {
+fn enableWindowsAnsiSupport(file: std.Io.File) bool {
     if (comptime builtin.os.tag != .windows) {
         return true;
     }
@@ -98,7 +98,7 @@ fn enableWindowsAnsiSupport(file: std.fs.File) bool {
 /// Returns true if the given file descriptor appears to be a TTY
 /// and supports ANSI color codes.
 /// On Windows, this also enables Virtual Terminal Processing.
-pub fn isTty(file: std.fs.File) bool {
+pub fn isTty(file: std.Io.File) bool {
     // Cross-platform TTY detection
     // Note: sailor.term.isatty() exists but doesn't handle std.fs.File.handle correctly
     // for cross-compilation (expects posix.fd_t not Windows HANDLE). Keep local impl.
@@ -130,7 +130,6 @@ pub fn isTty(file: std.fs.File) bool {
 }
 
 /// Semantic print helpers. Pass `use_color = isTty(stdout)` from caller.
-
 pub fn printSuccess(w: *std.Io.Writer, use_color: bool, comptime fmt: []const u8, args: anytype) !void {
     if (use_color) {
         try sailor_color.printStyled(w, styles.success, "\xe2\x9c\x93", .{});

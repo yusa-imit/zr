@@ -22,7 +22,7 @@ test "cache: task execution creates cache directory structure .zr/cache/" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "build" }, tmp_path);
@@ -34,11 +34,11 @@ test "cache: task execution creates cache directory structure .zr/cache/" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch {
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch {
         try std.testing.expect(false); // Cache directory should exist
         return;
     };
-    defer dir.close();
+    defer dir.close(io);
 }
 
 test "cache: task execution stores output in cache" {
@@ -57,7 +57,7 @@ test "cache: task execution stores output in cache" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "hello" }, tmp_path);
@@ -69,8 +69,8 @@ test "cache: task execution stores output in cache" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 }
 
 test "cache: cached entry includes manifest.json with metadata" {
@@ -89,7 +89,7 @@ test "cache: cached entry includes manifest.json with metadata" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "test" }, tmp_path);
@@ -101,17 +101,17 @@ test "cache: cached entry includes manifest.json with metadata" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     var found_manifest = false;
     while (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch continue;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch continue;
+            defer subdir.close(io);
 
-            _ = subdir.openFile("manifest.json", .{}) catch continue;
+            _ = subdir.openFile(io, "manifest.json", .{}) catch continue;
             found_manifest = true;
             break;
         }
@@ -138,7 +138,7 @@ test "cache: manifest contains timestamp field" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "stamped" }, tmp_path);
@@ -149,16 +149,16 @@ test "cache: manifest contains timestamp field" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "timestamp") != null);
@@ -182,7 +182,7 @@ test "cache: manifest contains exit_code field" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "succeed" }, tmp_path);
@@ -193,16 +193,16 @@ test "cache: manifest contains exit_code field" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "exit_code") != null);
@@ -226,7 +226,7 @@ test "cache: manifest contains duration_ms field" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "timed" }, tmp_path);
@@ -237,16 +237,16 @@ test "cache: manifest contains duration_ms field" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "duration") != null or
@@ -271,7 +271,7 @@ test "cache: manifest contains cache_key field" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "keyed" }, tmp_path);
@@ -282,16 +282,16 @@ test "cache: manifest contains cache_key field" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "cache_key") != null or
@@ -323,7 +323,7 @@ test "cache: multiple tasks can coexist in cache" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run both tasks
@@ -339,8 +339,8 @@ test "cache: multiple tasks can coexist in cache" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var task_count: usize = 0;
     var iter = dir.iterateAssumeFirstIteration();
@@ -372,7 +372,7 @@ test "cache: stores stdout from task execution" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "echo_test" }, tmp_path);
@@ -384,17 +384,17 @@ test "cache: stores stdout from task execution" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     var found_stdout = false;
     while (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch continue;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch continue;
+            defer subdir.close(io);
 
-            _ = subdir.openFile("stdout", .{}) catch continue;
+            _ = subdir.openFile(io, "stdout", .{}) catch continue;
             found_stdout = true;
             break;
         }
@@ -419,7 +419,7 @@ test "cache: stores stderr from task execution" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "echo_stderr" }, tmp_path);
@@ -431,17 +431,17 @@ test "cache: stores stderr from task execution" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     var found_stderr = false;
     while (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch continue;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch continue;
+            defer subdir.close(io);
 
-            _ = subdir.openFile("stderr", .{}) catch continue;
+            _ = subdir.openFile(io, "stderr", .{}) catch continue;
             found_stderr = true;
             break;
         }
@@ -468,7 +468,7 @@ test "cache: cache hit when identical task runs twice" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // First run
@@ -502,7 +502,7 @@ test "cache: miss when task inputs change" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with param1
@@ -536,7 +536,7 @@ test "cache: cache invalidation removes specific task entry" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "clearable" }, tmp_path);
@@ -567,7 +567,7 @@ test "cache: cache directory auto-created if missing" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Ensure .zr/cache doesn't exist
@@ -575,7 +575,7 @@ test "cache: cache directory auto-created if missing" {
     defer allocator.free(cache_path);
 
     // This might fail, but we continue — testing that first run creates it
-    _ = std.fs.deleteTreeAbsolute(cache_path) catch {};
+    _ = std.Io.Dir.cwd().deleteTree(io, cache_path) catch {};
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "auto_create" }, tmp_path);
     defer result.deinit();
@@ -583,11 +583,11 @@ test "cache: cache directory auto-created if missing" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Now directory should exist
-    var dir = std.fs.openDirAbsolute(cache_path, .{}) catch {
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_path, .{}) catch {
         try std.testing.expect(false); // Should auto-create
         return;
     };
-    defer dir.close();
+    defer dir.close(io);
 }
 
 // ─── Graceful Error Handling ──────────────────────────────────────────
@@ -608,7 +608,7 @@ test "cache: corrupted cache file handled gracefully" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "recover" }, tmp_path);
@@ -620,16 +620,16 @@ test "cache: corrupted cache file handled gracefully" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer subdir.close(io);
 
-            _ = subdir.writeFile(.{ .sub_path = "manifest.json", .data = "corrupted{invalid json" }) catch return;
+            _ = subdir.writeFile(io, .{ .sub_path = "manifest.json", .data = "corrupted{invalid json" }) catch return;
         }
     }
 
@@ -656,7 +656,7 @@ test "cache: missing manifest file handled gracefully" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "missing_manifest" }, tmp_path);
@@ -683,7 +683,7 @@ test "cache: successful task output cached with exit code 0" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "success" }, tmp_path);
@@ -694,16 +694,16 @@ test "cache: successful task output cached with exit code 0" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "0") != null);
@@ -727,7 +727,7 @@ test "cache: failed task output cached with exit code 1" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "failing" }, tmp_path);
@@ -738,16 +738,16 @@ test "cache: failed task output cached with exit code 1" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "exit_code") != null);
@@ -773,7 +773,7 @@ test "cache: metadata JSON is valid JSON format" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "json_test" }, tmp_path);
@@ -784,16 +784,16 @@ test "cache: metadata JSON is valid JSON format" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
 
             // Basic JSON validation: should have curly braces
@@ -819,7 +819,7 @@ test "cache: metadata JSON contains task_name field" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "named_task" }, tmp_path);
@@ -830,16 +830,16 @@ test "cache: metadata JSON contains task_name field" {
     const cache_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/cache", .{tmp_path});
     defer allocator.free(cache_dir);
 
-    var dir = std.fs.openDirAbsolute(cache_dir, .{ .iterate = true }) catch return;
-    defer dir.close();
+    var dir = std.Io.Dir.openDirAbsolute(io, cache_dir, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     var iter = dir.iterateAssumeFirstIteration();
     if (iter.next() catch null) |entry| {
         if (entry.kind == .directory) {
-            var subdir = dir.openDir(entry.name, .{ .iterate = true }) catch return;
-            defer subdir.close();
+            var subdir = dir.openDir(io, entry.name, .{ .iterate = true }) catch return;
+            defer subdir.close(io);
 
-            const manifest = subdir.readFileAlloc(allocator, "manifest.json", 8192) catch return;
+            const manifest = subdir.readFileAlloc(io, "manifest.json", allocator, .limited(8192)) catch return;
             defer allocator.free(manifest);
 
             try std.testing.expect(std.mem.indexOf(u8, manifest, "task_name") != null or

@@ -32,7 +32,7 @@ test "env_file: single .env file loads into task environment" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -42,7 +42,7 @@ test "env_file: single .env file loads into task environment" {
         \\DB_NAME=myapp
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task config with env_file
     const config_toml =
@@ -69,7 +69,7 @@ test "env_file: multiple .env files with override semantics" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env (base)
@@ -79,7 +79,7 @@ test "env_file: multiple .env files with override semantics" {
         \\LOG_LEVEL=info
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_base });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_base });
 
     // Create .env.local (override)
     const env_local =
@@ -87,7 +87,7 @@ test "env_file: multiple .env files with override semantics" {
         \\DEBUG=true
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env.local", .data = env_local });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.local", .data = env_local });
 
     // Create task with multiple env_files
     const config_toml =
@@ -116,7 +116,7 @@ test "env_file: task env overrides env_file values" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file
@@ -125,7 +125,7 @@ test "env_file: task env overrides env_file values" {
         \\PORT=3000
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task with both env_file and inline env
     const config_toml =
@@ -154,7 +154,7 @@ test "env_file: quoted values in .env file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with quoted values
@@ -165,7 +165,7 @@ test "env_file: quoted values in .env file" {
         \\MULTIWORD=first second third
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task to print values
     const config_toml =
@@ -184,7 +184,7 @@ test "env_file: quoted values in .env file" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "no_quotes") != null);
     // Quoted values should work (handling varies by implementation)
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "spaces") != null or
-                          std.mem.indexOf(u8, result.stdout, "quoted") != null);
+        std.mem.indexOf(u8, result.stdout, "quoted") != null);
 }
 
 test "env_file: comments and empty lines ignored" {
@@ -192,7 +192,7 @@ test "env_file: comments and empty lines ignored" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with comments and empty lines
@@ -207,7 +207,7 @@ test "env_file: comments and empty lines ignored" {
         \\VAR4=value4
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task to verify loading
     const config_toml =
@@ -235,7 +235,7 @@ test "env_file: env_file vars available in task command execution" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with critical variables
@@ -244,7 +244,7 @@ test "env_file: env_file vars available in task command execution" {
         \\MAVEN_OPTS=-Xmx1024m
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task that depends on env vars
     const config_toml =
@@ -269,7 +269,7 @@ test "env_file: missing .env file returns error or graceful fallback" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create task with non-existent env_file
@@ -288,9 +288,9 @@ test "env_file: missing .env file returns error or graceful fallback" {
 
     // Should either fail (exit_code != 0) or show error in stderr
     const error_indicated = result.exit_code != 0 or
-                           std.mem.indexOf(u8, result.stderr, "missing") != null or
-                           std.mem.indexOf(u8, result.stderr, "not found") != null or
-                           std.mem.indexOf(u8, result.stderr, "error") != null;
+        std.mem.indexOf(u8, result.stderr, "missing") != null or
+        std.mem.indexOf(u8, result.stderr, "not found") != null or
+        std.mem.indexOf(u8, result.stderr, "error") != null;
     try std.testing.expect(error_indicated);
 }
 
@@ -299,18 +299,18 @@ test "env_file: relative path resolution for env_file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create subdirectory structure
-    try tmp.dir.makeDir("configs");
+    try tmp.dir.createDir(io, "configs", .default_dir);
 
     // Create .env in subdirectory
     const env_content =
         \\SUBDIR_VAR=from_subdir
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "configs/.env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "configs/.env", .data = env_content });
 
     // Create task with relative path to env file
     const config_toml =
@@ -334,7 +334,7 @@ test "env_file: env_file with spaces and special characters in values" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with special characters
@@ -345,7 +345,7 @@ test "env_file: env_file with spaces and special characters in values" {
         \\URL=https://example.com:8080/api?key=123
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task to output values
     const config_toml =
@@ -371,7 +371,7 @@ test "env_file: workspace env_file inheritance by child tasks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file for workspace
@@ -380,7 +380,7 @@ test "env_file: workspace env_file inheritance by child tasks" {
         \\WORKSPACE_VAR=workspace_specific
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create workspace with env_file, then child task
     const config_toml =
@@ -411,7 +411,7 @@ test "env_file: invalid .env file format returns error or is silently ignored" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with invalid format
@@ -421,7 +421,7 @@ test "env_file: invalid .env file format returns error or is silently ignored" {
         \\ANOTHER_VALID=value2
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =
@@ -443,8 +443,8 @@ test "env_file: invalid .env file format returns error or is silently ignored" {
     } else {
         // Invalid format error is acceptable
         try std.testing.expect(std.mem.indexOf(u8, result.stderr, "invalid") != null or
-                              std.mem.indexOf(u8, result.stderr, "error") != null or
-                              std.mem.indexOf(u8, result.stderr, "malformed") != null);
+            std.mem.indexOf(u8, result.stderr, "error") != null or
+            std.mem.indexOf(u8, result.stderr, "malformed") != null);
     }
 }
 
@@ -453,11 +453,11 @@ test "env_file: empty .env file handled gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create empty .env file
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = "" });
 
     // Create task with env_file
     const config_toml =
@@ -482,7 +482,7 @@ test "env_file: multiple overlapping env_files with same variables" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create base .env
@@ -492,7 +492,7 @@ test "env_file: multiple overlapping env_files with same variables" {
         \\DB_HOST=localhost
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_base });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_base });
 
     // Create .env.development (overrides)
     const env_dev =
@@ -500,14 +500,14 @@ test "env_file: multiple overlapping env_files with same variables" {
         \\DEBUG=true
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env.development", .data = env_dev });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.development", .data = env_dev });
 
     // Create .env.local (final overrides)
     const env_local =
         \\DB_PASS=local_secret
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env.local", .data = env_local });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.local", .data = env_local });
 
     // Task with multiple env_files in specific order
     const config_toml =
@@ -550,7 +550,7 @@ test "interpolation: basic ${VAR} expansion in .env file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with variable reference
@@ -559,7 +559,7 @@ test "interpolation: basic ${VAR} expansion in .env file" {
         \\GREETING=Hello ${NAME}
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task to use interpolated value
     const config_toml =
@@ -583,7 +583,7 @@ test "interpolation: simple $VAR expansion (no braces)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with simple variable reference
@@ -592,7 +592,7 @@ test "interpolation: simple $VAR expansion (no braces)" {
         \\PATH_VAR=$HOME/bin
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =
@@ -616,7 +616,7 @@ test "interpolation: $$ escape to literal dollar sign" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with $$ escape
@@ -625,7 +625,7 @@ test "interpolation: $$ escape to literal dollar sign" {
         \\COST=Price is $$${PRICE}
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =
@@ -649,7 +649,7 @@ test "interpolation: recursive expansion (VAR1=${VAR2}, VAR2=value)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with nested variable references
@@ -659,7 +659,7 @@ test "interpolation: recursive expansion (VAR1=${VAR2}, VAR2=value)" {
         \\ENDPOINT=${API_URL}/users
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =
@@ -683,7 +683,7 @@ test "interpolation: cross-file expansion (var in .env.local references var in .
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create base .env
@@ -692,14 +692,14 @@ test "interpolation: cross-file expansion (var in .env.local references var in .
         \\DB_PORT=5432
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_base });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_base });
 
     // Create .env.local that references base vars
     const env_local =
         \\DB_URL=postgresql://${DB_HOST}:${DB_PORT}/mydb
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env.local", .data = env_local });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.local", .data = env_local });
 
     // Create task with multiple env_files
     const config_toml =
@@ -723,7 +723,7 @@ test "interpolation: circular reference detection (VAR1=${VAR2}, VAR2=${VAR1})" 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with circular reference
@@ -732,7 +732,7 @@ test "interpolation: circular reference detection (VAR1=${VAR2}, VAR2=${VAR1})" 
         \\CIRCULAR_B=${CIRCULAR_A}
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task that uses circular var
     const config_toml =
@@ -756,7 +756,7 @@ test "interpolation: undefined variable expansion (${UNDEFINED} stays as-is)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with reference to undefined var
@@ -765,7 +765,7 @@ test "interpolation: undefined variable expansion (${UNDEFINED} stays as-is)" {
         \\WITH_UNDEFINED=Defined: ${DEFINED}, Undefined: ${MISSING}
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =
@@ -791,7 +791,7 @@ test "interpolation: mixed interpolation and literals (PATH=/usr/bin:${OLD_PATH}
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with mixed content
@@ -800,7 +800,7 @@ test "interpolation: mixed interpolation and literals (PATH=/usr/bin:${OLD_PATH}
         \\NEW_PATH=/usr/bin:${OLD_PATH}:/custom/bin
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =
@@ -824,7 +824,7 @@ test "interpolation: multiple variables in single value" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with multiple vars in one value
@@ -834,7 +834,7 @@ test "interpolation: multiple variables in single value" {
         \\GREETING=${FIRST}-${SECOND}!
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =
@@ -858,7 +858,7 @@ test "interpolation: variable with underscores and numbers in name" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with complex variable names
@@ -868,7 +868,7 @@ test "interpolation: variable with underscores and numbers in name" {
         \\CONN_STRING=db://${DB_HOST_1}:${DB_PORT_1}
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =
@@ -892,7 +892,7 @@ test "interpolation: task env overrides interpolated env_file values" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with interpolated vars
@@ -901,7 +901,7 @@ test "interpolation: task env overrides interpolated env_file values" {
         \\FULL_PATH=${BASE}/app
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task that overrides BASE env var (which should change FULL_PATH expansion)
     const config_toml =
@@ -927,7 +927,7 @@ test "interpolation: empty variable value in interpolation" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with empty variable
@@ -936,7 +936,7 @@ test "interpolation: empty variable value in interpolation" {
         \\MESSAGE=Start${EMPTY}End
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =
@@ -961,7 +961,7 @@ test "interpolation: escape sequence prevents variable expansion" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env where $$ prevents expansion
@@ -970,7 +970,7 @@ test "interpolation: escape sequence prevents variable expansion" {
         \\ESCAPED=Cost: $${PRICE}
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =
@@ -995,7 +995,7 @@ test "interpolation: three-level recursive expansion" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env with three levels of nesting
@@ -1006,7 +1006,7 @@ test "interpolation: three-level recursive expansion" {
         \\MESSAGE=Result: ${LEVEL1}
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task
     const config_toml =

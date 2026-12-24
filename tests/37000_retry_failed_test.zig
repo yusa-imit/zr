@@ -29,7 +29,7 @@ test "retry-failed: no previous failures file exits 0 with message" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "--retry-failed" }, tmp_path);
@@ -53,7 +53,7 @@ test "retry-failed: failing run creates last-failures.txt" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run failing task
@@ -62,7 +62,7 @@ test "retry-failed: failing run creates last-failures.txt" {
     try testing.expectEqual(@as(u8, 1), result.exit_code);
 
     // Check .zr/last-failures.txt was created
-    const failures_content = try tmp.dir.readFileAlloc(testing.allocator, ".zr/last-failures.txt", 4096);
+    const failures_content = try tmp.dir.readFileAlloc(io, ".zr/last-failures.txt", testing.allocator, .limited(4096));
     defer testing.allocator.free(failures_content);
 
     try testing.expect(std.mem.indexOf(u8, failures_content, "fail-task") != null);
@@ -85,7 +85,7 @@ test "retry-failed: retries only the previously failed task" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // First run: only run always-fail to create failures file
@@ -116,7 +116,7 @@ test "retry-failed: --dry-run shows tasks without running them" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Create failures file first
@@ -146,13 +146,13 @@ test "retry-failed: successful run clears the failures file" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Manually write a stale failures file
-    try tmp.dir.makePath(".zr");
+    try tmp.dir.createDirPath(io, ".zr");
     const stale = "old-failed-task\n";
-    try tmp.dir.writeFile(.{ .sub_path = ".zr/last-failures.txt", .data = stale });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = stale });
 
     // Run a passing task
     var success = try runZr(testing.allocator, &.{ "--config", config, "run", "passing" }, tmp_path);
@@ -183,7 +183,7 @@ test "retry-failed: multiple failed tasks are all retried" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run both failing tasks in one go (comma-separated)
@@ -192,7 +192,7 @@ test "retry-failed: multiple failed tasks are all retried" {
     try testing.expectEqual(@as(u8, 1), first.exit_code);
 
     // Check failures file has both tasks
-    const failures_content = try tmp.dir.readFileAlloc(testing.allocator, ".zr/last-failures.txt", 4096);
+    const failures_content = try tmp.dir.readFileAlloc(io, ".zr/last-failures.txt", testing.allocator, .limited(4096));
     defer testing.allocator.free(failures_content);
     try testing.expect(std.mem.indexOf(u8, failures_content, "fail-a") != null);
     try testing.expect(std.mem.indexOf(u8, failures_content, "fail-b") != null);

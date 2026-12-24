@@ -21,23 +21,19 @@ test "workspace: glob pattern with platform-specific separator finds members" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create structure
-    try tmp.dir.makePath("packages/core");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/core");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
 
     // Use platform-specific separator in workspace pattern
     const sep_str = if (comptime builtin.os.tag == .windows) "\\" else "/";
-    const pattern = try std.fmt.allocPrint(
-        std.testing.allocator,
-        "packages{s}*",
-        .{sep_str}
-    );
+    const pattern = try std.fmt.allocPrint(std.testing.allocator, "packages{s}*", .{sep_str});
     defer std.testing.allocator.free(pattern);
 
     const toml_content = try std.fmt.allocPrint(std.testing.allocator,
@@ -46,7 +42,7 @@ test "workspace: glob pattern with platform-specific separator finds members" {
     , .{pattern});
     defer std.testing.allocator.free(toml_content);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "workspace", "list" }, tmp_path);
     defer result.deinit();
@@ -62,17 +58,17 @@ test "workspace: nested glob pattern with backslashes on Windows" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    try tmp.dir.makePath("packages/pkg1/src");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/pkg1/src/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/pkg1/src");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/pkg1/src/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
 
     // Windows-specific: pattern with backslashes
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages\\*\\src"]
     });
@@ -91,11 +87,11 @@ test "workspace: absolute path with Windows drive letter and backslashes" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    try tmp.dir.makePath("packages/pkg1");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/pkg1/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/pkg1");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/pkg1/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
@@ -107,7 +103,7 @@ test "workspace: absolute path with Windows drive letter and backslashes" {
     , .{tmp_path});
     defer std.testing.allocator.free(config);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "workspace", "list" }, tmp_path);
     defer result.deinit();
@@ -120,21 +116,21 @@ test "workspace: member path reconstruction preserves platform separator" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    try tmp.dir.makePath("apps/web");
-    try tmp.dir.makePath("apps/api");
-    try tmp.dir.writeFile(.{ .sub_path = "apps/web/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "apps/web");
+    try tmp.dir.createDirPath(io, "apps/api");
+    try tmp.dir.writeFile(io, .{ .sub_path = "apps/web/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo web"
     });
-    try tmp.dir.writeFile(.{ .sub_path = "apps/api/zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "apps/api/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo api"
     });
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["apps/*"]
     });
@@ -160,31 +156,46 @@ test "affected: detects changes in subdirectory with platform separator" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Initialize git repo
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path); r.deinit(); }
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path); r.deinit(); }
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path); r.deinit(); }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path);
+        r.deinit();
+    }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path);
+        r.deinit();
+    }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path);
+        r.deinit();
+    }
 
-    try tmp.dir.makePath("packages/core");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/core");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/main.zig", .data = "const std = @import(\"std\");" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/main.zig", .data = "const std = @import(\"std\");" });
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages/*"]
     });
 
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path); r.deinit(); }
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path); r.deinit(); }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path);
+        r.deinit();
+    }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path);
+        r.deinit();
+    }
 
     // Modify file
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/main.zig", .data = "const std = @import(\"std\"); // changed" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/main.zig", .data = "const std = @import(\"std\"); // changed" });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "affected", "--list", "--base", "HEAD" }, tmp_path);
     defer result.deinit();
@@ -199,32 +210,47 @@ test "affected: correctly matches paths with trailing separator" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Initialize git repo
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path); r.deinit(); }
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path); r.deinit(); }
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path); r.deinit(); }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path);
+        r.deinit();
+    }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path);
+        r.deinit();
+    }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path);
+        r.deinit();
+    }
 
-    try tmp.dir.makePath("packages/utils");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/utils/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/utils");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/utils/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/utils/helper.zig", .data = "pub fn help() void {}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/utils/helper.zig", .data = "pub fn help() void {}" });
 
     // Note the trailing slash in member path
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages/utils/"]
     });
 
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path); r.deinit(); }
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path); r.deinit(); }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path);
+        r.deinit();
+    }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path);
+        r.deinit();
+    }
 
     // Modify file
-    try tmp.dir.writeFile(.{ .sub_path = "packages/utils/helper.zig", .data = "pub fn help() void {} // changed" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/utils/helper.zig", .data = "pub fn help() void {} // changed" });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "affected", "--list", "--base", "HEAD" }, tmp_path);
     defer result.deinit();
@@ -239,37 +265,52 @@ test "affected: distinguishes similar path prefixes" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Initialize git repo
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path); r.deinit(); }
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path); r.deinit(); }
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path); r.deinit(); }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "init" }, tmp_path);
+        r.deinit();
+    }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.email", "test@example.com" }, tmp_path);
+        r.deinit();
+    }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "config", "user.name", "Test User" }, tmp_path);
+        r.deinit();
+    }
 
-    try tmp.dir.makePath("packages/core");
-    try tmp.dir.makePath("packages/core-utils");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/core");
+    try tmp.dir.createDirPath(io, "packages/core-utils");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo core"
     });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core-utils/zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core-utils/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo utils"
     });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/main.zig", .data = "const std = @import(\"std\");" });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core-utils/util.zig", .data = "pub fn util() void {}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/main.zig", .data = "const std = @import(\"std\");" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core-utils/util.zig", .data = "pub fn util() void {}" });
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages/core", "packages/core-utils"]
     });
 
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path); r.deinit(); }
-    { var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path); r.deinit(); }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "add", "." }, tmp_path);
+        r.deinit();
+    }
+    {
+        var r = try helpers.runCommand(std.testing.allocator, &.{ "git", "commit", "-m", "Initial" }, tmp_path);
+        r.deinit();
+    }
 
     // Modify only packages/core/main.zig
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/main.zig", .data = "const std = @import(\"std\"); // changed" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/main.zig", .data = "const std = @import(\"std\"); // changed" });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "affected", "--list", "--base", "HEAD" }, tmp_path);
     defer result.deinit();
@@ -303,19 +344,19 @@ test "workspace: finds files with glob pattern in subdirectory" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    try tmp.dir.makePath("src/core");
-    try tmp.dir.writeFile(.{ .sub_path = "src/core/main.zig", .data = "content" });
-    try tmp.dir.writeFile(.{ .sub_path = "src/core/util.zig", .data = "content" });
-    try tmp.dir.writeFile(.{ .sub_path = "src/core/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "src/core");
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/core/main.zig", .data = "content" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/core/util.zig", .data = "content" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/core/zr.toml", .data =
         \\[tasks.build]
         \\cmd = "echo build"
     });
 
     // Workspace member resolution relies on glob.find() with directory patterns
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["src/*"]
     });
@@ -332,21 +373,21 @@ test "workspace: nested wildcard pattern finds deep directories" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    try tmp.dir.makePath("packages/pkg1/src");
-    try tmp.dir.makePath("packages/pkg2/src");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/pkg1/src/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/pkg1/src");
+    try tmp.dir.createDirPath(io, "packages/pkg2/src");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/pkg1/src/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo pkg1"
     });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/pkg2/src/zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/pkg2/src/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo pkg2"
     });
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages/*/src"]
     });
@@ -369,18 +410,18 @@ test "workspace: handles mixed forward and backward slashes on Windows" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    try tmp.dir.makePath("packages/core");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/core");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
 
     // Mixed separators: forward slash in one part, backslash in another
     // Windows can accept both, but paths from git may use forward slashes
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages\\core"]
     });
@@ -396,21 +437,21 @@ test "workspace: multiple patterns with different depths" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    try tmp.dir.makePath("apps/web");
-    try tmp.dir.makePath("services/api/backend");
-    try tmp.dir.writeFile(.{ .sub_path = "apps/web/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "apps/web");
+    try tmp.dir.createDirPath(io, "services/api/backend");
+    try tmp.dir.writeFile(io, .{ .sub_path = "apps/web/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo web"
     });
-    try tmp.dir.writeFile(.{ .sub_path = "services/api/backend/zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "services/api/backend/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo backend"
     });
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["apps/*", "services/*/backend"]
     });
@@ -430,19 +471,19 @@ test "workspace: UNC path pattern on Windows" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // This tests that patterns starting with \\ (UNC paths) don't crash the parser
     // We can't create actual UNC shares in tests, but we verify parsing doesn't break
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = []
         \\[tasks.test]
         \\cmd = "echo test"
     });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{ "list" }, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{"list"}, tmp_path);
     defer result.deinit();
 
     // Should not crash with UNC path syntax present in config
@@ -455,11 +496,11 @@ test "workspace: absolute pattern path reconstruction uses platform separator" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    try tmp.dir.makePath("packages/core");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/core");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
@@ -472,7 +513,7 @@ test "workspace: absolute pattern path reconstruction uses platform separator" {
     , .{ tmp_path, sep_str, sep_str });
     defer std.testing.allocator.free(config);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "workspace", "list" }, tmp_path);
     defer result.deinit();

@@ -47,7 +47,7 @@ pub const DiagContext = struct {
     pub fn init(allocator: std.mem.Allocator) DiagContext {
         return .{
             .allocator = allocator,
-            .stack = std.ArrayList(StackFrame){},
+            .stack = std.ArrayList(StackFrame).empty,
         };
     }
 
@@ -123,7 +123,7 @@ test "StackFrame formatting" {
         .column = 10,
     };
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.testing.allocator);
 
     try frame1.format("", .{}, buf.writer(std.testing.allocator));
@@ -168,7 +168,7 @@ test "DiagContext stack trace formatting" {
         .column = 15,
     });
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(std.testing.allocator);
 
     try ctx.formatStackTrace(buf.writer(std.testing.allocator));

@@ -5,19 +5,20 @@
 //! collision-resistant against an adversary; never use them for integrity or security checks.
 
 const std = @import("std");
+const fs_util = @import("fs_util.zig");
 
 /// Hash a file's contents using Wyhash and return a 64-bit hash.
 /// Returns error.FileNotFound if the file doesn't exist.
 /// Returns error.AccessDenied if the file cannot be read.
-pub fn hashFile(allocator: std.mem.Allocator, path: []const u8) !u64 {
-    const file = std.fs.cwd().openFile(path, .{}) catch |err| switch (err) {
+pub fn hashFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !u64 {
+    const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| switch (err) {
         error.FileNotFound => return error.FileNotFound,
         error.AccessDenied => return error.AccessDenied,
         else => return err,
     };
-    defer file.close();
+    defer file.close(io);
 
-    const contents = file.readToEndAlloc(allocator, 100 * 1024 * 1024) catch |err| switch (err) {
+    const contents = fs_util.readToEndAlloc(io, file, allocator, 100 * 1024 * 1024) catch |err| switch (err) {
         error.AccessDenied => return error.AccessDenied,
         else => return err,
     };
@@ -84,6 +85,7 @@ test "hashStrings - empty array" {
 }
 
 test "hashFile - basic" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create a temporary file
@@ -92,18 +94,18 @@ test "hashFile - basic" {
 
     const test_content = "test file content for hashing";
     {
-        const file = try tmp_dir.dir.createFile("test.txt", .{});
-        defer file.close();
-        try file.writeAll(test_content);
+        const file = try tmp_dir.dir.createFile(io, "test.txt", .{});
+        defer file.close(io);
+        try file.writeStreamingAll(io, test_content);
     }
 
     // Hash the file
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try tmp_dir.dir.realpath("test.txt", &path_buf);
-    const hash = try hashFile(allocator, path);
+    const path = path_buf[0..try tmp_dir.dir.realPathFile(io, "test.txt", &path_buf)];
+    const hash = try hashFile(io, allocator, path);
 
     // Hash should be deterministic
-    const hash2 = try hashFile(allocator, path);
+    const hash2 = try hashFile(io, allocator, path);
     try std.testing.expectEqual(hash, hash2);
 
     // Hash should match direct string hash
@@ -112,11 +114,13 @@ test "hashFile - basic" {
 }
 
 test "hashFile - nonexistent file" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    try std.testing.expectError(error.FileNotFound, hashFile(allocator, "/nonexistent/file.txt"));
+    try std.testing.expectError(error.FileNotFound, hashFile(io, allocator, "/nonexistent/file.txt"));
 }
 
 test "hashFile - large file" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create a temporary file with larger content
@@ -124,38 +128,39 @@ test "hashFile - large file" {
     defer tmp_dir.cleanup();
 
     {
-        const file = try tmp_dir.dir.createFile("large.bin", .{});
-        defer file.close();
+        const file = try tmp_dir.dir.createFile(io, "large.bin", .{});
+        defer file.close(io);
 
         // Write 1MB of data
         var i: usize = 0;
         while (i < 1024) : (i += 1) {
-            try file.writeAll(&([_]u8{0xAA} ** 1024));
+            try file.writeStreamingAll(io, &@as([1024]u8, @splat(0xAA)));
         }
     }
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try tmp_dir.dir.realpath("large.bin", &path_buf);
-    const hash = try hashFile(allocator, path);
+    const path = path_buf[0..try tmp_dir.dir.realPathFile(io, "large.bin", &path_buf)];
+    const hash = try hashFile(io, allocator, path);
 
     // Hash should be non-zero
     try std.testing.expect(hash != 0);
 }
 
 test "hashFile - empty file" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
     {
-        const file = try tmp_dir.dir.createFile("empty.txt", .{});
-        file.close();
+        const file = try tmp_dir.dir.createFile(io, "empty.txt", .{});
+        file.close(io);
     }
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const path = try tmp_dir.dir.realpath("empty.txt", &path_buf);
-    const hash = try hashFile(allocator, path);
+    const path = path_buf[0..try tmp_dir.dir.realPathFile(io, "empty.txt", &path_buf)];
+    const hash = try hashFile(io, allocator, path);
 
     // Empty file should hash to same as empty string
     const empty_hash = hashString("");

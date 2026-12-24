@@ -7,6 +7,7 @@ const config_parser = @import("../config/parser.zig");
 
 /// Handle textDocument/hover request
 pub fn handleHover(
+    io: std.Io,
     allocator: std.mem.Allocator,
     request: *const jsonrpc.Request,
     params: []const u8,
@@ -32,7 +33,7 @@ pub fn handleHover(
     };
 
     // Find hover information at the position
-    const hover_content = try findHoverContent(allocator, doc.content, pos);
+    const hover_content = try findHoverContent(io, allocator, doc.content, pos);
     defer if (hover_content) |content| allocator.free(content);
 
     if (hover_content) |content| {
@@ -43,7 +44,7 @@ pub fn handleHover(
 }
 
 /// Find hover content at the given position
-fn findHoverContent(allocator: std.mem.Allocator, text: []const u8, pos: position_mod.Position) !?[]const u8 {
+fn findHoverContent(io: std.Io, allocator: std.mem.Allocator, text: []const u8, pos: position_mod.Position) !?[]const u8 {
     const offset = position_mod.positionToByteOffset(text, pos) orelse return null;
 
     // Find the current line
@@ -77,7 +78,7 @@ fn findHoverContent(allocator: std.mem.Allocator, text: []const u8, pos: positio
     if (std.mem.indexOf(u8, line_text, "deps")) |_| {
         const task_name = extractTaskNameAtPosition(line_text, offset - line_start);
         if (task_name) |name| {
-            return try getTaskDocumentation(allocator, text, name);
+            return try getTaskDocumentation(io, allocator, text, name);
         }
     }
 
@@ -189,17 +190,17 @@ fn getFieldDocumentation(allocator: std.mem.Allocator, field_name: []const u8) !
 }
 
 /// Get documentation for a task by name
-fn getTaskDocumentation(allocator: std.mem.Allocator, text: []const u8, task_name: []const u8) !?[]const u8 {
+fn getTaskDocumentation(io: std.Io, allocator: std.mem.Allocator, text: []const u8, task_name: []const u8) !?[]const u8 {
     // Parse TOML to find the task
     var arena = std.heap.ArenaAllocator.init(allocator);
     defer arena.deinit();
 
-    const parse_result = config_parser.parseToml(arena.allocator(), text) catch {
+    const parse_result = config_parser.parseToml(io, arena.allocator(), text) catch {
         return null;
     };
 
     if (parse_result.tasks.get(task_name)) |task| {
-        var doc = std.ArrayList(u8){};
+        var doc = std.ArrayList(u8).empty;
         defer doc.deinit(allocator);
 
         try doc.appendSlice(allocator, "**Task: ");
@@ -266,7 +267,7 @@ fn getExpressionDocumentation(allocator: std.mem.Allocator, keyword: []const u8)
 /// Create hover response with content
 fn createHoverResponse(allocator: std.mem.Allocator, request_id: jsonrpc.MessageId, content: []const u8) ![]const u8 {
     // Escape content for JSON
-    var escaped = std.ArrayList(u8){};
+    var escaped = std.ArrayList(u8).empty;
     defer escaped.deinit(allocator);
 
     for (content) |ch| {

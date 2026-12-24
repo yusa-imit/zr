@@ -1,4 +1,5 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
 const builtin = @import("builtin");
 const types = @import("types.zig");
 const ToolKind = types.ToolKind;
@@ -21,18 +22,17 @@ pub fn resolveDownloadUrl(allocator: std.mem.Allocator, kind: ToolKind, version:
 // Note: Language-specific download URL resolution logic has been moved to src/lang/*.zig providers
 
 /// Download a file from a URL to a destination path
-pub fn downloadFile(allocator: std.mem.Allocator, url: []const u8, dest_path: []const u8) !void {
+pub fn downloadFile(io: std.Io, allocator: std.mem.Allocator, url: []const u8, dest_path: []const u8) !void {
     // Use curl via std.process.Child for now
     // Zig std.http.Client would be ideal but has limitations in 0.15
-    const result = try std.process.Child.run(.{
-        .allocator = allocator,
+    const result = try subprocess.run(io, allocator, .{
         .argv = &.{ "curl", "-L", "-f", "-o", dest_path, url },
     });
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);
 
     switch (result.term) {
-        .Exited => |code| {
+        .exited => |code| {
             if (code != 0) {
                 std.debug.print("Download failed: {s}\n", .{result.stderr});
                 return error.DownloadFailed;
@@ -46,20 +46,19 @@ pub fn downloadFile(allocator: std.mem.Allocator, url: []const u8, dest_path: []
 }
 
 /// Extract an archive to a destination directory
-pub fn extractArchive(allocator: std.mem.Allocator, archive_path: []const u8, dest_dir: []const u8, archive_type: ArchiveType) !void {
+pub fn extractArchive(io: std.Io, allocator: std.mem.Allocator, archive_path: []const u8, dest_dir: []const u8, archive_type: ArchiveType) !void {
     const os_tag = builtin.os.tag;
 
     switch (archive_type) {
         .tar_gz => {
-            const result = try std.process.Child.run(.{
-                .allocator = allocator,
+            const result = try subprocess.run(io, allocator, .{
                 .argv = &.{ "tar", "-xzf", archive_path, "-C", dest_dir, "--strip-components=1" },
             });
             defer allocator.free(result.stdout);
             defer allocator.free(result.stderr);
 
             switch (result.term) {
-                .Exited => |code| {
+                .exited => |code| {
                     if (code != 0) {
                         std.debug.print("Extraction failed: {s}\n", .{result.stderr});
                         return error.ExtractionFailed;
@@ -72,15 +71,14 @@ pub fn extractArchive(allocator: std.mem.Allocator, archive_path: []const u8, de
             }
         },
         .tar_xz => {
-            const result = try std.process.Child.run(.{
-                .allocator = allocator,
+            const result = try subprocess.run(io, allocator, .{
                 .argv = &.{ "tar", "-xJf", archive_path, "-C", dest_dir, "--strip-components=1" },
             });
             defer allocator.free(result.stdout);
             defer allocator.free(result.stderr);
 
             switch (result.term) {
-                .Exited => |code| {
+                .exited => |code| {
                     if (code != 0) {
                         std.debug.print("Extraction failed: {s}\n", .{result.stderr});
                         return error.ExtractionFailed;
@@ -95,15 +93,14 @@ pub fn extractArchive(allocator: std.mem.Allocator, archive_path: []const u8, de
         .zip => {
             if (os_tag == .windows) {
                 // Use PowerShell on Windows
-                const result = try std.process.Child.run(.{
-                    .allocator = allocator,
+                const result = try subprocess.run(io, allocator, .{
                     .argv = &.{ "powershell", "-Command", "Expand-Archive", "-Path", archive_path, "-DestinationPath", dest_dir },
                 });
                 defer allocator.free(result.stdout);
                 defer allocator.free(result.stderr);
 
                 switch (result.term) {
-                    .Exited => |code| {
+                    .exited => |code| {
                         if (code != 0) {
                             return error.ExtractionFailed;
                         }
@@ -112,15 +109,14 @@ pub fn extractArchive(allocator: std.mem.Allocator, archive_path: []const u8, de
                 }
             } else {
                 // Use unzip on Unix-like systems
-                const result = try std.process.Child.run(.{
-                    .allocator = allocator,
+                const result = try subprocess.run(io, allocator, .{
                     .argv = &.{ "unzip", "-q", archive_path, "-d", dest_dir },
                 });
                 defer allocator.free(result.stdout);
                 defer allocator.free(result.stderr);
 
                 switch (result.term) {
-                    .Exited => |code| {
+                    .exited => |code| {
                         if (code != 0) {
                             return error.ExtractionFailed;
                         }

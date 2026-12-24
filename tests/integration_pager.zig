@@ -33,7 +33,7 @@ test "100: show with large output fits terminal without pager" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should display task information
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "large_output") != null or
-                          std.mem.indexOf(u8, result.stdout, "Generates") != null);
+        std.mem.indexOf(u8, result.stdout, "Generates") != null);
 }
 
 test "101: show --no-pager disables automatic pager" {
@@ -104,19 +104,19 @@ test "105: show --output flag with large file does not error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a temporary output file with large captured output
-    const output_file = try tmp.dir.createFile("large_output.txt", .{});
-    defer output_file.close();
+    const output_file = try tmp.dir.createFile(io, "large_output.txt", .{});
+    defer output_file.close(io);
 
     // Write 100 lines to the output file (simulating previously captured output)
     var i: usize = 0;
     var buf: [256]u8 = undefined;
     while (i < 100) : (i += 1) {
         const line = try std.fmt.bufPrint(&buf, "Captured output line {}\n", .{i});
-        _ = try output_file.writeAll(line);
+        _ = try output_file.writeStreamingAll(io, line);
     }
 
     // Create config with task that has output_file configured
@@ -166,7 +166,7 @@ test "107: show --output with nonexistent file reports error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with task that has output_file configured but file doesn't exist
@@ -231,13 +231,13 @@ test "110: show task with output redirection to file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create an output file with captured task output
-    const output_file = try tmp.dir.createFile("output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("Output line 1\nOutput line 2\nOutput line 3\n");
+    const output_file = try tmp.dir.createFile(io, "output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "Output line 1\nOutput line 2\nOutput line 3\n");
 
     // Create config with task that has output_file configured
     const config_toml =
@@ -300,13 +300,13 @@ test "113: show --output with append mode" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create an output file with initial captured output (simulating multiple appends)
-    const output_file = try tmp.dir.createFile("appended_output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("Initial output\nAppended line 1\nAppended line 2\n");
+    const output_file = try tmp.dir.createFile(io, "appended_output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "Initial output\nAppended line 1\nAppended line 2\n");
 
     // Create config with task that has output_file configured
     const config_toml =

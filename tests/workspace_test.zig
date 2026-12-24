@@ -22,12 +22,12 @@ test "27: workspace list shows members" {
     const config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create member directories
-    try tmp.dir.makeDir("pkg1");
-    try tmp.dir.makeDir("pkg2");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "list" }, tmp_path);
     defer result.deinit();
@@ -48,7 +48,7 @@ test "59: workspace run with empty workspace" {
     const config = try writeTmpConfig(allocator, tmp.dir, no_workspace_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "run", "hello" }, tmp_path);
@@ -68,7 +68,7 @@ test "97: workspace list command without workspace section fails" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "list" }, tmp_path);
@@ -95,7 +95,7 @@ test "98: workspace run with --parallel flag" {
     const config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "run", "hello", "--parallel" }, tmp_path);
@@ -121,19 +121,19 @@ test "116: workspace run with filtered members using glob pattern" {
     ;
 
     // Create workspace structure
-    try tmp.dir.makeDir("apps");
-    try tmp.dir.makeDir("apps/web");
-    try tmp.dir.makeDir("apps/mobile");
-    try tmp.dir.makeDir("libs");
-    try tmp.dir.makeDir("libs/utils");
-    try tmp.dir.writeFile(.{ .sub_path = "apps/web/zr.toml", .data = "[tasks.test]\ncmd = \"echo web\"\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "apps/mobile/zr.toml", .data = "[tasks.test]\ncmd = \"echo mobile\"\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "libs/utils/zr.toml", .data = "[tasks.test]\ncmd = \"echo utils\"\n" });
+    try tmp.dir.createDir(io, "apps", .default_dir);
+    try tmp.dir.createDir(io, "apps/web", .default_dir);
+    try tmp.dir.createDir(io, "apps/mobile", .default_dir);
+    try tmp.dir.createDir(io, "libs", .default_dir);
+    try tmp.dir.createDir(io, "libs/utils", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "apps/web/zr.toml", .data = "[tasks.test]\ncmd = \"echo web\"\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "apps/mobile/zr.toml", .data = "[tasks.test]\ncmd = \"echo mobile\"\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "libs/utils/zr.toml", .data = "[tasks.test]\ncmd = \"echo utils\"\n" });
 
     const config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "list" }, tmp_path);
@@ -167,19 +167,19 @@ test "134: workspace with tagged filtering and parallel execution" {
     defer allocator.free(config);
 
     // Create workspace member directories
-    try tmp.dir.makeDir("pkg-a");
-    try tmp.dir.makeDir("pkg-b");
+    try tmp.dir.createDir(io, "pkg-a", .default_dir);
+    try tmp.dir.createDir(io, "pkg-b", .default_dir);
 
     // Create member configs
-    const pkg_a_file = try tmp.dir.createFile("pkg-a/zr.toml", .{});
-    defer pkg_a_file.close();
-    try pkg_a_file.writeAll("[tasks.build]\ncmd = \"echo pkg-a build\"\n");
+    const pkg_a_file = try tmp.dir.createFile(io, "pkg-a/zr.toml", .{});
+    defer pkg_a_file.close(io);
+    try pkg_a_file.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo pkg-a build\"\n");
 
-    const pkg_b_file = try tmp.dir.createFile("pkg-b/zr.toml", .{});
-    defer pkg_b_file.close();
-    try pkg_b_file.writeAll("[tasks.build]\ncmd = \"echo pkg-b build\"\n");
+    const pkg_b_file = try tmp.dir.createFile(io, "pkg-b/zr.toml", .{});
+    defer pkg_b_file.close(io);
+    try pkg_b_file.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo pkg-b build\"\n");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "--jobs", "2", "list", "--tags=ci" }, tmp_path);
@@ -194,7 +194,7 @@ test "147: workspace sync builds synthetic workspace from multi-repo" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Try syncing without zr-repos.toml (should fail gracefully)
@@ -223,25 +223,25 @@ test "155: workspace run with --parallel and specific members" {
     const config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create workspace member directories
-    try tmp.dir.makeDir("pkg-a");
-    try tmp.dir.makeDir("pkg-b");
+    try tmp.dir.createDir(io, "pkg-a", .default_dir);
+    try tmp.dir.createDir(io, "pkg-b", .default_dir);
 
     // Create zr.toml in each member
-    var pkg_a = try tmp.dir.openDir("pkg-a", .{});
-    defer pkg_a.close();
-    const pkg_a_config = try pkg_a.createFile("zr.toml", .{});
-    defer pkg_a_config.close();
-    try pkg_a_config.writeAll(workspace_toml);
+    var pkg_a = try tmp.dir.openDir(io, "pkg-a", .{});
+    defer pkg_a.close(io);
+    const pkg_a_config = try pkg_a.createFile(io, "zr.toml", .{});
+    defer pkg_a_config.close(io);
+    try pkg_a_config.writeStreamingAll(io, workspace_toml);
 
-    var pkg_b = try tmp.dir.openDir("pkg-b", .{});
-    defer pkg_b.close();
-    const pkg_b_config = try pkg_b.createFile("zr.toml", .{});
-    defer pkg_b_config.close();
-    try pkg_b_config.writeAll(workspace_toml);
+    var pkg_b = try tmp.dir.openDir(io, "pkg-b", .{});
+    defer pkg_b.close(io);
+    const pkg_b_config = try pkg_b.createFile(io, "zr.toml", .{});
+    defer pkg_b_config.close(io);
+    try pkg_b_config.writeStreamingAll(io, workspace_toml);
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "run", "--parallel", "test" }, tmp_path);
     defer result.deinit();
@@ -262,12 +262,12 @@ test "190: workspace run with --format json outputs structured results" {
         \\[tasks.test]
         \\cmd = "echo test"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
-    try tmp.dir.makePath("packages/app");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/app/zr.toml", .data = "[tasks.test]\ncmd = \"echo app test\"" });
+    try tmp.dir.createDirPath(io, "packages/app");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/app/zr.toml", .data = "[tasks.test]\ncmd = \"echo app test\"" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr.toml" });
@@ -287,12 +287,12 @@ test "205: workspace run with --affected and no changes skips all tasks" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create workspace config
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[workspace]
         \\members = ["packages/*"]
         \\
@@ -302,10 +302,10 @@ test "205: workspace run with --affected and no changes skips all tasks" {
     );
 
     // Create a package subdirectory
-    try tmp.dir.makePath("packages/pkg1");
-    const pkg1_toml = try tmp.dir.createFile("packages/pkg1/zr.toml", .{});
-    defer pkg1_toml.close();
-    try pkg1_toml.writeAll(
+    try tmp.dir.createDirPath(io, "packages/pkg1");
+    const pkg1_toml = try tmp.dir.createFile(io, "packages/pkg1/zr.toml", .{});
+    defer pkg1_toml.close(io);
+    try pkg1_toml.writeStreamingAll(io,
         \\[tasks.test]
         \\cmd = "echo pkg1 test"
         \\
@@ -313,46 +313,41 @@ test "205: workspace run with --affected and no changes skips all tasks" {
 
     // Initialize git repo (required for --affected)
     {
-        const git_init = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_init = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "init" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_init.stdout);
         allocator.free(git_init.stderr);
     }
     {
-        const git_config_name = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config_name = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.name", "Test" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_config_name.stdout);
         allocator.free(git_config_name.stderr);
     }
     {
-        const git_config_email = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config_email = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_config_email.stdout);
         allocator.free(git_config_email.stderr);
     }
     {
-        const git_add = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_add = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "add", "." },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_add.stdout);
         allocator.free(git_add.stderr);
     }
     {
-        const git_commit = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_commit = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "commit", "-m", "initial" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_commit.stdout);
         allocator.free(git_commit.stderr);
@@ -372,7 +367,7 @@ test "223: workspace member with empty config is skipped gracefully" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create workspace root
     const root_toml =
@@ -384,25 +379,25 @@ test "223: workspace member with empty config is skipped gracefully" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(root_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, root_toml);
 
     // Create pkg-a with a task
-    try tmp.dir.makeDir("pkg-a");
-    const pkg_a_file = try tmp.dir.createFile("pkg-a/zr.toml", .{});
-    defer pkg_a_file.close();
-    try pkg_a_file.writeAll(
+    try tmp.dir.createDir(io, "pkg-a", .default_dir);
+    const pkg_a_file = try tmp.dir.createFile(io, "pkg-a/zr.toml", .{});
+    defer pkg_a_file.close(io);
+    try pkg_a_file.writeStreamingAll(io,
         \\[tasks.test]
         \\cmd = "echo pkg-a"
         \\
     );
 
     // Create pkg-empty with minimal config (no tasks)
-    try tmp.dir.makeDir("pkg-empty");
-    const pkg_empty_file = try tmp.dir.createFile("pkg-empty/zr.toml", .{});
-    defer pkg_empty_file.close();
-    try pkg_empty_file.writeAll("# Empty config\n");
+    try tmp.dir.createDir(io, "pkg-empty", .default_dir);
+    const pkg_empty_file = try tmp.dir.createFile(io, "pkg-empty/zr.toml", .{});
+    defer pkg_empty_file.close(io);
+    try pkg_empty_file.writeStreamingAll(io, "# Empty config\n");
 
     // Workspace run should handle empty member gracefully
     var result = try runZr(allocator, &.{ "workspace", "run", "test" }, tmp_path);
@@ -417,7 +412,7 @@ test "237: workspace list with --format json outputs structured member data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create workspace config
     const workspace_toml =
@@ -429,16 +424,16 @@ test "237: workspace list with --format json outputs structured member data" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workspace_toml);
 
     // Create packages directory
-    try tmp.dir.makeDir("packages");
-    try tmp.dir.makeDir("packages/pkg1");
-    const pkg1_toml = try tmp.dir.createFile("packages/pkg1/zr.toml", .{});
-    defer pkg1_toml.close();
-    try pkg1_toml.writeAll(
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    try tmp.dir.createDir(io, "packages/pkg1", .default_dir);
+    const pkg1_toml = try tmp.dir.createFile(io, "packages/pkg1/zr.toml", .{});
+    defer pkg1_toml.close(io);
+    try pkg1_toml.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo build"
         \\
@@ -456,7 +451,7 @@ test "247: workspace with deeply nested member paths resolves correctly" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workspace_toml =
         \\[workspace]
@@ -467,18 +462,18 @@ test "247: workspace with deeply nested member paths resolves correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workspace_toml);
 
     // Create nested directory structure
-    try tmp.dir.makeDir("packages");
-    try tmp.dir.makeDir("packages/pkg1");
-    try tmp.dir.makeDir("packages/pkg1/nested");
-    try tmp.dir.makeDir("packages/pkg1/nested/lib");
-    const nested_toml = try tmp.dir.createFile("packages/pkg1/nested/lib/zr.toml", .{});
-    defer nested_toml.close();
-    try nested_toml.writeAll(
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    try tmp.dir.createDir(io, "packages/pkg1", .default_dir);
+    try tmp.dir.createDir(io, "packages/pkg1/nested", .default_dir);
+    try tmp.dir.createDir(io, "packages/pkg1/nested/lib", .default_dir);
+    const nested_toml = try tmp.dir.createFile(io, "packages/pkg1/nested/lib/zr.toml", .{});
+    defer nested_toml.close(io);
+    try nested_toml.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo nested build"
         \\
@@ -495,7 +490,7 @@ test "253: workspace run with --filter flag runs only matching members" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workspace_toml =
         \\[workspace]
@@ -506,22 +501,22 @@ test "253: workspace run with --filter flag runs only matching members" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workspace_toml);
 
     // Create workspace members
-    try tmp.dir.makeDir("packages");
-    try tmp.dir.makeDir("packages/pkg1");
-    try tmp.dir.makeDir("packages/pkg2");
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    try tmp.dir.createDir(io, "packages/pkg1", .default_dir);
+    try tmp.dir.createDir(io, "packages/pkg2", .default_dir);
 
-    const pkg1_toml = try tmp.dir.createFile("packages/pkg1/zr.toml", .{});
-    defer pkg1_toml.close();
-    try pkg1_toml.writeAll("\\n[tasks.test]\\ncmd = \"echo pkg1\"\\n");
+    const pkg1_toml = try tmp.dir.createFile(io, "packages/pkg1/zr.toml", .{});
+    defer pkg1_toml.close(io);
+    try pkg1_toml.writeStreamingAll(io, "\\n[tasks.test]\\ncmd = \"echo pkg1\"\\n");
 
-    const pkg2_toml = try tmp.dir.createFile("packages/pkg2/zr.toml", .{});
-    defer pkg2_toml.close();
-    try pkg2_toml.writeAll("\\n[tasks.test]\\ncmd = \"echo pkg2\"\\n");
+    const pkg2_toml = try tmp.dir.createFile(io, "packages/pkg2/zr.toml", .{});
+    defer pkg2_toml.close(io);
+    try pkg2_toml.writeStreamingAll(io, "\\n[tasks.test]\\ncmd = \"echo pkg2\"\\n");
 
     var result = try runZr(allocator, &.{ "workspace", "run", "test", "--filter", "*1" }, tmp_path);
     defer result.deinit();
@@ -535,13 +530,13 @@ test "263: workspace with single member behaves correctly" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create workspace with single member
-    try tmp.dir.makeDir("pkg");
-    const pkg_toml = try tmp.dir.createFile("pkg/zr.toml", .{});
-    defer pkg_toml.close();
-    try pkg_toml.writeAll(
+    try tmp.dir.createDir(io, "pkg", .default_dir);
+    const pkg_toml = try tmp.dir.createFile(io, "pkg/zr.toml", .{});
+    defer pkg_toml.close(io);
+    try pkg_toml.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo building"
         \\
@@ -553,9 +548,9 @@ test "263: workspace with single member behaves correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workspace_toml);
 
     var result = try runZr(allocator, &.{ "workspace", "list" }, tmp_path);
     defer result.deinit();
@@ -569,7 +564,7 @@ test "277: workspace with unicode task names and descriptions" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const unicode_toml =
         \\[workspace]
@@ -585,15 +580,15 @@ test "277: workspace with unicode task names and descriptions" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(unicode_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, unicode_toml);
 
     // Create workspace member
-    try tmp.dir.makePath("packages/app");
-    const member_toml_file = try tmp.dir.createFile("packages/app/zr.toml", .{});
-    defer member_toml_file.close();
-    try member_toml_file.writeAll("[tasks.test]\ncmd = \"echo member-test\"\n");
+    try tmp.dir.createDirPath(io, "packages/app");
+    const member_toml_file = try tmp.dir.createFile(io, "packages/app/zr.toml", .{});
+    defer member_toml_file.close(io);
+    try member_toml_file.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo member-test\"\n");
 
     var result = try runZr(allocator, &.{"list"}, tmp_path);
     defer result.deinit();
@@ -610,7 +605,7 @@ test "283: workspace members with conflicting task names use correct context" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Root config with workspace
     const root_toml =
@@ -636,20 +631,20 @@ test "283: workspace members with conflicting task names use correct context" {
         \\
     ;
 
-    try tmp.dir.makeDir("pkg1");
-    try tmp.dir.makeDir("pkg2");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
 
-    const root_file = try tmp.dir.createFile("zr.toml", .{});
-    defer root_file.close();
-    try root_file.writeAll(root_toml);
+    const root_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer root_file.close(io);
+    try root_file.writeStreamingAll(io, root_toml);
 
-    const pkg1_file = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg1_file.close();
-    try pkg1_file.writeAll(pkg1_toml);
+    const pkg1_file = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg1_file.close(io);
+    try pkg1_file.writeStreamingAll(io, pkg1_toml);
 
-    const pkg2_file = try tmp.dir.createFile("pkg2/zr.toml", .{});
-    defer pkg2_file.close();
-    try pkg2_file.writeAll(pkg2_toml);
+    const pkg2_file = try tmp.dir.createFile(io, "pkg2/zr.toml", .{});
+    defer pkg2_file.close(io);
+    try pkg2_file.writeStreamingAll(io, pkg2_toml);
 
     var result = try runZr(allocator, &.{ "workspace", "run", "build" }, tmp_path);
     defer result.deinit();
@@ -666,7 +661,7 @@ test "294: workspace run with --parallel and mixed success/failure tasks" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workspace_toml =
         \\[workspace]
@@ -677,24 +672,24 @@ test "294: workspace run with --parallel and mixed success/failure tasks" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workspace_toml);
 
     // Create workspace members
-    try tmp.dir.makeDir("pkg1");
-    const pkg1_toml = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg1_toml.close();
-    try pkg1_toml.writeAll(
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    const pkg1_toml = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg1_toml.close(io);
+    try pkg1_toml.writeStreamingAll(io,
         \\[tasks.test]
         \\cmd = "echo pkg1 ok"
         \\
     );
 
-    try tmp.dir.makeDir("pkg2");
-    const pkg2_toml = try tmp.dir.createFile("pkg2/zr.toml", .{});
-    defer pkg2_toml.close();
-    try pkg2_toml.writeAll(
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
+    const pkg2_toml = try tmp.dir.createFile(io, "pkg2/zr.toml", .{});
+    defer pkg2_toml.close(io);
+    try pkg2_toml.writeStreamingAll(io,
         \\[tasks.test]
         \\cmd = "exit 1"
         \\allow_failure = true
@@ -714,7 +709,7 @@ test "302: workspace run with --jobs=1 forces sequential execution across member
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workspace_toml =
         \\[workspace]
@@ -725,27 +720,27 @@ test "302: workspace run with --jobs=1 forces sequential execution across member
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workspace_toml);
 
     // Create multiple workspace members
-    try tmp.dir.makeDir("packages");
-    try tmp.dir.makeDir("packages/pkg1");
-    try tmp.dir.makeDir("packages/pkg2");
-    try tmp.dir.makeDir("packages/pkg3");
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    try tmp.dir.createDir(io, "packages/pkg1", .default_dir);
+    try tmp.dir.createDir(io, "packages/pkg2", .default_dir);
+    try tmp.dir.createDir(io, "packages/pkg3", .default_dir);
 
-    const pkg1_toml = try tmp.dir.createFile("packages/pkg1/zr.toml", .{});
-    defer pkg1_toml.close();
-    try pkg1_toml.writeAll("[tasks.test]\\ncmd = \"echo pkg1\"\\n");
+    const pkg1_toml = try tmp.dir.createFile(io, "packages/pkg1/zr.toml", .{});
+    defer pkg1_toml.close(io);
+    try pkg1_toml.writeStreamingAll(io, "[tasks.test]\\ncmd = \"echo pkg1\"\\n");
 
-    const pkg2_toml = try tmp.dir.createFile("packages/pkg2/zr.toml", .{});
-    defer pkg2_toml.close();
-    try pkg2_toml.writeAll("[tasks.test]\\ncmd = \"echo pkg2\"\\n");
+    const pkg2_toml = try tmp.dir.createFile(io, "packages/pkg2/zr.toml", .{});
+    defer pkg2_toml.close(io);
+    try pkg2_toml.writeStreamingAll(io, "[tasks.test]\\ncmd = \"echo pkg2\"\\n");
 
-    const pkg3_toml = try tmp.dir.createFile("packages/pkg3/zr.toml", .{});
-    defer pkg3_toml.close();
-    try pkg3_toml.writeAll("[tasks.test]\\ncmd = \"echo pkg3\"\\n");
+    const pkg3_toml = try tmp.dir.createFile(io, "packages/pkg3/zr.toml", .{});
+    defer pkg3_toml.close(io);
+    try pkg3_toml.writeStreamingAll(io, "[tasks.test]\\ncmd = \"echo pkg3\"\\n");
 
     var result = try runZr(allocator, &.{ "workspace", "run", "test", "--jobs=1" }, tmp_path);
     defer result.deinit();
@@ -760,10 +755,10 @@ test "327: workspace list with members that have different task names" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    try tmp.dir.makeDir("app1");
-    try tmp.dir.makeDir("app2");
+    try tmp.dir.createDir(io, "app1", .default_dir);
+    try tmp.dir.createDir(io, "app2", .default_dir);
 
     const app1_toml =
         \\[tasks.build]
@@ -776,22 +771,22 @@ test "327: workspace list with members that have different task names" {
         \\
     ;
 
-    const app1_file = try tmp.dir.createFile("app1/zr.toml", .{});
-    defer app1_file.close();
-    try app1_file.writeAll(app1_toml);
+    const app1_file = try tmp.dir.createFile(io, "app1/zr.toml", .{});
+    defer app1_file.close(io);
+    try app1_file.writeStreamingAll(io, app1_toml);
 
-    const app2_file = try tmp.dir.createFile("app2/zr.toml", .{});
-    defer app2_file.close();
-    try app2_file.writeAll(app2_toml);
+    const app2_file = try tmp.dir.createFile(io, "app2/zr.toml", .{});
+    defer app2_file.close(io);
+    try app2_file.writeStreamingAll(io, app2_toml);
 
     const workspace_toml =
         \\[workspace]
         \\members = ["app1", "app2"]
         \\
     ;
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workspace_toml);
 
     var result = try runZr(allocator, &.{ "workspace", "list" }, tmp_path);
     defer result.deinit();
@@ -807,11 +802,11 @@ test "335: workspace run with different profiles in members" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create workspace with members
-    try tmp.dir.makeDir("member-a");
-    try tmp.dir.makeDir("member-b");
+    try tmp.dir.createDir(io, "member-a", .default_dir);
+    try tmp.dir.createDir(io, "member-b", .default_dir);
 
     const root_toml =
         \\[workspace]
@@ -837,17 +832,17 @@ test "335: workspace run with different profiles in members" {
         \\
     ;
 
-    const root_file = try tmp.dir.createFile("zr.toml", .{});
-    defer root_file.close();
-    try root_file.writeAll(root_toml);
+    const root_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer root_file.close(io);
+    try root_file.writeStreamingAll(io, root_toml);
 
-    const member_a_file = try tmp.dir.createFile("member-a/zr.toml", .{});
-    defer member_a_file.close();
-    try member_a_file.writeAll(member_a_toml);
+    const member_a_file = try tmp.dir.createFile(io, "member-a/zr.toml", .{});
+    defer member_a_file.close(io);
+    try member_a_file.writeStreamingAll(io, member_a_toml);
 
-    const member_b_file = try tmp.dir.createFile("member-b/zr.toml", .{});
-    defer member_b_file.close();
-    try member_b_file.writeAll(member_b_toml);
+    const member_b_file = try tmp.dir.createFile(io, "member-b/zr.toml", .{});
+    defer member_b_file.close(io);
+    try member_b_file.writeStreamingAll(io, member_b_toml);
 
     // Run workspace task - members have different profiles available
     var result = try runZr(allocator, &.{ "workspace", "run", "test" }, tmp_path);
@@ -865,10 +860,10 @@ test "342: workspace run with --format=json shows structured member results" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    try tmp.dir.makeDir("service-a");
-    try tmp.dir.makeDir("service-b");
+    try tmp.dir.createDir(io, "service-a", .default_dir);
+    try tmp.dir.createDir(io, "service-b", .default_dir);
 
     const service_a_toml =
         \\[tasks.health]
@@ -881,22 +876,22 @@ test "342: workspace run with --format=json shows structured member results" {
         \\
     ;
 
-    const sa_file = try tmp.dir.createFile("service-a/zr.toml", .{});
-    defer sa_file.close();
-    try sa_file.writeAll(service_a_toml);
+    const sa_file = try tmp.dir.createFile(io, "service-a/zr.toml", .{});
+    defer sa_file.close(io);
+    try sa_file.writeStreamingAll(io, service_a_toml);
 
-    const sb_file = try tmp.dir.createFile("service-b/zr.toml", .{});
-    defer sb_file.close();
-    try sb_file.writeAll(service_b_toml);
+    const sb_file = try tmp.dir.createFile(io, "service-b/zr.toml", .{});
+    defer sb_file.close(io);
+    try sb_file.writeStreamingAll(io, service_b_toml);
 
     const workspace_toml =
         \\[workspace]
         \\members = ["service-a", "service-b"]
         \\
     ;
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workspace_toml);
 
     var result = try runZr(allocator, &.{ "workspace", "run", "health", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -914,7 +909,7 @@ test "358: workspace with empty members array is valid configuration" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const empty_workspace_toml =
         \\[workspace]
@@ -925,9 +920,9 @@ test "358: workspace with empty members array is valid configuration" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(empty_workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, empty_workspace_toml);
 
     var result = try runZr(allocator, &.{ "workspace", "list" }, tmp_path);
     defer result.deinit();
@@ -942,32 +937,29 @@ test "361: workspace affected command runs tasks on changed members" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Initialize git repo
     {
-        const git_init = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_init = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "init" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_init.stdout);
         allocator.free(git_init.stderr);
     }
     {
-        const git_config1 = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config1 = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.name", "Test User" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_config1.stdout);
         allocator.free(git_config1.stderr);
     }
     {
-        const git_config2 = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config2 = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.email", "test@example.com" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_config2.stdout);
         allocator.free(git_config2.stderr);
@@ -982,35 +974,33 @@ test "361: workspace affected command runs tasks on changed members" {
         \\command = "echo testing"
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(zr_toml);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, zr_toml);
 
     // Create workspace members
-    try tmp.dir.makeDir("app");
-    try tmp.dir.makeDir("lib");
-    const app_config = try tmp.dir.createFile("app/zr.toml", .{});
-    defer app_config.close();
-    try app_config.writeAll("[task.test]\ncommand = \"echo app\"\n");
-    const lib_config = try tmp.dir.createFile("lib/zr.toml", .{});
-    defer lib_config.close();
-    try lib_config.writeAll("[task.test]\ncommand = \"echo lib\"\n");
+    try tmp.dir.createDir(io, "app", .default_dir);
+    try tmp.dir.createDir(io, "lib", .default_dir);
+    const app_config = try tmp.dir.createFile(io, "app/zr.toml", .{});
+    defer app_config.close(io);
+    try app_config.writeStreamingAll(io, "[task.test]\ncommand = \"echo app\"\n");
+    const lib_config = try tmp.dir.createFile(io, "lib/zr.toml", .{});
+    defer lib_config.close(io);
+    try lib_config.writeStreamingAll(io, "[task.test]\ncommand = \"echo lib\"\n");
 
     // Initial commit
     {
-        const git_add = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_add = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "add", "." },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_add.stdout);
         allocator.free(git_add.stderr);
     }
     {
-        const git_commit = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_commit = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "commit", "-m", "initial" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_commit.stdout);
         allocator.free(git_commit.stderr);
@@ -1030,32 +1020,29 @@ test "369: workspace run with --affected flag integration" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Initialize git repo
     {
-        const git_init = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_init = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "init" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_init.stdout);
         allocator.free(git_init.stderr);
     }
     {
-        const git_config1 = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config1 = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.name", "Test User" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_config1.stdout);
         allocator.free(git_config1.stderr);
     }
     {
-        const git_config2 = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config2 = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.email", "test@example.com" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_config2.stdout);
         allocator.free(git_config2.stderr);
@@ -1070,34 +1057,32 @@ test "369: workspace run with --affected flag integration" {
         \\command = "echo building"
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(zr_toml);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, zr_toml);
 
-    try tmp.dir.makeDir("m1");
-    try tmp.dir.makeDir("m2");
-    const m1_config = try tmp.dir.createFile("m1/zr.toml", .{});
-    defer m1_config.close();
-    try m1_config.writeAll("[task.build]\ncommand = \"echo m1\"\n");
-    const m2_config = try tmp.dir.createFile("m2/zr.toml", .{});
-    defer m2_config.close();
-    try m2_config.writeAll("[task.build]\ncommand = \"echo m2\"\n");
+    try tmp.dir.createDir(io, "m1", .default_dir);
+    try tmp.dir.createDir(io, "m2", .default_dir);
+    const m1_config = try tmp.dir.createFile(io, "m1/zr.toml", .{});
+    defer m1_config.close(io);
+    try m1_config.writeStreamingAll(io, "[task.build]\ncommand = \"echo m1\"\n");
+    const m2_config = try tmp.dir.createFile(io, "m2/zr.toml", .{});
+    defer m2_config.close(io);
+    try m2_config.writeStreamingAll(io, "[task.build]\ncommand = \"echo m2\"\n");
 
     // Initial commit
     {
-        const git_add = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_add = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "add", "." },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_add.stdout);
         allocator.free(git_add.stderr);
     }
     {
-        const git_commit = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_commit = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "commit", "-m", "initial" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_commit.stdout);
         allocator.free(git_commit.stderr);
@@ -1117,7 +1102,7 @@ test "386: workspace run with some members succeeding and some failing" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const zr_toml =
         \\[workspace]
@@ -1127,28 +1112,28 @@ test "386: workspace run with some members succeeding and some failing" {
         \\cmd = "echo test"
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(zr_toml);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, zr_toml);
 
-    try tmp.dir.makeDir("pkg1");
-    try tmp.dir.makeDir("pkg2");
-    try tmp.dir.makeDir("pkg3");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
+    try tmp.dir.createDir(io, "pkg3", .default_dir);
 
     // pkg1 succeeds
-    const pkg1_config = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg1_config.close();
-    try pkg1_config.writeAll("[task.test]\ncommand = \"echo pkg1\"\n");
+    const pkg1_config = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg1_config.close(io);
+    try pkg1_config.writeStreamingAll(io, "[task.test]\ncommand = \"echo pkg1\"\n");
 
     // pkg2 fails
-    const pkg2_config = try tmp.dir.createFile("pkg2/zr.toml", .{});
-    defer pkg2_config.close();
-    try pkg2_config.writeAll("[task.test]\ncommand = \"false\"\n");
+    const pkg2_config = try tmp.dir.createFile(io, "pkg2/zr.toml", .{});
+    defer pkg2_config.close(io);
+    try pkg2_config.writeStreamingAll(io, "[task.test]\ncommand = \"false\"\n");
 
     // pkg3 succeeds
-    const pkg3_config = try tmp.dir.createFile("pkg3/zr.toml", .{});
-    defer pkg3_config.close();
-    try pkg3_config.writeAll("[task.test]\ncommand = \"echo pkg3\"\n");
+    const pkg3_config = try tmp.dir.createFile(io, "pkg3/zr.toml", .{});
+    defer pkg3_config.close(io);
+    try pkg3_config.writeStreamingAll(io, "[task.test]\ncommand = \"echo pkg3\"\n");
 
     // Run across workspace
     var result = try runZr(allocator, &.{ "workspace", "run", "test" }, tmp_path);
@@ -1164,12 +1149,12 @@ test "396: workspace run with --format json and --jobs=2" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create workspace root config
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[workspace]
         \\members = ["packages/*"]
         \\
@@ -1179,20 +1164,20 @@ test "396: workspace run with --format json and --jobs=2" {
     );
 
     // Create packages directory
-    try tmp.dir.makePath("packages/pkg1");
-    try tmp.dir.makePath("packages/pkg2");
+    try tmp.dir.createDirPath(io, "packages/pkg1");
+    try tmp.dir.createDirPath(io, "packages/pkg2");
 
-    const pkg1_toml = try tmp.dir.createFile("packages/pkg1/zr.toml", .{});
-    defer pkg1_toml.close();
-    try pkg1_toml.writeAll(
+    const pkg1_toml = try tmp.dir.createFile(io, "packages/pkg1/zr.toml", .{});
+    defer pkg1_toml.close(io);
+    try pkg1_toml.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo pkg1-build"
         \\
     );
 
-    const pkg2_toml = try tmp.dir.createFile("packages/pkg2/zr.toml", .{});
-    defer pkg2_toml.close();
-    try pkg2_toml.writeAll(
+    const pkg2_toml = try tmp.dir.createFile(io, "packages/pkg2/zr.toml", .{});
+    defer pkg2_toml.close(io);
+    try pkg2_toml.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo pkg2-build"
         \\
@@ -1210,7 +1195,7 @@ test "407: workspace run with --affected flag and no git changes skips all" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workspace_toml =
         \\[workspace]
@@ -1221,24 +1206,24 @@ test "407: workspace run with --affected flag and no git changes skips all" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workspace_toml);
 
     // Create workspace members
-    try tmp.dir.makeDir("pkg1");
-    const pkg1_toml = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg1_toml.close();
-    try pkg1_toml.writeAll(
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    const pkg1_toml = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg1_toml.close(io);
+    try pkg1_toml.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo pkg1"
         \\
     );
 
-    try tmp.dir.makeDir("pkg2");
-    const pkg2_toml = try tmp.dir.createFile("pkg2/zr.toml", .{});
-    defer pkg2_toml.close();
-    try pkg2_toml.writeAll(
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
+    const pkg2_toml = try tmp.dir.createFile(io, "pkg2/zr.toml", .{});
+    defer pkg2_toml.close(io);
+    try pkg2_toml.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo pkg2"
         \\
@@ -1258,11 +1243,11 @@ test "418: workspace run with --format json and --quiet combined" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create workspace structure
-    try tmp.dir.makeDir("project-a");
-    try tmp.dir.makeDir("project-b");
+    try tmp.dir.createDir(io, "project-a", .default_dir);
+    try tmp.dir.createDir(io, "project-b", .default_dir);
 
     const workspace_toml =
         \\[workspace]
@@ -1270,9 +1255,9 @@ test "418: workspace run with --format json and --quiet combined" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workspace_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workspace_toml);
 
     const task_toml =
         \\[tasks.test]
@@ -1280,13 +1265,13 @@ test "418: workspace run with --format json and --quiet combined" {
         \\
     ;
 
-    const project_a_toml = try tmp.dir.createFile("project-a/zr.toml", .{});
-    defer project_a_toml.close();
-    try project_a_toml.writeAll(task_toml);
+    const project_a_toml = try tmp.dir.createFile(io, "project-a/zr.toml", .{});
+    defer project_a_toml.close(io);
+    try project_a_toml.writeStreamingAll(io, task_toml);
 
-    const project_b_toml = try tmp.dir.createFile("project-b/zr.toml", .{});
-    defer project_b_toml.close();
-    try project_b_toml.writeAll(task_toml);
+    const project_b_toml = try tmp.dir.createFile(io, "project-b/zr.toml", .{});
+    defer project_b_toml.close(io);
+    try project_b_toml.writeStreamingAll(io, task_toml);
 
     var result = try runZr(allocator, &.{ "workspace", "run", "test", "--format", "json", "--quiet" }, tmp_path);
     defer result.deinit();
@@ -1302,7 +1287,7 @@ test "428: workspace run with --jobs=0 shows validation error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workspace_toml =
         \\[workspace]
@@ -1316,10 +1301,10 @@ test "428: workspace run with --jobs=0 shows validation error" {
     const config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(config);
 
-    try tmp.dir.makeDir("pkg1");
-    const pkg_config = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg_config.close();
-    try pkg_config.writeAll("[tasks.build]\ncmd = \"echo pkg1\"\n");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    const pkg_config = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg_config.close(io);
+    try pkg_config.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo pkg1\"\n");
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "run", "build", "--jobs=0" }, tmp_path);
     defer result.deinit();
@@ -1337,32 +1322,29 @@ test "435: workspace affected with --base and --head refs on same commit shows n
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Initialize git repo
     {
-        const git_init = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_init = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "init" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_init.stdout);
         allocator.free(git_init.stderr);
     }
     {
-        const git_config1 = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config1 = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.name", "Test User" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_config1.stdout);
         allocator.free(git_config1.stderr);
     }
     {
-        const git_config2 = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config2 = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.email", "test@example.com" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_config2.stdout);
         allocator.free(git_config2.stderr);
@@ -1380,26 +1362,24 @@ test "435: workspace affected with --base and --head refs on same commit shows n
     const config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(config);
 
-    try tmp.dir.makeDir("pkg1");
-    const pkg_config = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg_config.close();
-    try pkg_config.writeAll("[tasks.test]\ncmd = \"echo pkg1\"\n");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    const pkg_config = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg_config.close(io);
+    try pkg_config.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo pkg1\"\n");
 
     // Initial commit
     {
-        const git_add = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_add = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "add", "." },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_add.stdout);
         allocator.free(git_add.stderr);
     }
     {
-        const git_commit = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_commit = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "commit", "-m", "initial" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         allocator.free(git_commit.stdout);
         allocator.free(git_commit.stderr);
@@ -1420,7 +1400,7 @@ test "437: workspace list with empty members array shows appropriate message" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const empty_workspace_toml =
         \\[workspace]
@@ -1446,7 +1426,7 @@ test "453: workspace run with --dry-run and --jobs flags combined" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workspace_toml =
         \\[workspace]
@@ -1454,8 +1434,8 @@ test "453: workspace run with --dry-run and --jobs flags combined" {
         \\
     ;
 
-    try tmp.dir.makeDir("pkg-a");
-    try tmp.dir.makeDir("pkg-b");
+    try tmp.dir.createDir(io, "pkg-a", .default_dir);
+    try tmp.dir.createDir(io, "pkg-b", .default_dir);
 
     const pkg_toml =
         \\[tasks.test]
@@ -1463,17 +1443,17 @@ test "453: workspace run with --dry-run and --jobs flags combined" {
         \\
     ;
 
-    const root_file = try tmp.dir.createFile("zr.toml", .{});
-    defer root_file.close();
-    try root_file.writeAll(workspace_toml);
+    const root_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer root_file.close(io);
+    try root_file.writeStreamingAll(io, workspace_toml);
 
-    const pkg_a_file = try tmp.dir.createFile("pkg-a/zr.toml", .{});
-    defer pkg_a_file.close();
-    try pkg_a_file.writeAll(pkg_toml);
+    const pkg_a_file = try tmp.dir.createFile(io, "pkg-a/zr.toml", .{});
+    defer pkg_a_file.close(io);
+    try pkg_a_file.writeStreamingAll(io, pkg_toml);
 
-    const pkg_b_file = try tmp.dir.createFile("pkg-b/zr.toml", .{});
-    defer pkg_b_file.close();
-    try pkg_b_file.writeAll(pkg_toml);
+    const pkg_b_file = try tmp.dir.createFile(io, "pkg-b/zr.toml", .{});
+    defer pkg_b_file.close(io);
+    try pkg_b_file.writeStreamingAll(io, pkg_toml);
 
     // Test dry-run with jobs flag
     var result = try runZr(allocator, &.{ "workspace", "run", "test", "--dry-run", "--jobs", "1" }, tmp_path);
@@ -1491,7 +1471,7 @@ test "468: workspace run with no members shows appropriate error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const no_members_toml =
         \\[workspace]
@@ -1502,9 +1482,9 @@ test "468: workspace run with no members shows appropriate error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(no_members_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, no_members_toml);
 
     var result = try runZr(allocator, &.{ "workspace", "run", "build" }, tmp_path);
     defer result.deinit();
@@ -1517,7 +1497,7 @@ test "477: workspace sync with nonexistent repo config shows error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "workspace", "sync", "/nonexistent/path/zr-repos.toml" }, tmp_path);
@@ -1530,13 +1510,13 @@ test "485: workspace run with --format json and parallel execution shows structu
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create workspace structure
-    try tmp.dir.makeDir("packages");
-    try tmp.dir.makeDir("packages/app1");
-    try tmp.dir.makeDir("packages/app2");
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    try tmp.dir.createDir(io, "packages/app1", .default_dir);
+    try tmp.dir.createDir(io, "packages/app2", .default_dir);
 
     const root_toml =
         \\[workspace]
@@ -1556,17 +1536,17 @@ test "485: workspace run with --format json and parallel execution shows structu
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(root_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, root_toml);
 
-    const app1_config = try tmp.dir.createFile("packages/app1/zr.toml", .{});
-    defer app1_config.close();
-    try app1_config.writeAll(app1_toml);
+    const app1_config = try tmp.dir.createFile(io, "packages/app1/zr.toml", .{});
+    defer app1_config.close(io);
+    try app1_config.writeStreamingAll(io, app1_toml);
 
-    const app2_config = try tmp.dir.createFile("packages/app2/zr.toml", .{});
-    defer app2_config.close();
-    try app2_config.writeAll(app2_toml);
+    const app2_config = try tmp.dir.createFile(io, "packages/app2/zr.toml", .{});
+    defer app2_config.close(io);
+    try app2_config.writeStreamingAll(io, app2_toml);
 
     var result = try runZr(allocator, &.{ "workspace", "run", "build", "--format", "json", "--jobs", "2" }, tmp_path);
     defer result.deinit();
@@ -1579,36 +1559,33 @@ test "489: workspace affected with --format json outputs structured change analy
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Initialize git
-    const git_init2 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_init2 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_init2.stdout);
     defer allocator.free(git_init2.stderr);
 
-    const git_config_name2 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config_name2 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.name", "Test" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_config_name2.stdout);
     defer allocator.free(git_config_name2.stderr);
 
-    const git_config_email2 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config_email2 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_config_email2.stdout);
     defer allocator.free(git_config_email2.stderr);
 
-    try tmp.dir.makeDir("packages");
-    try tmp.dir.makeDir("packages/app1");
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    try tmp.dir.createDir(io, "packages/app1", .default_dir);
 
     const root_toml =
         \\[workspace]
@@ -1622,26 +1599,24 @@ test "489: workspace affected with --format json outputs structured change analy
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(root_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, root_toml);
 
-    const app1_config = try tmp.dir.createFile("packages/app1/zr.toml", .{});
-    defer app1_config.close();
-    try app1_config.writeAll(app1_toml);
+    const app1_config = try tmp.dir.createFile(io, "packages/app1/zr.toml", .{});
+    defer app1_config.close(io);
+    try app1_config.writeStreamingAll(io, app1_toml);
 
-    const git_add2 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_add2 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "add", "." },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_add2.stdout);
     defer allocator.free(git_add2.stderr);
 
-    const git_commit2 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_commit2 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "commit", "-m", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_commit2.stdout);
     defer allocator.free(git_commit2.stderr);
@@ -1657,30 +1632,27 @@ test "504: workspace run with --affected + --format json + --dry-run shows struc
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Init git repo
-    const git_init = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_init = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_init.stdout);
     defer allocator.free(git_init.stderr);
 
-    const git_config1 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config1 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.name", "Test User" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_config1.stdout);
     defer allocator.free(git_config1.stderr);
 
-    const git_config2 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config2 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_config2.stdout);
     defer allocator.free(git_config2.stderr);
@@ -1694,17 +1666,17 @@ test "504: workspace run with --affected + --format json + --dry-run shows struc
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     // Create workspace member
-    try tmp.dir.makeDir("packages");
-    var packages_dir = try tmp.dir.openDir("packages", .{});
-    defer packages_dir.close();
-    try packages_dir.makeDir("lib");
-    var lib_dir = try packages_dir.openDir("lib", .{});
-    defer lib_dir.close();
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    var packages_dir = try tmp.dir.openDir(io, "packages", .{});
+    defer packages_dir.close(io);
+    try packages_dir.createDir(io, "lib", .default_dir);
+    var lib_dir = try packages_dir.openDir(io, "lib", .{});
+    defer lib_dir.close(io);
 
     const member_toml =
         \\[tasks.test]
@@ -1712,22 +1684,20 @@ test "504: workspace run with --affected + --format json + --dry-run shows struc
         \\
     ;
 
-    const lib_zr = try lib_dir.createFile("zr.toml", .{});
-    defer lib_zr.close();
-    try lib_zr.writeAll(member_toml);
+    const lib_zr = try lib_dir.createFile(io, "zr.toml", .{});
+    defer lib_zr.close(io);
+    try lib_zr.writeStreamingAll(io, member_toml);
 
-    const git_add = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_add = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "add", "." },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_add.stdout);
     defer allocator.free(git_add.stderr);
 
-    const git_commit = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_commit = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "commit", "-m", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_commit.stdout);
     defer allocator.free(git_commit.stderr);
@@ -1742,7 +1712,7 @@ test "509: workspace run with --jobs=999 uses available CPU count as ceiling" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1754,16 +1724,16 @@ test "509: workspace run with --jobs=999 uses available CPU count as ceiling" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
-    try tmp.dir.makeDir("packages");
-    var packages_dir = try tmp.dir.openDir("packages", .{});
-    defer packages_dir.close();
-    try packages_dir.makeDir("core");
-    var core_dir = try packages_dir.openDir("core", .{});
-    defer core_dir.close();
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    var packages_dir = try tmp.dir.openDir(io, "packages", .{});
+    defer packages_dir.close(io);
+    try packages_dir.createDir(io, "core", .default_dir);
+    var core_dir = try packages_dir.openDir(io, "core", .{});
+    defer core_dir.close(io);
 
     const member_toml =
         \\[tasks.build]
@@ -1771,9 +1741,9 @@ test "509: workspace run with --jobs=999 uses available CPU count as ceiling" {
         \\
     ;
 
-    const core_zr = try core_dir.createFile("zr.toml", .{});
-    defer core_zr.close();
-    try core_zr.writeAll(member_toml);
+    const core_zr = try core_dir.createFile(io, "zr.toml", .{});
+    defer core_zr.close(io);
+    try core_zr.writeStreamingAll(io, member_toml);
 
     var result = try runZr(allocator, &.{ "workspace", "run", "build", "--jobs", "999", "--dry-run" }, tmp_path);
     defer result.deinit();
@@ -1785,7 +1755,7 @@ test "516: workspace list with nonexistent members glob shows empty" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Workspace with glob that matches nothing
@@ -1798,9 +1768,9 @@ test "516: workspace list with nonexistent members glob shows empty" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "workspace", "list" }, tmp_path);
     defer result.deinit();
@@ -1812,7 +1782,7 @@ test "536: workspace run with --format json and --verbose shows both structured 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1827,10 +1797,10 @@ test "536: workspace run with --format json and --verbose shows both structured 
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    try tmp.dir.makeDir("pkg1");
-    const pkg1_toml = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg1_toml.close();
-    try pkg1_toml.writeAll("[tasks.test]\ncmd = \"echo pkg1-test\"");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    const pkg1_toml = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg1_toml.close(io);
+    try pkg1_toml.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo pkg1-test\"");
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "run", "test", "--format", "json", "--verbose" }, tmp_path);
     defer result.deinit();
@@ -1843,7 +1813,7 @@ test "546: workspace list with --format yaml shows YAML structured output" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1858,15 +1828,15 @@ test "546: workspace list with --format yaml shows YAML structured output" {
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    try tmp.dir.makeDir("pkg1");
-    const pkg1_config = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg1_config.close();
-    try pkg1_config.writeAll("[tasks.build]\ncmd = \"echo build\"");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    const pkg1_config = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg1_config.close(io);
+    try pkg1_config.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo build\"");
 
-    try tmp.dir.makeDir("pkg2");
-    const pkg2_config = try tmp.dir.createFile("pkg2/zr.toml", .{});
-    defer pkg2_config.close();
-    try pkg2_config.writeAll("[tasks.test]\ncmd = \"echo test\"");
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
+    const pkg2_config = try tmp.dir.createFile(io, "pkg2/zr.toml", .{});
+    defer pkg2_config.close(io);
+    try pkg2_config.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo test\"");
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "list", "--format", "yaml" }, tmp_path);
     defer result.deinit();
@@ -1878,34 +1848,31 @@ test "554: workspace run with --jobs and --affected together executes filtered t
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Initialize git repo
-    const git_init = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_init = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer {
         allocator.free(git_init.stdout);
         allocator.free(git_init.stderr);
     }
 
-    const git_config_name = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config_name = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.name", "Test User" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer {
         allocator.free(git_config_name.stdout);
         allocator.free(git_config_name.stderr);
     }
 
-    const git_config_email = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config_email = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer {
         allocator.free(git_config_email.stdout);
@@ -1924,30 +1891,28 @@ test "554: workspace run with --jobs and --affected together executes filtered t
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    try tmp.dir.makeDir("pkg1");
-    const pkg1_config = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg1_config.close();
-    try pkg1_config.writeAll("[tasks.build]\ncmd = \"echo build\"");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    const pkg1_config = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg1_config.close(io);
+    try pkg1_config.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo build\"");
 
-    try tmp.dir.makeDir("pkg2");
-    const pkg2_config = try tmp.dir.createFile("pkg2/zr.toml", .{});
-    defer pkg2_config.close();
-    try pkg2_config.writeAll("[tasks.build]\ncmd = \"echo build\"");
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
+    const pkg2_config = try tmp.dir.createFile(io, "pkg2/zr.toml", .{});
+    defer pkg2_config.close(io);
+    try pkg2_config.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo build\"");
 
-    const git_add = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_add = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "add", "." },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer {
         allocator.free(git_add.stdout);
         allocator.free(git_add.stderr);
     }
 
-    const git_commit = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_commit = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "commit", "-m", "Initial" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer {
         allocator.free(git_commit.stdout);
@@ -1955,9 +1920,9 @@ test "554: workspace run with --jobs and --affected together executes filtered t
     }
 
     // Make a change to pkg1
-    const change_file = try tmp.dir.createFile("pkg1/src.txt", .{});
-    defer change_file.close();
-    try change_file.writeAll("changed");
+    const change_file = try tmp.dir.createFile(io, "pkg1/src.txt", .{});
+    defer change_file.close(io);
+    try change_file.writeStreamingAll(io, "changed");
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "run", "build", "--affected", "HEAD", "--jobs=2" }, tmp_path);
     defer result.deinit();
@@ -1969,7 +1934,7 @@ test "558: workspace run with --profile and --dry-run shows execution plan with 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create workspace root with member
@@ -1989,16 +1954,16 @@ test "558: workspace run with --profile and --dry-run shows execution plan with 
     defer allocator.free(config);
 
     // Create member pkg directory with zr.toml
-    try tmp.dir.makeDir("pkg");
-    var pkg_dir = try tmp.dir.openDir("pkg", .{});
-    defer pkg_dir.close();
+    try tmp.dir.createDir(io, "pkg", .default_dir);
+    var pkg_dir = try tmp.dir.openDir(io, "pkg", .{});
+    defer pkg_dir.close(io);
 
     const pkg_toml =
         \\[tasks.deploy]
         \\cmd = "echo pkg deploy"
         \\
     ;
-    try pkg_dir.writeFile(.{ .sub_path = "zr.toml", .data = pkg_toml });
+    try pkg_dir.writeFile(io, .{ .sub_path = "zr.toml", .data = pkg_toml });
 
     var result = try runZr(allocator, &.{ "--config", config, "--profile", "prod", "--dry-run", "workspace", "run", "deploy" }, tmp_path);
     defer result.deinit();
@@ -2013,7 +1978,7 @@ test "567: workspace run with --parallel and --format csv shows structured outpu
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2038,13 +2003,13 @@ test "577: workspace member with relative path and ../ navigation resolves corre
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create workspace structure with nested paths
-    try tmp.dir.makeDir("subdir");
-    try tmp.dir.makeDir("subdir/pkg1");
-    try tmp.dir.makeDir("pkg2");
+    try tmp.dir.createDir(io, "subdir", .default_dir);
+    try tmp.dir.createDir(io, "subdir/pkg1", .default_dir);
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
 
     const root_toml =
         \\[workspace]
@@ -2084,11 +2049,11 @@ test "581: workspace with circular member references detected and handled" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.makeDir("pkg1");
-    try tmp.dir.makeDir("pkg2");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
 
     const root_toml =
         \\[workspace]
@@ -2132,7 +2097,7 @@ test "587: workspace list with --format csv shows unsupported format error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2144,7 +2109,7 @@ test "587: workspace list with --format csv shows unsupported format error" {
         \\
     ;
 
-    try tmp.dir.makeDir("pkg1");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
     const root_config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(root_config);
 
@@ -2167,7 +2132,7 @@ test "591: workspace run with both --jobs and --parallel flags handles redundanc
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2179,8 +2144,8 @@ test "591: workspace run with both --jobs and --parallel flags handles redundanc
         \\
     ;
 
-    try tmp.dir.makeDir("pkg1");
-    try tmp.dir.makeDir("pkg2");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
     const root_config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(root_config);
 
@@ -2204,7 +2169,7 @@ test "598: workspace affected with --exclude-self shows only dependents" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2213,8 +2178,8 @@ test "598: workspace affected with --exclude-self shows only dependents" {
         \\
     ;
 
-    try tmp.dir.makeDir("pkg1");
-    try tmp.dir.makeDir("pkg2");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
     const root_config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(root_config);
 
@@ -2239,37 +2204,43 @@ test "598: workspace affected with --exclude-self shows only dependents" {
 
     // Initialize git repo
     {
-        var init_child = std.process.Child.init(&.{ "git", "init" }, allocator);
-        init_child.cwd = tmp_path;
-        _ = try init_child.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "init" },
+            .cwd = .{ .path = tmp_path },
+        });
     }
     {
-        var config_user = std.process.Child.init(&.{ "git", "config", "user.name", "Test" }, allocator);
-        config_user.cwd = tmp_path;
-        _ = try config_user.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "config", "user.name", "Test" },
+            .cwd = .{ .path = tmp_path },
+        });
     }
     {
-        var config_email = std.process.Child.init(&.{ "git", "config", "user.email", "test@test.com" }, allocator);
-        config_email.cwd = tmp_path;
-        _ = try config_email.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "config", "user.email", "test@test.com" },
+            .cwd = .{ .path = tmp_path },
+        });
     }
     {
-        var add_child = std.process.Child.init(&.{ "git", "add", "." }, allocator);
-        add_child.cwd = tmp_path;
-        _ = try add_child.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "add", "." },
+            .cwd = .{ .path = tmp_path },
+        });
     }
     {
-        var commit_child = std.process.Child.init(&.{ "git", "commit", "-m", "init" }, allocator);
-        commit_child.cwd = tmp_path;
-        _ = try commit_child.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "commit", "-m", "init" },
+            .cwd = .{ .path = tmp_path },
+        });
     }
 
     // Modify pkg1
-    try tmp.dir.writeFile(.{ .sub_path = "pkg1/file.txt", .data = "changed" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "pkg1/file.txt", .data = "changed" });
     {
-        var add_child = std.process.Child.init(&.{ "git", "add", "pkg1/file.txt" }, allocator);
-        add_child.cwd = tmp_path;
-        _ = try add_child.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "add", "pkg1/file.txt" },
+            .cwd = .{ .path = tmp_path },
+        });
     }
 
     // affected with --exclude-self should only show pkg2 (dependent)
@@ -2283,7 +2254,7 @@ test "605: workspace run with --affected and no changes shows informative messag
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2292,8 +2263,8 @@ test "605: workspace run with --affected and no changes shows informative messag
         \\
     ;
 
-    try tmp.dir.makeDir("pkg1");
-    try tmp.dir.makeDir("pkg2");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
     const root_config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(root_config);
 
@@ -2309,29 +2280,34 @@ test "605: workspace run with --affected and no changes shows informative messag
 
     // Initialize git repo and commit everything
     {
-        var init_child = std.process.Child.init(&.{ "git", "init" }, allocator);
-        init_child.cwd = tmp_path;
-        _ = try init_child.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "init" },
+            .cwd = .{ .path = tmp_path },
+        });
     }
     {
-        var config_user = std.process.Child.init(&.{ "git", "config", "user.name", "Test" }, allocator);
-        config_user.cwd = tmp_path;
-        _ = try config_user.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "config", "user.name", "Test" },
+            .cwd = .{ .path = tmp_path },
+        });
     }
     {
-        var config_email = std.process.Child.init(&.{ "git", "config", "user.email", "test@test.com" }, allocator);
-        config_email.cwd = tmp_path;
-        _ = try config_email.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "config", "user.email", "test@test.com" },
+            .cwd = .{ .path = tmp_path },
+        });
     }
     {
-        var add_child = std.process.Child.init(&.{ "git", "add", "." }, allocator);
-        add_child.cwd = tmp_path;
-        _ = try add_child.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "add", "." },
+            .cwd = .{ .path = tmp_path },
+        });
     }
     {
-        var commit_child = std.process.Child.init(&.{ "git", "commit", "-m", "init" }, allocator);
-        commit_child.cwd = tmp_path;
-        _ = try commit_child.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "commit", "-m", "init" },
+            .cwd = .{ .path = tmp_path },
+        });
     }
 
     // Run with --affected when nothing changed
@@ -2345,7 +2321,7 @@ test "610: workspace run with --format json and empty workspace shows graceful h
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const empty_workspace_toml =
@@ -2373,7 +2349,7 @@ test "659: workspace run with --format json and multiple tasks" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const workspace_toml =
@@ -2389,8 +2365,8 @@ test "659: workspace run with --format json and multiple tasks" {
     defer allocator.free(config);
 
     // Create workspace member
-    try tmp.dir.makeDir("pkg1");
-    try tmp.dir.writeFile(.{ .sub_path = "pkg1/zr.toml", .data = "[tasks.test]\ncmd = \"echo pkg1-test\"\n" });
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "pkg1/zr.toml", .data = "[tasks.test]\ncmd = \"echo pkg1-test\"\n" });
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "run", "test", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -2410,7 +2386,7 @@ test "666: workspace run with --affected and --exclude-self shows only dependent
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const workspace_toml =
@@ -2426,11 +2402,11 @@ test "666: workspace run with --affected and --exclude-self shows only dependent
     defer allocator.free(config);
 
     // Create workspace members
-    try tmp.dir.makeDir("lib");
-    try tmp.dir.writeFile(.{ .sub_path = "lib/zr.toml", .data = "[tasks.build]\ncmd = \"echo lib\"\n" });
+    try tmp.dir.createDir(io, "lib", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib/zr.toml", .data = "[tasks.build]\ncmd = \"echo lib\"\n" });
 
-    try tmp.dir.makeDir("app");
-    try tmp.dir.writeFile(.{ .sub_path = "app/zr.toml", .data = "[tasks.build]\ncmd = \"echo app\"\n" });
+    try tmp.dir.createDir(io, "app", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "app/zr.toml", .data = "[tasks.build]\ncmd = \"echo app\"\n" });
 
     var result = try runZr(allocator, &.{ "--config", config, "workspace", "run", "build", "--affected", "HEAD", "--exclude-self" }, tmp_path);
     defer result.deinit();
@@ -2444,14 +2420,14 @@ test "683: workspace list with filter pattern shows only matching members" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create workspace structure
-    try tmp.dir.makeDir("packages");
-    try tmp.dir.makeDir("packages/api");
-    try tmp.dir.makeDir("packages/web");
-    try tmp.dir.makeDir("packages/cli");
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    try tmp.dir.createDir(io, "packages/api", .default_dir);
+    try tmp.dir.createDir(io, "packages/web", .default_dir);
+    try tmp.dir.createDir(io, "packages/cli", .default_dir);
 
     const root_toml =
         \\[workspace]
@@ -2465,10 +2441,10 @@ test "683: workspace list with filter pattern shows only matching members" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = root_toml });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/api/zr.toml", .data = pkg_toml });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/web/zr.toml", .data = pkg_toml });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/cli/zr.toml", .data = pkg_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = root_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/api/zr.toml", .data = pkg_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/web/zr.toml", .data = pkg_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/cli/zr.toml", .data = pkg_toml });
 
     var result = try runZr(allocator, &.{ "workspace", "list", "api" }, tmp_path);
     defer result.deinit();
@@ -2482,33 +2458,30 @@ test "693: workspace run with --affected and git submodule changes detects affec
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Initialize git repo
     {
-        const git_init = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_init = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "init" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         defer allocator.free(git_init.stdout);
         defer allocator.free(git_init.stderr);
     }
     {
-        const git_config = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_config = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.name", "Test" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         defer allocator.free(git_config.stdout);
         defer allocator.free(git_config.stderr);
     }
     {
-        const git_email = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_email = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         defer allocator.free(git_email.stdout);
         defer allocator.free(git_email.stderr);
@@ -2526,32 +2499,30 @@ test "693: workspace run with --affected and git submodule changes detects affec
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = root_toml });
-    try tmp.dir.makeDir("packages");
-    try tmp.dir.makeDir("packages/core");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/zr.toml", .data = pkg_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = root_toml });
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    try tmp.dir.createDir(io, "packages/core", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/zr.toml", .data = pkg_toml });
 
     {
-        const git_add = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_add = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "add", "." },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         defer allocator.free(git_add.stdout);
         defer allocator.free(git_add.stderr);
     }
     {
-        const git_commit = try std.process.Child.run(.{
-            .allocator = allocator,
+        const git_commit = try std.process.run(allocator, io, .{
             .argv = &.{ "git", "commit", "-m", "initial" },
-            .cwd = tmp_path,
+            .cwd = .{ .path = tmp_path },
         });
         defer allocator.free(git_commit.stdout);
         defer allocator.free(git_commit.stderr);
     }
 
     // Modify a file in submodule
-    try tmp.dir.writeFile(.{ .sub_path = "packages/core/file.txt", .data = "changed" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/core/file.txt", .data = "changed" });
 
     var result = try runZr(allocator, &.{ "workspace", "run", "--affected", "build" }, tmp_path);
     defer result.deinit();
@@ -2565,7 +2536,7 @@ test "700: workspace list with --format json and empty workspace returns valid J
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -2592,7 +2563,7 @@ test "713: workspace run with nonexistent member shows error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -2600,9 +2571,9 @@ test "713: workspace run with nonexistent member shows error" {
         \\members = ["pkg-a"]
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "workspace", "run", "test" }, tmp_path);
     defer result.deinit();

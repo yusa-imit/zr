@@ -59,7 +59,7 @@ fn cmdAliasList(allocator: Allocator, w: *std.Io.Writer, ew: *std.Io.Writer, use
     try color.printSuccess(w, use_color, "Defined aliases:\n", .{});
 
     // Sort aliases by name for consistent output
-    var names = std.ArrayList([]const u8){};
+    var names = std.ArrayList([]const u8).empty;
     defer names.deinit(allocator);
     var it = config.aliases.keyIterator();
     while (it.next()) |name| {
@@ -170,13 +170,14 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
 
 // Tests
 test "cmdAlias help" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{"--help"};
     const exit_code = try cmdAlias(allocator, &args, &out_w.interface, &err_w.interface, false);
@@ -184,13 +185,14 @@ test "cmdAlias help" {
 }
 
 test "cmdAlias invalid subcommand" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{"invalid"};
     const exit_code = try cmdAlias(allocator, &args, &out_w.interface, &err_w.interface, false);
@@ -198,13 +200,14 @@ test "cmdAlias invalid subcommand" {
 }
 
 test "cmdAliasAdd validation" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     // Invalid name with spaces
     const args_invalid = [_][]const u8{ "add", "my alias", "run test" };

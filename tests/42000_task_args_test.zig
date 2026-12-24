@@ -35,7 +35,7 @@ test "task_args: basic passthrough with -- separator" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run: zr run echo-args -- --verbose --dry-run
@@ -66,7 +66,7 @@ test "task_args: without -- separator, ZR_ARGS is unset" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run WITHOUT --: zr run check-args
@@ -96,7 +96,7 @@ test "task_args: -- with no args after it sets ZR_ARGS to empty string" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run with trailing --: zr run check-empty --
@@ -129,7 +129,7 @@ test "task_args: arguments with spaces are shell-quoted correctly" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run: zr run count-words -- "hello world" --flag
@@ -163,7 +163,7 @@ test "task_args: -- with task param before it applies both param and ZR_ARGS" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run: zr run deploy env_name=prod -- --verbose
@@ -195,7 +195,7 @@ test "task_args: -- with --env before it applies both env injections" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run: zr run run-with-env --env CUSTOM_VAR=hello -- --flag

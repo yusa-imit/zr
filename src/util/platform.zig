@@ -5,6 +5,7 @@
 //! and resume are no-ops; kill failures are ignored because the target may already be gone.
 
 const std = @import("std");
+const environ = @import("environ.zig");
 const builtin = @import("builtin");
 const native_os = builtin.os.tag;
 
@@ -12,7 +13,7 @@ const native_os = builtin.os.tag;
 /// Returns "." on Windows (where POSIX getenv is unavailable).
 pub fn getHome() []const u8 {
     if (comptime native_os == .windows) return ".";
-    return std.posix.getenv("HOME") orelse ".";
+    return environ.get("HOME") orelse ".";
 }
 
 /// Cross-platform process kill.
@@ -45,7 +46,7 @@ pub fn resumeProcess(pid: std.process.Child.Id) void {
 /// Returns null on Windows (where POSIX getenv is unavailable).
 pub fn getenv(key: []const u8) ?[:0]const u8 {
     if (comptime native_os == .windows) return null;
-    return std.posix.getenv(key);
+    return environ.get(key);
 }
 
 // Tests
@@ -54,7 +55,7 @@ test "getHome returns valid path" {
     try std.testing.expect(home.len > 0);
     if (comptime native_os != .windows) {
         // On POSIX, HOME should be set
-        try std.testing.expect(!std.mem.eql(u8, home, ".") or std.posix.getenv("HOME") == null);
+        try std.testing.expect(!std.mem.eql(u8, home, ".") or environ.get("HOME") == null);
     } else {
         // On Windows, should return "."
         try std.testing.expectEqualStrings(".", home);

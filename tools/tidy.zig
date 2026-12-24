@@ -1052,8 +1052,8 @@ test "parseArgs reads --root and --baseline, defaults otherwise" {
 
 test "checkLineLength counts Unicode code points, not bytes" {
     const gpa = std.testing.allocator;
-    const long_ascii = "x" ** 101;
-    const short_unicode = "é" ** 50; // 100 bytes, 50 code points: must pass.
+    const long_ascii = &@as([101]u8, @splat('x'));
+    const short_unicode = @as(*const [100]u8, @ptrCast(&@as([50][2]u8, @splat("é".*)))); // 100 bytes, 50 code points: must pass.
 
     const f1 = try checkLineLengthT(gpa, "src/a.zig", &.{long_ascii});
     defer freeFindings(gpa, f1);
@@ -1163,7 +1163,7 @@ test "checkBanList flags anyerror only alongside pub fn on the same line" {
 
 test "checkLineLength allows pre-existing violations up to the baseline count" {
     const gpa = std.testing.allocator;
-    const long_line = "x" ** 101;
+    const long_line = &@as([101]u8, @splat('x'));
     const lines = [_][]const u8{ long_line, long_line, "short" };
     var actual = std.StringHashMap(ActualLen).init(gpa);
     defer freeActualMap(gpa, &actual);

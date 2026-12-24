@@ -6,6 +6,7 @@ const config_loader = @import("../config/loader.zig");
 const output = @import("../output/color.zig");
 
 pub fn cmdConformance(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -27,9 +28,7 @@ pub fn cmdConformance(
         } else if (std.mem.eql(u8, arg, "--config") or std.mem.eql(u8, arg, "-c")) {
             i += 1;
             if (i >= args.len) {
-                try output.printError(ew, use_color,
-                    "✗ [Conformance]: --config requires a path argument\n\n  Hint: zr conformance --config path/to/zr.toml\n",
-                    .{});
+                try output.printError(ew, use_color, "✗ [Conformance]: --config requires a path argument\n\n  Hint: zr conformance --config path/to/zr.toml\n", .{});
                 return 1;
             }
             config_path = args[i];
@@ -37,9 +36,7 @@ pub fn cmdConformance(
             try printHelp(w, ew, use_color);
             return 0;
         } else {
-            try output.printError(ew, use_color,
-                "✗ [Conformance]: Unknown argument '{s}'\n\n  Hint: zr conformance --help\n",
-                .{arg});
+            try output.printError(ew, use_color, "✗ [Conformance]: Unknown argument '{s}'\n\n  Hint: zr conformance --help\n", .{arg});
             return 1;
         }
     }
@@ -50,10 +47,8 @@ pub fn cmdConformance(
 
     // Load config
     const cfg_path = config_path orelse "zr.toml";
-    var config = config_loader.loadFromFile(allocator, cfg_path) catch |err| {
-        try output.printError(ew, use_color,
-            "✗ [Conformance]: Failed to load config from {s}\n\n  Error: {s}\n  Hint: Check that {s} exists and is valid TOML\n",
-            .{ cfg_path, @errorName(err), cfg_path });
+    var config = config_loader.loadFromFile(io, allocator, cfg_path) catch |err| {
+        try output.printError(ew, use_color, "✗ [Conformance]: Failed to load config from {s}\n\n  Error: {s}\n  Hint: Check that {s} exists and is valid TOML\n", .{ cfg_path, @errorName(err), cfg_path });
         return 1;
     };
     defer config.deinit();
@@ -72,7 +67,7 @@ pub fn cmdConformance(
     }
 
     // Run conformance checks
-    var result = try conformance_engine.checkConformance(allocator, &config.conformance, cwd);
+    var result = try conformance_engine.checkConformance(io, allocator, &config.conformance, cwd);
     defer result.deinit();
 
     // Print results
@@ -105,7 +100,7 @@ pub fn cmdConformance(
         try w.print("\nAttempting to auto-fix violations...\n", .{});
 
         // Build list of rule types for each violation
-        var rule_types = std.ArrayList(conformance_types.RuleType){};
+        var rule_types = std.ArrayList(conformance_types.RuleType).empty;
         defer rule_types.deinit(allocator);
 
         for (result.violations) |violation| {
@@ -118,7 +113,7 @@ pub fn cmdConformance(
             }
         }
 
-        const fix_result = try conformance_fixer.applyFixes(allocator, result.violations, rule_types.items);
+        const fix_result = try conformance_fixer.applyFixes(io, allocator, result.violations, rule_types.items);
 
         try w.print("\n", .{});
         try output.printBold(w, use_color, "Fix results:\n", .{});
@@ -236,6 +231,7 @@ fn printHelp(w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !void {
 }
 
 test "cmdConformance help" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
@@ -244,6 +240,6 @@ test "cmdConformance help" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const args = [_][]const u8{"--help"};
-    const exit_code = try cmdConformance(allocator, &args, &out_w, &err_w, false);
+    const exit_code = try cmdConformance(io, allocator, &args, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }

@@ -31,7 +31,7 @@ pub const ConfigEditor = struct {
     };
 
     pub fn init(allocator: Allocator, mode: EditorMode) !ConfigEditor {
-        var fields = std.ArrayList(Field){};
+        var fields = std.ArrayList(Field).empty;
         errdefer fields.deinit(allocator);
 
         // Initialize fields based on mode
@@ -46,7 +46,7 @@ pub const ConfigEditor = struct {
             .mode = mode,
             .fields = fields,
             .current_field = 0,
-            .preview_buffer = std.ArrayList(u8){},
+            .preview_buffer = std.ArrayList(u8).empty,
         };
     }
 
@@ -59,7 +59,7 @@ pub const ConfigEditor = struct {
     }
 
     /// Run the interactive editor
-    pub fn run(self: *ConfigEditor, w: anytype, ew: anytype, use_color: bool) !u8 {
+    pub fn run(self: *ConfigEditor, io: std.Io, w: anytype, ew: anytype, use_color: bool) !u8 {
         // Print header
         const title = switch (self.mode) {
             .task => "Create New Task",
@@ -69,7 +69,7 @@ pub const ConfigEditor = struct {
         try w.print("\n=== {s} ===\n\n", .{title});
         try w.flush();
 
-        const stdin = std.fs.File.stdin();
+        const stdin = std.Io.File.stdin();
 
         // Collect input for each field
         for (self.fields.items) |*field| {
@@ -151,30 +151,30 @@ pub const ConfigEditor = struct {
         }
 
         // Append to zr.toml
-        const cwd = std.fs.cwd();
-        const file = cwd.openFile("zr.toml", .{ .mode = .read_write }) catch |err| {
+        const cwd = std.Io.Dir.cwd();
+        const file = cwd.openFile(io, "zr.toml", .{ .mode = .read_write }) catch |err| {
             if (err == error.FileNotFound) {
                 try ew.writeAll("✗ [Config]: zr.toml not found\n\n  Hint: Run 'zr init' to create a starter config\n");
                 return 1;
             }
             return err;
         };
-        defer file.close();
+        defer file.close(io);
 
         // Seek to end
         try file.seekFromEnd(0);
 
         // Write newline + generated TOML
-        try file.writeAll("\n");
-        try file.writeAll(toml);
-        try file.writeAll("\n");
+        try file.writeStreamingAll(io, "\n");
+        try file.writeStreamingAll(io, toml);
+        try file.writeStreamingAll(io, "\n");
 
         try color_mod.printSuccess(w, use_color, "Added to zr.toml\n", .{});
         return 0;
     }
 
     fn generateToml(self: *ConfigEditor) ![]const u8 {
-        var buffer = std.ArrayList(u8){};
+        var buffer = std.ArrayList(u8).empty;
         errdefer buffer.deinit(self.allocator);
 
         const writer = buffer.writer(self.allocator);
@@ -216,21 +216,21 @@ pub const ConfigEditor = struct {
         try fields.append(allocator, Field{
             .name = "name",
             .prompt = "Task name",
-            .value = std.ArrayList(u8){},
+            .value = std.ArrayList(u8).empty,
             .required = true,
             .help = "Unique identifier (alphanumeric, underscores, hyphens)",
         });
         try fields.append(allocator, Field{
             .name = "cmd",
             .prompt = "Command",
-            .value = std.ArrayList(u8){},
+            .value = std.ArrayList(u8).empty,
             .required = true,
             .help = "Shell command to execute (e.g., 'npm run build')",
         });
         try fields.append(allocator, Field{
             .name = "description",
             .prompt = "Description",
-            .value = std.ArrayList(u8){},
+            .value = std.ArrayList(u8).empty,
             .required = false,
             .help = "Brief description of what this task does",
         });
@@ -240,7 +240,7 @@ pub const ConfigEditor = struct {
         try fields.append(allocator, Field{
             .name = "name",
             .prompt = "Workflow name",
-            .value = std.ArrayList(u8){},
+            .value = std.ArrayList(u8).empty,
             .required = true,
             .help = "Unique workflow identifier",
         });
@@ -250,7 +250,7 @@ pub const ConfigEditor = struct {
         try fields.append(allocator, Field{
             .name = "name",
             .prompt = "Profile name",
-            .value = std.ArrayList(u8){},
+            .value = std.ArrayList(u8).empty,
             .required = true,
             .help = "Profile identifier (e.g., 'dev', 'prod')",
         });
@@ -259,6 +259,7 @@ pub const ConfigEditor = struct {
 
 /// Entry point for `zr edit` command
 pub fn cmdEdit(
+    io: std.Io,
     allocator: Allocator,
     entity_type: []const u8,
     args: []const []const u8,
@@ -281,7 +282,7 @@ pub fn cmdEdit(
     var editor = try ConfigEditor.init(allocator, mode);
     defer editor.deinit();
 
-    return try editor.run(w, ew, use_color);
+    return try editor.run(io, w, ew, use_color);
 }
 
 test "ConfigEditor.generateToml produces valid TOML" {

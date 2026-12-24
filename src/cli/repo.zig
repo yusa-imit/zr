@@ -9,6 +9,7 @@ const common = @import("common.zig");
 
 /// Main entry point for `zr repo` command.
 pub fn cmdRepo(
+    io: std.Io,
     allocator: std.mem.Allocator,
     sub: []const u8,
     args: []const []const u8,
@@ -17,25 +18,25 @@ pub fn cmdRepo(
     use_color: bool,
 ) !u8 {
     if (std.mem.eql(u8, sub, "sync")) {
-        return cmdRepoSync(allocator, args, w, ew, use_color);
+        return cmdRepoSync(io, allocator, args, w, ew, use_color);
     } else if (std.mem.eql(u8, sub, "status")) {
-        return cmdRepoStatus(allocator, args, w, ew, use_color);
+        return cmdRepoStatus(io, allocator, args, w, ew, use_color);
     } else if (std.mem.eql(u8, sub, "graph")) {
-        return cmdRepoGraph(allocator, args, w, ew, use_color);
+        return cmdRepoGraph(io, allocator, args, w, ew, use_color);
     } else if (std.mem.eql(u8, sub, "run")) {
-        return cmdRepoRun(allocator, args, w, ew, use_color);
+        return cmdRepoRun(io, allocator, args, w, ew, use_color);
     } else if (std.mem.eql(u8, sub, "help") or std.mem.eql(u8, sub, "--help") or std.mem.eql(u8, sub, "-h") or sub.len == 0) {
         try printHelp(w, use_color);
         return 0;
     } else {
-        try color.printError(ew, use_color,
-            "repo: unknown subcommand '{s}'\n\n  Hint: zr repo sync | zr repo status | zr repo graph | zr repo run\n", .{sub});
+        try color.printError(ew, use_color, "repo: unknown subcommand '{s}'\n\n  Hint: zr repo sync | zr repo status | zr repo graph | zr repo run\n", .{sub});
         return 1;
     }
 }
 
 /// `zr repo sync` - sync all repositories (clone missing, pull updates)
 fn cmdRepoSync(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -74,10 +75,8 @@ fn cmdRepoSync(
     }
 
     // Load zr-repos.toml
-    var config = repos_parser.loadRepoConfig(allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color,
-            "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n",
-            .{ repos_file, @errorName(err) });
+    var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
+        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n", .{ repos_file, @errorName(err) });
         return 1;
     };
     defer config.deinit(allocator);
@@ -90,7 +89,7 @@ fn cmdRepoSync(
     }
 
     // Sync repos
-    const statuses = sync.syncRepos(allocator, &config, options) catch |err| {
+    const statuses = sync.syncRepos(io, allocator, &config, options) catch |err| {
         try color.printError(ew, use_color, "Sync failed: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -190,6 +189,7 @@ fn cmdRepoSync(
 
 /// `zr repo status` - show git status of all repositories
 fn cmdRepoStatus(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -223,10 +223,8 @@ fn cmdRepoStatus(
     }
 
     // Load zr-repos.toml
-    var config = repos_parser.loadRepoConfig(allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color,
-            "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n",
-            .{ repos_file, @errorName(err) });
+    var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
+        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n", .{ repos_file, @errorName(err) });
         return 1;
     };
     defer config.deinit(allocator);
@@ -239,7 +237,7 @@ fn cmdRepoStatus(
     }
 
     // Get statuses
-    const statuses = status.getRepoStatuses(allocator, &config) catch |err| {
+    const statuses = status.getRepoStatuses(io, allocator, &config) catch |err| {
         try color.printError(ew, use_color, "Status check failed: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -322,6 +320,7 @@ fn cmdRepoStatus(
 
 /// `zr repo graph` - show cross-repo dependency graph
 fn cmdRepoGraph(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -331,7 +330,7 @@ fn cmdRepoGraph(
     // Parse options
     var repos_file: []const u8 = "zr-repos.toml";
     var format: []const u8 = "ascii";
-    var filter_tags = std.ArrayList([]const u8){};
+    var filter_tags = std.ArrayList([]const u8).empty;
     defer filter_tags.deinit(allocator);
 
     var i: usize = 3; // args[0] = zr, args[1] = repo, args[2] = graph
@@ -381,10 +380,8 @@ fn cmdRepoGraph(
     }
 
     // Load zr-repos.toml
-    var config = repos_parser.loadRepoConfig(allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color,
-            "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n",
-            .{ repos_file, @errorName(err) });
+    var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
+        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n", .{ repos_file, @errorName(err) });
         return 1;
     };
     defer config.deinit(allocator);
@@ -449,6 +446,7 @@ fn cmdRepoGraph(
 
 /// `zr repo run <task>` - run a task across multiple repositories
 fn cmdRepoRun(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -532,10 +530,8 @@ fn cmdRepoRun(
     }
 
     // Load zr-repos.toml
-    var config = repos_parser.loadRepoConfig(allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color,
-            "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n",
-            .{ repos_file, @errorName(err) });
+    var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
+        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n", .{ repos_file, @errorName(err) });
         return 1;
     };
     defer config.deinit(allocator);
@@ -549,6 +545,7 @@ fn cmdRepoRun(
 
     // Run task across repos
     const results = run.runTaskAcrossRepos(
+        io,
         allocator,
         &config,
         task_name.?,
@@ -847,18 +844,19 @@ fn printRunHelp(w: *std.Io.Writer, use_color: bool) !void {
 // ============================================================================
 
 test "repo command help returns success" {
+    const io = std.testing.io;
     const t = std.testing;
 
     // Create null file writers to discard output
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var buf: [4096]u8 = undefined;
-    var writer = null_file.writer(&buf);
+    var writer = null_file.writer(io, &buf);
     var err_buf: [1024]u8 = undefined;
-    var err_writer = null_file.writer(&err_buf);
+    var err_writer = null_file.writer(io, &err_buf);
 
-    const result = try cmdRepo(t.allocator, "help", &[_][]const u8{}, &writer.interface, &err_writer.interface, false);
+    const result = try cmdRepo(io, t.allocator, "help", &[_][]const u8{}, &writer.interface, &err_writer.interface, false);
 
     // Verify successful exit (exit code 0 means help was printed)
     try t.expectEqual(@as(u8, 0), result);

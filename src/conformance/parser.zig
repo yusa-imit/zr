@@ -30,7 +30,7 @@ pub fn parseConformanceConfig(allocator: std.mem.Allocator, table: anytype) !Con
     // Parse ignore patterns
     if (table.get("ignore")) |value| {
         if (value == .array) {
-            var ignore_list = std.ArrayList([]const u8){};
+            var ignore_list = std.ArrayList([]const u8).empty;
             errdefer {
                 for (ignore_list.items) |item| allocator.free(item);
                 ignore_list.deinit(allocator);
@@ -50,7 +50,7 @@ pub fn parseConformanceConfig(allocator: std.mem.Allocator, table: anytype) !Con
     // Parse rules array
     if (table.get("rules")) |value| {
         if (value == .array) {
-            var rules_list = std.ArrayList(ConformanceRule){};
+            var rules_list = std.ArrayList(ConformanceRule).empty;
             errdefer {
                 for (rules_list.items) |*rule| rule.deinit();
                 rules_list.deinit(allocator);

@@ -11,10 +11,11 @@ const builtin = @import("builtin");
 
 /// Context for streaming output callback.
 const StreamCtx = struct {
+    io: std.Io,
     runner: *tui_runner.TuiRunner,
     task_name: []const u8,
     allocator: std.mem.Allocator,
-    mutex: std.Thread.Mutex,
+    mutex: std.Io.Mutex,
     capture: ?*output_capture.OutputCapture, // Optional output capture for file/buffer
 };
 
@@ -22,11 +23,12 @@ const StreamCtx = struct {
 /// Writes to both TUI (for live display) and OutputCapture (for persistence).
 fn outputCallback(line: []const u8, is_stderr: bool, ctx: ?*anyopaque) void {
     const stream_ctx: *StreamCtx = @ptrCast(@alignCast(ctx.?));
-    stream_ctx.mutex.lock();
-    defer stream_ctx.mutex.unlock();
+    const io = stream_ctx.io;
+    stream_ctx.mutex.lockUncancelable(io);
+    defer stream_ctx.mutex.unlock(io);
 
     // Update TUI display
-    stream_ctx.runner.appendTaskLog(stream_ctx.task_name, line, is_stderr) catch {};
+    stream_ctx.runner.appendTaskLog(io, stream_ctx.task_name, line, is_stderr) catch {};
 
     // Write to OutputCapture if configured
     if (stream_ctx.capture) |cap| {
@@ -38,6 +40,7 @@ fn outputCallback(line: []const u8, is_stderr: bool, ctx: ?*anyopaque) void {
 /// Note: Tasks run sequentially to maintain clean log output in TUI.
 /// Use 'zr run' for parallel execution with dependency resolution.
 pub fn cmdLive(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task_names: []const []const u8,
     profile_name: ?[]const u8,
@@ -49,7 +52,7 @@ pub fn cmdLive(
 ) !u8 {
     _ = max_jobs; // Reserved for future use when scheduler supports progress callbacks
     // Check if stdout is a TTY
-    if (!std.fs.File.stdout().isTty()) {
+    if (!std.Io.File.stdout().isTty(io)) {
         try w.writeAll("✗ [Live]: live mode requires a TTY terminal\n\n  Hint: Use 'zr run' for non-interactive execution\n");
         return 1;
     }
@@ -65,13 +68,15 @@ pub fn cmdLive(
         return 1;
     }
 
-    var config = (try common.loadConfig(allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
     defer config.deinit();
 
     // Validate all tasks exist
     for (task_names) |task_name| {
         if (config.tasks.get(task_name) == null) {
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "live: Task '{s}' not found\n\n  Hint: Run 'zr list' to see available tasks\n",
                 .{task_name},
             );
@@ -85,14 +90,14 @@ pub fn cmdLive(
 
     // Add all tasks to TUI
     for (task_names) |task_name| {
-        try runner.addTask(task_name);
+        try runner.addTask(io, task_name);
     }
 
     // Render initial screen
-    try runner.render(w, use_color, 24);
+    try runner.render(io, w, use_color, 24);
 
     // Create mutex for thread-safe TUI updates
-    const output_mutex = std.Thread.Mutex{};
+    const output_mutex = std.Io.Mutex.init;
 
     // Custom execution: we need to hook into task start/end for TUI updates
     // Since scheduler.run doesn't expose callbacks, we'll use a simpler approach:
@@ -109,8 +114,8 @@ pub fn cmdLive(
         const task = config.tasks.get(task_name).?;
 
         // Set task to running
-        runner.setTaskStatus(task_name, .running);
-        try runner.render(w, use_color, 24);
+        runner.setTaskStatus(io, task_name, .running);
+        try runner.render(io, w, use_color, 24);
 
         // Initialize OutputCapture if configured
         var capture_ptr: ?*output_capture.OutputCapture = null;
@@ -132,7 +137,7 @@ pub fn cmdLive(
                     .output_file = task.output_file,
                     .max_buffer_size = 1024 * 1024, // 1MB default
                 };
-                const cap = try output_capture.OutputCapture.init(allocator, capture_config);
+                const cap = try output_capture.OutputCapture.init(io, allocator, capture_config);
                 capture_instance = cap;
                 capture_ptr = &capture_instance.?;
             }
@@ -140,6 +145,7 @@ pub fn cmdLive(
 
         // Create streaming context
         var stream_ctx = StreamCtx{
+            .io = io,
             .runner = &runner,
             .task_name = task_name,
             .allocator = allocator,
@@ -148,9 +154,9 @@ pub fn cmdLive(
         };
 
         // Execute task with output streaming
-        const start_ms = std.time.milliTimestamp();
+        const start_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
-        const result = process.run(allocator, .{
+        const result = process.run(io, allocator, .{
             .cmd = task.cmd,
             .cwd = task.cwd,
             .env = if (task.env.len > 0) task.env else null,
@@ -161,20 +167,19 @@ pub fn cmdLive(
             .output_callback = outputCallback,
             .output_ctx = &stream_ctx,
         }) catch |err| {
-            runner.setTaskStatus(task_name, .failed);
-            try runner.render(w, use_color, 24);
+            runner.setTaskStatus(io, task_name, .failed);
+            try runner.render(io, w, use_color, 24);
 
-            try color.printError(err_writer, use_color,
-                "\nlive: Failed to execute task '{s}': {s}\n", .{ task_name, @errorName(err) });
+            try color.printError(err_writer, use_color, "\nlive: Failed to execute task '{s}': {s}\n", .{ task_name, @errorName(err) });
             failed = true;
             continue;
         };
 
-        const end_ms = std.time.milliTimestamp();
+        const end_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
         const duration_ms: u64 = @intCast(@max(0, end_ms - start_ms));
 
         // Mark task as complete
-        runner.completeTask(task_name, result.exit_code, duration_ms);
+        runner.completeTask(io, task_name, result.exit_code, duration_ms);
 
         if (!result.success) {
             failed = true;
@@ -182,7 +187,7 @@ pub fn cmdLive(
     }
 
     // Final render
-    try runner.render(w, use_color, 24);
+    try runner.render(io, w, use_color, 24);
 
     try w.writeAll("\n--- Execution complete ---\n");
     for (runner.tasks.items) |state| {
@@ -203,15 +208,16 @@ pub fn cmdLive(
 // ---------------------------------------------------------------------------
 
 test "cmdLive: missing task returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     const toml = "[tasks.build]\ncmd = \"echo build\"\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -223,12 +229,13 @@ test "cmdLive: missing task returns error" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const task_names = [_][]const u8{"nonexistent"};
-    const result = try cmdLive(allocator, &task_names, null, 0, config_path, &out_w, &err_w, false);
+    const result = try cmdLive(io, allocator, &task_names, null, 0, config_path, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 1), result);
 }
 
 test "cmdLive: successful task execution (simulated non-TTY)" {
+    const io = std.testing.io;
     // This test cannot fully test TTY mode without a real terminal,
     // but we can verify the config loading and error handling paths.
     const allocator = std.testing.allocator;
@@ -237,9 +244,9 @@ test "cmdLive: successful task execution (simulated non-TTY)" {
     defer tmp.cleanup();
 
     const toml = "[tasks.hello]\ncmd = \"echo hello\"\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -252,22 +259,23 @@ test "cmdLive: successful task execution (simulated non-TTY)" {
 
     // In test environment, stdout is not a TTY, so this will return early
     const task_names = [_][]const u8{"hello"};
-    const result = try cmdLive(allocator, &task_names, null, 0, config_path, &out_w, &err_w, false);
+    const result = try cmdLive(io, allocator, &task_names, null, 0, config_path, &out_w, &err_w, false);
 
     // Should fail due to non-TTY
     try std.testing.expectEqual(@as(u8, 1), result);
 }
 
 test "cmdLive: empty task list returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     const toml = "[tasks.build]\ncmd = \"echo build\"\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -279,7 +287,7 @@ test "cmdLive: empty task list returns error" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const task_names: []const []const u8 = &.{};
-    const result = try cmdLive(allocator, task_names, null, 0, config_path, &out_w, &err_w, false);
+    const result = try cmdLive(io, allocator, task_names, null, 0, config_path, &out_w, &err_w, false);
 
     try std.testing.expectEqual(@as(u8, 1), result);
 }

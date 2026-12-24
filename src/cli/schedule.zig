@@ -1,10 +1,12 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const Allocator = std.mem.Allocator;
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const platform = @import("../util/platform.zig");
 
 pub fn cmdSchedule(
+    io: std.Io,
     allocator: Allocator,
     args: []const []const u8,
     config_path: []const u8,
@@ -26,13 +28,13 @@ pub fn cmdSchedule(
     }
 
     if (std.mem.eql(u8, subcmd, "add")) {
-        return cmdScheduleAdd(allocator, args[1..], config_path, w, ew, use_color);
+        return cmdScheduleAdd(io, allocator, args[1..], config_path, w, ew, use_color);
     } else if (std.mem.eql(u8, subcmd, "list")) {
-        return cmdScheduleList(allocator, w, ew, use_color);
+        return cmdScheduleList(io, allocator, w, ew, use_color);
     } else if (std.mem.eql(u8, subcmd, "remove")) {
-        return cmdScheduleRemove(allocator, args[1..], w, ew, use_color);
+        return cmdScheduleRemove(io, allocator, args[1..], w, ew, use_color);
     } else if (std.mem.eql(u8, subcmd, "show")) {
-        return cmdScheduleShow(allocator, args[1..], w, ew, use_color);
+        return cmdScheduleShow(io, allocator, args[1..], w, ew, use_color);
     } else {
         try color.printError(ew, use_color, "Unknown schedule subcommand: {s}\n\n", .{subcmd});
         try printHelp(w, use_color);
@@ -41,6 +43,7 @@ pub fn cmdSchedule(
 }
 
 fn cmdScheduleAdd(
+    io: std.Io,
     allocator: Allocator,
     args: []const []const u8,
     config_path: []const u8,
@@ -68,11 +71,13 @@ fn cmdScheduleAdd(
     }
 
     // Verify task exists
-    var config = (try common.loadConfig(allocator, config_path, null, ew, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse return 1;
     defer config.deinit();
 
     if (config.tasks.get(task_name) == null) {
-        try color.printError(ew, use_color,
+        try color.printError(
+            ew,
+            use_color,
             "schedule: Task '{s}' not found\n\n  Hint: Run 'zr list' to see available tasks\n",
             .{task_name},
         );
@@ -80,7 +85,7 @@ fn cmdScheduleAdd(
     }
 
     // Get absolute path to config and current directory
-    const cwd = try std.process.getCwdAlloc(allocator);
+    const cwd = try fs_util.cwdAlloc(io, allocator);
     defer allocator.free(cwd);
 
     const abs_config_path = if (std.fs.path.isAbsolute(config_path))
@@ -100,7 +105,7 @@ fn cmdScheduleAdd(
     const schedule_data = try getScheduleData(allocator);
     defer allocator.free(schedule_data);
 
-    var schedules = try loadSchedules(allocator, schedule_data);
+    var schedules = try loadSchedules(io, allocator, schedule_data);
     defer deinitSchedules(&schedules, allocator);
 
     // Create schedule entry
@@ -115,7 +120,7 @@ fn cmdScheduleAdd(
 
     // Save schedule (this is a placeholder - actual cron integration would happen here)
     try schedules.put(final_name, entry);
-    try saveSchedules(allocator, schedule_data, &schedules);
+    try saveSchedules(io, allocator, schedule_data, &schedules);
 
     try color.printSuccess(w, use_color, "Schedule '{s}' created successfully\n\n", .{final_name});
     try w.print("  Task:       {s}\n", .{task_name});
@@ -127,6 +132,7 @@ fn cmdScheduleAdd(
 }
 
 fn cmdScheduleList(
+    io: std.Io,
     allocator: Allocator,
     w: *std.Io.Writer,
     _: *std.Io.Writer,
@@ -135,7 +141,7 @@ fn cmdScheduleList(
     const schedule_data = try getScheduleData(allocator);
     defer allocator.free(schedule_data);
 
-    var schedules = try loadSchedules(allocator, schedule_data);
+    var schedules = try loadSchedules(io, allocator, schedule_data);
     defer deinitSchedules(&schedules, allocator);
 
     if (schedules.count() == 0) {
@@ -146,7 +152,7 @@ fn cmdScheduleList(
     try color.printBold(w, use_color, "Configured Schedules:\n\n", .{});
 
     // Sort by name for consistent output
-    var names = std.ArrayList([]const u8){};
+    var names = std.ArrayList([]const u8).empty;
     defer names.deinit(allocator);
 
     var it = schedules.keyIterator();
@@ -177,6 +183,7 @@ fn cmdScheduleList(
 }
 
 fn cmdScheduleRemove(
+    io: std.Io,
     allocator: Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -193,7 +200,7 @@ fn cmdScheduleRemove(
     const schedule_data = try getScheduleData(allocator);
     defer allocator.free(schedule_data);
 
-    var schedules = try loadSchedules(allocator, schedule_data);
+    var schedules = try loadSchedules(io, allocator, schedule_data);
     defer deinitSchedules(&schedules, allocator);
 
     if (!schedules.contains(name)) {
@@ -207,13 +214,14 @@ fn cmdScheduleRemove(
         kv.value.deinit(allocator);
     }
 
-    try saveSchedules(allocator, schedule_data, &schedules);
+    try saveSchedules(io, allocator, schedule_data, &schedules);
 
     try color.printSuccess(w, use_color, "Schedule '{s}' removed successfully\n", .{name});
     return 0;
 }
 
 fn cmdScheduleShow(
+    io: std.Io,
     allocator: Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -230,7 +238,7 @@ fn cmdScheduleShow(
     const schedule_data = try getScheduleData(allocator);
     defer allocator.free(schedule_data);
 
-    var schedules = try loadSchedules(allocator, schedule_data);
+    var schedules = try loadSchedules(io, allocator, schedule_data);
     defer deinitSchedules(&schedules, allocator);
 
     if (!schedules.contains(name)) {
@@ -306,20 +314,20 @@ fn getScheduleData(allocator: Allocator) ![]const u8 {
     return try std.fs.path.join(allocator, &.{ home, ".zr", "schedules.json" });
 }
 
-fn loadSchedules(allocator: Allocator, path: []const u8) !std.StringHashMap(ScheduleEntry) {
+fn loadSchedules(io: std.Io, allocator: Allocator, path: []const u8) !std.StringHashMap(ScheduleEntry) {
     var schedules = std.StringHashMap(ScheduleEntry).init(allocator);
 
     // Try to read existing file
-    const file = std.fs.openFileAbsolute(path, .{}) catch |err| {
+    const file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch |err| {
         if (err == error.FileNotFound) {
             // File doesn't exist yet, return empty map
             return schedules;
         }
         return err;
     };
-    defer file.close();
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 1024 * 1024);
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024);
     defer allocator.free(content);
 
     // Basic JSON parsing - line by line (simplified, assumes our specific format)
@@ -402,28 +410,28 @@ fn extractJsonString(line: []const u8) ?[]const u8 {
     return after_colon[first_quote + 1 .. second_quote];
 }
 
-fn saveSchedules(allocator: Allocator, path: []const u8, schedules: *std.StringHashMap(ScheduleEntry)) !void {
+fn saveSchedules(io: std.Io, allocator: Allocator, path: []const u8, schedules: *std.StringHashMap(ScheduleEntry)) !void {
     // Ensure ~/.zr directory exists
     const home = platform.getHome();
     const zr_dir = try std.fs.path.join(allocator, &.{ home, ".zr" });
     defer allocator.free(zr_dir);
 
-    std.fs.makeDirAbsolute(zr_dir) catch |err| {
+    std.Io.Dir.createDirAbsolute(io, zr_dir, .default_dir) catch |err| {
         if (err != error.PathAlreadyExists) return err;
     };
 
     // Create/overwrite file
-    const file = try std.fs.createFileAbsolute(path, .{});
-    defer file.close();
+    const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
+    defer file.close(io);
 
     // Write JSON (simple format for now)
-    try file.writeAll("{\n");
+    try file.writeStreamingAll(io, "{\n");
 
     var first = true;
     var it = schedules.iterator();
     while (it.next()) |entry| {
         if (!first) {
-            try file.writeAll(",\n");
+            try file.writeStreamingAll(io, ",\n");
         }
         first = false;
 
@@ -442,10 +450,10 @@ fn saveSchedules(allocator: Allocator, path: []const u8, schedules: *std.StringH
             entry.value_ptr.cwd,
         });
         defer allocator.free(json_line);
-        try file.writeAll(json_line);
+        try file.writeStreamingAll(io, json_line);
     }
 
-    try file.writeAll("\n}\n");
+    try file.writeStreamingAll(io, "\n}\n");
 }
 
 // Tests

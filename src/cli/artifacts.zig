@@ -1,8 +1,9 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 
 /// Handle `zr artifacts` subcommands
-pub fn handle(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
+pub fn handle(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
     if (args.len < 2) {
         try printUsage(w);
         return error.MissingSubcommand;
@@ -11,9 +12,9 @@ pub fn handle(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io
     const subcommand = args[1];
 
     if (std.mem.eql(u8, subcommand, "get")) {
-        try handleGet(allocator, args[2..], w, ew);
+        try handleGet(io, allocator, args[2..], w, ew);
     } else if (std.mem.eql(u8, subcommand, "clean")) {
-        try handleClean(allocator, args[2..], w, ew);
+        try handleClean(io, allocator, args[2..], w, ew);
     } else if (std.mem.eql(u8, subcommand, "help") or
         std.mem.eql(u8, subcommand, "--help") or
         std.mem.eql(u8, subcommand, "-h"))
@@ -25,7 +26,7 @@ pub fn handle(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io
     }
 }
 
-fn handleGet(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
+fn handleGet(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
     if (args.len < 1) {
         try ew.print("✗ Get requires a task name\n\n", .{});
         return error.MissingTaskName;
@@ -43,17 +44,17 @@ fn handleGet(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.
     const artifacts_base = try std.fmt.allocPrint(allocator, ".zr/artifacts/{s}", .{task_name});
     defer allocator.free(artifacts_base);
 
-    var dir = std.fs.cwd().openDir(artifacts_base, .{ .iterate = true }) catch {
+    var dir = std.Io.Dir.cwd().openDir(io, artifacts_base, .{ .iterate = true }) catch {
         try w.print("No artifacts found for task '{s}'\n", .{task_name});
         return;
     };
-    defer dir.close();
+    defer dir.close(io);
 
     // Collect all artifact directories
     var artifact_list = std.ArrayList(struct {
         name: []const u8,
         timestamp: i64,
-    }){};
+    }).empty;
     defer {
         for (artifact_list.items) |item| {
             allocator.free(item.name);
@@ -62,7 +63,7 @@ fn handleGet(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.
     }
 
     var iter = dir.iterate();
-    while (try iter.next()) |entry| {
+    while (try iter.next(io)) |entry| {
         if (entry.kind == .directory) {
             const timestamp = std.fmt.parseInt(i64, entry.name, 10) catch continue;
             const name = try allocator.dupe(u8, entry.name);
@@ -89,7 +90,7 @@ fn handleGet(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.
         defer allocator.free(manifest_path);
 
         // Read and display manifest
-        const manifest_data = std.fs.cwd().readFileAlloc(allocator, manifest_path, 1024 * 1024) catch |err| {
+        const manifest_data = fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, manifest_path, 1024 * 1024) catch |err| {
             try w.print("Latest artifact: {s} (no manifest: {})\n", .{ latest.name, err });
             return;
         };
@@ -111,7 +112,7 @@ fn handleGet(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.
             // Show files from manifest if available
             const manifest_path = try std.fmt.allocPrint(allocator, "{s}/{s}/manifest.json", .{ artifacts_base, item.name });
             defer allocator.free(manifest_path);
-            if (std.fs.cwd().readFileAlloc(allocator, manifest_path, 1024 * 1024)) |manifest_data| {
+            if (fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, manifest_path, 1024 * 1024)) |manifest_data| {
                 defer allocator.free(manifest_data);
                 // Extract "files" array from manifest JSON to show filenames
                 if (std.mem.indexOf(u8, manifest_data, "\"files\"")) |_| {
@@ -137,7 +138,7 @@ fn handleGet(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.
     }
 }
 
-fn handleClean(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
+fn handleClean(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
     if (args.len < 1) {
         try ew.print("✗ Clean requires --older-than or --task flag\n\n", .{});
         return error.MissingCleanFlag;
@@ -170,7 +171,7 @@ fn handleClean(allocator: std.mem.Allocator, args: []const []const u8, w: *std.I
 
         const days_str = time_str[0 .. time_str.len - 1];
         const days = try std.fmt.parseInt(i64, days_str, 10);
-        const now = std.time.milliTimestamp();
+        const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
         const cutoff = now - (days * 24 * 60 * 60 * 1000);
 
         var deleted_count: usize = 0;
@@ -178,19 +179,19 @@ fn handleClean(allocator: std.mem.Allocator, args: []const []const u8, w: *std.I
         // If task_name is specified, clean only that task's old artifacts
         // Otherwise, clean old artifacts for all tasks
         if (task_name) |tn| {
-            deleted_count = try cleanTaskArtifacts(allocator, tn, cutoff);
+            deleted_count = try cleanTaskArtifacts(io, allocator, tn, cutoff);
         } else {
             // Clean all tasks
-            var artifacts_dir = std.fs.cwd().openDir(".zr/artifacts", .{ .iterate = true }) catch {
+            var artifacts_dir = std.Io.Dir.cwd().openDir(io, ".zr/artifacts", .{ .iterate = true }) catch {
                 try w.print("No artifacts directory found\n", .{});
                 return;
             };
-            defer artifacts_dir.close();
+            defer artifacts_dir.close(io);
 
             var iter = artifacts_dir.iterate();
-            while (try iter.next()) |entry| {
+            while (try iter.next(io)) |entry| {
                 if (entry.kind == .directory) {
-                    deleted_count += try cleanTaskArtifacts(allocator, entry.name, cutoff);
+                    deleted_count += try cleanTaskArtifacts(io, allocator, entry.name, cutoff);
                 }
             }
         }
@@ -200,7 +201,7 @@ fn handleClean(allocator: std.mem.Allocator, args: []const []const u8, w: *std.I
         const artifacts_base = try std.fmt.allocPrint(allocator, ".zr/artifacts/{s}", .{tn});
         defer allocator.free(artifacts_base);
 
-        _ = std.fs.cwd().deleteTree(artifacts_base) catch |err| {
+        _ = std.Io.Dir.cwd().deleteTree(io, artifacts_base) catch |err| {
             if (err != error.FileNotFound) {
                 return err;
             }
@@ -211,24 +212,24 @@ fn handleClean(allocator: std.mem.Allocator, args: []const []const u8, w: *std.I
 
 /// Clean artifacts for a specific task older than the given cutoff timestamp
 /// Returns the number of artifacts deleted
-fn cleanTaskArtifacts(allocator: std.mem.Allocator, task_name: []const u8, cutoff: i64) !usize {
+fn cleanTaskArtifacts(io: std.Io, allocator: std.mem.Allocator, task_name: []const u8, cutoff: i64) !usize {
     const artifacts_base = try std.fmt.allocPrint(allocator, ".zr/artifacts/{s}", .{task_name});
     defer allocator.free(artifacts_base);
 
-    var dir = std.fs.cwd().openDir(artifacts_base, .{ .iterate = true }) catch {
+    var dir = std.Io.Dir.cwd().openDir(io, artifacts_base, .{ .iterate = true }) catch {
         return 0; // No artifacts for this task
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var deleted: usize = 0;
     var iter = dir.iterate();
-    while (try iter.next()) |entry| {
+    while (try iter.next(io)) |entry| {
         if (entry.kind == .directory) {
             const timestamp = std.fmt.parseInt(i64, entry.name, 10) catch continue;
             if (timestamp < cutoff) {
                 const dir_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ artifacts_base, entry.name });
                 defer allocator.free(dir_path);
-                std.fs.cwd().deleteTree(dir_path) catch continue;
+                std.Io.Dir.cwd().deleteTree(io, dir_path) catch continue;
                 deleted += 1;
             }
         }
@@ -243,49 +244,52 @@ fn printUsage(w: *std.Io.Writer) !void {
 }
 
 test "artifacts: handle missing subcommand" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const result = handle(allocator, &[_][]const u8{"artifacts"}, &out_w.interface, &err_w.interface);
+    const result = handle(io, allocator, &[_][]const u8{"artifacts"}, &out_w.interface, &err_w.interface);
     try std.testing.expectError(error.MissingSubcommand, result);
 }
 
 test "handle writes error to ew with missing subcommand" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{"artifacts"};
 
     // This should FAIL until handle is refactored to accept writers
-    const result = handle(allocator, &args, &out_w.interface, &err_w.interface);
+    const result = handle(io, allocator, &args, &out_w.interface, &err_w.interface);
 
     // Should error with MissingSubcommand
     try std.testing.expectError(error.MissingSubcommand, result);
 }
 
 test "handle writes error to ew with unknown subcommand" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{ "artifacts", "unknown-sub" };
 
     // This should FAIL until handle is refactored to accept writers
-    const result = handle(allocator, &args, &out_w.interface, &err_w.interface);
+    const result = handle(io, allocator, &args, &out_w.interface, &err_w.interface);
 
     // Should error with UnknownSubcommand
     try std.testing.expectError(error.UnknownSubcommand, result);

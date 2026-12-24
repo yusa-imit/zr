@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const crypto = std.crypto;
 const hash = @import("../util/hash.zig");
 const glob_mod = @import("../util/glob.zig");
@@ -21,6 +22,7 @@ pub const CacheKeyGenerator = struct {
     /// Caller owns the returned string.
     pub fn generate(
         self: *CacheKeyGenerator,
+        io: std.Io,
         task: *const Task,
         cwd: []const u8,
         env_vars: []const []const u8,
@@ -34,7 +36,7 @@ pub const CacheKeyGenerator = struct {
 
         // Hash source file contents (if sources pattern specified)
         if (task.sources.len > 0) {
-            try self.hashSourceFiles(&hasher, task, cwd);
+            try self.hashSourceFiles(io, &hasher, task, cwd);
         }
 
         // Hash environment variables (sorted for determinism)
@@ -67,22 +69,23 @@ pub const CacheKeyGenerator = struct {
     /// Hash source file contents matching task.sources patterns.
     fn hashSourceFiles(
         self: *CacheKeyGenerator,
+        io: std.Io,
         hasher: *crypto.hash.sha2.Sha256,
         task: *const Task,
         cwd: []const u8,
     ) !void {
-        var dir = try std.fs.cwd().openDir(cwd, .{ .iterate = true });
-        defer dir.close();
+        var dir = try std.Io.Dir.cwd().openDir(io, cwd, .{ .iterate = true });
+        defer dir.close(io);
 
         // Collect all matching files from all patterns
-        var matched_files = std.ArrayList([]const u8){};
+        var matched_files = std.ArrayList([]const u8).empty;
         defer {
             for (matched_files.items) |f| self.allocator.free(f);
             matched_files.deinit(self.allocator);
         }
 
         for (task.sources) |pattern| {
-            const matches = try glob_mod.find(self.allocator, dir, pattern);
+            const matches = try glob_mod.find(io, self.allocator, dir, pattern);
             defer {
                 for (matches) |m| self.allocator.free(m);
                 self.allocator.free(matches);
@@ -108,11 +111,7 @@ pub const CacheKeyGenerator = struct {
             hasher.update(&[_]u8{0});
 
             // Read and hash file content
-            const content = dir.readFileAlloc(
-                self.allocator,
-                file_path,
-                10 * 1024 * 1024, // 10MB limit per file
-            ) catch |err| {
+            const content = fs_util.readFileAlloc(io, dir, self.allocator, file_path, 10 * 1024 * 1024) catch |err| {
                 // If file can't be read (e.g., binary, too large), hash the error
                 const err_str = @errorName(err);
                 hasher.update(err_str);
@@ -188,6 +187,7 @@ test "CacheKeyGenerator: init creates generator" {
 }
 
 test "CacheKeyGenerator: generate produces 64-character hex string" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var gen = CacheKeyGenerator.init(allocator);
 
@@ -200,7 +200,7 @@ test "CacheKeyGenerator: generate produces 64-character hex string" {
     const empty_params = EmptyParams{};
     const env_vars = [_][]const u8{};
 
-    const key = try gen.generate(&task, ".", &env_vars, &empty_params);
+    const key = try gen.generate(io, &task, ".", &env_vars, &empty_params);
     defer allocator.free(key);
 
     try std.testing.expectEqual(@as(usize, 64), key.len);
@@ -210,6 +210,7 @@ test "CacheKeyGenerator: generate produces 64-character hex string" {
 }
 
 test "CacheKeyGenerator: generate deterministic for identical inputs" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var gen = CacheKeyGenerator.init(allocator);
 
@@ -222,16 +223,17 @@ test "CacheKeyGenerator: generate deterministic for identical inputs" {
     const empty_params = EmptyParams{};
     const env_vars = [_][]const u8{};
 
-    const key1 = try gen.generate(&task, ".", &env_vars, &empty_params);
+    const key1 = try gen.generate(io, &task, ".", &env_vars, &empty_params);
     defer allocator.free(key1);
 
-    const key2 = try gen.generate(&task, ".", &env_vars, &empty_params);
+    const key2 = try gen.generate(io, &task, ".", &env_vars, &empty_params);
     defer allocator.free(key2);
 
     try std.testing.expectEqualStrings(key1, key2);
 }
 
 test "CacheKeyGenerator: different commands produce different hashes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var gen = CacheKeyGenerator.init(allocator);
 
@@ -246,16 +248,17 @@ test "CacheKeyGenerator: different commands produce different hashes" {
     const empty_params = EmptyParams{};
     const env_vars = [_][]const u8{};
 
-    const key1 = try gen.generate(&task1, ".", &env_vars, &empty_params);
+    const key1 = try gen.generate(io, &task1, ".", &env_vars, &empty_params);
     defer allocator.free(key1);
 
-    const key2 = try gen.generate(&task2, ".", &env_vars, &empty_params);
+    const key2 = try gen.generate(io, &task2, ".", &env_vars, &empty_params);
     defer allocator.free(key2);
 
     try std.testing.expect(!std.mem.eql(u8, key1, key2));
 }
 
 test "CacheKeyGenerator: empty env vars produces valid hash" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var gen = CacheKeyGenerator.init(allocator);
 
@@ -268,13 +271,14 @@ test "CacheKeyGenerator: empty env vars produces valid hash" {
     const empty_params = EmptyParams{};
     const empty_env = [_][]const u8{};
 
-    const key = try gen.generate(&task, ".", &empty_env, &empty_params);
+    const key = try gen.generate(io, &task, ".", &empty_env, &empty_params);
     defer allocator.free(key);
 
     try std.testing.expectEqual(@as(usize, 64), key.len);
 }
 
 test "CacheKeyGenerator: env var order doesn't affect hash (deterministic sorting)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var gen = CacheKeyGenerator.init(allocator);
 
@@ -289,16 +293,17 @@ test "CacheKeyGenerator: env var order doesn't affect hash (deterministic sortin
     const env_vars1 = [_][]const u8{ "DEBUG=1", "NODE_ENV=test" };
     const env_vars2 = [_][]const u8{ "NODE_ENV=test", "DEBUG=1" };
 
-    const key1 = try gen.generate(&task, ".", &env_vars1, &empty_params);
+    const key1 = try gen.generate(io, &task, ".", &env_vars1, &empty_params);
     defer allocator.free(key1);
 
-    const key2 = try gen.generate(&task, ".", &env_vars2, &empty_params);
+    const key2 = try gen.generate(io, &task, ".", &env_vars2, &empty_params);
     defer allocator.free(key2);
 
     try std.testing.expectEqualStrings(key1, key2);
 }
 
 test "CacheKeyGenerator: different env vars produce different hashes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var gen = CacheKeyGenerator.init(allocator);
 
@@ -313,16 +318,17 @@ test "CacheKeyGenerator: different env vars produce different hashes" {
     const env_vars1 = [_][]const u8{"DEBUG=1"};
     const env_vars2 = [_][]const u8{"DEBUG=0"};
 
-    const key1 = try gen.generate(&task, ".", &env_vars1, &empty_params);
+    const key1 = try gen.generate(io, &task, ".", &env_vars1, &empty_params);
     defer allocator.free(key1);
 
-    const key2 = try gen.generate(&task, ".", &env_vars2, &empty_params);
+    const key2 = try gen.generate(io, &task, ".", &env_vars2, &empty_params);
     defer allocator.free(key2);
 
     try std.testing.expect(!std.mem.eql(u8, key1, key2));
 }
 
 test "CacheKeyGenerator: allow_failure flag affects hash" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var gen = CacheKeyGenerator.init(allocator);
 
@@ -338,16 +344,17 @@ test "CacheKeyGenerator: allow_failure flag affects hash" {
     const empty_params = EmptyParams{};
     const empty_env = [_][]const u8{};
 
-    const key1 = try gen.generate(&task1, ".", &empty_env, &empty_params);
+    const key1 = try gen.generate(io, &task1, ".", &empty_env, &empty_params);
     defer allocator.free(key1);
 
-    const key2 = try gen.generate(&task2, ".", &empty_env, &empty_params);
+    const key2 = try gen.generate(io, &task2, ".", &empty_env, &empty_params);
     defer allocator.free(key2);
 
     try std.testing.expect(!std.mem.eql(u8, key1, key2));
 }
 
 test "CacheKeyGenerator: no sources/env/params produces valid hash" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var gen = CacheKeyGenerator.init(allocator);
 
@@ -360,9 +367,8 @@ test "CacheKeyGenerator: no sources/env/params produces valid hash" {
     const empty_params = EmptyParams{};
     const empty_env = [_][]const u8{};
 
-    const key = try gen.generate(&task, ".", &empty_env, &empty_params);
+    const key = try gen.generate(io, &task, ".", &empty_env, &empty_params);
     defer allocator.free(key);
 
     try std.testing.expectEqual(@as(usize, 64), key.len);
 }
-

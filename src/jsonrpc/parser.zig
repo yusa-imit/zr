@@ -125,7 +125,7 @@ fn parseErrorObject(allocator: std.mem.Allocator, value: std.json.Value) !ErrorO
 
     const code_val = obj.get("code") orelse return error.InvalidRequest;
     if (code_val != .integer) return error.InvalidRequest;
-    const code: ErrorCode = @enumFromInt(@as(i32, @intCast(code_val.integer)));
+    const code: ErrorCode = @fromBackingInt(@intCast(@as(i32, @intCast(code_val.integer))));
 
     const message_val = obj.get("message") orelse return error.InvalidRequest;
     if (message_val != .string) return error.InvalidRequest;

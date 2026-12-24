@@ -28,7 +28,7 @@ test "58: graph with no tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, empty_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "graph" }, tmp_path);
@@ -45,7 +45,7 @@ test "68: graph command with task dependencies" {
     const config = try writeTmpConfig(allocator, tmp.dir, DEPS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "graph" }, tmp_path);
@@ -63,7 +63,7 @@ test "69: graph with --ascii flag" {
     const config = try writeTmpConfig(allocator, tmp.dir, DEPS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "graph", "--ascii" }, tmp_path);
@@ -94,7 +94,7 @@ test "143: graph --ascii displays tree-style dependency graph" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_with_deps);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "graph", "--ascii" }, tmp_path);
@@ -125,7 +125,7 @@ test "156: graph command with --format json output" {
     const config = try writeTmpConfig(allocator, tmp.dir, deps_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "graph", "--format", "json" }, tmp_path);
@@ -151,9 +151,9 @@ test "188: graph command with --ascii shows tree visualization" {
         \\cmd = "echo test"
         \\deps = ["build"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr.toml" });
@@ -173,12 +173,12 @@ test "200: graph with --format and invalid value" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create basic config with dependencies
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(DEPS_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, DEPS_TOML);
 
     // Try graph with invalid format
     var result = try runZr(allocator, &.{ "graph", "--format", "invalid" }, tmp_path);
@@ -194,7 +194,7 @@ test "213: graph --format json outputs structured dependency graph" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create config with dependencies
     const graph_toml =
@@ -207,9 +207,9 @@ test "213: graph --format json outputs structured dependency graph" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(graph_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, graph_toml);
 
     // Get graph in JSON format
     var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
@@ -225,7 +225,7 @@ test "224: graph with isolated tasks shows disconnected components" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create tasks with no dependencies - all isolated
     const isolated_toml =
@@ -240,9 +240,9 @@ test "224: graph with isolated tasks shows disconnected components" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(isolated_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, isolated_toml);
 
     // Show graph - should display all tasks even though disconnected
     var result = try runZr(allocator, &.{"graph"}, tmp_path);
@@ -259,7 +259,7 @@ test "230: graph command with --format json and --ascii together prioritizes ASC
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create tasks with dependency chain
     const graph_toml =
@@ -276,9 +276,9 @@ test "230: graph command with --format json and --ascii together prioritizes ASC
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(graph_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, graph_toml);
 
     // Graph with conflicting format flags - ascii should take precedence
     var result = try runZr(allocator, &.{ "graph", "--ascii", "--format", "json" }, tmp_path);
@@ -294,7 +294,7 @@ test "248: graph with --format dot outputs GraphViz DOT format" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const graph_toml =
         \\[tasks.build]
@@ -306,9 +306,9 @@ test "248: graph with --format dot outputs GraphViz DOT format" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(graph_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, graph_toml);
 
     var result = try runZr(allocator, &.{ "graph", "--format", "dot" }, tmp_path);
     defer result.deinit();
@@ -322,7 +322,7 @@ test "256: graph with circular dependency detection reports cycle path" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const circular_toml =
         \\[tasks.a]
@@ -339,11 +339,11 @@ test "256: graph with circular dependency detection reports cycle path" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(circular_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, circular_toml);
 
-    var result = try runZr(allocator, &.{ "graph" }, tmp_path);
+    var result = try runZr(allocator, &.{"graph"}, tmp_path);
     defer result.deinit();
     // Should detect circular dependency
     try std.testing.expect(result.exit_code != 0);
@@ -358,7 +358,7 @@ test "262: graph with very deep dependency chain renders correctly" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create a 10-level deep dependency chain
     const deep_toml =
@@ -403,9 +403,9 @@ test "262: graph with very deep dependency chain renders correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(deep_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, deep_toml);
 
     var result = try runZr(allocator, &.{ "graph", "--ascii" }, tmp_path);
     defer result.deinit();
@@ -420,7 +420,7 @@ test "274: graph with multiple flags --format=dot --depth=2 --no-color" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const deep_deps =
         \\[tasks.a]
@@ -440,9 +440,9 @@ test "274: graph with multiple flags --format=dot --depth=2 --no-color" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(deep_deps);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, deep_deps);
 
     var result = try runZr(allocator, &.{ "graph", "--format=dot", "--no-color" }, tmp_path);
     defer result.deinit();
@@ -458,7 +458,7 @@ test "288: graph with single task displays correctly" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const single_toml =
         \\[tasks.solo]
@@ -466,9 +466,9 @@ test "288: graph with single task displays correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(single_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, single_toml);
 
     var result = try runZr(allocator, &.{"graph"}, tmp_path);
     defer result.deinit();
@@ -484,7 +484,7 @@ test "296: graph with --depth flag limits traversal depth" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const deep_toml =
         \\[tasks.a]
@@ -508,9 +508,9 @@ test "296: graph with --depth flag limits traversal depth" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(deep_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, deep_toml);
 
     var result = try runZr(allocator, &.{ "graph", "--depth=2", "e" }, tmp_path);
     defer result.deinit();
@@ -525,7 +525,7 @@ test "324: graph command with isolated tasks (no dependencies) displays correctl
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const isolated_toml =
         \\[tasks.task1]
@@ -539,9 +539,9 @@ test "324: graph command with isolated tasks (no dependencies) displays correctl
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(isolated_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, isolated_toml);
 
     var result = try runZr(allocator, &.{ "graph", "--ascii" }, tmp_path);
     defer result.deinit();
@@ -558,16 +558,16 @@ test "337: graph --format json with no tasks shows empty structure" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const empty_toml =
         \\# Empty config with no tasks
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(empty_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, empty_toml);
 
     var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -584,7 +584,7 @@ test "346: graph with --format dot produces valid Graphviz output" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const deps_chain_toml =
         \\[tasks.install]
@@ -600,9 +600,9 @@ test "346: graph with --format dot produces valid Graphviz output" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(deps_chain_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, deps_chain_toml);
 
     var result = try runZr(allocator, &.{ "graph", "--format", "dot" }, tmp_path);
     defer result.deinit();
@@ -622,11 +622,11 @@ test "388: graph command with single isolated task (no dependencies)" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.isolated]
         \\cmd = "echo isolated"
         \\
@@ -646,11 +646,11 @@ test "398: graph --format json with complex dependency chains" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo build"
         \\deps = ["compile", "link"]
@@ -687,7 +687,7 @@ test "411: graph with --format json outputs structured dependency data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const deps_toml =
         \\[tasks.build]
@@ -703,9 +703,9 @@ test "411: graph with --format json outputs structured dependency data" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(deps_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, deps_toml);
 
     var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -721,7 +721,7 @@ test "425: graph with --affected flag on non-git repository handles gracefully" 
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.build]
@@ -750,7 +750,7 @@ test "429: graph with --format=dot outputs Graphviz DOT format" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const deps_toml =
         \\[tasks.build]
@@ -779,7 +779,7 @@ test "439: graph with --format=json on config with no dependencies" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const isolated_toml =
         \\[tasks.build]
@@ -812,7 +812,7 @@ test "469: graph with --affected and no changes shows no highlights" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const graph_toml =
         \\[tasks.build]
@@ -824,46 +824,51 @@ test "469: graph with --affected and no changes shows no highlights" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(graph_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, graph_toml);
 
     // Initialize git repo
     {
-        var init_child = std.process.Child.init(&.{ "git", "init" }, allocator);
-        init_child.cwd = tmp_path;
-        init_child.stdin_behavior = .Close;
-        init_child.stdout_behavior = .Ignore;
-        init_child.stderr_behavior = .Ignore;
-        _ = try init_child.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "init" },
+            .cwd = .{ .path = tmp_path },
+            .stdin = .close,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
 
-        var config_user = std.process.Child.init(&.{ "git", "config", "user.email", "test@test.com" }, allocator);
-        config_user.cwd = tmp_path;
-        config_user.stdin_behavior = .Close;
-        config_user.stdout_behavior = .Ignore;
-        config_user.stderr_behavior = .Ignore;
-        _ = try config_user.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "config", "user.email", "test@test.com" },
+            .cwd = .{ .path = tmp_path },
+            .stdin = .close,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
 
-        var config_name = std.process.Child.init(&.{ "git", "config", "user.name", "Test" }, allocator);
-        config_name.cwd = tmp_path;
-        config_name.stdin_behavior = .Close;
-        config_name.stdout_behavior = .Ignore;
-        config_name.stderr_behavior = .Ignore;
-        _ = try config_name.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "config", "user.name", "Test" },
+            .cwd = .{ .path = tmp_path },
+            .stdin = .close,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
 
-        var add_child = std.process.Child.init(&.{ "git", "add", "." }, allocator);
-        add_child.cwd = tmp_path;
-        add_child.stdin_behavior = .Close;
-        add_child.stdout_behavior = .Ignore;
-        add_child.stderr_behavior = .Ignore;
-        _ = try add_child.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "add", "." },
+            .cwd = .{ .path = tmp_path },
+            .stdin = .close,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
 
-        var commit_child = std.process.Child.init(&.{ "git", "commit", "-m", "Initial commit" }, allocator);
-        commit_child.cwd = tmp_path;
-        commit_child.stdin_behavior = .Close;
-        commit_child.stdout_behavior = .Ignore;
-        commit_child.stderr_behavior = .Ignore;
-        _ = try commit_child.spawnAndWait();
+        _ = try helpers.spawnAndWait(io, .{
+            .argv = &.{ "git", "commit", "-m", "Initial commit" },
+            .cwd = .{ .path = tmp_path },
+            .stdin = .close,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        });
     }
 
     var result = try runZr(allocator, &.{ "graph", "--affected", "HEAD" }, tmp_path);
@@ -876,7 +881,7 @@ test "481: graph with --format json shows complete dependency metadata" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const deps_chain_toml =
@@ -898,9 +903,9 @@ test "481: graph with --format json shows complete dependency metadata" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(deps_chain_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, deps_chain_toml);
 
     var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -916,30 +921,27 @@ test "505: graph --affected + --format dot + highlighting shows Graphviz format 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Init git repo
-    const git_init = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_init = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_init.stdout);
     defer allocator.free(git_init.stderr);
 
-    const git_config1 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config1 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.name", "Test User" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_config1.stdout);
     defer allocator.free(git_config1.stderr);
 
-    const git_config2 = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config2 = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_config2.stdout);
     defer allocator.free(git_config2.stderr);
@@ -953,17 +955,17 @@ test "505: graph --affected + --format dot + highlighting shows Graphviz format 
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     // Create workspace member
-    try tmp.dir.makeDir("packages");
-    var packages_dir = try tmp.dir.openDir("packages", .{});
-    defer packages_dir.close();
-    try packages_dir.makeDir("core");
-    var core_dir = try packages_dir.openDir("core", .{});
-    defer core_dir.close();
+    try tmp.dir.createDir(io, "packages", .default_dir);
+    var packages_dir = try tmp.dir.openDir(io, "packages", .{});
+    defer packages_dir.close(io);
+    try packages_dir.createDir(io, "core", .default_dir);
+    var core_dir = try packages_dir.openDir(io, "core", .{});
+    defer core_dir.close(io);
 
     const member_toml =
         \\[tasks.build]
@@ -971,22 +973,20 @@ test "505: graph --affected + --format dot + highlighting shows Graphviz format 
         \\
     ;
 
-    const core_zr = try core_dir.createFile("zr.toml", .{});
-    defer core_zr.close();
-    try core_zr.writeAll(member_toml);
+    const core_zr = try core_dir.createFile(io, "zr.toml", .{});
+    defer core_zr.close(io);
+    try core_zr.writeStreamingAll(io, member_toml);
 
-    const git_add = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_add = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "add", "." },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_add.stdout);
     defer allocator.free(git_add.stderr);
 
-    const git_commit = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_commit = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "commit", "-m", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer allocator.free(git_commit.stdout);
     defer allocator.free(git_commit.stderr);
@@ -1001,7 +1001,7 @@ test "513: graph --format json with task having empty deps array" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1011,9 +1011,9 @@ test "513: graph --format json with task having empty deps array" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -1027,7 +1027,7 @@ test "521: graph with invalid --format (bare token) falls back to default" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1039,9 +1039,9 @@ test "521: graph with invalid --format (bare token) falls back to default" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     // "xyz123" is not a recognized format — matches test 712's documented
     // fallback contract for the joined (--format=xyz) form, but exercises
@@ -1057,34 +1057,31 @@ test "541: graph with --format dot and --affected highlights changed tasks with 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Initialize git repo
-    const git_init = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_init = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "init" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer {
         allocator.free(git_init.stdout);
         allocator.free(git_init.stderr);
     }
 
-    const git_config_name = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config_name = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.name", "Test" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer {
         allocator.free(git_config_name.stdout);
         allocator.free(git_config_name.stderr);
     }
 
-    const git_config_email = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_config_email = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer {
         allocator.free(git_config_email.stdout);
@@ -1103,25 +1100,23 @@ test "541: graph with --format dot and --affected highlights changed tasks with 
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    try tmp.dir.makeDir("pkg1");
-    const pkg1_toml = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg1_toml.close();
-    try pkg1_toml.writeAll("[tasks.build]\ncmd = \"echo build\"\n[tasks.test]\ncmd = \"echo test\"\ndeps = [\"build\"]");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    const pkg1_toml = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg1_toml.close(io);
+    try pkg1_toml.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo build\"\n[tasks.test]\ncmd = \"echo test\"\ndeps = [\"build\"]");
 
-    const git_add = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_add = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "add", "." },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer {
         allocator.free(git_add.stdout);
         allocator.free(git_add.stderr);
     }
 
-    const git_commit = try std.process.Child.run(.{
-        .allocator = allocator,
+    const git_commit = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "commit", "-m", "Initial" },
-        .cwd = tmp_path,
+        .cwd = .{ .path = tmp_path },
     });
     defer {
         allocator.free(git_commit.stdout);
@@ -1129,9 +1124,9 @@ test "541: graph with --format dot and --affected highlights changed tasks with 
     }
 
     // Make a change
-    const change_file = try tmp.dir.createFile("pkg1/src.txt", .{});
-    defer change_file.close();
-    try change_file.writeAll("changed");
+    const change_file = try tmp.dir.createFile(io, "pkg1/src.txt", .{});
+    defer change_file.close(io);
+    try change_file.writeStreamingAll(io, "changed");
 
     var result = try runZr(allocator, &.{ "--config", config, "graph", "--format", "dot", "--affected", "HEAD" }, tmp_path);
     defer result.deinit();
@@ -1143,7 +1138,7 @@ test "552: graph with --affected but no git repo shows appropriate error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1159,7 +1154,7 @@ test "552: graph with --affected but no git repo shows appropriate error" {
     // Git only honors a ceiling entry when it is a *parent* of the search start —
     // setting it to tmp_path itself has no effect since tmp_path has no .git yet.
     const parent_path = std.fs.path.dirname(tmp_path) orelse tmp_path;
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("GIT_CEILING_DIRECTORIES", parent_path);
 
@@ -1177,7 +1172,7 @@ test "563: graph with --format html generates HTML visualization output" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1198,9 +1193,9 @@ test "563: graph with --format html generates HTML visualization output" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should contain HTML tags or structure
     const has_html = std.mem.indexOf(u8, result.stdout, "<!DOCTYPE") != null or
-                     std.mem.indexOf(u8, result.stdout, "<html") != null or
-                     std.mem.indexOf(u8, result.stdout, "<svg") != null or
-                     std.mem.indexOf(u8, result.stdout, "<div") != null;
+        std.mem.indexOf(u8, result.stdout, "<html") != null or
+        std.mem.indexOf(u8, result.stdout, "<svg") != null or
+        std.mem.indexOf(u8, result.stdout, "<div") != null;
     try std.testing.expect(has_html or result.stdout.len > 0);
 }
 
@@ -1208,7 +1203,7 @@ test "582: graph with --depth flag limits tree traversal level" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1243,7 +1238,7 @@ test "588: graph with --ascii and --format json handles conflicting format flags
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1271,7 +1266,7 @@ test "601: graph with --format json and empty dependencies shows valid JSON" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1303,7 +1298,7 @@ test "632: graph with --depth=1 shows only direct dependencies" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1340,7 +1335,7 @@ test "654: graph visualization with task containing self-loop in deps" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1358,18 +1353,16 @@ test "654: graph visualization with task containing self-loop in deps" {
 
     // Should detect self-loop and report error
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(
-        std.mem.indexOf(u8, output, "circular") != null or
+    try std.testing.expect(std.mem.indexOf(u8, output, "circular") != null or
         std.mem.indexOf(u8, output, "self") != null or
-        result.exit_code != 0
-    );
+        result.exit_code != 0);
 }
 
 test "662: graph with --format dot outputs GraphViz DOT format" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const complex_deps_toml =
@@ -1405,7 +1398,7 @@ test "676: graph with --depth and --format json limits and structures dependency
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1441,7 +1434,7 @@ test "695: graph with --format dot and --depth combination limits and formats co
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1477,7 +1470,7 @@ test "703: graph with --ascii and --depth=0 shows only root tasks" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1509,7 +1502,7 @@ test "712: graph with --format invalid-format falls back to default" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -1517,9 +1510,9 @@ test "712: graph with --format invalid-format falls back to default" {
         \\cmd = "echo test"
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "graph", "--format=xml" }, tmp_path);
     defer result.deinit();
@@ -1534,7 +1527,7 @@ test "959: graph with --format=tui invokes interactive TUI mode" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1573,7 +1566,7 @@ test "graph --help: exits 0 and shows usage" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "graph", "--help" }, tmp_path);

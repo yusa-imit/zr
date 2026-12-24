@@ -7,6 +7,7 @@ const TaskDescription = config_types.TaskDescription;
 /// Generate man page format for a task
 /// Format follows man(7) groff/troff markup conventions
 pub fn formatManPage(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task: Task,
     w: anytype,
@@ -19,7 +20,7 @@ pub fn formatManPage(
     try w.print("{s} 1 ", .{upper_name});
 
     // Get current date in YYYY-MM-DD format
-    const timestamp = std.time.timestamp();
+    const timestamp = std.Io.Timestamp.now(io, .real).toSeconds();
     const epoch_day = @divFloor(timestamp, 86400);
     const year_day = @mod(epoch_day, 146097); // 400-year cycle
     const year_offset = @divFloor(year_day * 400, 146097);
@@ -27,7 +28,7 @@ pub fn formatManPage(
     const day_in_year = year_day - @divFloor(year_offset * 146097, 400);
     const month = @divFloor(day_in_year * 12, 365) + 1;
     const day = @mod(day_in_year, 31) + 1;
-    try w.print("\"{d}-{d:0>2}-{d:0>2}\" ", .{year, month, day});
+    try w.print("\"{d}-{d:0>2}-{d:0>2}\" ", .{ year, month, day });
 
     try w.writeAll("\"ZR Manual\"\n");
 
@@ -189,6 +190,7 @@ pub fn formatManPage(
 }
 
 test "formatManPage: basic task" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const task = Task{
@@ -253,7 +255,7 @@ test "formatManPage: basic task" {
     defer buf.deinit(allocator);
 
     const writer = buf.writer(allocator);
-    try formatManPage(allocator, task, writer);
+    try formatManPage(io, allocator, task, writer);
 
     const output = buf.items;
 

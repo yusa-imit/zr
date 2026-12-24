@@ -11,7 +11,7 @@ const types = @import("types.zig");
 
 /// Generate JSON output for project context
 pub fn generateJsonOutput(allocator: std.mem.Allocator, ctx: *const types.ProjectContext) ![]const u8 {
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     errdefer output.deinit(allocator);
 
     const writer = output.writer(allocator);

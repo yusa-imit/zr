@@ -1,4 +1,5 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
 const types = @import("types.zig");
 
 /// Commit type from conventional commits spec
@@ -157,16 +158,15 @@ pub fn parseCommitMessage(allocator: std.mem.Allocator, message: []const u8, has
 }
 
 /// Get commits from git log since a given ref
-pub fn getCommitsSince(allocator: std.mem.Allocator, since_ref: []const u8) !std.ArrayList(ConventionalCommit) {
-    var commits = std.ArrayList(ConventionalCommit){};
+pub fn getCommitsSince(io: std.Io, allocator: std.mem.Allocator, since_ref: []const u8) !std.ArrayList(ConventionalCommit) {
+    var commits = std.ArrayList(ConventionalCommit).empty;
     errdefer {
         for (commits.items) |*c| c.deinit();
         commits.deinit(allocator);
     }
 
     // Run git log with custom format
-    const result = std.process.Child.run(.{
-        .allocator = allocator,
+    const result = subprocess.run(io, allocator, .{
         .argv = &[_][]const u8{
             "git",
             "log",
@@ -179,7 +179,7 @@ pub fn getCommitsSince(allocator: std.mem.Allocator, since_ref: []const u8) !std
         allocator.free(result.stderr);
     }
 
-    if (result.term.Exited != 0) return commits;
+    if (result.term.exited != 0) return commits;
 
     // Parse output
     var line_iter = std.mem.splitSequence(u8, result.stdout, "--END--\n");
@@ -191,7 +191,7 @@ pub fn getCommitsSince(allocator: std.mem.Allocator, since_ref: []const u8) !std
         const subject = lines.next() orelse continue;
 
         // Collect body
-        var body_lines = std.ArrayList(u8){};
+        var body_lines = std.ArrayList(u8).empty;
         defer body_lines.deinit(allocator);
 
         while (lines.next()) |line| {

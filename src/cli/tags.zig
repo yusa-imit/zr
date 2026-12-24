@@ -25,6 +25,7 @@ fn sortStrings(_: void, a: []const u8, b: []const u8) bool {
 }
 
 pub fn cmdTags(
+    io: std.Io,
     allocator: Allocator,
     args: []const []const u8,
     config_path: []const u8,
@@ -62,7 +63,7 @@ pub fn cmdTags(
         }
     }
 
-    var config = (try common.loadConfig(allocator, config_path, null, err_writer, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, config_path, null, err_writer, use_color)) orelse return 1;
     defer config.deinit();
 
     // Build tag -> task names mapping (tag keys are slices into config memory, valid for config lifetime)
@@ -81,7 +82,7 @@ pub fn cmdTags(
         for (task.tags) |tag| {
             const gop = try tag_map.getOrPut(tag);
             if (!gop.found_existing) {
-                gop.value_ptr.* = std.ArrayList([]const u8){};
+                gop.value_ptr.* = std.ArrayList([]const u8).empty;
             }
             try gop.value_ptr.append(allocator, entry.key_ptr.*);
         }
@@ -89,9 +90,7 @@ pub fn cmdTags(
 
     if (filter_tag) |tag| {
         const tasks_list = tag_map.get(tag) orelse {
-            try color.printError(err_writer, use_color,
-                "✗ [tags]: No tasks found with tag '{s}'\n\n  Hint: Use 'zr tags' to see all available tags\n",
-                .{tag});
+            try color.printError(err_writer, use_color, "✗ [tags]: No tasks found with tag '{s}'\n\n  Hint: Use 'zr tags' to see all available tags\n", .{tag});
             return 1;
         };
 
@@ -145,7 +144,7 @@ pub fn cmdTags(
         return 0;
     }
 
-    var tag_list = std.ArrayList(TagEntry){};
+    var tag_list = std.ArrayList(TagEntry).empty;
     defer tag_list.deinit(allocator);
 
     var it = tag_map.iterator();
@@ -232,7 +231,7 @@ test "sortByCount: descending count, then alphabetical for ties" {
 
 test "sortStrings: alphabetical string ordering" {
     const allocator = std.testing.allocator;
-    var list = std.ArrayList([]const u8){};
+    var list = std.ArrayList([]const u8).empty;
     defer list.deinit(allocator);
     try list.append(allocator, "zr-deploy");
     try list.append(allocator, "build");

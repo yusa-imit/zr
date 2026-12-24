@@ -29,7 +29,7 @@ test "output-on-failure: successful task output is suppressed" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "success", "--output-on-failure" }, tmp_path);
@@ -54,7 +54,7 @@ test "output-on-failure: failed task output IS shown" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "failure", "--output-on-failure" }, tmp_path);
@@ -82,7 +82,7 @@ test "output-on-failure: failed task output has correct header" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "myfail", "--output-on-failure" }, tmp_path);
@@ -110,7 +110,7 @@ test "output-on-failure: without flag, output streams normally" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run WITHOUT --output-on-failure flag
@@ -143,7 +143,7 @@ test "output-on-failure: with multiple tasks, only failed tasks show output" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "pass2", "--output-on-failure" }, tmp_path);
@@ -179,7 +179,7 @@ test "output-on-failure: compatible with --dry-run" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "task2", "--dry-run", "--output-on-failure" }, tmp_path);

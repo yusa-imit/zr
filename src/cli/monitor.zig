@@ -47,10 +47,10 @@ pub const MonitorDashboard = struct {
     ) !MonitorDashboard {
         return MonitorDashboard{
             .allocator = allocator,
-            .tasks = std.ArrayList(TaskMetrics){},
-            .cpu_history = std.ArrayList(f64){},
-            .mem_history = std.ArrayList(u64){},
-            .timestamps = std.ArrayList(i128){},
+            .tasks = std.ArrayList(TaskMetrics).empty,
+            .cpu_history = std.ArrayList(f64).empty,
+            .mem_history = std.ArrayList(u64).empty,
+            .timestamps = std.ArrayList(i128).empty,
             .use_color = use_color,
             .done = done,
         };
@@ -69,15 +69,15 @@ pub const MonitorDashboard = struct {
     }
 
     /// Update metrics for all running tasks.
-    fn updateMetrics(self: *MonitorDashboard) !void {
-        const now = std.time.nanoTimestamp();
+    fn updateMetrics(self: *MonitorDashboard, io: std.Io) !void {
+        const now = std.Io.Timestamp.now(io, .real).toNanoseconds();
         var total_cpu: f64 = 0.0;
         var total_mem: u64 = 0;
 
         for (self.tasks.items) |*task| {
             if (task.status != .running) continue;
 
-            const usage = resource.getProcessUsage(task.pid) orelse continue;
+            const usage = resource.getProcessUsage(io, task.pid) orelse continue;
             task.rss_bytes = usage.rss_bytes;
             task.cpu_percent = usage.cpu_percent;
 
@@ -98,10 +98,10 @@ pub const MonitorDashboard = struct {
     }
 
     /// Render the dashboard to stdout.
-    pub fn render(self: *MonitorDashboard) !void {
+    pub fn render(self: *MonitorDashboard, io: std.Io) !void {
         var stdout_buf: [8192]u8 = undefined;
-        const stdout = std.fs.File.stdout();
-        var file_writer = stdout.writer(&stdout_buf);
+        const stdout = std.Io.File.stdout();
+        var file_writer = stdout.writer(io, &stdout_buf);
         const writer = &file_writer.interface;
 
         // Clear screen and move to top
@@ -386,16 +386,16 @@ pub const MonitorDashboard = struct {
     }
 
     /// Main monitoring loop (runs in a separate thread).
-    pub fn run(self: *MonitorDashboard) !void {
+    pub fn run(self: *MonitorDashboard, io: std.Io) !void {
         while (!self.done.load(.acquire)) {
-            try self.updateMetrics();
-            try self.render();
-            std.Thread.sleep(self.update_interval_ms * std.time.ns_per_ms);
+            try self.updateMetrics(io);
+            try self.render(io);
+            try io.sleep(.fromNanoseconds(self.update_interval_ms * std.time.ns_per_ms), .awake);
         }
 
         // Final render
-        try self.updateMetrics();
-        try self.render();
+        try self.updateMetrics(io);
+        try self.render(io);
     }
 };
 
@@ -433,12 +433,13 @@ const MonitorContext = struct {
     allocator: std.mem.Allocator,
     dashboard: *MonitorDashboard,
     process_map: *std.StringHashMap(std.posix.pid_t),
-    map_mutex: *std.Thread.Mutex,
+    map_mutex: *std.Io.Mutex,
 };
 
 /// CLI entry point for `zr monitor <workflow>` command.
 /// Executes the workflow and displays real-time resource monitoring dashboard.
 pub fn cmdMonitor(
+    io: std.Io,
     allocator: std.mem.Allocator,
     workflow_name: []const u8,
     config_path: ?[]const u8,
@@ -450,7 +451,7 @@ pub fn cmdMonitor(
 
     // Load config
     const resolved_path = config_path orelse "zr.toml";
-    var config = loader.loadFromFile(allocator, resolved_path) catch |err| {
+    var config = loader.loadFromFile(io, allocator, resolved_path) catch |err| {
         try color_mod.printError(ew, use_color, "✗ [monitor]: Failed to load config: {}\n\n  Hint: Ensure a valid zr.toml exists in the current directory\n", .{err});
         return 1;
     };
@@ -470,7 +471,7 @@ pub fn cmdMonitor(
     // Create process map for tracking task PIDs
     var process_map = std.StringHashMap(std.posix.pid_t).init(allocator);
     defer process_map.deinit();
-    var map_mutex = std.Thread.Mutex{};
+    var map_mutex = std.Io.Mutex.init;
 
     // Spawn monitoring thread
     const monitor_ctx = MonitorContext{
@@ -479,7 +480,7 @@ pub fn cmdMonitor(
         .process_map = &process_map,
         .map_mutex = &map_mutex,
     };
-    const monitor_thread = try std.Thread.spawn(.{}, monitoringLoop, .{monitor_ctx});
+    const monitor_thread = try std.Thread.spawn(.{}, monitoringLoop, .{ io, monitor_ctx });
 
     // Execute workflow stages sequentially
     var all_success = true;
@@ -494,6 +495,7 @@ pub fn cmdMonitor(
         };
 
         var result = scheduler.run(
+            io,
             allocator,
             &config,
             stage.tasks,
@@ -528,22 +530,22 @@ pub fn cmdMonitor(
 }
 
 /// Monitoring thread loop - periodically discovers running processes and updates dashboard.
-fn monitoringLoop(ctx: MonitorContext) !void {
+fn monitoringLoop(io: std.Io, ctx: MonitorContext) !void {
     while (!ctx.dashboard.done.load(.acquire)) {
         // Discover all child processes (zr spawns them, we track them by name)
         try discoverAndTrackProcesses(ctx);
 
         // Update metrics for all tracked tasks
-        try ctx.dashboard.updateMetrics();
-        try ctx.dashboard.render();
+        try ctx.dashboard.updateMetrics(io);
+        try ctx.dashboard.render(io);
 
         // Sleep for update interval
-        std.Thread.sleep(ctx.dashboard.update_interval_ms * std.time.ns_per_ms);
+        try io.sleep(.fromNanoseconds(ctx.dashboard.update_interval_ms * std.time.ns_per_ms), .awake);
     }
 
     // Final render
-    try ctx.dashboard.updateMetrics();
-    try ctx.dashboard.render();
+    try ctx.dashboard.updateMetrics(io);
+    try ctx.dashboard.render(io);
 }
 
 /// Discover child processes and add them to the dashboard if not already tracked.
@@ -573,6 +575,7 @@ test "MonitorDashboard init/deinit" {
 }
 
 test "MonitorDashboard addTask" {
+    const io = std.testing.io;
     var done = std.atomic.Value(bool).init(false);
     var dashboard = try MonitorDashboard.init(std.testing.allocator, false, &done);
     defer dashboard.deinit();
@@ -580,7 +583,7 @@ test "MonitorDashboard addTask" {
     const task = TaskMetrics{
         .name = "test-task",
         .pid = if (builtin.os.tag == .windows) undefined else 1,
-        .start_time = std.time.nanoTimestamp(),
+        .start_time = std.Io.Timestamp.now(io, .real).toNanoseconds(),
         .rss_bytes = 0,
         .cpu_percent = 0.0,
         .status = .running,

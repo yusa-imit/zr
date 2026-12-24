@@ -32,7 +32,7 @@ pub const LineFilter = struct {
     highlight_alternatives: ?[][]const u8 = null,
 
     // Context buffer for -C option
-    context_buffer: std.ArrayListUnmanaged([]const u8) = .{},
+    context_buffer: std.ArrayListUnmanaged([]const u8) = .empty,
     lines_since_match: u32 = std.math.maxInt(u32),
 
     pub fn init(allocator: std.mem.Allocator, options: FilterOptions, use_color: bool) !LineFilter {
@@ -177,7 +177,7 @@ pub const LineFilter = struct {
         }
 
         // Find all occurrences of any alternative and highlight them
-        var matches = std.ArrayList(Match){};
+        var matches = std.ArrayList(Match).empty;
         defer matches.deinit(self.allocator);
 
         for (alternatives) |alt| {
@@ -234,7 +234,7 @@ fn matchLessThan(_: void, a: Match, b: Match) bool {
 
 /// Parse pipe-separated alternatives (e.g., "error|warning|fatal")
 fn parseAlternatives(allocator: std.mem.Allocator, pattern: []const u8) ![][]const u8 {
-    var list = std.ArrayList([]const u8){};
+    var list = std.ArrayList([]const u8).empty;
     errdefer {
         for (list.items) |item| allocator.free(item);
         list.deinit(allocator);
@@ -280,7 +280,7 @@ test "LineFilter basic grep" {
     }, false);
     defer filter.deinit();
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     // Matching line
@@ -302,7 +302,7 @@ test "LineFilter inverted grep" {
     }, false);
     defer filter.deinit();
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     // Non-matching line (should be shown)
@@ -324,7 +324,7 @@ test "LineFilter pipe-separated alternatives" {
     }, false);
     defer filter.deinit();
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     // Match "error"
@@ -351,7 +351,7 @@ test "LineFilter highlighting" {
     }, true);
     defer filter.deinit();
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     // Line with TODO

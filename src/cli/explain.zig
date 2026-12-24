@@ -260,7 +260,7 @@ fn printDependencyTreeRecursive(
 
     const task = config.tasks.get(task_name) orelse return;
 
-    var all_deps = std.ArrayList([]const u8){};
+    var all_deps = std.ArrayList([]const u8).empty;
     defer all_deps.deinit(allocator);
 
     for (task.deps) |dep| try all_deps.append(allocator, dep);
@@ -385,6 +385,7 @@ fn printTaskJson(
 }
 
 pub fn cmdExplain(
+    io: std.Io,
     allocator: Allocator,
     args: []const []const u8,
     config_path: []const u8,
@@ -394,7 +395,7 @@ pub fn cmdExplain(
 ) !u8 {
     // Parse arguments
     var format = ExplainOutputFormat.text;
-    var task_names = std.ArrayList([]const u8){};
+    var task_names = std.ArrayList([]const u8).empty;
     defer task_names.deinit(allocator);
 
     for (args) |arg| {
@@ -417,7 +418,9 @@ pub fn cmdExplain(
 
     // Require at least one task name
     if (task_names.items.len == 0) {
-        try color.printError(err_writer, use_color,
+        try color.printError(
+            err_writer,
+            use_color,
             "explain: A task name is required\n\n  Usage: zr explain <task> [--tree] [--json]\n",
             .{},
         );
@@ -425,7 +428,7 @@ pub fn cmdExplain(
     }
 
     // Load config
-    var config = loader.loadFromFile(allocator, config_path) catch |err| {
+    var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
         try color.printError(err_writer, use_color, "✗ [explain]: Failed to load config: {s}\n\n  Hint: Ensure a valid zr.toml exists or use --config <path>\n", .{@errorName(err)});
         return 1;
     };
@@ -434,7 +437,9 @@ pub fn cmdExplain(
     // Validate all task names exist
     for (task_names.items) |task_name| {
         if (config.tasks.get(task_name) == null) {
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "explain: Task '{s}' not found\n",
                 .{task_name},
             );
@@ -447,7 +452,7 @@ pub fn cmdExplain(
     var visited = std.StringHashMap(bool).init(allocator);
     defer visited.deinit();
 
-    var ordered_tasks = std.ArrayList([]const u8){};
+    var ordered_tasks = std.ArrayList([]const u8).empty;
     defer ordered_tasks.deinit(allocator);
 
     for (task_names.items) |task_name| {
@@ -464,7 +469,7 @@ pub fn cmdExplain(
         defer allocator.free(hist_path);
         if (history_store.Store.init(allocator, hist_path)) |store| {
             defer store.deinit();
-            if (store.loadLast(allocator, 1000)) |recs| {
+            if (store.loadLast(io, allocator, 1000)) |recs| {
                 history_records = recs;
             } else |_| {}
         } else |_| {}
@@ -539,8 +544,9 @@ const parser = @import("../config/parser.zig");
 // which requires a live file handle — covered by integration tests (15000-15008).
 
 test "collectTaskDeps single task with no deps returns only that task" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var config = try parser.parseToml(allocator,
+    var config = try parser.parseToml(io, allocator,
         \\[tasks.build]
         \\cmd = "zig build"
     );
@@ -549,7 +555,7 @@ test "collectTaskDeps single task with no deps returns only that task" {
     var visited = std.StringHashMap(bool).init(allocator);
     defer visited.deinit();
 
-    var order = std.ArrayList([]const u8){};
+    var order = std.ArrayList([]const u8).empty;
     defer order.deinit(allocator);
 
     try collectTaskDeps(allocator, &config, "build", &visited, &order);
@@ -559,8 +565,9 @@ test "collectTaskDeps single task with no deps returns only that task" {
 }
 
 test "collectTaskDeps with linear chain returns tasks in dependency-first order" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var config = try parser.parseToml(allocator,
+    var config = try parser.parseToml(io, allocator,
         \\[tasks.a]
         \\cmd = "echo a"
         \\[tasks.b]
@@ -575,7 +582,7 @@ test "collectTaskDeps with linear chain returns tasks in dependency-first order"
     var visited = std.StringHashMap(bool).init(allocator);
     defer visited.deinit();
 
-    var order = std.ArrayList([]const u8){};
+    var order = std.ArrayList([]const u8).empty;
     defer order.deinit(allocator);
 
     try collectTaskDeps(allocator, &config, "c", &visited, &order);
@@ -588,8 +595,9 @@ test "collectTaskDeps with linear chain returns tasks in dependency-first order"
 }
 
 test "collectTaskDeps deduplicates shared dependencies" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var config = try parser.parseToml(allocator,
+    var config = try parser.parseToml(io, allocator,
         \\[tasks.setup]
         \\cmd = "echo setup"
         \\[tasks.left]
@@ -607,7 +615,7 @@ test "collectTaskDeps deduplicates shared dependencies" {
     var visited = std.StringHashMap(bool).init(allocator);
     defer visited.deinit();
 
-    var order = std.ArrayList([]const u8){};
+    var order = std.ArrayList([]const u8).empty;
     defer order.deinit(allocator);
 
     try collectTaskDeps(allocator, &config, "merge", &visited, &order);
@@ -622,8 +630,9 @@ test "collectTaskDeps deduplicates shared dependencies" {
 }
 
 test "collectTaskDeps with self-cycle does not infinite-loop" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var config = try parser.parseToml(allocator,
+    var config = try parser.parseToml(io, allocator,
         \\[tasks.loop]
         \\cmd = "echo loop"
         \\deps = ["loop"]
@@ -633,7 +642,7 @@ test "collectTaskDeps with self-cycle does not infinite-loop" {
     var visited = std.StringHashMap(bool).init(allocator);
     defer visited.deinit();
 
-    var order = std.ArrayList([]const u8){};
+    var order = std.ArrayList([]const u8).empty;
     defer order.deinit(allocator);
 
     // Should not stack-overflow; visited map prevents re-entering "loop"
@@ -642,8 +651,9 @@ test "collectTaskDeps with self-cycle does not infinite-loop" {
 }
 
 test "collectTaskDeps nonexistent task returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var config = try parser.parseToml(allocator,
+    var config = try parser.parseToml(io, allocator,
         \\[tasks.build]
         \\cmd = "zig build"
     );
@@ -652,7 +662,7 @@ test "collectTaskDeps nonexistent task returns error" {
     var visited = std.StringHashMap(bool).init(allocator);
     defer visited.deinit();
 
-    var order = std.ArrayList([]const u8){};
+    var order = std.ArrayList([]const u8).empty;
     defer order.deinit(allocator);
 
     const result = collectTaskDeps(allocator, &config, "nonexistent", &visited, &order);
@@ -660,8 +670,9 @@ test "collectTaskDeps nonexistent task returns error" {
 }
 
 test "Task with share_output=true field is correctly parsed" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var config = try parser.parseToml(allocator,
+    var config = try parser.parseToml(io, allocator,
         \\[tasks.fetch-data]
         \\cmd = "echo data"
         \\share_output = true
@@ -674,8 +685,9 @@ test "Task with share_output=true field is correctly parsed" {
 }
 
 test "Task with default (no share_output) has share_output=false" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var config = try parser.parseToml(allocator,
+    var config = try parser.parseToml(io, allocator,
         \\[tasks.build]
         \\cmd = "echo building"
     );
@@ -687,8 +699,9 @@ test "Task with default (no share_output) has share_output=false" {
 }
 
 test "Task with share_output=false is correctly parsed" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var config = try parser.parseToml(allocator,
+    var config = try parser.parseToml(io, allocator,
         \\[tasks.compile]
         \\cmd = "zig build"
         \\share_output = false
@@ -701,8 +714,9 @@ test "Task with share_output=false is correctly parsed" {
 }
 
 test "input_prompt shown in explain text output" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var config = try parser.parseToml(allocator,
+    var config = try parser.parseToml(io, allocator,
         \\[tasks.deploy]
         \\cmd = "deploy.sh"
         \\input_prompt = [{name="ENV", prompt="Target environment:", default="staging"}]
@@ -718,8 +732,9 @@ test "input_prompt shown in explain text output" {
 }
 
 test "input_prompt shown in explain JSON output" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var config = try parser.parseToml(allocator,
+    var config = try parser.parseToml(io, allocator,
         \\[tasks.deploy]
         \\cmd = "deploy.sh"
         \\input_prompt = [{name="VERSION", prompt="Version tag:", default="v1.0.0"}]

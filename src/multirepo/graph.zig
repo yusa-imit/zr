@@ -88,7 +88,7 @@ pub fn buildRepoGraph(allocator: std.mem.Allocator, config: *const RepoWorkspace
         const deps = entry.value_ptr.*;
 
         if (graph.nodes.getPtr(repo_name)) |node| {
-            var deps_list = std.ArrayList([]const u8){};
+            var deps_list = std.ArrayList([]const u8).empty;
             defer deps_list.deinit(allocator);
 
             for (deps) |dep| {
@@ -109,7 +109,7 @@ pub fn buildRepoGraph(allocator: std.mem.Allocator, config: *const RepoWorkspace
         for (node.dependencies) |dep_name| {
             if (graph.nodes.getPtr(dep_name)) |dep_node| {
                 // Add repo_name to dep_node's dependents
-                var dependents_list = std.ArrayList([]const u8){};
+                var dependents_list = std.ArrayList([]const u8).empty;
                 defer dependents_list.deinit(allocator);
 
                 for (dep_node.dependents) |existing| {
@@ -142,7 +142,7 @@ pub fn detectCycles(graph: *const RepoGraph, allocator: std.mem.Allocator) !?[][
     var rec_stack = std.StringHashMap(void).init(allocator);
     defer rec_stack.deinit();
 
-    var path = std.ArrayList([]const u8){};
+    var path = std.ArrayList([]const u8).empty;
     defer path.deinit(allocator);
 
     var it = graph.nodes.keyIterator();
@@ -193,10 +193,10 @@ pub fn topologicalSort(graph: *const RepoGraph, allocator: std.mem.Allocator) ![
     var in_degree = std.StringHashMap(usize).init(allocator);
     defer in_degree.deinit();
 
-    var queue = std.ArrayList([]const u8){};
+    var queue = std.ArrayList([]const u8).empty;
     defer queue.deinit(allocator);
 
-    var result = std.ArrayList([]const u8){};
+    var result = std.ArrayList([]const u8).empty;
     errdefer result.deinit(allocator);
 
     // Calculate in-degrees
@@ -237,7 +237,7 @@ pub fn topologicalSort(graph: *const RepoGraph, allocator: std.mem.Allocator) ![
 
 /// Filter repositories by tags.
 pub fn filterByTags(graph: *const RepoGraph, tags: []const []const u8, allocator: std.mem.Allocator) ![][]const u8 {
-    var filtered = std.ArrayList([]const u8){};
+    var filtered = std.ArrayList([]const u8).empty;
     errdefer filtered.deinit(allocator);
 
     var it = graph.nodes.iterator();

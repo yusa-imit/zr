@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const provider = @import("provider.zig");
 const types = @import("../toolchain/types.zig");
 const ToolVersion = types.ToolVersion;
@@ -51,9 +52,9 @@ fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platfo
     return .{ .url = url, .archive_type = .zip };
 }
 
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     const url = "https://api.github.com/repos/oven-sh/bun/releases/latest";
-    const json_data = try provider.fetchUrl(allocator, url);
+    const json_data = try provider.fetchUrl(io, allocator, url);
     defer allocator.free(json_data);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_data, .{});
@@ -86,14 +87,14 @@ fn getBinaryPath(allocator: std.mem.Allocator, platform: PlatformInfo) ![]const 
     }
 }
 
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch {
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch {
         return .{ .detected = false, .confidence = 0, .files_found = &.{} };
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var confidence: u8 = 0;
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     defer files.deinit(allocator);
 
     const markers = [_]struct { file: []const u8, points: u8 }{
@@ -102,7 +103,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     };
 
     for (markers) |marker| {
-        if (dir.access(marker.file, .{})) |_| {
+        if (dir.access(io, marker.file, .{})) |_| {
             confidence += marker.points;
             try files.append(allocator, marker.file);
         } else |err| {
@@ -111,7 +112,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     }
 
     // Also check for package.json (but lower confidence)
-    if (dir.access("package.json", .{})) |_| {
+    if (dir.access(io, "package.json", .{})) |_| {
         if (confidence == 0) confidence = 20; // Only if no bun-specific files
         try files.append(allocator, "package.json");
     } else |err| {
@@ -126,14 +127,14 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
 }
 
 /// Extract npm scripts from package.json (like Node, but using bun commands)
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch return &.{};
-    defer dir.close();
+fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return &.{};
+    defer dir.close(io);
 
-    const file = dir.openFile("package.json", .{}) catch return &.{};
-    defer file.close();
+    const file = dir.openFile(io, "package.json", .{}) catch return &.{};
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024); // 1MB max
     defer allocator.free(content);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, content, .{});
@@ -145,7 +146,7 @@ fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageP
     const scripts_obj = root.object.get("scripts") orelse return &.{};
     if (scripts_obj != .object) return &.{};
 
-    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     errdefer {
         for (tasks.items) |task| {
             allocator.free(task.name);

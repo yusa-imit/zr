@@ -12,7 +12,7 @@ test "39: conformance checks task conformance" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "conformance" }, tmp_path);
@@ -28,7 +28,7 @@ test "94: conformance command with no rules succeeds" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "conformance" }, tmp_path);
@@ -57,11 +57,11 @@ test "128: conformance with --fix flag applies fixes" {
     defer allocator.free(config);
 
     // Create a file with forbidden import
-    const test_file = try tmp.dir.createFile("test.txt", .{});
-    defer test_file.close();
-    try test_file.writeAll("import forbidden\nok line\n");
+    const test_file = try tmp.dir.createFile(io, "test.txt", .{});
+    defer test_file.close(io);
+    try test_file.writeStreamingAll(io, "import forbidden\nok line\n");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "conformance", "--fix" }, tmp_path);
@@ -82,12 +82,12 @@ test "189: conformance with --fix applies automatic fixes" {
         \\pattern = "evil-package"
         \\message = "evil-package is banned"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
     // Create file with banned import
-    try tmp.dir.writeFile(.{ .sub_path = "test.js", .data = "import evil from 'evil-package';\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "test.js", .data = "import evil from 'evil-package';\n" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr.toml" });
@@ -106,7 +106,7 @@ test "448: conformance with --only-files flag filters scope" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const conformance_toml =
         \\[conformance]
@@ -122,12 +122,12 @@ test "448: conformance with --only-files flag filters scope" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(conformance_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, conformance_toml);
 
     // Run conformance (should handle gracefully when no .conformance file exists)
-    var result = try runZr(allocator, &.{ "conformance" }, tmp_path);
+    var result = try runZr(allocator, &.{"conformance"}, tmp_path);
     defer result.deinit();
 
     // Should exit successfully
@@ -145,7 +145,7 @@ test "487: conformance with --only-files and --fix applies fixes to specific fil
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const conformance_toml =
@@ -162,13 +162,13 @@ test "487: conformance with --only-files and --fix applies fixes to specific fil
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(conformance_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, conformance_toml);
 
-    const test_file = try tmp.dir.createFile("Test.js", .{});
-    defer test_file.close();
-    try test_file.writeAll("// test file\n");
+    const test_file = try tmp.dir.createFile(io, "Test.js", .{});
+    defer test_file.close(io);
+    try test_file.writeStreamingAll(io, "// test file\n");
 
     var result = try runZr(allocator, &.{ "conformance", "--only-files", "Test.js" }, tmp_path);
     defer result.deinit();
@@ -181,7 +181,7 @@ test "529: conformance with --verbose shows detailed rule checking" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -202,9 +202,9 @@ test "529: conformance with --verbose shows detailed rule checking" {
     defer allocator.free(config);
 
     // Create a test file
-    const test_file = try tmp.dir.createFile("test.md", .{});
-    defer test_file.close();
-    try test_file.writeAll("# Test file\nSome content");
+    const test_file = try tmp.dir.createFile(io, "test.md", .{});
+    defer test_file.close(io);
+    try test_file.writeStreamingAll(io, "# Test file\nSome content");
 
     var result = try runZr(allocator, &.{ "--config", config, "conformance", "--verbose" }, tmp_path);
     defer result.deinit();
@@ -215,7 +215,7 @@ test "544: conformance with --only-files scopes checks to specific paths" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -233,10 +233,10 @@ test "544: conformance with --only-files scopes checks to specific paths" {
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    try tmp.dir.makeDir("src");
-    const small_file = try tmp.dir.createFile("src/small.txt", .{});
-    defer small_file.close();
-    try small_file.writeAll("small");
+    try tmp.dir.createDir(io, "src", .default_dir);
+    const small_file = try tmp.dir.createFile(io, "src/small.txt", .{});
+    defer small_file.close(io);
+    try small_file.writeStreamingAll(io, "small");
 
     var result = try runZr(allocator, &.{ "--config", config, "conformance", "--only-files", "src/small.txt" }, tmp_path);
     defer result.deinit();
@@ -248,7 +248,7 @@ test "569: conformance with --only-files and multiple violation types" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -273,9 +273,9 @@ test "569: conformance with --only-files and multiple violation types" {
     defer allocator.free(config);
 
     // Create a test file
-    const test_file = try tmp.dir.createFile("example.test.zig", .{});
-    defer test_file.close();
-    try test_file.writeAll("// test file\n");
+    const test_file = try tmp.dir.createFile(io, "example.test.zig", .{});
+    defer test_file.close(io);
+    try test_file.writeStreamingAll(io, "// test file\n");
 
     var result = try runZr(allocator, &.{ "--config", config, "conformance", "--only-files=*.test.zig" }, tmp_path);
     defer result.deinit();
@@ -286,7 +286,7 @@ test "622: conformance with --verbose and --fix combined applies fixes with deta
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -306,8 +306,8 @@ test "622: conformance with --verbose and --fix combined applies fixes with deta
     defer allocator.free(config);
 
     // Create a file that violates the rule
-    const bad_file = try tmp.dir.createFile("example.zig", .{});
-    bad_file.close();
+    const bad_file = try tmp.dir.createFile(io, "example.zig", .{});
+    bad_file.close(io);
 
     var result = try runZr(allocator, &.{ "--config", config, "conformance", "--verbose", "--fix" }, tmp_path);
     defer result.deinit();
@@ -320,7 +320,7 @@ test "672: conformance with --only-files and multiple violations reports all" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -343,7 +343,7 @@ test "672: conformance with --only-files and multiple violations reports all" {
     defer allocator.free(config);
 
     // Create files that violate both rules
-    try tmp.dir.writeFile(.{ .sub_path = "BadName.ts", .data = "a" ** 150 }); // Wrong name + too large
+    try tmp.dir.writeFile(io, .{ .sub_path = "BadName.ts", .data = &@as([150]u8, @splat('a')) }); // Wrong name + too large
 
     var result = try runZr(allocator, &.{ "--config", config, "conformance", "--only-files", "*.ts" }, tmp_path);
     defer result.deinit();

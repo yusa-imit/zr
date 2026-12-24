@@ -74,7 +74,7 @@ pub const Watcher = struct {
     /// Initialize the watcher with the preferred mode.
     /// If native mode is requested but fails, falls back to polling automatically.
     /// v1.17.0: Added options parameter for debouncing and pattern filtering.
-    pub fn init(allocator: std.mem.Allocator, paths: []const []const u8, mode: WatchMode, poll_ms: u64, options: WatcherOptions) !Self {
+    pub fn init(io: std.Io, allocator: std.mem.Allocator, paths: []const []const u8, mode: WatchMode, poll_ms: u64, options: WatcherOptions) !Self {
         // Copy patterns (owned by watcher)
         var patterns_owned = try allocator.alloc([]const u8, options.patterns.len);
         errdefer allocator.free(patterns_owned);
@@ -112,7 +112,7 @@ pub const Watcher = struct {
         }
 
         // Use polling mode
-        const polling_watcher = try PollingWatcher.init(allocator, paths, poll_ms);
+        const polling_watcher = try PollingWatcher.init(io, allocator, paths, poll_ms);
         return Self{
             .mode = .polling,
             .impl = .{ .polling = polling_watcher },
@@ -139,7 +139,7 @@ pub const Watcher = struct {
 
     /// Wait for a filesystem change. Blocks until a change is detected.
     /// v1.17.0: Supports debouncing and glob pattern filtering.
-    pub fn waitForChange(self: *Self) !WatchEvent {
+    pub fn waitForChange(self: *Self, io: std.Io) !WatchEvent {
         while (true) {
             // Get next raw event from underlying watcher
             const raw_event = switch (self.impl) {
@@ -162,7 +162,7 @@ pub const Watcher = struct {
             }
 
             // Debouncing enabled
-            const now_ns = std.time.nanoTimestamp();
+            const now_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
 
             if (self.last_change_ns) |last_ns| {
                 const elapsed_ms = @divFloor(now_ns - last_ns, std.time.ns_per_ms);
@@ -233,14 +233,14 @@ const PollingWatcher = struct {
     const Self = @This();
 
     /// Initialize the watcher. Takes an initial mtime snapshot.
-    pub fn init(allocator: std.mem.Allocator, paths: []const []const u8, poll_ms: u64) !Self {
+    pub fn init(io: std.Io, allocator: std.mem.Allocator, paths: []const []const u8, poll_ms: u64) !Self {
         var self = Self{
             .allocator = allocator,
             .paths = paths,
             .poll_ms = poll_ms,
             .mtimes = std.StringHashMap(i128).init(allocator),
         };
-        try self.snapshot();
+        try self.snapshot(io);
         return self;
     }
 
@@ -256,13 +256,13 @@ const PollingWatcher = struct {
     /// Returns a WatchEvent describing the changed path.
     /// The returned path is owned by the watcher's internal map; it is
     /// valid until the next call to waitForChange or deinit.
-    pub fn waitForChange(self: *Self) !WatchEvent {
+    pub fn waitForChange(self: *Self, io: std.Io) !WatchEvent {
         while (true) {
-            std.Thread.sleep(self.poll_ms * std.time.ns_per_ms);
+            try io.sleep(.fromNanoseconds(self.poll_ms * std.time.ns_per_ms), .awake);
 
             // Walk all paths and compare mtimes.
             for (self.paths) |root| {
-                const changed = try self.checkPath(root);
+                const changed = try self.checkPath(io, root);
                 if (changed) |path| {
                     return WatchEvent{ .path = path };
                 }
@@ -273,36 +273,36 @@ const PollingWatcher = struct {
     // --- internals ---
 
     /// Scan all watched paths and record their current mtimes.
-    fn snapshot(self: *Self) !void {
+    fn snapshot(self: *Self, io: std.Io) !void {
         for (self.paths) |root| {
-            try self.snapshotPath(root);
+            try self.snapshotPath(io, root);
         }
     }
 
     /// Snapshot a single path (file or directory).
-    fn snapshotPath(self: *Self, root: []const u8) !void {
-        const stat = std.fs.cwd().statFile(root) catch |err| switch (err) {
+    fn snapshotPath(self: *Self, io: std.Io, root: []const u8) !void {
+        const stat = std.Io.Dir.cwd().statFile(io, root, .{}) catch |err| switch (err) {
             error.FileNotFound, error.AccessDenied, error.IsDir => {
                 // Try as directory
-                try self.snapshotDir(root);
+                try self.snapshotDir(io, root);
                 return;
             },
             else => return err,
         };
         if (stat.kind == .directory) {
-            try self.snapshotDir(root);
+            try self.snapshotDir(io, root);
         } else {
             try self.recordMtime(root, stat.mtime);
         }
     }
 
-    fn snapshotDir(self: *Self, dir_path: []const u8) !void {
-        var dir = std.fs.cwd().openDir(dir_path, .{ .iterate = true }) catch return;
-        defer dir.close();
+    fn snapshotDir(self: *Self, io: std.Io, dir_path: []const u8) !void {
+        var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return;
+        defer dir.close(io);
         var walker = try dir.walk(self.allocator);
         defer walker.deinit();
 
-        while (try walker.next()) |entry| {
+        while (try walker.next(io)) |entry| {
             if (shouldSkip(entry.basename)) continue;
             if (entry.kind == .directory) continue;
 
@@ -310,7 +310,7 @@ const PollingWatcher = struct {
             const full_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ dir_path, entry.path });
             defer self.allocator.free(full_path);
 
-            const stat = dir.statFile(entry.path) catch continue;
+            const stat = dir.statFile(io, entry.path, .{}) catch continue;
             try self.recordMtime(full_path, stat.mtime);
         }
     }
@@ -328,33 +328,33 @@ const PollingWatcher = struct {
     }
 
     /// Check one root path for changes. Returns a changed path or null.
-    fn checkPath(self: *Self, root: []const u8) !?[]const u8 {
-        const stat = std.fs.cwd().statFile(root) catch |err| switch (err) {
+    fn checkPath(self: *Self, io: std.Io, root: []const u8) !?[]const u8 {
+        const stat = std.Io.Dir.cwd().statFile(io, root, .{}) catch |err| switch (err) {
             error.FileNotFound, error.AccessDenied, error.IsDir => {
-                return try self.checkDir(root);
+                return try self.checkDir(io, root);
             },
             else => return err,
         };
         if (stat.kind == .directory) {
-            return try self.checkDir(root);
+            return try self.checkDir(io, root);
         }
         return try self.checkFile(root, stat.mtime);
     }
 
-    fn checkDir(self: *Self, dir_path: []const u8) !?[]const u8 {
-        var dir = std.fs.cwd().openDir(dir_path, .{ .iterate = true }) catch return null;
-        defer dir.close();
+    fn checkDir(self: *Self, io: std.Io, dir_path: []const u8) !?[]const u8 {
+        var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return null;
+        defer dir.close(io);
         var walker = try dir.walk(self.allocator);
         defer walker.deinit();
 
-        while (try walker.next()) |entry| {
+        while (try walker.next(io)) |entry| {
             if (shouldSkip(entry.basename)) continue;
             if (entry.kind == .directory) continue;
 
             const full_path = try std.fmt.allocPrint(self.allocator, "{s}/{s}", .{ dir_path, entry.path });
             defer self.allocator.free(full_path);
 
-            const stat = dir.statFile(entry.path) catch continue;
+            const stat = dir.statFile(io, entry.path, .{}) catch continue;
 
             if (try self.checkFile(full_path, stat.mtime)) |changed| {
                 // `changed` points into mtimes map (owned key) — safe to return.
@@ -392,18 +392,19 @@ fn shouldSkip(basename: []const u8) bool {
 // --- Tests ---
 
 test "watcher native mode compiles and initializes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create a temp dir instead of watching the entire project
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const watch_paths = [_][]const u8{tmp_path};
 
-    var watcher = try Watcher.init(allocator, &watch_paths, .native, 500, .{});
+    var watcher = try Watcher.init(io, allocator, &watch_paths, .native, 500, .{});
     defer watcher.deinit();
 
     // Just verify it initialized successfully
@@ -411,26 +412,27 @@ test "watcher native mode compiles and initializes" {
 }
 
 test "watcher polling mode detects file change" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create a temp dir with a file.
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Write initial file.
-    try tmp_dir.dir.writeFile(.{ .sub_path = "test.txt", .data = "hello" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "test.txt", .data = "hello" });
 
     const watch_paths = [_][]const u8{tmp_path};
 
-    var watcher = try Watcher.init(allocator, &watch_paths, .polling, 10, .{});
+    var watcher = try Watcher.init(io, allocator, &watch_paths, .polling, 10, .{});
     defer watcher.deinit();
 
     // Modify the file — sleep briefly to ensure mtime difference on fast filesystems.
-    std.Thread.sleep(10 * std.time.ns_per_ms);
-    try tmp_dir.dir.writeFile(.{ .sub_path = "test.txt", .data = "world" });
+    try io.sleep(.fromNanoseconds(10 * std.time.ns_per_ms), .awake);
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "test.txt", .data = "world" });
 
     // checkPath should detect the change (internal polling watcher)
     const changed = try watcher.impl.polling.checkPath(tmp_path);
@@ -438,41 +440,43 @@ test "watcher polling mode detects file change" {
 }
 
 test "watcher detects new file" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Write one file initially.
-    try tmp_dir.dir.writeFile(.{ .sub_path = "a.txt", .data = "a" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "a" });
 
     const watch_paths = [_][]const u8{tmp_path};
-    var watcher = try Watcher.init(allocator, &watch_paths, .polling, 10, .{});
+    var watcher = try Watcher.init(io, allocator, &watch_paths, .polling, 10, .{});
     defer watcher.deinit();
 
     // Add a new file — watcher should see it as changed.
-    try tmp_dir.dir.writeFile(.{ .sub_path = "b.txt", .data = "b" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "b" });
 
     const changed = try watcher.impl.polling.checkPath(tmp_path);
     try std.testing.expect(changed != null);
 }
 
 test "watcher no change" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp_dir.dir.writeFile(.{ .sub_path = "stable.txt", .data = "content" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "stable.txt", .data = "content" });
 
     const watch_paths = [_][]const u8{tmp_path};
-    var watcher = try Watcher.init(allocator, &watch_paths, .polling, 10, .{});
+    var watcher = try Watcher.init(io, allocator, &watch_paths, .polling, 10, .{});
     defer watcher.deinit();
 
     // No modification — should return null.
@@ -490,19 +494,20 @@ test "shouldSkip skips known dirs" {
 }
 
 test "watcher pattern filtering includes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp_dir.dir.writeFile(.{ .sub_path = "test.zig", .data = "code" });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "test.zig", .data = "code" });
 
     const watch_paths = [_][]const u8{tmp_path};
     const patterns = [_][]const u8{"*.zig"};
-    var watcher = try Watcher.init(allocator, &watch_paths, .polling, 10, .{ .patterns = &patterns });
+    var watcher = try Watcher.init(io, allocator, &watch_paths, .polling, 10, .{ .patterns = &patterns });
     defer watcher.deinit();
 
     // Zig file should match
@@ -512,17 +517,18 @@ test "watcher pattern filtering includes" {
 }
 
 test "watcher pattern filtering excludes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const watch_paths = [_][]const u8{tmp_path};
     const exclude_patterns = [_][]const u8{"*.test.zig"};
-    var watcher = try Watcher.init(allocator, &watch_paths, .polling, 10, .{ .exclude_patterns = &exclude_patterns });
+    var watcher = try Watcher.init(io, allocator, &watch_paths, .polling, 10, .{ .exclude_patterns = &exclude_patterns });
     defer watcher.deinit();
 
     // Test file should be excluded
@@ -532,18 +538,19 @@ test "watcher pattern filtering excludes" {
 }
 
 test "watcher pattern filtering include and exclude" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const watch_paths = [_][]const u8{tmp_path};
     const patterns = [_][]const u8{"*.zig"};
     const exclude_patterns = [_][]const u8{"*.test.zig"};
-    var watcher = try Watcher.init(allocator, &watch_paths, .polling, 10, .{
+    var watcher = try Watcher.init(io, allocator, &watch_paths, .polling, 10, .{
         .patterns = &patterns,
         .exclude_patterns = &exclude_patterns,
     });

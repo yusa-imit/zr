@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 
 /// A single execution history record.
 pub const Record = struct {
@@ -48,14 +49,14 @@ pub const Store = struct {
     }
 
     /// Append a record to the history file. Creates the file if it doesn't exist.
-    pub fn append(self: *const Store, record: Record) !void {
-        const file = std.fs.cwd().openFile(self.path, .{ .mode = .read_write }) catch |err| blk: {
+    pub fn append(self: *const Store, io: std.Io, record: Record) !void {
+        const file = std.Io.Dir.cwd().openFile(io, self.path, .{ .mode = .read_write }) catch |err| blk: {
             if (err == error.FileNotFound) {
-                break :blk try std.fs.cwd().createFile(self.path, .{});
+                break :blk try std.Io.Dir.cwd().createFile(io, self.path, .{});
             }
             return err;
         };
-        defer file.close();
+        defer file.close(io);
 
         // Seek to end for appending
         try file.seekFromEnd(0);
@@ -76,19 +77,19 @@ pub const Store = struct {
             tags_str,
             params_str,
         });
-        try file.writeAll(line);
+        try file.writeStreamingAll(io, line);
     }
 
     /// Load the last `limit` records from the history file.
     /// Returns an owned ArrayList; caller must deinit each Record and the list.
-    pub fn loadLast(self: *const Store, allocator: std.mem.Allocator, limit: usize) !std.ArrayList(Record) {
-        var records = std.ArrayList(Record){};
+    pub fn loadLast(self: *const Store, io: std.Io, allocator: std.mem.Allocator, limit: usize) !std.ArrayList(Record) {
+        var records = std.ArrayList(Record).empty;
         errdefer {
             for (records.items) |r| r.deinit(allocator);
             records.deinit(allocator);
         }
 
-        const content = std.fs.cwd().readFileAlloc(allocator, self.path, 10 * 1024 * 1024) catch |err| {
+        const content = fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, self.path, 10 * 1024 * 1024) catch |err| {
             if (err == error.FileNotFound) return records;
             return err;
         };
@@ -97,7 +98,7 @@ pub const Store = struct {
         // Parse all lines and collect the last `limit`
         var line_it = std.mem.splitScalar(u8, content, '\n');
         // Collect all valid records first (may be more than limit)
-        var all = std.ArrayList(Record){};
+        var all = std.ArrayList(Record).empty;
         defer {
             // Only free the ones NOT transferred to `records`
             // (we transfer all, then trim below)
@@ -139,8 +140,8 @@ pub const Store = struct {
 
     /// Delete all history records by removing the history file.
     /// Returns true if the file existed and was removed; false if there was nothing to clear.
-    pub fn clear(self: *const Store) !bool {
-        std.fs.cwd().deleteFile(self.path) catch |err| {
+    pub fn clear(self: *const Store, io: std.Io) !bool {
+        std.Io.Dir.cwd().deleteFile(io, self.path) catch |err| {
             if (err == error.FileNotFound) return false;
             return err;
         };
@@ -249,13 +250,14 @@ test "parseLine: invalid format returns error" {
 }
 
 test "Store: append and loadLast round-trip" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Use a temp file
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const hist_path = try std.fmt.allocPrint(allocator, "{s}/test_history.log", .{tmp_path});
@@ -282,11 +284,11 @@ test "Store: append and loadLast round-trip" {
         .retry_count = 3,
     };
 
-    try store.append(r1);
-    try store.append(r2);
+    try store.append(io, r1);
+    try store.append(io, r2);
 
     // Load last 2
-    var loaded = try store.loadLast(allocator, 2);
+    var loaded = try store.loadLast(io, allocator, 2);
     defer {
         for (loaded.items) |r| r.deinit(allocator);
         loaded.deinit(allocator);
@@ -300,12 +302,13 @@ test "Store: append and loadLast round-trip" {
 }
 
 test "Store: loadLast with limit smaller than total" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const hist_path = try std.fmt.allocPrint(allocator, "{s}/test_history2.log", .{tmp_path});
@@ -317,7 +320,7 @@ test "Store: loadLast with limit smaller than total" {
     // Append 5 records
     var i: i64 = 0;
     while (i < 5) : (i += 1) {
-        try store.append(Record{
+        try store.append(io, Record{
             .timestamp = i * 100,
             .task_name = "task",
             .success = true,
@@ -328,7 +331,7 @@ test "Store: loadLast with limit smaller than total" {
     }
 
     // Load only last 3
-    var loaded = try store.loadLast(allocator, 3);
+    var loaded = try store.loadLast(io, allocator, 3);
     defer {
         for (loaded.items) |r| r.deinit(allocator);
         loaded.deinit(allocator);
@@ -341,24 +344,26 @@ test "Store: loadLast with limit smaller than total" {
 }
 
 test "Store: loadLast on missing file returns empty list" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var store = try Store.init(allocator, "/tmp/zr_test_nonexistent_history_12345.log");
     defer store.deinit();
 
-    var loaded = try store.loadLast(allocator, 10);
+    var loaded = try store.loadLast(io, allocator, 10);
     defer loaded.deinit(allocator);
 
     try std.testing.expectEqual(@as(usize, 0), loaded.items.len);
 }
 
 test "Store.clear: removes existing history file and returns true" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const hist_path = try std.fmt.allocPrint(allocator, "{s}/test_history_clear.log", .{tmp_path});
@@ -368,7 +373,7 @@ test "Store.clear: removes existing history file and returns true" {
     defer store.deinit();
 
     // Write a record so the file exists
-    try store.append(Record{
+    try store.append(io, Record{
         .timestamp = 1000,
         .task_name = "build",
         .success = true,
@@ -379,7 +384,7 @@ test "Store.clear: removes existing history file and returns true" {
 
     // Verify file exists
     {
-        var loaded = try store.loadLast(allocator, 10);
+        var loaded = try store.loadLast(io, allocator, 10);
         defer {
             for (loaded.items) |r| r.deinit(allocator);
             loaded.deinit(allocator);
@@ -388,33 +393,35 @@ test "Store.clear: removes existing history file and returns true" {
     }
 
     // Clear should return true (file existed and was removed)
-    const cleared = try store.clear();
+    const cleared = try store.clear(io);
     try std.testing.expect(cleared);
 
     // After clear, loadLast should return empty list
-    var after = try store.loadLast(allocator, 10);
+    var after = try store.loadLast(io, allocator, 10);
     defer after.deinit(allocator);
     try std.testing.expectEqual(@as(usize, 0), after.items.len);
 }
 
 test "Store.clear: returns false when no history file exists" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var store = try Store.init(allocator, "/tmp/zr_test_nonexistent_clear_12345.log");
     defer store.deinit();
 
     // Clear on non-existent file returns false
-    const cleared = try store.clear();
+    const cleared = try store.clear(io);
     try std.testing.expect(!cleared);
 }
 
 test "Store.clear: double clear returns false on second call" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const hist_path = try std.fmt.allocPrint(allocator, "{s}/test_history_double_clear.log", .{tmp_path});
@@ -424,7 +431,7 @@ test "Store.clear: double clear returns false on second call" {
     defer store.deinit();
 
     // Write a record so the file exists
-    try store.append(Record{
+    try store.append(io, Record{
         .timestamp = 5000,
         .task_name = "test",
         .success = false,
@@ -434,7 +441,7 @@ test "Store.clear: double clear returns false on second call" {
     });
 
     // First clear: file exists
-    try std.testing.expect(try store.clear());
+    try std.testing.expect(try store.clear(io));
     // Second clear: file already gone
-    try std.testing.expect(!(try store.clear()));
+    try std.testing.expect(!(try store.clear(io)));
 }

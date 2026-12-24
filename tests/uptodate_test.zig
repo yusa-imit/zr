@@ -23,16 +23,16 @@ test "uptodate: newer source file triggers task execution" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create initial source and output
-    try tmp.dir.makeDir("src");
-    try tmp.dir.makeDir("dist");
+    try tmp.dir.createDir(io, "src", .default_dir);
+    try tmp.dir.createDir(io, "dist", .default_dir);
     // Write output FIRST, then sleep, then write source (to guarantee source is newer)
-    try tmp.dir.writeFile(.{ .sub_path = "dist/output.txt", .data = "old" });
-    std.Thread.sleep(10_000_000); // 10ms
-    try tmp.dir.writeFile(.{ .sub_path = "src/input.txt", .data = "v1" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "dist/output.txt", .data = "old" });
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/input.txt", .data = "v1" });
 
     // First run: output older than source → task should run
     var result1 = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
@@ -44,7 +44,7 @@ test "uptodate: newer source file triggers task execution" {
     try std.testing.expect(std.mem.indexOf(u8, combined1, "Building") != null);
 
     // Wait to ensure mtime difference
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Second run: output up-to-date → task should skip
     var result2 = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
@@ -59,8 +59,8 @@ test "uptodate: newer source file triggers task execution" {
         std.mem.indexOf(u8, combined2, "Building") == null);
 
     // Modify source → task should run again
-    std.Thread.sleep(10_000_000); // 10ms
-    try tmp.dir.writeFile(.{ .sub_path = "src/input.txt", .data = "v2" });
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/input.txt", .data = "v2" });
 
     var result3 = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
     defer result3.deinit();
@@ -91,22 +91,22 @@ test "uptodate: any modified source triggers rebuild" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create sources and output
-    try tmp.dir.makeDir("src");
-    try tmp.dir.makeDir("build");
-    try tmp.dir.writeFile(.{ .sub_path = "src/main.zig", .data = "pub fn main() void {}" });
-    try tmp.dir.writeFile(.{ .sub_path = "src/lib.zig", .data = "pub fn lib() void {}" });
-    try tmp.dir.writeFile(.{ .sub_path = "build.zig", .data = "const std = @import(\"std\");" });
+    try tmp.dir.createDir(io, "src", .default_dir);
+    try tmp.dir.createDir(io, "build", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/main.zig", .data = "pub fn main() void {}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/lib.zig", .data = "pub fn lib() void {}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "build.zig", .data = "const std = @import(\"std\");" });
 
     // First run
     var result1 = try runZr(allocator, &.{ "--config", config, "run", "compile" }, tmp_path);
     defer result1.deinit();
     try std.testing.expectEqual(@as(u8, 0), result1.exit_code);
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Second run: up-to-date
     var result2 = try runZr(allocator, &.{ "--config", config, "run", "compile" }, tmp_path);
@@ -117,8 +117,8 @@ test "uptodate: any modified source triggers rebuild" {
     try std.testing.expect(std.mem.indexOf(u8, combined2, "Compiling") == null);
 
     // Modify ONE source (lib.zig) → should trigger rebuild
-    std.Thread.sleep(10_000_000); // 10ms
-    try tmp.dir.writeFile(.{ .sub_path = "src/lib.zig", .data = "pub fn lib() void { return; }" });
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/lib.zig", .data = "pub fn lib() void { return; }" });
 
     var result3 = try runZr(allocator, &.{ "--config", config, "run", "compile" }, tmp_path);
     defer result3.deinit();
@@ -148,14 +148,14 @@ test "uptodate: all generates must exist and be up-to-date" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create source and partial output
-    try tmp.dir.makeDir("src");
-    try tmp.dir.makeDir("dist");
-    try tmp.dir.writeFile(.{ .sub_path = "src/index.js", .data = "console.log('hi')" });
-    try tmp.dir.writeFile(.{ .sub_path = "dist/app.js", .data = "// output" });
+    try tmp.dir.createDir(io, "src", .default_dir);
+    try tmp.dir.createDir(io, "dist", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/index.js", .data = "console.log('hi')" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "dist/app.js", .data = "// output" });
     // app.css is MISSING
 
     // First run: missing generate → task should run
@@ -166,7 +166,7 @@ test "uptodate: all generates must exist and be up-to-date" {
     defer allocator.free(combined1);
     try std.testing.expect(std.mem.indexOf(u8, combined1, "Bundling") != null);
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Second run: both generates exist and up-to-date → task should skip
     var result2 = try runZr(allocator, &.{ "--config", config, "run", "bundle" }, tmp_path);
@@ -177,8 +177,8 @@ test "uptodate: all generates must exist and be up-to-date" {
     try std.testing.expect(std.mem.indexOf(u8, combined2, "Bundling") == null);
 
     // Delete one generate → task should run again
-    std.Thread.sleep(10_000_000); // 10ms
-    try tmp.dir.deleteFile("dist/app.css");
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
+    try tmp.dir.deleteFile(io, "dist/app.css");
 
     var result3 = try runZr(allocator, &.{ "--config", config, "run", "bundle" }, tmp_path);
     defer result3.deinit();
@@ -208,12 +208,12 @@ test "uptodate: missing generate file forces task execution" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create source but NO output
-    try tmp.dir.writeFile(.{ .sub_path = "input.txt", .data = "data" });
-    try tmp.dir.makeDir("output");
+    try tmp.dir.writeFile(io, .{ .sub_path = "input.txt", .data = "data" });
+    try tmp.dir.createDir(io, "output", .default_dir);
 
     // First run: no output exists → task should run
     var result1 = try runZr(allocator, &.{ "--config", config, "run", "gen" }, tmp_path);
@@ -224,11 +224,11 @@ test "uptodate: missing generate file forces task execution" {
     try std.testing.expect(std.mem.indexOf(u8, combined1, "Generating") != null);
 
     // Verify output was created
-    const output = try tmp.dir.readFileAlloc(allocator, "output/result.txt", 1024);
+    const output = try tmp.dir.readFileAlloc(io, "output/result.txt", allocator, .limited(1024));
     defer allocator.free(output);
     try std.testing.expect(std.mem.indexOf(u8, output, "Generating") != null);
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Second run: output exists and up-to-date → task should skip
     var result2 = try runZr(allocator, &.{ "--config", config, "run", "gen" }, tmp_path);
@@ -259,16 +259,16 @@ test "uptodate: glob patterns expand correctly" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create nested source structure
-    try tmp.dir.makeDir("src");
-    try tmp.dir.makeDir("src/components");
-    try tmp.dir.makeDir("dist");
-    try tmp.dir.writeFile(.{ .sub_path = "src/main.ts", .data = "import {App} from './app'" });
-    try tmp.dir.writeFile(.{ .sub_path = "src/components/App.ts", .data = "export class App {}" });
-    try tmp.dir.writeFile(.{ .sub_path = "tsconfig.json", .data = "{\"compilerOptions\":{}}" });
+    try tmp.dir.createDir(io, "src", .default_dir);
+    try tmp.dir.createDir(io, "src/components", .default_dir);
+    try tmp.dir.createDir(io, "dist", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/main.ts", .data = "import {App} from './app'" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/components/App.ts", .data = "export class App {}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "tsconfig.json", .data = "{\"compilerOptions\":{}}" });
 
     // First run: no output → task should run
     var result1 = try runZr(allocator, &.{ "--config", config, "run", "compile_ts" }, tmp_path);
@@ -278,7 +278,7 @@ test "uptodate: glob patterns expand correctly" {
     defer allocator.free(combined1);
     try std.testing.expect(std.mem.indexOf(u8, combined1, "Compiling TypeScript") != null);
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Second run: up-to-date → task should skip
     var result2 = try runZr(allocator, &.{ "--config", config, "run", "compile_ts" }, tmp_path);
@@ -289,8 +289,8 @@ test "uptodate: glob patterns expand correctly" {
     try std.testing.expect(std.mem.indexOf(u8, combined2, "Compiling TypeScript") == null);
 
     // Modify nested file matched by glob → task should run
-    std.Thread.sleep(10_000_000); // 10ms
-    try tmp.dir.writeFile(.{ .sub_path = "src/components/App.ts", .data = "export class App { render() {} }" });
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
+    try tmp.dir.writeFile(io, .{ .sub_path = "src/components/App.ts", .data = "export class App { render() {} }" });
 
     var result3 = try runZr(allocator, &.{ "--config", config, "run", "compile_ts" }, tmp_path);
     defer result3.deinit();
@@ -320,7 +320,7 @@ test "uptodate: --force flag always runs task" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create source, then wait, then output — output's mtime must be strictly
@@ -328,9 +328,9 @@ test "uptodate: --force flag always runs task" {
     // (uptodate.zig treats gen_mtime <= source_mtime as stale). The sleep must
     // sit between the two writes, not after both, or they can land on the same
     // mtime tick under coarser CI filesystem clock resolution.
-    try tmp.dir.writeFile(.{ .sub_path = "src.txt", .data = "input" });
-    std.Thread.sleep(100_000_000); // 100ms
-    try tmp.dir.writeFile(.{ .sub_path = "out.txt", .data = "output" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "src.txt", .data = "input" });
+    try io.sleep(.fromNanoseconds(100_000_000), .awake); // 100ms
+    try tmp.dir.writeFile(io, .{ .sub_path = "out.txt", .data = "output" });
 
     // First run without force: up-to-date → should skip
     var result1 = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
@@ -374,24 +374,24 @@ test "uptodate: --dry-run shows skip/run preview" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create sources
-    try tmp.dir.writeFile(.{ .sub_path = "fresh.in", .data = "data" });
-    try tmp.dir.writeFile(.{ .sub_path = "stale.in", .data = "data" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "fresh.in", .data = "data" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "stale.in", .data = "data" });
 
     // Run both tasks to create outputs
     var result_init = try runZr(allocator, &.{ "--config", config, "run", "fresh,stale" }, tmp_path);
     defer result_init.deinit();
     try std.testing.expectEqual(@as(u8, 0), result_init.exit_code);
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Modify stale.in → only stale should be marked for execution
-    try tmp.dir.writeFile(.{ .sub_path = "stale.in", .data = "new data" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "stale.in", .data = "new data" });
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Dry-run: should show fresh as skip, stale as run
     var result = try runZr(allocator, &.{ "--config", config, "run", "--dry-run", "fresh,stale" }, tmp_path);
@@ -434,12 +434,12 @@ test "uptodate: up-to-date dependency and task both skip" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create all sources
-    try tmp.dir.writeFile(.{ .sub_path = "lib.c", .data = "void lib() {}" });
-    try tmp.dir.writeFile(.{ .sub_path = "main.c", .data = "int main() {}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "lib.c", .data = "void lib() {}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "main.c", .data = "int main() {}" });
 
     // First run: creates lib.o and app
     var result1 = try runZr(allocator, &.{ "--config", config, "run", "link" }, tmp_path);
@@ -450,7 +450,7 @@ test "uptodate: up-to-date dependency and task both skip" {
     try std.testing.expect(std.mem.indexOf(u8, combined1, "Compiling") != null);
     try std.testing.expect(std.mem.indexOf(u8, combined1, "Linking") != null);
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Second run: both up-to-date → both should skip
     var result2 = try runZr(allocator, &.{ "--config", config, "run", "link" }, tmp_path);
@@ -488,23 +488,23 @@ test "uptodate: stale dependency forces dependent task to run" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create initial data
-    try tmp.dir.writeFile(.{ .sub_path = "data.raw", .data = "raw data" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "data.raw", .data = "raw data" });
 
     // First run: both tasks execute
     var result1 = try runZr(allocator, &.{ "--config", config, "run", "analyze" }, tmp_path);
     defer result1.deinit();
     try std.testing.expectEqual(@as(u8, 0), result1.exit_code);
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Modify data.raw → preprocess stale → analyze must run even if report.txt is newer
-    try tmp.dir.writeFile(.{ .sub_path = "data.raw", .data = "new raw data" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "data.raw", .data = "new raw data" });
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     var result2 = try runZr(allocator, &.{ "--config", config, "run", "analyze" }, tmp_path);
     defer result2.deinit();
@@ -535,7 +535,7 @@ test "uptodate: tasks without sources/generates always run" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // First run
@@ -574,10 +574,10 @@ test "uptodate: task with sources but no generates always runs" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "config.json", .data = "{}" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "config.json", .data = "{}" });
 
     // First run
     var result1 = try runZr(allocator, &.{ "--config", config, "run", "validate" }, tmp_path);
@@ -587,7 +587,7 @@ test "uptodate: task with sources but no generates always runs" {
     defer allocator.free(combined1);
     try std.testing.expect(std.mem.indexOf(u8, combined1, "Validating input") != null);
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Second run: no generates to check → should STILL run
     var result2 = try runZr(allocator, &.{ "--config", config, "run", "validate" }, tmp_path);
@@ -628,25 +628,25 @@ test "uptodate: list --status shows up-to-date, stale, never-run" {
     const config = try writeTmpConfig(allocator, tmp.dir, uptodate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create sources
-    try tmp.dir.writeFile(.{ .sub_path = "fresh.in", .data = "data" });
-    try tmp.dir.writeFile(.{ .sub_path = "stale.in", .data = "data" });
-    try tmp.dir.writeFile(.{ .sub_path = "never.in", .data = "data" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "fresh.in", .data = "data" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "stale.in", .data = "data" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "never.in", .data = "data" });
 
     // Run fresh and stale (not never)
     var result_run = try runZr(allocator, &.{ "--config", config, "run", "fresh,stale" }, tmp_path);
     defer result_run.deinit();
     try std.testing.expectEqual(@as(u8, 0), result_run.exit_code);
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // Modify stale.in → make stale task stale
-    try tmp.dir.writeFile(.{ .sub_path = "stale.in", .data = "modified data" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "stale.in", .data = "modified data" });
 
-    std.Thread.sleep(10_000_000); // 10ms
+    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
 
     // List with --status
     var result = try runZr(allocator, &.{ "--config", config, "list", "--status" }, tmp_path);

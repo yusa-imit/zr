@@ -9,7 +9,7 @@ test "37: repo info shows repository status" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "repo", "info" }, tmp_path);
@@ -27,7 +27,7 @@ test "87: repo sync without zr-repos.toml fails gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Try to sync without config
@@ -42,7 +42,7 @@ test "88: repo graph without zr-repos.toml reports error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Try to show graph without multi-repo config
@@ -56,7 +56,7 @@ test "100: repo status command without multi-repo config" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "repo", "status" }, tmp_path);
@@ -70,7 +70,7 @@ test "148: repo run executes task across all repositories" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Try running task without zr-repos.toml (should fail gracefully)
@@ -87,7 +87,7 @@ test "149: repo run with --dry-run flag shows execution plan" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Try dry-run without zr-repos.toml (should fail gracefully)
@@ -106,14 +106,14 @@ test "171: repo sync clones and updates repositories" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create empty zr-repos.toml file
     const repos_toml = "# Empty repos file\n";
-    const repos_file = try tmp.dir.createFile("zr-repos.toml", .{});
-    defer repos_file.close();
-    try repos_file.writeAll(repos_toml);
+    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
+    defer repos_file.close(io);
+    try repos_file.writeStreamingAll(io, repos_toml);
 
     var result = try runZr(allocator, &.{ "--config", config, "repo", "sync" }, tmp_path);
     defer result.deinit();
@@ -130,14 +130,14 @@ test "172: repo status shows git status of all repositories" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create empty zr-repos.toml file
     const repos_toml = "# Empty repos file\n";
-    const repos_file = try tmp.dir.createFile("zr-repos.toml", .{});
-    defer repos_file.close();
-    try repos_file.writeAll(repos_toml);
+    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
+    defer repos_file.close(io);
+    try repos_file.writeStreamingAll(io, repos_toml);
 
     var result = try runZr(allocator, &.{ "--config", config, "repo", "status" }, tmp_path);
     defer result.deinit();
@@ -163,16 +163,16 @@ test "181: repo graph with --format json outputs JSON structure" {
         \\path = "packages/backend"
         \\deps = ["frontend"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr-repos.toml", .data = repos_config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr-repos.toml", .data = repos_config });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create fake package dirs with zr.toml
-    try tmp.dir.makePath("packages/frontend");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/frontend/zr.toml", .data = "[tasks.test]\ncmd = \"echo test\"" });
-    try tmp.dir.makePath("packages/backend");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/backend/zr.toml", .data = "[tasks.test]\ncmd = \"echo test\"" });
+    try tmp.dir.createDirPath(io, "packages/frontend");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/frontend/zr.toml", .data = "[tasks.test]\ncmd = \"echo test\"" });
+    try tmp.dir.createDirPath(io, "packages/backend");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/backend/zr.toml", .data = "[tasks.test]\ncmd = \"echo test\"" });
 
     const repos_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr-repos.toml" });
     defer allocator.free(repos_path);
@@ -190,7 +190,7 @@ test "354: repo graph command shows cross-repo dependency visualization" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const repos_toml =
         \\[repos.core]
@@ -204,13 +204,13 @@ test "354: repo graph command shows cross-repo dependency visualization" {
         \\
     ;
 
-    const repos_file = try tmp.dir.createFile("zr-repos.toml", .{});
-    defer repos_file.close();
-    try repos_file.writeAll(repos_toml);
+    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
+    defer repos_file.close(io);
+    try repos_file.writeStreamingAll(io, repos_toml);
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     var result = try runZr(allocator, &.{ "repo", "graph" }, tmp_path);
     defer result.deinit();
@@ -225,7 +225,7 @@ test "451: repo graph with --format json outputs structured data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const repos_toml =
         \\[[repo]]
@@ -235,17 +235,17 @@ test "451: repo graph with --format json outputs structured data" {
         \\
     ;
 
-    const repos_file = try tmp.dir.createFile("zr-repos.toml", .{});
-    defer repos_file.close();
-    try repos_file.writeAll(repos_toml);
+    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
+    defer repos_file.close(io);
+    try repos_file.writeStreamingAll(io, repos_toml);
 
     const empty_zr =
         \\# Empty config
         \\
     ;
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(empty_zr);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, empty_zr);
 
     // Try repo graph with JSON format
     var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json" }, tmp_path);
@@ -261,7 +261,7 @@ test "462: repo sync with authentication failure shows appropriate error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const repo_toml =
         \\[tasks.hello]
@@ -269,9 +269,9 @@ test "462: repo sync with authentication failure shows appropriate error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(repo_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, repo_toml);
 
     // Create zr-repos.toml with invalid URL
     const repos_toml =
@@ -281,9 +281,9 @@ test "462: repo sync with authentication failure shows appropriate error" {
         \\path = "./repos/invalid"
         \\
     ;
-    const repos_file = try tmp.dir.createFile("zr-repos.toml", .{});
-    defer repos_file.close();
-    try repos_file.writeAll(repos_toml);
+    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
+    defer repos_file.close(io);
+    try repos_file.writeStreamingAll(io, repos_toml);
 
     var result = try runZr(allocator, &.{ "repo", "sync" }, tmp_path);
     defer result.deinit();
@@ -296,7 +296,7 @@ test "493: repo status with --format json outputs structured git status" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create minimal repos config
@@ -307,9 +307,9 @@ test "493: repo status with --format json outputs structured git status" {
         \\
     ;
 
-    const repos_file = try tmp.dir.createFile("zr-repos.toml", .{});
-    defer repos_file.close();
-    try repos_file.writeAll(repos_toml);
+    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
+    defer repos_file.close(io);
+    try repos_file.writeStreamingAll(io, repos_toml);
 
     var result = try runZr(allocator, &.{ "repo", "status", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -322,7 +322,7 @@ test "533: repo graph with --format json shows structured dependency graph" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const repos_toml =
@@ -340,9 +340,9 @@ test "533: repo graph with --format json shows structured dependency graph" {
         \\
     ;
 
-    const repos_file = try tmp.dir.createFile("zr-repos.toml", .{});
-    defer repos_file.close();
-    try repos_file.writeAll(repos_toml);
+    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
+    defer repos_file.close(io);
+    try repos_file.writeStreamingAll(io, repos_toml);
 
     var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -356,7 +356,7 @@ test "571: repo run with --tags flag filters repositories by tags" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const repos_toml =
@@ -373,9 +373,9 @@ test "571: repo run with --tags flag filters repositories by tags" {
         \\
     ;
 
-    const repos_file = try tmp.dir.createFile("zr-repos.toml", .{});
-    defer repos_file.close();
-    try repos_file.writeAll(repos_toml);
+    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
+    defer repos_file.close(io);
+    try repos_file.writeStreamingAll(io, repos_toml);
 
     var result = try runZr(allocator, &.{ "repo", "run", "--tags=backend", "--dry-run", "build" }, tmp_path);
     defer result.deinit();
@@ -387,7 +387,7 @@ test "617: repo sync with --dry-run shows what would be synced without syncing" 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -409,7 +409,7 @@ test "617: repo sync with --dry-run shows what would be synced without syncing" 
 
     const repos_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr-repos.toml" });
     defer allocator.free(repos_path);
-    try std.fs.cwd().writeFile(.{ .sub_path = repos_path, .data = repos_toml });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = repos_path, .data = repos_toml });
 
     var result = try runZr(allocator, &.{ "--config", config, "repo", "sync", "--dry-run" }, tmp_path);
     defer result.deinit();
@@ -422,7 +422,7 @@ test "656: repo run with --affected and --tags combined filter" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr-repos.toml for multi-repo (minimal)
@@ -433,9 +433,9 @@ test "656: repo run with --affected and --tags combined filter" {
         \\tags = ["web", "ui"]
         \\
     ;
-    const repos_file = try tmp.dir.createFile("zr-repos.toml", .{});
-    defer repos_file.close();
-    try repos_file.writeAll(repos_toml);
+    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
+    defer repos_file.close(io);
+    try repos_file.writeStreamingAll(io, repos_toml);
 
     const toml =
         \\[tasks.build]
@@ -458,7 +458,7 @@ test "674: repo graph with --format json and circular dependencies shows cycle i
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr-repos.toml with circular deps
@@ -475,7 +475,7 @@ test "674: repo graph with --format json and circular dependencies shows cycle i
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr-repos.toml", .data = repos_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr-repos.toml", .data = repos_toml });
 
     var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json" }, tmp_path);
     defer result.deinit();

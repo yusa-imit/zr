@@ -312,10 +312,10 @@ test "987: section syntax - combined strategy with all fields in section" {
     const config = try writeTmpConfig(allocator, tmp.dir, COMBINED_SECTION_TOML);
     defer allocator.free(config);
 
-    const start = std.time.milliTimestamp();
+    const start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     var result = try runZr(allocator, &.{ "--config", config, "run", "combined" }, null);
     defer result.deinit();
-    const elapsed = std.time.milliTimestamp() - start;
+    const elapsed = std.Io.Timestamp.now(io, .real).toMilliseconds() - start;
 
     // Task should fail after exhausting retries
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -392,10 +392,10 @@ test "990: section syntax - jitter flag in section configuration" {
     const config = try writeTmpConfig(allocator, tmp.dir, JITTER_SECTION_TOML);
     defer allocator.free(config);
 
-    const start = std.time.milliTimestamp();
+    const start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     var result = try runZr(allocator, &.{ "--config", config, "run", "jittery" }, null);
     defer result.deinit();
-    const elapsed = std.time.milliTimestamp() - start;
+    const elapsed = std.Io.Timestamp.now(io, .real).toMilliseconds() - start;
 
     // Task should fail after retries
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -423,10 +423,10 @@ test "991: section syntax - max_backoff_ms ceiling in section configuration" {
     const config = try writeTmpConfig(allocator, tmp.dir, MAX_BACKOFF_SECTION_TOML);
     defer allocator.free(config);
 
-    const start = std.time.milliTimestamp();
+    const start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     var result = try runZr(allocator, &.{ "--config", config, "run", "limited_backoff" }, null);
     defer result.deinit();
-    const elapsed = std.time.milliTimestamp() - start;
+    const elapsed = std.Io.Timestamp.now(io, .real).toMilliseconds() - start;
 
     // Task should fail after retries
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -455,10 +455,10 @@ test "992: section syntax - backoff_multiplier in section format" {
     const config = try writeTmpConfig(allocator, tmp.dir, BACKOFF_MULTIPLIER_SECTION_TOML);
     defer allocator.free(config);
 
-    const start = std.time.milliTimestamp();
+    const start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     var result = try runZr(allocator, &.{ "--config", config, "run", "exponential" }, null);
     defer result.deinit();
-    const elapsed = std.time.milliTimestamp() - start;
+    const elapsed = std.Io.Timestamp.now(io, .real).toMilliseconds() - start;
 
     // Task should fail after exhausting retries
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);

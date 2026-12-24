@@ -35,7 +35,7 @@ test "916: run with --monitor flag shows resource usage" {
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--monitor", "hello" }, tmp_path);
@@ -55,7 +55,7 @@ test "917: run with --monitor and --dry-run shows monitoring would be enabled" {
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--monitor", "--dry-run", "hello" }, tmp_path);
@@ -65,7 +65,7 @@ test "917: run with --monitor and --dry-run shows monitoring would be enabled" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should show task would be executed
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "hello") != null or
-                           std.mem.indexOf(u8, result.stderr, "hello") != null);
+        std.mem.indexOf(u8, result.stderr, "hello") != null);
 }
 
 test "918: run with --monitor flag on task with dependencies enables parallel monitoring" {
@@ -94,7 +94,7 @@ test "918: run with --monitor flag on task with dependencies enables parallel mo
     const config = try writeTmpConfig(allocator, tmp.dir, dep_tasks);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--monitor", "--jobs", "3", "final" }, tmp_path);
@@ -114,7 +114,7 @@ test "919: run without --monitor flag works normally" {
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run without --monitor flag
@@ -139,7 +139,7 @@ test "920: run with --monitor on failing task still monitors" {
     const config = try writeTmpConfig(allocator, tmp.dir, failing_task);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--monitor", "fail" }, tmp_path);
@@ -154,7 +154,7 @@ test "monitor --help: exits 0 and shows focused monitor usage" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "monitor", "--help" }, tmp_path);

@@ -151,7 +151,7 @@ fn renderNode(
     try visited.put(try allocator.dupe(u8, task_name), {});
 
     // Get dependents (tasks that depend on this task)
-    var dependents = std.ArrayList([]const u8){};
+    var dependents = std.ArrayList([]const u8).empty;
     defer {
         for (dependents.items) |dep| allocator.free(dep);
         dependents.deinit(allocator);
@@ -203,7 +203,7 @@ test "renderGraph - simple chain" {
     try dag.addEdge("test", "build");
     try dag.addEdge("deploy", "test");
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     try renderGraph(allocator, buf.writer(allocator), &dag, .{ .use_color = false });
@@ -225,7 +225,7 @@ test "renderGraph - parallel tasks" {
     try dag.addEdge("deploy", "build-frontend");
     try dag.addEdge("deploy", "build-backend");
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     try renderGraph(allocator, buf.writer(allocator), &dag, .{ .use_color = false });
@@ -245,7 +245,7 @@ test "renderGraph - with highlighting" {
     try dag.addNode("test");
     try dag.addEdge("test", "build");
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     const highlighted = [_][]const u8{"build"};
@@ -263,7 +263,7 @@ test "renderGraph - empty graph" {
     var dag = DAG.init(allocator);
     defer dag.deinit();
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     try renderGraph(allocator, buf.writer(allocator), &dag, .{ .use_color = false });

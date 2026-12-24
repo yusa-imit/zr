@@ -26,7 +26,7 @@ test "cwd: UNC path accepted in task configuration" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // UNC paths are only testable if we have network shares available
@@ -39,10 +39,10 @@ test "cwd: UNC path accepted in task configuration" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     // Validate config (should not crash on UNC path)
-    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
 
     // Validation should succeed (UNC path is syntactically valid)
@@ -57,7 +57,7 @@ test "remote_cwd: UNC path accepted in remote task configuration" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -69,9 +69,9 @@ test "remote_cwd: UNC path accepted in remote task configuration" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
@@ -84,7 +84,7 @@ test "workspace: UNC path in member directory" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -93,9 +93,9 @@ test "workspace: UNC path in member directory" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
 
     // Should not crash on UNC path in workspace members
@@ -112,12 +112,12 @@ test "cwd: long path (>260 chars) handled correctly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create a deeply nested directory structure (>260 chars total)
-    const deep_path = "a" ** 50 ++ std.fs.path.sep_str ++ "b" ** 50 ++ std.fs.path.sep_str ++ "c" ** 50 ++ std.fs.path.sep_str ++ "d" ** 50;
-    tmp.dir.makePath(deep_path) catch |err| {
+    const deep_path = &@as([50]u8, @splat('a')) ++ std.fs.path.sep_str ++ @as([50]u8, @splat('b')) ++ std.fs.path.sep_str ++ @as([50]u8, @splat('c')) ++ std.fs.path.sep_str ++ @as([50]u8, @splat('d'));
+    tmp.dir.createDirPath(io, deep_path) catch |err| {
         // If we can't create the path, skip the test (long paths not enabled)
         if (err == error.NameTooLong or err == error.PathAlreadyExists) return error.SkipZigTest;
         return err;
@@ -135,9 +135,9 @@ test "cwd: long path (>260 chars) handled correctly" {
     , .{full_deep_path});
     defer std.testing.allocator.free(toml_content);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
 
     // Should handle long path without crashing
@@ -151,12 +151,12 @@ test "workspace: long member path (>260 chars) handled correctly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create a deeply nested directory
-    const deep_path = "pkg" ++ std.fs.path.sep_str ++ "a" ** 50 ++ std.fs.path.sep_str ++ "b" ** 50 ++ std.fs.path.sep_str ++ "c" ** 50;
-    tmp.dir.makePath(deep_path) catch |err| {
+    const deep_path = "pkg" ++ std.fs.path.sep_str ++ @as([50]u8, @splat('a')) ++ std.fs.path.sep_str ++ @as([50]u8, @splat('b')) ++ std.fs.path.sep_str ++ @as([50]u8, @splat('c'));
+    tmp.dir.createDirPath(io, deep_path) catch |err| {
         if (err == error.NameTooLong or err == error.PathAlreadyExists) return error.SkipZigTest;
         return err;
     };
@@ -164,7 +164,7 @@ test "workspace: long member path (>260 chars) handled correctly" {
     const member_toml = try std.fs.path.join(std.testing.allocator, &.{ deep_path, "zr.toml" });
     defer std.testing.allocator.free(member_toml);
 
-    try tmp.dir.writeFile(.{ .sub_path = member_toml, .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = member_toml, .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
@@ -176,7 +176,7 @@ test "workspace: long member path (>260 chars) handled correctly" {
     , .{deep_path});
     defer std.testing.allocator.free(toml_content);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "workspace", "list" }, tmp_path);
     defer result.deinit();
@@ -195,11 +195,11 @@ test "cwd: symlink to directory resolves correctly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create real directory
-    try tmp.dir.makeDir("real_dir");
+    try tmp.dir.createDir(io, "real_dir", .default_dir);
     const real_dir_path = try std.fs.path.join(std.testing.allocator, &.{ tmp_path, "real_dir" });
     defer std.testing.allocator.free(real_dir_path);
 
@@ -207,7 +207,7 @@ test "cwd: symlink to directory resolves correctly" {
     const symlink_path = try std.fs.path.join(std.testing.allocator, &.{ tmp_path, "link_dir" });
     defer std.testing.allocator.free(symlink_path);
 
-    tmp.dir.symLink(real_dir_path, "link_dir", .{ .is_directory = true }) catch |err| {
+    tmp.dir.symLink(io, real_dir_path, "link_dir", .{ .is_directory = true }) catch |err| {
         // Skip if symlinks not supported (requires Dev Mode or admin)
         if (err == error.AccessDenied or err == error.Unexpected) return error.SkipZigTest;
         return err;
@@ -222,9 +222,9 @@ test "cwd: symlink to directory resolves correctly" {
     , .{symlink_path});
     defer std.testing.allocator.free(toml_content);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
 
     // Should resolve symlink correctly
@@ -238,12 +238,12 @@ test "workspace: symlink to member directory resolves correctly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create real project directory
-    try tmp.dir.makeDir("real_project");
-    try tmp.dir.writeFile(.{ .sub_path = "real_project/zr.toml", .data =
+    try tmp.dir.createDir(io, "real_project", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "real_project/zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
@@ -255,7 +255,7 @@ test "workspace: symlink to member directory resolves correctly" {
     const link_path = try std.fs.path.join(std.testing.allocator, &.{ tmp_path, "linked_project" });
     defer std.testing.allocator.free(link_path);
 
-    tmp.dir.symLink(real_project_path, "linked_project", .{ .is_directory = true }) catch |err| {
+    tmp.dir.symLink(io, real_project_path, "linked_project", .{ .is_directory = true }) catch |err| {
         if (err == error.AccessDenied or err == error.Unexpected) return error.SkipZigTest;
         return err;
     };
@@ -266,7 +266,7 @@ test "workspace: symlink to member directory resolves correctly" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "workspace", "list" }, tmp_path);
     defer result.deinit();
@@ -286,10 +286,10 @@ test "cwd: mixed forward and backward slashes normalized" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    try tmp.dir.makeDir("subdir");
+    try tmp.dir.createDir(io, "subdir", .default_dir);
 
     // Use mixed separators (Windows allows this, but it's messy)
     const mixed_path = try std.fmt.allocPrint(std.testing.allocator, "{s}\\subdir/nested", .{tmp_path});
@@ -303,9 +303,9 @@ test "cwd: mixed forward and backward slashes normalized" {
     , .{mixed_path});
     defer std.testing.allocator.free(toml_content);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
-    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
+    var result = try helpers.runZr(std.testing.allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
 
     // Should handle mixed separators gracefully
@@ -319,11 +319,11 @@ test "workspace: glob pattern with backslash separator on Windows" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
-    try tmp.dir.makePath("packages\\core");
-    try tmp.dir.writeFile(.{ .sub_path = "packages\\core\\zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages\\core");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages\\core\\zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
@@ -335,7 +335,7 @@ test "workspace: glob pattern with backslash separator on Windows" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "workspace", "list" }, tmp_path);
     defer result.deinit();

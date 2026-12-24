@@ -10,7 +10,7 @@ const Workspace = types.Workspace;
 const ProjectInfo = constraints_mod.ProjectInfo;
 const ValidationResult = constraints_mod.ValidationResult;
 
-pub fn run(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+pub fn run(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
     var config_path: []const u8 = "zr.toml";
     var verbose = false;
 
@@ -34,7 +34,7 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Wr
     }
 
     // Load config
-    var config = config_loader.loadFromFile(allocator, config_path) catch |err| {
+    var config = config_loader.loadFromFile(io, allocator, config_path) catch |err| {
         try ew.print("✗ [Lint]: Failed to load config: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -51,7 +51,7 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Wr
     }
 
     // Gather workspace projects
-    const projects = try gatherProjects(allocator, &config);
+    const projects = try gatherProjects(io, allocator, &config);
     defer {
         for (projects) |*proj| {
             allocator.free(proj.path);
@@ -111,8 +111,8 @@ pub fn run(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Wr
 }
 
 /// Gather project information from workspace config.
-fn gatherProjects(allocator: std.mem.Allocator, config: *const Config) ![]ProjectInfo {
-    var project_list = std.ArrayList(ProjectInfo){};
+fn gatherProjects(io: std.Io, allocator: std.mem.Allocator, config: *const Config) ![]ProjectInfo {
+    var project_list = std.ArrayList(ProjectInfo).empty;
     errdefer {
         for (project_list.items) |*proj| {
             allocator.free(proj.path);
@@ -141,14 +141,14 @@ fn gatherProjects(allocator: std.mem.Allocator, config: *const Config) ![]Projec
 
     // Discover workspace members from filesystem and parse their metadata
     for (ws.members) |member_pattern| {
-        const members = try workspace_mod.discoverWorkspaceMembers(allocator, member_pattern);
+        const members = try workspace_mod.discoverWorkspaceMembers(io, allocator, member_pattern);
         defer {
             for (members) |m| allocator.free(m);
             allocator.free(members);
         }
 
         for (members) |member_path| {
-            const proj_info = try loadProjectMetadata(allocator, member_path);
+            const proj_info = try loadProjectMetadata(io, allocator, member_path);
             try project_list.append(allocator, proj_info);
         }
     }
@@ -171,12 +171,12 @@ fn gatherProjects(allocator: std.mem.Allocator, config: *const Config) ![]Projec
 }
 
 /// Load project metadata (tags, dependencies) from a member's zr.toml.
-fn loadProjectMetadata(allocator: std.mem.Allocator, project_path: []const u8) !ProjectInfo {
+fn loadProjectMetadata(io: std.Io, allocator: std.mem.Allocator, project_path: []const u8) !ProjectInfo {
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const config_path = try std.fmt.bufPrint(&path_buf, "{s}/zr.toml", .{project_path});
 
     // Try to load member's config
-    var member_config = config_loader.loadFromFile(allocator, config_path) catch {
+    var member_config = config_loader.loadFromFile(io, allocator, config_path) catch {
         // If no config file, return empty metadata
         return ProjectInfo{
             .path = try allocator.dupe(u8, project_path),
@@ -282,37 +282,39 @@ test "loadProjectMetadata extracts tags and dependencies" {
 }
 
 test "run writes help output to writer when --help flag provided" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{"--help"};
 
     // This should FAIL until run is refactored to accept writers
-    const code = try run(allocator, &args, &out_w.interface, &err_w.interface);
+    const code = try run(io, allocator, &args, &out_w.interface, &err_w.interface);
 
     // Help should exit with 0
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "run writes error to writer when config not found" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = [_][]const u8{"--config"};
 
     // Missing value for --config should be caught
     // This should FAIL until run is refactored to accept writers
-    const code = try run(allocator, &args, &out_w.interface, &err_w.interface);
+    const code = try run(io, allocator, &args, &out_w.interface, &err_w.interface);
 
     // Should return error code
     try std.testing.expectEqual(@as(u8, 1), code);

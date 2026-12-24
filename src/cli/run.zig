@@ -1,4 +1,6 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
@@ -26,7 +28,7 @@ fn evalConfirmIfExpr(
     expr_str: []const u8,
     params: *const std.StringHashMap([]const u8),
 ) ![]const u8 {
-    var result = std.ArrayList(u8){};
+    var result = std.ArrayList(u8).empty;
     defer result.deinit(allocator);
     var i: usize = 0;
     while (i < expr_str.len) {
@@ -35,14 +37,17 @@ fn evalConfirmIfExpr(
             var end: ?usize = null;
             var j = start;
             while (j + 1 < expr_str.len) : (j += 1) {
-                if (expr_str[j] == '}' and expr_str[j + 1] == '}') { end = j; break; }
+                if (expr_str[j] == '}' and expr_str[j + 1] == '}') {
+                    end = j;
+                    break;
+                }
             }
             if (end) |e| {
                 const name = expr_str[start..e];
                 if (params.get(name)) |val| {
                     try result.appendSlice(allocator, val);
                 } else {
-                    try result.appendSlice(allocator, expr_str[i..e + 2]);
+                    try result.appendSlice(allocator, expr_str[i .. e + 2]);
                 }
                 i = e + 2;
             } else {
@@ -59,6 +64,7 @@ fn evalConfirmIfExpr(
 
 /// Display the resolved environment variables for a task
 pub fn printTaskEnvironment(
+    io: std.Io,
     allocator: std.mem.Allocator,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
@@ -83,7 +89,7 @@ pub fn printTaskEnvironment(
     }
 
     // 1. Start with system environment
-    var system_env = try std.process.getEnvMap(allocator);
+    var system_env = try environ.createMap(allocator);
     defer system_env.deinit();
     var system_it = system_env.iterator();
     while (system_it.next()) |entry| {
@@ -94,7 +100,7 @@ pub fn printTaskEnvironment(
     }
 
     // 2. Load .env files if specified (from config.base_env or task.env_file)
-    var env_file_list = std.ArrayList([]const u8){};
+    var env_file_list = std.ArrayList([]const u8).empty;
     defer env_file_list.deinit(allocator);
 
     if (task.env_file) |files| {
@@ -113,7 +119,7 @@ pub fn printTaskEnvironment(
                 try std.fs.path.join(allocator, &[_][]const u8{ cwd_path, env_file });
             defer allocator.free(full_path);
 
-            var file_env = try env_loader.loadEnvFile(allocator, full_path);
+            var file_env = try env_loader.loadEnvFile(io, allocator, full_path);
             defer {
                 var it = file_env.iterator();
                 while (it.next()) |entry| {
@@ -172,7 +178,7 @@ pub fn printTaskEnvironment(
     try color.printBold(w, use_color, "Environment for task '{s}':\n", .{task_name});
 
     // Sort keys for consistent output
-    var keys = std.ArrayList([]const u8){};
+    var keys = std.ArrayList([]const u8).empty;
     defer keys.deinit(allocator);
     var key_it = env_map.keyIterator();
     while (key_it.next()) |key_ptr| {
@@ -207,6 +213,7 @@ fn validateParamType(param: types.TaskParam, value: []const u8) !void {
 }
 
 pub fn cmdRun(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
     profile_name: ?[]const u8,
@@ -239,7 +246,7 @@ pub fn cmdRun(
     track_failures: bool,
     show_summary: bool,
 ) !u8 {
-    var config = (try common.loadConfig(allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
     defer config.deinit();
 
     // Derive project root from config file path so tasks run from the right directory.
@@ -252,12 +259,12 @@ pub fn cmdRun(
 
     // Wildcard group expansion: "build.*" runs all tasks in the build namespace (v1.94.0)
     if (std.mem.endsWith(u8, task_name, ".*")) {
-        const group_prefix = task_name[0..task_name.len - 2]; // strip ".*"
+        const group_prefix = task_name[0 .. task_name.len - 2]; // strip ".*"
         const prefix_with_dot = try std.fmt.allocPrint(allocator, "{s}.", .{group_prefix});
         defer allocator.free(prefix_with_dot);
 
         // Collect all matching tasks
-        var group_task_names = std.ArrayList([]const u8){};
+        var group_task_names = std.ArrayList([]const u8).empty;
         defer group_task_names.deinit(allocator);
 
         var group_it = config.tasks.iterator();
@@ -268,8 +275,7 @@ pub fn cmdRun(
         }
 
         if (group_task_names.items.len == 0) {
-            try color.printError(err_writer, use_color,
-                "run: No tasks found in group '{s}'\n", .{group_prefix});
+            try color.printError(err_writer, use_color, "run: No tasks found in group '{s}'\n", .{group_prefix});
             try err_writer.print("\n  Hint: Run 'zr list' to see available tasks\n", .{});
             return 1;
         }
@@ -283,24 +289,21 @@ pub fn cmdRun(
 
         // Dry-run support
         if (dry_run) {
-            var plan = scheduler.planDryRun(allocator, &config, group_task_names.items, only_mode) catch |err| {
+            var plan = scheduler.planDryRun(io, allocator, &config, group_task_names.items, only_mode) catch |err| {
                 switch (err) {
-                    error.TaskNotFound => try color.printError(err_writer, use_color,
-                        "run: A dependency task was not found in config\n", .{}),
-                    error.CycleDetected => try color.printError(err_writer, use_color,
-                        "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
-                    else => try color.printError(err_writer, use_color,
-                        "run: Scheduler error: {s}\n", .{@errorName(err)}),
+                    error.TaskNotFound => try color.printError(err_writer, use_color, "run: A dependency task was not found in config\n", .{}),
+                    error.CycleDetected => try color.printError(err_writer, use_color, "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
+                    else => try color.printError(err_writer, use_color, "run: Scheduler error: {s}\n", .{@errorName(err)}),
                 }
                 return 1;
             };
             defer plan.deinit();
-            try printDryRunPlan(allocator, w, use_color, plan, &config);
+            try printDryRunPlan(io, allocator, w, use_color, plan, &config);
             return 0;
         }
 
         // Run the group
-        const start_ns_g = std.time.nanoTimestamp();
+        const start_ns_g = std.Io.Timestamp.now(io, .real).toNanoseconds();
         var task_outputs_g = std.StringHashMap([]const u8).init(allocator);
         defer {
             var it_g = task_outputs_g.iterator();
@@ -311,7 +314,7 @@ pub fn cmdRun(
             task_outputs_g.deinit();
         }
 
-        var sched_result_g = scheduler.run(allocator, &config, group_task_names.items, .{
+        var sched_result_g = scheduler.run(io, allocator, &config, group_task_names.items, .{
             .max_jobs = effective_max_jobs,
             .monitor = monitor,
             .use_color = use_color,
@@ -328,18 +331,15 @@ pub fn cmdRun(
             .project_root = project_root,
         }) catch |err| {
             switch (err) {
-                error.TaskNotFound => try color.printError(err_writer, use_color,
-                    "run: A dependency task was not found in config\n", .{}),
-                error.CycleDetected => try color.printError(err_writer, use_color,
-                    "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
-                else => try color.printError(err_writer, use_color,
-                    "run: Scheduler error: {s}\n", .{@errorName(err)}),
+                error.TaskNotFound => try color.printError(err_writer, use_color, "run: A dependency task was not found in config\n", .{}),
+                error.CycleDetected => try color.printError(err_writer, use_color, "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
+                else => try color.printError(err_writer, use_color, "run: Scheduler error: {s}\n", .{@errorName(err)}),
             }
             return 1;
         };
         defer sched_result_g.deinit(allocator);
 
-        const elapsed_ms_g: u64 = @intCast(@divTrunc(std.time.nanoTimestamp() - start_ns_g, std.time.ns_per_ms));
+        const elapsed_ms_g: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - start_ns_g, std.time.ns_per_ms));
 
         if (json_output) {
             try printRunResultJson(w, sched_result_g.results.items, sched_result_g.total_success, elapsed_ms_g);
@@ -366,7 +366,7 @@ pub fn cmdRun(
         }
 
         if (junit_path) |jpath| {
-            junit.writeJunitXml(allocator, jpath, task_name, sched_result_g.results.items, elapsed_ms_g) catch |err| {
+            junit.writeJunitXml(io, allocator, jpath, task_name, sched_result_g.results.items, elapsed_ms_g) catch |err| {
                 try color.printError(err_writer, use_color, "run: Failed to write JUnit XML to '{s}': {}\n", .{ jpath, err });
             };
         }
@@ -392,7 +392,7 @@ pub fn cmdRun(
         // No exact match - check prefix matches
         if (match_result.prefix_matches.len == 0) {
             // No prefix matches either - try fuzzy matching
-            var task_names_list = std.ArrayList([]const u8){};
+            var task_names_list = std.ArrayList([]const u8).empty;
             defer task_names_list.deinit(allocator);
             var task_iter = config.tasks.iterator();
             while (task_iter.next()) |entry| {
@@ -408,7 +408,9 @@ pub fn cmdRun(
             );
             defer allocator.free(suggestions);
 
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "run: Task '{s}' not found\n",
                 .{task_name},
             );
@@ -431,7 +433,9 @@ pub fn cmdRun(
             try color.printDim(err_writer, use_color, "Resolved '{s}' → '{s}'\n", .{ task_name, resolved_task_name });
         } else {
             // Ambiguous prefix - show all matches
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "run: Ambiguous task prefix '{s}'\n",
                 .{task_name},
             );
@@ -474,7 +478,9 @@ pub fn cmdRun(
         if (runtime_params.get(pos_key)) |value| {
             // Positional param provided
             validateParamType(param, value) catch {
-                try color.printError(err_writer, use_color,
+                try color.printError(
+                    err_writer,
+                    use_color,
                     "run: Invalid value for parameter '{s}': expected type '{s}', got '{s}'\n",
                     .{ param.name, param.type, value },
                 );
@@ -485,7 +491,9 @@ pub fn cmdRun(
         } else if (runtime_params.get(param.name)) |value| {
             // Named param provided
             validateParamType(param, value) catch {
-                try color.printError(err_writer, use_color,
+                try color.printError(
+                    err_writer,
+                    use_color,
                     "run: Invalid value for parameter '{s}': expected type '{s}', got '{s}'\n",
                     .{ param.name, param.type, value },
                 );
@@ -497,7 +505,9 @@ pub fn cmdRun(
             try resolved_params.put(try allocator.dupe(u8, param.name), try allocator.dupe(u8, default_val));
         } else {
             // Required param missing
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "run: Required parameter '{s}' not provided\n\n  Hint: {s}\n",
                 .{ param.name, if (param.description) |desc| desc else "Provide value via CLI" },
             );
@@ -533,7 +543,9 @@ pub fn cmdRun(
             found = true;
         }
         if (!found) {
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "run: Unknown parameter '{s}' for task '{s}'\n",
                 .{ key, resolved_task_name },
             );
@@ -560,7 +572,7 @@ pub fn cmdRun(
     if (!dry_run) {
         var ip_visited = std.StringHashMap(bool).init(allocator);
         defer ip_visited.deinit();
-        var ip_stack = std.ArrayList([]const u8){};
+        var ip_stack = std.ArrayList([]const u8).empty;
         defer ip_stack.deinit(allocator);
         try ip_stack.append(allocator, resolved_task_name);
         const collect_non_interactive = non_interactive;
@@ -576,13 +588,10 @@ pub fn cmdRun(
                     input_prompt_mod.validateInputValue(ip, val) catch |verr| {
                         switch (verr) {
                             input_prompt_mod.InputError.InvalidInputType => {
-                                try color.printError(err_writer, use_color,
-                                    "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n",
-                                    .{ ip.name, ip.type, val, ip.name });
+                                try color.printError(err_writer, use_color, "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n", .{ ip.name, ip.type, val, ip.name });
                             },
                             input_prompt_mod.InputError.InvalidInputChoice => {
-                                try color.printError(err_writer, use_color,
-                                    "✗ Input '{s}': invalid choice '{s}'\n", .{ ip.name, val });
+                                try color.printError(err_writer, use_color, "✗ Input '{s}': invalid choice '{s}'\n", .{ ip.name, val });
                                 if (ip.choices.len > 0) {
                                     try err_writer.print("  Valid choices:", .{});
                                     for (ip.choices) |c| try err_writer.print(" {s}", .{c});
@@ -610,14 +619,10 @@ pub fn cmdRun(
                     input_prompt_mod.validateInputValue(ip, existing_val) catch |verr| {
                         switch (verr) {
                             input_prompt_mod.InputError.InvalidInputType => {
-                                try color.printError(err_writer, use_color,
-                                    "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n",
-                                    .{ ip.name, ip.type, existing_val, ip.name });
+                                try color.printError(err_writer, use_color, "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n", .{ ip.name, ip.type, existing_val, ip.name });
                             },
                             input_prompt_mod.InputError.InvalidInputChoice => {
-                                try color.printError(err_writer, use_color,
-                                    "✗ Input '{s}': invalid choice '{s}'\n  Hint: Use --input {s}=<choice>\n",
-                                    .{ ip.name, existing_val, ip.name });
+                                try color.printError(err_writer, use_color, "✗ Input '{s}': invalid choice '{s}'\n  Hint: Use --input {s}=<choice>\n", .{ ip.name, existing_val, ip.name });
                             },
                             else => {},
                         }
@@ -630,10 +635,8 @@ pub fn cmdRun(
                 if (collect_non_interactive) {
                     // v1.89.0: Secret inputs require explicit --input, never auto-use default
                     if (ip.secret) {
-                        try color.printError(err_writer, use_color,
-                            "✗ run: secret input '{s}' requires explicit --input flag\n\n" ++
-                            "  Hint: Use --input {s}=VALUE (secret inputs never use defaults automatically)\n",
-                            .{ ip.name, ip.name });
+                        try color.printError(err_writer, use_color, "✗ run: secret input '{s}' requires explicit --input flag\n\n" ++
+                            "  Hint: Use --input {s}=VALUE (secret inputs never use defaults automatically)\n", .{ ip.name, ip.name });
                         return 1;
                     }
                     if (ip.default) |def| {
@@ -642,19 +645,15 @@ pub fn cmdRun(
                             try allocator.dupe(u8, def),
                         );
                     } else {
-                        try color.printError(err_writer, use_color,
-                            "✗ run: required input '{s}' not provided\n\n" ++
-                            "  Hint: Use --input {s}=VALUE or remove --non-interactive\n",
-                            .{ ip.name, ip.name });
+                        try color.printError(err_writer, use_color, "✗ run: required input '{s}' not provided\n\n" ++
+                            "  Hint: Use --input {s}=VALUE or remove --non-interactive\n", .{ ip.name, ip.name });
                         return 1;
                     }
                 } else {
                     // Interactive: prompt user via stdin, fall back to default on empty input
                     if (ip.secret) {
-                        try color.printError(err_writer, use_color,
-                            "✗ run: secret input '{s}' requires explicit --input flag\n\n" ++
-                            "  Hint: Use --input {s}=VALUE (secret inputs never use defaults automatically)\n",
-                            .{ ip.name, ip.name });
+                        try color.printError(err_writer, use_color, "✗ run: secret input '{s}' requires explicit --input flag\n\n" ++
+                            "  Hint: Use --input {s}=VALUE (secret inputs never use defaults automatically)\n", .{ ip.name, ip.name });
                         return 1;
                     }
                     if (ip.default) |def| {
@@ -663,26 +662,21 @@ pub fn cmdRun(
                         try w.print("{s}: ", .{ip.prompt});
                     }
                     var ip_buf: [256]u8 = undefined;
-                    const ip_n = std.fs.File.stdin().read(&ip_buf) catch 0;
+                    const ip_n = fs_util.read(io, std.Io.File.stdin(), &ip_buf) catch 0;
                     const ip_answer = std.mem.trim(u8, ip_buf[0..ip_n], " \t\r\n");
                     const ip_value = if (ip_answer.len > 0) ip_answer else (ip.default orelse "");
                     if (ip_value.len == 0) {
-                        try color.printError(err_writer, use_color,
-                            "✗ run: required input '{s}' not provided\n\n" ++
-                            "  Hint: Use --input {s}=VALUE\n",
-                            .{ ip.name, ip.name });
+                        try color.printError(err_writer, use_color, "✗ run: required input '{s}' not provided\n\n" ++
+                            "  Hint: Use --input {s}=VALUE\n", .{ ip.name, ip.name });
                         return 1;
                     }
                     input_prompt_mod.validateInputValue(ip, ip_value) catch |verr| {
                         switch (verr) {
                             input_prompt_mod.InputError.InvalidInputType => {
-                                try color.printError(err_writer, use_color,
-                                    "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n",
-                                    .{ ip.name, ip.type, ip_value, ip.name });
+                                try color.printError(err_writer, use_color, "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n", .{ ip.name, ip.type, ip_value, ip.name });
                             },
                             input_prompt_mod.InputError.InvalidInputChoice => {
-                                try color.printError(err_writer, use_color,
-                                    "✗ Input '{s}': invalid choice '{s}'\n", .{ ip.name, ip_value });
+                                try color.printError(err_writer, use_color, "✗ Input '{s}': invalid choice '{s}'\n", .{ ip.name, ip_value });
                                 if (ip.choices.len > 0) {
                                     try err_writer.print("  Valid choices:", .{});
                                     for (ip.choices) |c| try err_writer.print(" {s}", .{c});
@@ -709,12 +703,12 @@ pub fn cmdRun(
 
     // v1.90.0: Process task confirmation requirements.
     // Walk dep graph to build list of tasks to skip due to unanswered confirmations.
-    var confirm_skip_list = std.ArrayList([]const u8){};
+    var confirm_skip_list = std.ArrayList([]const u8).empty;
     defer confirm_skip_list.deinit(allocator);
     if (!yes_confirm) {
         var cfm_visited = std.StringHashMap(bool).init(allocator);
         defer cfm_visited.deinit();
-        var cfm_stack = std.ArrayList([]const u8){};
+        var cfm_stack = std.ArrayList([]const u8).empty;
         defer cfm_stack.deinit(allocator);
         try cfm_stack.append(allocator, resolved_task_name);
         while (cfm_stack.items.len > 0) {
@@ -760,7 +754,7 @@ pub fn cmdRun(
                     defer if (should_free_prompt) allocator.free(prompt);
                     try w.print("{s} [y/N]: ", .{prompt});
                     var buf: [64]u8 = undefined;
-                    const n = std.fs.File.stdin().read(&buf) catch 0;
+                    const n = fs_util.read(io, std.Io.File.stdin(), &buf) catch 0;
                     const answer = std.mem.trim(u8, buf[0..n], " \t\r\n");
                     const is_yes = std.mem.eql(u8, answer, "y") or std.mem.eql(u8, answer, "Y") or
                         std.mem.eql(u8, answer, "yes") or std.mem.eql(u8, answer, "YES");
@@ -777,14 +771,14 @@ pub fn cmdRun(
     }
 
     // Merge skip_tasks with confirm_skip_list for effective skip list
-    var effective_skip = std.ArrayList([]const u8){};
+    var effective_skip = std.ArrayList([]const u8).empty;
     defer effective_skip.deinit(allocator);
     try effective_skip.appendSlice(allocator, skip_tasks);
     try effective_skip.appendSlice(allocator, confirm_skip_list.items);
 
     // Show environment variables if --show-env flag is set
     if (show_env) {
-        try printTaskEnvironment(allocator, w, err_writer, use_color, &config, &task, resolved_task_name, &resolved_params);
+        try printTaskEnvironment(io, allocator, w, err_writer, use_color, &config, &task, resolved_task_name, &resolved_params);
         if (!dry_run) {
             try w.print("\n", .{});
         }
@@ -792,14 +786,11 @@ pub fn cmdRun(
 
     // Dry-run: show the execution plan without running tasks.
     if (dry_run) {
-        var plan = scheduler.planDryRun(allocator, &config, &task_names, only_mode) catch |err| {
+        var plan = scheduler.planDryRun(io, allocator, &config, &task_names, only_mode) catch |err| {
             switch (err) {
-                error.TaskNotFound => try color.printError(err_writer, use_color,
-                    "run: A dependency task was not found in config\n", .{}),
-                error.CycleDetected => try color.printError(err_writer, use_color,
-                    "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
-                else => try color.printError(err_writer, use_color,
-                    "run: Scheduler error: {s}\n", .{@errorName(err)}),
+                error.TaskNotFound => try color.printError(err_writer, use_color, "run: A dependency task was not found in config\n", .{}),
+                error.CycleDetected => try color.printError(err_writer, use_color, "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
+                else => try color.printError(err_writer, use_color, "run: Scheduler error: {s}\n", .{@errorName(err)}),
             }
             return 1;
         };
@@ -807,12 +798,15 @@ pub fn cmdRun(
         if (only_mode) {
             try color.printDim(w, use_color, "(--only mode: dependencies skipped)\n", .{});
         }
-        try printDryRunPlan(allocator, w, use_color, plan, &config);
+        try printDryRunPlan(io, allocator, w, use_color, plan, &config);
         // Show input prompts section if any tasks have input_prompt (v1.88.0)
         var has_input_prompts = false;
         var dry_cfg_it = config.tasks.iterator();
         while (dry_cfg_it.next()) |entry| {
-            if (entry.value_ptr.input_prompts.len > 0) { has_input_prompts = true; break; }
+            if (entry.value_ptr.input_prompts.len > 0) {
+                has_input_prompts = true;
+                break;
+            }
         }
         if (has_input_prompts) {
             try w.print("\n", .{});
@@ -963,10 +957,10 @@ pub fn cmdRun(
         return 0;
     }
 
-    const start_ns = std.time.nanoTimestamp();
+    const start_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
 
     // v1.102.0/v1.111.0: Build extra_env array from --env-file (lower priority) then --env (higher priority)
-    var cli_env_list: std.ArrayList([2][]const u8) = .{};
+    var cli_env_list: std.ArrayList([2][]const u8) = .empty;
     defer {
         for (cli_env_list.items) |pair| {
             allocator.free(pair[0]);
@@ -984,11 +978,11 @@ pub fn cmdRun(
 
         // Check existence first — loadEnvFile silently returns empty map for missing files
         const file_exists = blk: {
-            const f = std.fs.openFileAbsolute(full_path, .{}) catch |err| switch (err) {
+            const f = std.Io.Dir.openFileAbsolute(io, full_path, .{}) catch |err| switch (err) {
                 error.FileNotFound, error.AccessDenied, error.NotDir => break :blk false,
                 else => break :blk false,
             };
-            f.close();
+            f.close(io);
             break :blk true;
         };
         if (!file_exists) {
@@ -996,7 +990,7 @@ pub fn cmdRun(
             continue;
         }
 
-        var file_env = env_loader.loadEnvFile(allocator, full_path) catch |err| switch (err) {
+        var file_env = env_loader.loadEnvFile(io, allocator, full_path) catch |err| switch (err) {
             error.FileNotFound, error.AccessDenied => {
                 try err_writer.print("Warning: env file not found: {s}\n", .{file_path});
                 continue;
@@ -1043,25 +1037,23 @@ pub fn cmdRun(
         const before_tasks = config.settings.before_all orelse break :before_all_blk;
         if (before_tasks.len == 0) break :before_all_blk;
         try color.printDim(w, use_color, "⟳ Running before_all hooks...\n", .{});
-        var before_r = scheduler.run(allocator, &config, before_tasks, .{
+        var before_r = scheduler.run(io, allocator, &config, before_tasks, .{
             .max_jobs = effective_max_jobs,
             .use_color = use_color,
             .default_timeout_ms = settings_default_timeout_ms,
             .project_root = project_root,
         }) catch {
-            try color.printError(err_writer, use_color,
-                "run: before_all lifecycle hook failed to start\n", .{});
+            try color.printError(err_writer, use_color, "run: before_all lifecycle hook failed to start\n", .{});
             return 1;
         };
         defer before_r.deinit(allocator);
         if (!before_r.total_success) {
-            try color.printError(err_writer, use_color,
-                "run: before_all lifecycle hook failed — aborting run\n", .{});
+            try color.printError(err_writer, use_color, "run: before_all lifecycle hook failed — aborting run\n", .{});
             return 1;
         }
     }
 
-    var sched_result = scheduler.run(allocator, &config, &task_names, .{
+    var sched_result = scheduler.run(io, allocator, &config, &task_names, .{
         .max_jobs = effective_max_jobs,
         .monitor = monitor,
         .use_color = use_color,
@@ -1081,25 +1073,25 @@ pub fn cmdRun(
     }) catch |err| {
         switch (err) {
             error.TaskNotFound => {
-                try color.printError(err_writer, use_color,
-                    "run: A dependency task was not found in config\n", .{});
+                try color.printError(err_writer, use_color, "run: A dependency task was not found in config\n", .{});
             },
             error.CycleDetected => {
-                try color.printError(err_writer, use_color,
+                try color.printError(
+                    err_writer,
+                    use_color,
                     "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n",
                     .{},
                 );
             },
             else => {
-                try color.printError(err_writer, use_color,
-                    "run: Scheduler error: {s}\n", .{@errorName(err)});
+                try color.printError(err_writer, use_color, "run: Scheduler error: {s}\n", .{@errorName(err)});
             },
         }
         return 1;
     };
     defer sched_result.deinit(allocator);
 
-    const elapsed_ms: u64 = @intCast(@divTrunc(std.time.nanoTimestamp() - start_ns, std.time.ns_per_ms));
+    const elapsed_ms: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - start_ns, std.time.ns_per_ms));
 
     // Print results for each task that ran.
     if (json_output) {
@@ -1115,16 +1107,12 @@ pub fn cmdRun(
                 skipped += 1;
             } else if (task_result.success) {
                 passed += 1;
-                try color.printSuccess(w, use_color,
-                    "{s} ", .{task_result.task_name});
-                try color.printDim(w, use_color,
-                    "({d}ms)\n", .{task_result.duration_ms});
+                try color.printSuccess(w, use_color, "{s} ", .{task_result.task_name});
+                try color.printDim(w, use_color, "({d}ms)\n", .{task_result.duration_ms});
             } else {
                 failed += 1;
-                try color.printError(err_writer, use_color,
-                    "{s} ", .{task_result.task_name});
-                try color.printDim(err_writer, use_color,
-                    "(exit: {d})\n", .{task_result.exit_code});
+                try color.printError(err_writer, use_color, "{s} ", .{task_result.task_name});
+                try color.printDim(err_writer, use_color, "(exit: {d})\n", .{task_result.exit_code});
             }
         }
         // Print summary line when more than one task ran.
@@ -1150,7 +1138,7 @@ pub fn cmdRun(
 
     // Build runtime tags string (comma-separated)
     const tags_str: ?[]const u8 = if (runtime_tags.len > 0) blk: {
-        var buf = std.ArrayList(u8){};
+        var buf = std.ArrayList(u8).empty;
         defer buf.deinit(allocator);
         for (runtime_tags, 0..) |tag, i| {
             if (i > 0) try buf.append(allocator, ',');
@@ -1163,16 +1151,15 @@ pub fn cmdRun(
     // Record to history (best-effort, ignore errors)
     const params_str = try serializeParamsForHistory(allocator, &resolved_params);
     defer if (params_str) |p| allocator.free(p);
-    recordHistory(allocator, task_name, sched_result.total_success, elapsed_ms,
-        @intCast(sched_result.results.items.len), total_retries, peak_memory, avg_cpu, tags_str, params_str);
+    recordHistory(io, allocator, task_name, sched_result.total_success, elapsed_ms, @intCast(sched_result.results.items.len), total_retries, peak_memory, avg_cpu, tags_str, params_str);
 
     // Save/clear last-failures.txt for --retry-failed support (v1.107.0)
     // Suppressed when track_failures=false (multi-task runs handle this externally).
     if (track_failures) {
         if (!sched_result.total_success) {
-            saveLastFailures(allocator, config_path, sched_result.results.items);
+            saveLastFailures(io, allocator, config_path, sched_result.results.items);
         } else {
-            clearLastFailures(allocator, config_path);
+            clearLastFailures(io, allocator, config_path);
         }
     }
 
@@ -1189,7 +1176,7 @@ pub fn cmdRun(
 
     // Write JUnit XML if requested
     if (junit_path) |jpath| {
-        junit.writeJunitXml(allocator, jpath, task_name, sched_result.results.items, elapsed_ms) catch |err| {
+        junit.writeJunitXml(io, allocator, jpath, task_name, sched_result.results.items, elapsed_ms) catch |err| {
             try color.printError(err_writer, use_color, "run: Failed to write JUnit XML to '{s}': {}\n", .{ jpath, err });
         };
     }
@@ -1205,7 +1192,7 @@ pub fn cmdRun(
         const on_s_tasks = config.settings.on_success orelse break :on_success_blk;
         if (on_s_tasks.len == 0) break :on_success_blk;
         try color.printDim(w, use_color, "⟳ Running on_success hooks...\n", .{});
-        var on_s = scheduler.run(allocator, &config, on_s_tasks, .{
+        var on_s = scheduler.run(io, allocator, &config, on_s_tasks, .{
             .max_jobs = effective_max_jobs,
             .use_color = use_color,
             .default_timeout_ms = settings_default_timeout_ms,
@@ -1219,7 +1206,7 @@ pub fn cmdRun(
         const on_e_tasks = config.settings.on_error orelse break :on_error_blk;
         if (on_e_tasks.len == 0) break :on_error_blk;
         try color.printDim(w, use_color, "⟳ Running on_error hooks...\n", .{});
-        var on_e = scheduler.run(allocator, &config, on_e_tasks, .{
+        var on_e = scheduler.run(io, allocator, &config, on_e_tasks, .{
             .max_jobs = effective_max_jobs,
             .use_color = use_color,
             .default_timeout_ms = settings_default_timeout_ms,
@@ -1233,7 +1220,7 @@ pub fn cmdRun(
         const after_tasks = config.settings.after_all orelse break :after_all_blk;
         if (after_tasks.len == 0) break :after_all_blk;
         try color.printDim(w, use_color, "⟳ Running after_all hooks...\n", .{});
-        var after_r = scheduler.run(allocator, &config, after_tasks, .{
+        var after_r = scheduler.run(io, allocator, &config, after_tasks, .{
             .max_jobs = effective_max_jobs,
             .use_color = use_color,
             .default_timeout_ms = settings_default_timeout_ms,
@@ -1247,53 +1234,54 @@ pub fn cmdRun(
 
 /// Write failed task names (one per line) to <project_root>/.zr/last-failures.txt.
 /// Called after every scheduler run so --retry-failed can replay them.
-pub fn saveLastFailures(allocator: std.mem.Allocator, config_path: []const u8, results: []const scheduler.TaskResult) void {
+pub fn saveLastFailures(io: std.Io, allocator: std.mem.Allocator, config_path: []const u8, results: []const scheduler.TaskResult) void {
     const project_root = std.fs.path.dirname(config_path) orelse ".";
     const zr_dir = std.fmt.allocPrint(allocator, "{s}/.zr", .{project_root}) catch return;
     defer allocator.free(zr_dir);
-    std.fs.cwd().makePath(zr_dir) catch {};
+    std.Io.Dir.cwd().createDirPath(io, zr_dir) catch {};
     const failures_path = std.fmt.allocPrint(allocator, "{s}/.zr/last-failures.txt", .{project_root}) catch return;
     defer allocator.free(failures_path);
 
-    const file = std.fs.cwd().createFile(failures_path, .{ .truncate = true }) catch return;
-    defer file.close();
+    const file = std.Io.Dir.cwd().createFile(io, failures_path, .{ .truncate = true }) catch return;
+    defer file.close(io);
 
     for (results) |result| {
         if (!result.success and !result.skipped) {
-            file.writeAll(result.task_name) catch {};
-            file.writeAll("\n") catch {};
+            file.writeStreamingAll(io, result.task_name) catch {};
+            file.writeStreamingAll(io, "\n") catch {};
         }
     }
 }
 
 /// Truncate last-failures.txt to zero bytes on a fully successful run.
-pub fn clearLastFailures(allocator: std.mem.Allocator, config_path: []const u8) void {
+pub fn clearLastFailures(io: std.Io, allocator: std.mem.Allocator, config_path: []const u8) void {
     const project_root = std.fs.path.dirname(config_path) orelse ".";
     const failures_path = std.fmt.allocPrint(allocator, "{s}/.zr/last-failures.txt", .{project_root}) catch return;
     defer allocator.free(failures_path);
 
-    const file = std.fs.cwd().createFile(failures_path, .{ .truncate = true }) catch return;
-    file.close();
+    const file = std.Io.Dir.cwd().createFile(io, failures_path, .{ .truncate = true }) catch return;
+    file.close(io);
 }
 
 /// Append a single failed task name to last-failures.txt (used by multi-task runs).
-pub fn appendLastFailureName(allocator: std.mem.Allocator, config_path: []const u8, task_name: []const u8) void {
+pub fn appendLastFailureName(io: std.Io, allocator: std.mem.Allocator, config_path: []const u8, task_name: []const u8) void {
     const project_root = std.fs.path.dirname(config_path) orelse ".";
     const zr_dir = std.fmt.allocPrint(allocator, "{s}/.zr", .{project_root}) catch return;
     defer allocator.free(zr_dir);
-    std.fs.cwd().makePath(zr_dir) catch {};
+    std.Io.Dir.cwd().createDirPath(io, zr_dir) catch {};
     const failures_path = std.fmt.allocPrint(allocator, "{s}/.zr/last-failures.txt", .{project_root}) catch return;
     defer allocator.free(failures_path);
 
-    const file = std.fs.cwd().openFile(failures_path, .{ .mode = .write_only }) catch
-        (std.fs.cwd().createFile(failures_path, .{}) catch return);
-    defer file.close();
+    const file = std.Io.Dir.cwd().openFile(io, failures_path, .{ .mode = .write_only }) catch
+        (std.Io.Dir.cwd().createFile(io, failures_path, .{}) catch return);
+    defer file.close(io);
     file.seekFromEnd(0) catch {};
-    file.writeAll(task_name) catch {};
-    file.writeAll("\n") catch {};
+    file.writeStreamingAll(io, task_name) catch {};
+    file.writeStreamingAll(io, "\n") catch {};
 }
 
 pub fn cmdWatch(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
     watch_paths: []const []const u8,
@@ -1314,7 +1302,7 @@ pub fn cmdWatch(
     var use_live_reload = false;
     var live_reload_port: u16 = 35729;
     {
-        var config = (try common.loadConfig(allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
+        var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
         defer config.deinit();
         if (config.tasks.get(task_name)) |task| {
             // Extract WatchConfig from task if present (v1.17.0)
@@ -1328,7 +1316,7 @@ pub fn cmdWatch(
             }
         } else {
             // Build list of available task names for suggestions
-            var task_names_list = std.ArrayList([]const u8){};
+            var task_names_list = std.ArrayList([]const u8).empty;
             defer task_names_list.deinit(allocator);
             var task_iter = config.tasks.iterator();
             while (task_iter.next()) |entry| {
@@ -1345,7 +1333,9 @@ pub fn cmdWatch(
             );
             defer allocator.free(suggestions);
 
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "watch: Task '{s}' not found\n",
                 .{task_name},
             );
@@ -1365,9 +1355,8 @@ pub fn cmdWatch(
 
     // Use native file watching (inotify/kqueue/ReadDirectoryChangesW) with 500ms polling fallback
     // v1.17.0: Use WatchConfig from task if available
-    var watch = watcher.Watcher.init(allocator, watch_paths, .native, 500, watch_options) catch |err| {
-        try color.printError(err_writer, use_color,
-            "watch: Failed to initialize watcher: {s}\n", .{@errorName(err)});
+    var watch = watcher.Watcher.init(io, allocator, watch_paths, .native, 500, watch_options) catch |err| {
+        try color.printError(err_writer, use_color, "watch: Failed to initialize watcher: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer watch.deinit();
@@ -1391,9 +1380,9 @@ pub fn cmdWatch(
     var live_reload_server: ?livereload.LiveReloadServer = null;
     if (use_live_reload) {
         live_reload_server = try livereload.LiveReloadServer.init(allocator, live_reload_port);
-        try live_reload_server.?.start();
+        try live_reload_server.?.start(io);
     }
-    defer if (live_reload_server) |*server| server.deinit();
+    defer if (live_reload_server) |*server| server.deinit(io);
 
     // Log which mode we're using
     const mode_str = switch (watch.mode) {
@@ -1428,10 +1417,9 @@ pub fn cmdWatch(
         var changed_path: ?[]const u8 = null;
         if (!first_run) {
             // Wait for a file change.
-            const event = watch.waitForChange() catch |err| switch (err) {
+            const event = watch.waitForChange(io) catch |err| switch (err) {
                 else => {
-                    try color.printError(err_writer, use_color,
-                        "watch: Watcher error: {s}\n", .{@errorName(err)});
+                    try color.printError(err_writer, use_color, "watch: Watcher error: {s}\n", .{@errorName(err)});
                     return 1;
                 },
             };
@@ -1439,10 +1427,10 @@ pub fn cmdWatch(
 
             // Record change for adaptive debouncer
             if (adaptive_debouncer) |*d| {
-                d.recordChange();
+                d.recordChange(io);
                 const current_delay = d.getDelay();
                 // Sleep for adaptive delay
-                std.Thread.sleep(current_delay * std.time.ns_per_ms);
+                try io.sleep(.fromNanoseconds(current_delay * std.time.ns_per_ms), .awake);
                 try color.printInfo(w, use_color, "\nChange detected", .{});
                 try color.printDim(w, use_color, ": {s} (debounce: {d}ms)\n", .{ event.path, current_delay });
             } else {
@@ -1453,26 +1441,27 @@ pub fn cmdWatch(
         first_run = false;
 
         // Reload config in case zr.toml changed.
-        var config = (try common.loadConfig(allocator, config_path, profile_name, err_writer, use_color)) orelse {
-            try color.printError(err_writer, use_color,
-                "watch: Config error — waiting for next change...\n", .{});
+        var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse {
+            try color.printError(err_writer, use_color, "watch: Config error — waiting for next change...\n", .{});
             continue;
         };
         defer config.deinit();
 
         if (config.tasks.get(task_name) == null) {
-            try color.printError(err_writer, use_color,
+            try color.printError(
+                err_writer,
+                use_color,
                 "watch: Task '{s}' not found in config — waiting for next change...\n",
                 .{task_name},
             );
             continue;
         }
 
-        const start_ns = std.time.nanoTimestamp();
+        const start_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
         const task_names = [_][]const u8{task_name};
         const watch_max_jobs: u32 = if (max_jobs != 0) max_jobs else (config.settings.jobs orelse 0);
         const watch_default_timeout_ms: ?u64 = if (config.settings.default_timeout) |s| s * 1000 else null;
-        var sched_result = scheduler.run(allocator, &config, &task_names, .{
+        var sched_result = scheduler.run(io, allocator, &config, &task_names, .{
             .max_jobs = watch_max_jobs,
             .filter_options = filter_options,
             .silent_override = silent_override,
@@ -1481,16 +1470,14 @@ pub fn cmdWatch(
             .project_root = std.fs.path.dirname(config_path),
         }) catch |err| {
             switch (err) {
-                error.CycleDetected => try color.printError(err_writer, use_color,
-                    "watch: Cycle detected in task dependencies\n", .{}),
-                else => try color.printError(err_writer, use_color,
-                    "watch: Scheduler error: {s}\n", .{@errorName(err)}),
+                error.CycleDetected => try color.printError(err_writer, use_color, "watch: Cycle detected in task dependencies\n", .{}),
+                else => try color.printError(err_writer, use_color, "watch: Scheduler error: {s}\n", .{@errorName(err)}),
             }
             continue;
         };
         defer sched_result.deinit(allocator);
 
-        const elapsed_ms: u64 = @intCast(@divTrunc(std.time.nanoTimestamp() - start_ns, std.time.ns_per_ms));
+        const elapsed_ms: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - start_ns, std.time.ns_per_ms));
 
         var total_retries: u32 = 0;
         var peak_memory: u64 = 0;
@@ -1515,7 +1502,7 @@ pub fn cmdWatch(
 
         // Build runtime tags string (comma-separated)
         const tags_str: ?[]const u8 = if (runtime_tags.len > 0) blk: {
-            var buf = std.ArrayList(u8){};
+            var buf = std.ArrayList(u8).empty;
             defer buf.deinit(allocator);
             for (runtime_tags, 0..) |tag, i| {
                 if (i > 0) try buf.append(allocator, ',');
@@ -1525,18 +1512,17 @@ pub fn cmdWatch(
         } else null;
         defer if (tags_str) |t| allocator.free(t);
 
-        recordHistory(allocator, task_name, sched_result.total_success, elapsed_ms,
-            @intCast(sched_result.results.items.len), total_retries, peak_memory, avg_cpu, tags_str, null);
+        recordHistory(io, allocator, task_name, sched_result.total_success, elapsed_ms, @intCast(sched_result.results.items.len), total_retries, peak_memory, avg_cpu, tags_str, null);
 
         // Trigger live reload if enabled and task succeeded
         if (use_live_reload and sched_result.total_success) {
             if (live_reload_server) |*server| {
                 const reload_path = changed_path orelse "/";
-                server.trigger(reload_path) catch |err| {
+                server.trigger(io, reload_path) catch |err| {
                     try color.printDim(w, use_color, "  (live-reload trigger failed: {s})\n", .{@errorName(err)});
                 };
-                if (server.clientCount() > 0) {
-                    try color.printDim(w, use_color, "  (live-reload: sent to {d} client(s))\n", .{server.clientCount()});
+                if (server.clientCount(io) > 0) {
+                    try color.printDim(w, use_color, "  (live-reload: sent to {d} client(s))\n", .{server.clientCount(io)});
                 }
             }
         }
@@ -1546,6 +1532,7 @@ pub fn cmdWatch(
 }
 
 pub fn cmdWorkflow(
+    io: std.Io,
     allocator: std.mem.Allocator,
     wf_name: []const u8,
     profile_name: ?[]const u8,
@@ -1560,7 +1547,7 @@ pub fn cmdWorkflow(
     silent_override: bool,
     skip_tasks: []const []const u8,
 ) !u8 {
-    var config = (try common.loadConfig(allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
     defer config.deinit();
 
     // [settings] overrides apply to workflow execution
@@ -1569,7 +1556,7 @@ pub fn cmdWorkflow(
 
     const wf = config.workflows.get(wf_name) orelse {
         // Build list of available workflow names for suggestions
-        var workflow_names_list = std.ArrayList([]const u8){};
+        var workflow_names_list = std.ArrayList([]const u8).empty;
         defer workflow_names_list.deinit(allocator);
         var wf_iter = config.workflows.iterator();
         while (wf_iter.next()) |entry| {
@@ -1586,7 +1573,9 @@ pub fn cmdWorkflow(
         );
         defer allocator.free(suggestions);
 
-        try color.printError(err_writer, use_color,
+        try color.printError(
+            err_writer,
+            use_color,
             "workflow: '{s}' not found\n",
             .{wf_name},
         );
@@ -1677,7 +1666,7 @@ pub fn cmdWorkflow(
         const dry_num_combinations = if (dry_has_matrix) combinations.len else 1;
 
         for (0..dry_num_combinations) |combo_idx| {
-            var extra_env_list: std.ArrayList([2][]const u8) = .{};
+            var extra_env_list: std.ArrayList([2][]const u8) = .empty;
             defer {
                 for (extra_env_list.items) |pair| {
                     allocator.free(pair[0]);
@@ -1705,19 +1694,16 @@ pub fn cmdWorkflow(
                     try color.printDim(w, use_color, "  (no tasks)\n", .{});
                     continue;
                 }
-                var plan = scheduler.planDryRun(allocator, &config, stage.tasks, false) catch |err| {
+                var plan = scheduler.planDryRun(io, allocator, &config, stage.tasks, false) catch |err| {
                     switch (err) {
-                        error.TaskNotFound => try color.printError(err_writer, use_color,
-                            "workflow: A task in stage '{s}' was not found\n", .{stage.name}),
-                        error.CycleDetected => try color.printError(err_writer, use_color,
-                            "workflow: Cycle detected in stage '{s}'\n", .{stage.name}),
-                        else => try color.printError(err_writer, use_color,
-                            "workflow: Error in stage '{s}': {s}\n", .{ stage.name, @errorName(err) }),
+                        error.TaskNotFound => try color.printError(err_writer, use_color, "workflow: A task in stage '{s}' was not found\n", .{stage.name}),
+                        error.CycleDetected => try color.printError(err_writer, use_color, "workflow: Cycle detected in stage '{s}'\n", .{stage.name}),
+                        else => try color.printError(err_writer, use_color, "workflow: Error in stage '{s}': {s}\n", .{ stage.name, @errorName(err) }),
                     }
                     return 1;
                 };
                 defer plan.deinit();
-                try printDryRunPlan(allocator, w, use_color, plan, &config);
+                try printDryRunPlan(io, allocator, w, use_color, plan, &config);
 
                 if (dry_has_matrix) {
                     for (stage.tasks) |task_name| {
@@ -1754,13 +1740,13 @@ pub fn cmdWorkflow(
         try w.print("\n", .{});
     }
 
-    const overall_start_ns = std.time.nanoTimestamp();
+    const overall_start_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
     var any_failed = false;
 
     // Outer loop: iterate through matrix combinations (or run once if no matrix)
     for (0..num_combinations) |combo_idx| {
         // Build extra_env from matrix combination variables
-        var extra_env_list: std.ArrayList([2][]const u8) = .{};
+        var extra_env_list: std.ArrayList([2][]const u8) = .empty;
         defer {
             for (extra_env_list.items) |pair| {
                 allocator.free(pair[0]);
@@ -1793,9 +1779,9 @@ pub fn cmdWorkflow(
             // Manual approval prompt if required
             if (stage.approval) {
                 try color.printWarning(w, use_color, "  Manual approval required. Continue? (y/N): ", .{});
-                const stdin = std.fs.File.stdin();
+                const stdin = std.Io.File.stdin();
                 var buf: [128]u8 = undefined;
-                const n = stdin.read(&buf) catch 0;
+                const n = fs_util.read(io, stdin, &buf) catch 0;
                 if (n > 0) {
                     const input = buf[0..n];
                     const trimmed = std.mem.trim(u8, input, " \t\r\n");
@@ -1811,7 +1797,7 @@ pub fn cmdWorkflow(
                 }
             }
 
-            const stage_start_ns = std.time.nanoTimestamp();
+            const stage_start_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
 
             // Build runtime_params from stage.task_params
             var stage_runtime_params = std.StringHashMap([]const u8).init(allocator);
@@ -1826,7 +1812,7 @@ pub fn cmdWorkflow(
                 }
             }
 
-            var sched_result = scheduler.run(allocator, &config, stage.tasks, .{
+            var sched_result = scheduler.run(io, allocator, &config, stage.tasks, .{
                 .inherit_stdio = true,
                 .max_jobs = wf_max_jobs,
                 .retry_budget = wf.retry_budget,
@@ -1838,112 +1824,98 @@ pub fn cmdWorkflow(
                 .project_root = std.fs.path.dirname(config_path),
                 .runtime_params = &stage_runtime_params,
             }) catch |err| {
-            switch (err) {
-                error.TaskNotFound => {
-                    try color.printError(err_writer, use_color,
-                        "workflow: A task in stage '{s}' was not found\n", .{stage.name});
-                },
-                error.CycleDetected => {
-                    try color.printError(err_writer, use_color,
-                        "workflow: Cycle detected in stage '{s}' dependencies\n", .{stage.name});
-                },
-                else => {
-                    try color.printError(err_writer, use_color,
-                        "workflow: Scheduler error in stage '{s}': {s}\n",
-                        .{ stage.name, @errorName(err) });
-                },
-            }
-            if (stage.fail_fast) return 1;
-            any_failed = true;
-            continue;
-        };
-        defer sched_result.deinit(allocator);
+                switch (err) {
+                    error.TaskNotFound => {
+                        try color.printError(err_writer, use_color, "workflow: A task in stage '{s}' was not found\n", .{stage.name});
+                    },
+                    error.CycleDetected => {
+                        try color.printError(err_writer, use_color, "workflow: Cycle detected in stage '{s}' dependencies\n", .{stage.name});
+                    },
+                    else => {
+                        try color.printError(err_writer, use_color, "workflow: Scheduler error in stage '{s}': {s}\n", .{ stage.name, @errorName(err) });
+                    },
+                }
+                if (stage.fail_fast) return 1;
+                any_failed = true;
+                continue;
+            };
+            defer sched_result.deinit(allocator);
 
-        const stage_elapsed_ms: u64 = @intCast(@divTrunc(
-            std.time.nanoTimestamp() - stage_start_ns, std.time.ns_per_ms));
+            const stage_elapsed_ms: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - stage_start_ns, std.time.ns_per_ms));
 
-        var stage_passed: usize = 0;
-        var stage_failed: usize = 0;
-        var stage_skipped: usize = 0;
-        for (sched_result.results.items) |task_result| {
-            if (task_result.skipped) {
-                stage_skipped += 1;
-            } else if (task_result.success) {
-                stage_passed += 1;
-                try color.printSuccess(w, use_color, "  {s} ", .{task_result.task_name});
-                try color.printDim(w, use_color, "({d}ms)\n", .{task_result.duration_ms});
-            } else {
-                stage_failed += 1;
-                try color.printError(w, use_color, "  {s} ", .{task_result.task_name});
-                try color.printDim(w, use_color, "(exit: {d})\n", .{task_result.exit_code});
-            }
-        }
-
-        // Print stage summary when more than one task ran in this stage.
-        if (sched_result.results.items.len > 1) {
-            try w.writeAll("  ");
-            try progress.printSummary(w, use_color, stage_passed, stage_failed, stage_skipped, stage_elapsed_ms);
-        } else {
-            try color.printDim(w, use_color, "  Stage '{s}' done ({d}ms)\n",
-                .{ stage.name, stage_elapsed_ms });
-        }
-
-        if (!sched_result.total_success) {
-            any_failed = true;
-
-            // Execute on_failure task if defined
-            if (stage.on_failure) |failure_task| {
-                try color.printWarning(w, use_color, "  Running on_failure task: {s}\n", .{failure_task});
-                var failure_result = scheduler.run(allocator, &config, &[_][]const u8{failure_task}, .{
-                    .inherit_stdio = true,
-                    .max_jobs = wf_max_jobs,
-                    .extra_env = extra_env_slice,
-                    .filter_options = filter_options,
-                    .silent_override = silent_override,
-                    .skip_tasks = skip_tasks,
-                    .default_timeout_ms = wf_default_timeout_ms,
-                    .project_root = std.fs.path.dirname(config_path),
-                }) catch |err| {
-                    try color.printError(err_writer, use_color,
-                        "workflow: on_failure task '{s}' failed: {s}\n",
-                        .{ failure_task, @errorName(err) });
-                    if (stage.fail_fast) return 1;
-                    continue;
-                };
-                defer failure_result.deinit(allocator);
-
-                if (!failure_result.total_success) {
-                    try color.printError(err_writer, use_color,
-                        "workflow: on_failure task '{s}' did not succeed\n", .{failure_task});
+            var stage_passed: usize = 0;
+            var stage_failed: usize = 0;
+            var stage_skipped: usize = 0;
+            for (sched_result.results.items) |task_result| {
+                if (task_result.skipped) {
+                    stage_skipped += 1;
+                } else if (task_result.success) {
+                    stage_passed += 1;
+                    try color.printSuccess(w, use_color, "  {s} ", .{task_result.task_name});
+                    try color.printDim(w, use_color, "({d}ms)\n", .{task_result.duration_ms});
+                } else {
+                    stage_failed += 1;
+                    try color.printError(w, use_color, "  {s} ", .{task_result.task_name});
+                    try color.printDim(w, use_color, "(exit: {d})\n", .{task_result.exit_code});
                 }
             }
 
-            if (stage.fail_fast) {
-                try color.printError(err_writer, use_color,
-                    "\nworkflow: Stage '{s}' failed — stopping (fail_fast)\n", .{stage.name});
-                return 1;
+            // Print stage summary when more than one task ran in this stage.
+            if (sched_result.results.items.len > 1) {
+                try w.writeAll("  ");
+                try progress.printSummary(w, use_color, stage_passed, stage_failed, stage_skipped, stage_elapsed_ms);
+            } else {
+                try color.printDim(w, use_color, "  Stage '{s}' done ({d}ms)\n", .{ stage.name, stage_elapsed_ms });
+            }
+
+            if (!sched_result.total_success) {
+                any_failed = true;
+
+                // Execute on_failure task if defined
+                if (stage.on_failure) |failure_task| {
+                    try color.printWarning(w, use_color, "  Running on_failure task: {s}\n", .{failure_task});
+                    var failure_result = scheduler.run(io, allocator, &config, &[_][]const u8{failure_task}, .{
+                        .inherit_stdio = true,
+                        .max_jobs = wf_max_jobs,
+                        .extra_env = extra_env_slice,
+                        .filter_options = filter_options,
+                        .silent_override = silent_override,
+                        .skip_tasks = skip_tasks,
+                        .default_timeout_ms = wf_default_timeout_ms,
+                        .project_root = std.fs.path.dirname(config_path),
+                    }) catch |err| {
+                        try color.printError(err_writer, use_color, "workflow: on_failure task '{s}' failed: {s}\n", .{ failure_task, @errorName(err) });
+                        if (stage.fail_fast) return 1;
+                        continue;
+                    };
+                    defer failure_result.deinit(allocator);
+
+                    if (!failure_result.total_success) {
+                        try color.printError(err_writer, use_color, "workflow: on_failure task '{s}' did not succeed\n", .{failure_task});
+                    }
+                }
+
+                if (stage.fail_fast) {
+                    try color.printError(err_writer, use_color, "\nworkflow: Stage '{s}' failed — stopping (fail_fast)\n", .{stage.name});
+                    return 1;
+                }
             }
         }
+        // End of stages loop for this matrix combination
     }
-    // End of stages loop for this matrix combination
-}
-// End of matrix combinations loop
+    // End of matrix combinations loop
 
-    const overall_elapsed_ms: u64 = @intCast(@divTrunc(
-        std.time.nanoTimestamp() - overall_start_ns, std.time.ns_per_ms));
+    const overall_elapsed_ms: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - overall_start_ns, std.time.ns_per_ms));
 
     try w.print("\n", .{});
     if (!any_failed) {
-        try color.printSuccess(w, use_color,
-            "Workflow '{s}' completed ({d}ms)\n", .{ wf_name, overall_elapsed_ms });
+        try color.printSuccess(w, use_color, "Workflow '{s}' completed ({d}ms)\n", .{ wf_name, overall_elapsed_ms });
         if (has_matrix) {
-            try color.printDim(w, use_color,
-                "  All {d} matrix combinations succeeded\n", .{num_combinations});
+            try color.printDim(w, use_color, "  All {d} matrix combinations succeeded\n", .{num_combinations});
         }
         return 0;
     } else {
-        try color.printError(w, use_color,
-            "Workflow '{s}' finished with failures ({d}ms)\n", .{ wf_name, overall_elapsed_ms });
+        try color.printError(w, use_color, "Workflow '{s}' finished with failures ({d}ms)\n", .{ wf_name, overall_elapsed_ms });
         return 1;
     }
 }
@@ -1972,6 +1944,7 @@ pub fn formatRelativeTime(timestamp: i64, now: i64, buf: []u8) []const u8 {
 }
 
 pub fn cmdHistory(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     json_output: bool,
@@ -2032,7 +2005,7 @@ pub fn cmdHistory(
     defer store.deinit();
 
     if (do_clear) {
-        const cleared = try store.clear();
+        const cleared = try store.clear(io);
         if (cleared) {
             try color.printSuccess(w, use_color, "History cleared.\n", .{});
         } else {
@@ -2042,19 +2015,19 @@ pub fn cmdHistory(
     }
 
     if (show_stats) {
-        return cmdHistoryStats(allocator, &store, w, use_color);
+        return cmdHistoryStats(io, allocator, &store, w, use_color);
     }
 
     // Load more records when filtering (so we can get `limit` results after filtering)
     const load_count = if (filter_tag != null) @max(limit * 20, 500) else limit;
-    var all_records = try store.loadLast(allocator, load_count);
+    var all_records = try store.loadLast(io, allocator, load_count);
     defer {
         for (all_records.items) |r| r.deinit(allocator);
         all_records.deinit(allocator);
     }
 
     // Apply tag filter if requested (v1.104.0)
-    var records = std.ArrayList(history.Record){};
+    var records = std.ArrayList(history.Record).empty;
     defer records.deinit(allocator);
     if (filter_tag) |tag| {
         var added: usize = 0;
@@ -2108,7 +2081,7 @@ pub fn cmdHistory(
     try color.printHeader(w, use_color, "Recent Runs:", .{});
     try w.print("\n", .{});
 
-    const now = std.time.timestamp();
+    const now = std.Io.Timestamp.now(io, .real).toSeconds();
     var time_buf: [16]u8 = undefined;
     for (records.items) |rec| {
         if (rec.success) {
@@ -2140,6 +2113,7 @@ pub fn cmdHistory(
 }
 
 fn cmdHistoryStats(
+    io: std.Io,
     allocator: std.mem.Allocator,
     store: *history.Store,
     w: *std.Io.Writer,
@@ -2148,7 +2122,7 @@ fn cmdHistoryStats(
     const stats_module = @import("../history/stats.zig");
 
     // Load up to 10000 records for stats aggregation
-    var records = try store.loadLast(allocator, 10000);
+    var records = try store.loadLast(io, allocator, 10000);
     defer {
         for (records.items) |r| r.deinit(allocator);
         records.deinit(allocator);
@@ -2215,6 +2189,7 @@ fn cmdHistoryStats(
 }
 
 pub fn recordHistory(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
     success: bool,
@@ -2232,8 +2207,8 @@ pub fn recordHistory(
     var store = history.Store.init(allocator, hist_path) catch return;
     defer store.deinit();
 
-    store.append(.{
-        .timestamp = std.time.timestamp(),
+    store.append(io, .{
+        .timestamp = std.Io.Timestamp.now(io, .real).toSeconds(),
         .task_name = task_name,
         .success = success,
         .duration_ms = duration_ms,
@@ -2251,7 +2226,7 @@ pub fn recordHistory(
 fn serializeParamsForHistory(allocator: std.mem.Allocator, resolved_params: *const std.StringHashMap([]const u8)) !?[]const u8 {
     if (resolved_params.count() == 0) return null;
 
-    var keys = std.ArrayList([]const u8){};
+    var keys = std.ArrayList([]const u8).empty;
     defer keys.deinit(allocator);
     var it = resolved_params.iterator();
     while (it.next()) |entry| {
@@ -2265,7 +2240,7 @@ fn serializeParamsForHistory(allocator: std.mem.Allocator, resolved_params: *con
         }
     }.lessThan);
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
     for (keys.items, 0..) |key, i| {
         if (i > 0) try buf.append(allocator, ',');
@@ -2412,17 +2387,17 @@ pub fn printRunSummaryTable(
 
 /// Get up-to-date status symbol for a task.
 /// Returns: "✓" (up-to-date), "✗" (stale), or "?" (never-run/no generates).
-fn getTaskStatus(allocator: std.mem.Allocator, task: loader.Task) ![]const u8 {
+fn getTaskStatus(io: std.Io, allocator: std.mem.Allocator, task: loader.Task) ![]const u8 {
     if (task.generates.len == 0) {
         return "?"; // No generates = can't determine
     }
 
-    const is_up_to_date = uptodate.isUpToDate(allocator, task.sources, task.generates, null) catch false;
+    const is_up_to_date = uptodate.isUpToDate(io, allocator, task.sources, task.generates, null) catch false;
     return if (is_up_to_date) "✓" else "✗";
 }
 
 /// Print a formatted dry-run plan showing execution levels, task names, and up-to-date status.
-pub fn printDryRunPlan(allocator: std.mem.Allocator, w: *std.Io.Writer, use_color: bool, plan: scheduler.DryRunPlan, config: *const loader.Config) !void {
+pub fn printDryRunPlan(io: std.Io, allocator: std.mem.Allocator, w: *std.Io.Writer, use_color: bool, plan: scheduler.DryRunPlan, config: *const loader.Config) !void {
     // Load history for duration estimates
     const history_path = try history.defaultHistoryPath(allocator);
     defer allocator.free(history_path);
@@ -2430,7 +2405,7 @@ pub fn printDryRunPlan(allocator: std.mem.Allocator, w: *std.Io.Writer, use_colo
     const hist_store = try history.Store.init(allocator, history_path);
     defer hist_store.deinit();
 
-    var records_list = hist_store.loadLast(allocator, 1000) catch std.ArrayList(history.Record){};
+    var records_list = hist_store.loadLast(io, allocator, 1000) catch std.ArrayList(history.Record).empty;
     defer {
         for (records_list.items) |r| r.deinit(allocator);
         records_list.deinit(allocator);
@@ -2477,7 +2452,7 @@ pub fn printDryRunPlan(allocator: std.mem.Allocator, w: *std.Io.Writer, use_colo
             // Show up-to-date status
             const task = config.tasks.get(level.tasks[0]);
             if (task) |t| {
-                const status = try getTaskStatus(allocator, t);
+                const status = try getTaskStatus(io, allocator, t);
                 try w.print("[{s}] ", .{status});
             }
 
@@ -2502,7 +2477,7 @@ pub fn printDryRunPlan(allocator: std.mem.Allocator, w: *std.Io.Writer, use_colo
                 // Show up-to-date status
                 const task = config.tasks.get(t);
                 if (task) |task_ptr| {
-                    const status = try getTaskStatus(allocator, task_ptr);
+                    const status = try getTaskStatus(io, allocator, task_ptr);
                     try w.print("[{s}] ", .{status});
                 }
 
@@ -2585,7 +2560,7 @@ pub fn findTasksByPrefix(
     }
 
     // Find prefix matches in task names and aliases
-    var matches = std.ArrayList([]const u8){};
+    var matches = std.ArrayList([]const u8).empty;
     errdefer matches.deinit(allocator);
 
     var iter2 = tasks.iterator();
@@ -2619,7 +2594,7 @@ pub fn calculateUniquePrefix(
     var result = std.StringHashMap([]const u8).init(allocator);
     errdefer result.deinit();
 
-    var task_names_list = std.ArrayList([]const u8){};
+    var task_names_list = std.ArrayList([]const u8).empty;
     defer task_names_list.deinit(allocator);
 
     // Collect all task names
@@ -2664,13 +2639,14 @@ pub fn calculateUniquePrefix(
 }
 
 test "printRunResultJson emits valid JSON structure" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Write to /dev/null for smoke test (verifies function doesn't panic)
-    const devnull = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
+    const devnull = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
     var buf: [4096]u8 = undefined;
-    var w = devnull.writer(&buf);
+    var w = devnull.writer(io, &buf);
 
     const results = [_]scheduler.TaskResult{
         .{ .task_name = "build", .success = true, .exit_code = 0, .duration_ms = 100, .skipped = false },
@@ -2690,20 +2666,22 @@ test "printRunResultJson emits valid JSON structure" {
 }
 
 test "cmdRun: missing config returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [65536]u8 = undefined; // Larger buffer to avoid FileTooBig
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [65536]u8 = undefined; // Larger buffer
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     var empty_params = std.StringHashMap([]const u8).init(allocator);
     defer empty_params.deinit();
     var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
     defer empty_cli_env.deinit();
     const result = try cmdRun(
+        io,
         allocator,
         "build",
         null,
@@ -2740,32 +2718,34 @@ test "cmdRun: missing config returns error" {
 }
 
 test "cmdRun: unknown task returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
     defer allocator.free(config_path);
 
     const toml_content = "[tasks.build]\ncmd = \"echo build\"\n";
-    try tmp_dir.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var out_buf: [65536]u8 = undefined; // Larger buffer to avoid FileTooBig
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [65536]u8 = undefined; // Larger buffer
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     var empty_params = std.StringHashMap([]const u8).init(allocator);
     defer empty_params.deinit();
     var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
     defer empty_cli_env.deinit();
     const result = try cmdRun(
+        io,
         allocator,
         "nonexistent",
         null,
@@ -2802,32 +2782,34 @@ test "cmdRun: unknown task returns error" {
 }
 
 test "cmdRun: dry run shows plan without executing" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
     defer allocator.free(config_path);
 
     const toml_content = "[tasks.hello]\ncmd = \"echo hello\"\n";
-    try tmp_dir.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var out_buf: [65536]u8 = undefined; // Larger buffer to avoid FileTooBig
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [65536]u8 = undefined; // Larger buffer
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     var empty_params = std.StringHashMap([]const u8).init(allocator);
     defer empty_params.deinit();
     var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
     defer empty_cli_env.deinit();
     const result = try cmdRun(
+        io,
         allocator,
         "hello",
         null,
@@ -2864,32 +2846,34 @@ test "cmdRun: dry run shows plan without executing" {
 }
 
 test "cmdRun: successful task returns 0" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
     defer allocator.free(config_path);
 
     const toml_content = "[tasks.hello]\ncmd = \"true\"\n";
-    try tmp_dir.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var out_buf: [65536]u8 = undefined; // Larger buffer to avoid FileTooBig
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [65536]u8 = undefined; // Larger buffer
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     var empty_params = std.StringHashMap([]const u8).init(allocator);
     defer empty_params.deinit();
     var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
     defer empty_cli_env.deinit();
     const result = try cmdRun(
+        io,
         allocator,
         "hello",
         null,
@@ -2926,32 +2910,34 @@ test "cmdRun: successful task returns 0" {
 }
 
 test "cmdRun: failing task returns 1" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp_dir = std.testing.tmpDir(.{});
     defer tmp_dir.cleanup();
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
     defer allocator.free(config_path);
 
     const toml_content = "[tasks.fail]\ncmd = \"false\"\n";
-    try tmp_dir.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp_dir.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var out_buf: [65536]u8 = undefined; // Larger buffer to avoid FileTooBig
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [65536]u8 = undefined; // Larger buffer
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     var empty_params = std.StringHashMap([]const u8).init(allocator);
     defer empty_params.deinit();
     var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
     defer empty_cli_env.deinit();
     const result = try cmdRun(
+        io,
         allocator,
         "fail",
         null,
@@ -2988,11 +2974,12 @@ test "cmdRun: failing task returns 1" {
 }
 
 test "printDryRunPlan: empty plan" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
 
     // Construct a DryRunPlan with no levels — allocator field is unused when levels is empty
     const plan = scheduler.DryRunPlan{
@@ -3004,26 +2991,28 @@ test "printDryRunPlan: empty plan" {
     const config = loader.Config.init(allocator);
 
     // printDryRunPlan should return without error on empty plan
-    try printDryRunPlan(allocator, &out_w.interface, false, plan, &config);
+    try printDryRunPlan(io, allocator, &out_w.interface, false, plan, &config);
 }
 
 test "cmdHistory: returns 0 even with large history" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Note: This test may use the real .zr_history file if it exists.
     // The output can be large (1MB+), so we use /dev/null as writer
     // to avoid buffer overflow while still testing the return code.
     const builtin = @import("builtin");
-    const devnull = try std.fs.openFileAbsolute(if (builtin.os.tag == .windows) "NUL" else "/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
+    const devnull = try std.Io.Dir.openFileAbsolute(io, if (builtin.os.tag == .windows) "NUL" else "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
 
     var out_buf: [4096]u8 = undefined;
-    var out_w = devnull.writer(&out_buf);
+    var out_w = devnull.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    var err_w = devnull.writer(&err_buf);
+    var err_w = devnull.writer(io, &err_buf);
 
     // cmdHistory should always return 0 regardless of history content
     const result = try cmdHistory(
+        io,
         allocator,
         &.{},
         false,
@@ -3075,18 +3064,20 @@ test "formatRelativeTime: weeks ago" {
 }
 
 test "cmdHistory with args: returns 0 on --help" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const builtin = @import("builtin");
-    const devnull = try std.fs.openFileAbsolute(if (builtin.os.tag == .windows) "NUL" else "/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
+    const devnull = try std.Io.Dir.openFileAbsolute(io, if (builtin.os.tag == .windows) "NUL" else "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
 
     var out_buf: [4096]u8 = undefined;
-    var out_w = devnull.writer(&out_buf);
+    var out_w = devnull.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    var err_w = devnull.writer(&err_buf);
+    var err_w = devnull.writer(io, &err_buf);
 
     const result = try cmdHistory(
+        io,
         allocator,
         &.{"--help"},
         false,

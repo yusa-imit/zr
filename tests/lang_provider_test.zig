@@ -9,7 +9,7 @@ test "912: init detects C# projects" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a minimal .csproj file
@@ -22,7 +22,7 @@ test "912: init detects C# projects" {
         \\</Project>
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "App.csproj", .data = csproj_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "App.csproj", .data = csproj_content });
 
     // Run init --detect
     var result = try runZr(allocator, &.{ "init", "--detect" }, tmp_path);
@@ -33,13 +33,13 @@ test "912: init detects C# projects" {
 
     // Check that zr.toml was created
     const toml_exists = blk: {
-        tmp.dir.access("zr.toml", .{}) catch break :blk false;
+        tmp.dir.access(io, "zr.toml", .{}) catch break :blk false;
         break :blk true;
     };
     try std.testing.expect(toml_exists);
 
     // Read generated zr.toml and verify C# tasks were added
-    const toml_content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 10000);
+    const toml_content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(10000));
     defer allocator.free(toml_content);
 
     // Should contain common .NET tasks
@@ -53,7 +53,7 @@ test "913: init detects Ruby projects" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a minimal Gemfile
@@ -65,7 +65,7 @@ test "913: init detects Ruby projects" {
         \\gem "rails", "~> 8.0"
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "Gemfile", .data = gemfile_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Gemfile", .data = gemfile_content });
 
     // Run init --detect
     var result = try runZr(allocator, &.{ "init", "--detect" }, tmp_path);
@@ -76,13 +76,13 @@ test "913: init detects Ruby projects" {
 
     // Check that zr.toml was created
     const toml_exists = blk: {
-        tmp.dir.access("zr.toml", .{}) catch break :blk false;
+        tmp.dir.access(io, "zr.toml", .{}) catch break :blk false;
         break :blk true;
     };
     try std.testing.expect(toml_exists);
 
     // Read generated zr.toml and verify Ruby tasks were added
-    const toml_content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 10000);
+    const toml_content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(10000));
     defer allocator.free(toml_content);
 
     // Should contain common Ruby/bundler tasks
@@ -95,7 +95,7 @@ test "914: C# provider extracts comprehensive task list" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .csproj and solution file
@@ -111,8 +111,8 @@ test "914: C# provider extracts comprehensive task list" {
         \\Microsoft Visual Studio Solution File, Format Version 12.00
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "App.csproj", .data = csproj_content });
-    try tmp.dir.writeFile(.{ .sub_path = "App.sln", .data = sln_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "App.csproj", .data = csproj_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "App.sln", .data = sln_content });
 
     // Run init --detect
     var result = try runZr(allocator, &.{ "init", "--detect" }, tmp_path);
@@ -121,7 +121,7 @@ test "914: C# provider extracts comprehensive task list" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify comprehensive task coverage
-    const toml_content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 10000);
+    const toml_content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(10000));
     defer allocator.free(toml_content);
 
     // Core tasks
@@ -137,7 +137,7 @@ test "915: Ruby provider detects Rails and adds server tasks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create Gemfile and bin/rails
@@ -146,9 +146,9 @@ test "915: Ruby provider detects Rails and adds server tasks" {
         \\gem "rails"
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "Gemfile", .data = gemfile_content });
-    try tmp.dir.makeDir("bin");
-    try tmp.dir.writeFile(.{ .sub_path = "bin/rails", .data = "#!/usr/bin/env ruby\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Gemfile", .data = gemfile_content });
+    try tmp.dir.createDir(io, "bin", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "bin/rails", .data = "#!/usr/bin/env ruby\n" });
 
     // Run init --detect
     var result = try runZr(allocator, &.{ "init", "--detect" }, tmp_path);
@@ -157,7 +157,7 @@ test "915: Ruby provider detects Rails and adds server tasks" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify Rails-specific tasks
-    const toml_content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 10000);
+    const toml_content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(10000));
     defer allocator.free(toml_content);
 
     // Should include Rails server task

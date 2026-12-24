@@ -12,7 +12,7 @@ const generator = @import("../context/generator.zig");
 const json_gen = @import("../context/json.zig");
 const yaml_gen = @import("../context/yaml.zig");
 
-pub fn cmdContext(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+pub fn cmdContext(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
     var format: enum { json, yaml } = .json;
     var scope: ?[]const u8 = null;
 
@@ -65,7 +65,7 @@ pub fn cmdContext(allocator: std.mem.Allocator, args: []const []const u8, w: *st
     }
 
     // Generate context
-    var ctx = generator.generateContext(allocator, scope) catch |err| {
+    var ctx = generator.generateContext(io, allocator, scope) catch |err| {
         try ew.print("✗ [Context]: failed to generate context: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -121,46 +121,49 @@ fn printHelp(ew: *std.Io.Writer) !void {
 }
 
 test "cmdContext help" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
     const args = [_][]const u8{"--help"};
-    const result = try cmdContext(allocator, &args, &out_w.interface, &err_w.interface);
+    const result = try cmdContext(io, allocator, &args, &out_w.interface, &err_w.interface);
     try std.testing.expectEqual(@as(u8, 0), result);
 }
 
 test "cmdContext writes help to writer when --help provided" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = &[_][]const u8{"--help"};
 
     // This should FAIL until cmdContext is refactored to accept writers
-    const code = try cmdContext(allocator, args, &out_w.interface, &err_w.interface);
+    const code = try cmdContext(io, allocator, args, &out_w.interface, &err_w.interface);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "cmdContext writes error to ew when unknown flag provided" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const args = &[_][]const u8{"--unknown-flag"};
 
     // This should FAIL until cmdContext is refactored to accept writers
-    const code = try cmdContext(allocator, args, &out_w.interface, &err_w.interface);
+    const code = try cmdContext(io, allocator, args, &out_w.interface, &err_w.interface);
     try std.testing.expectEqual(@as(u8, 1), code);
 }

@@ -13,9 +13,9 @@ pub const Server = struct {
     storage: storage.Storage,
     server: std.net.Server,
 
-    pub fn init(allocator: std.mem.Allocator, config: ServerConfig) !Server {
+    pub fn init(io: std.Io, allocator: std.mem.Allocator, config: ServerConfig) !Server {
         // Initialize storage.
-        const store = try storage.Storage.init(allocator, config.data_dir);
+        const store = try storage.Storage.init(io, allocator, config.data_dir);
 
         // Create TCP server.
         const address = try std.net.Address.parseIp(config.host, config.port);
@@ -281,11 +281,12 @@ pub const Server = struct {
 // ---------------------------------------------------------------------------
 
 test "Server: init and deinit" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const data_dir = try tmp.dir.realpathAlloc(allocator, ".");
+    const data_dir = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(data_dir);
 
     // Use a random high port to avoid conflicts.
@@ -295,22 +296,23 @@ test "Server: init and deinit" {
         .data_dir = data_dir,
     };
 
-    var server = try Server.init(allocator, config);
+    var server = try Server.init(io, allocator, config);
     defer server.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), server.storage.count());
 }
 
 test "Server: parseQueryParam" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const data_dir = try tmp.dir.realpathAlloc(allocator, ".");
+    const data_dir = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(data_dir);
 
     const config = ServerConfig{ .port = 9877, .data_dir = data_dir };
-    var server = try Server.init(allocator, config);
+    var server = try Server.init(io, allocator, config);
     defer server.deinit();
 
     const result = server.parseQueryParam("q=docker&limit=10", "q");

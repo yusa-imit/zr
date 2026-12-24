@@ -30,9 +30,9 @@ test "env_file: basic env file loading" {
     defer testing.allocator.free(config);
 
     // Write a dotenv file
-    try tmp.dir.writeFile(.{ .sub_path = ".env.extra", .data = "MY_VAR=hello_from_env_file" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.extra", .data = "MY_VAR=hello_from_env_file" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "print-env", "--env-file", ".env.extra" }, tmp_path);
@@ -61,10 +61,10 @@ test "env_file: multiple env files load all variables" {
     defer testing.allocator.free(config);
 
     // Write two dotenv files
-    try tmp.dir.writeFile(.{ .sub_path = ".env.a", .data = "A=from_a" });
-    try tmp.dir.writeFile(.{ .sub_path = ".env.b", .data = "B=from_b" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.a", .data = "A=from_a" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.b", .data = "B=from_b" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "print-both", "--env-file", ".env.a", "--env-file", ".env.b" }, tmp_path);
@@ -94,9 +94,9 @@ test "env_file: --env takes priority over env file" {
     defer testing.allocator.free(config);
 
     // Write a dotenv file with a value
-    try tmp.dir.writeFile(.{ .sub_path = ".env.extra", .data = "MY_VAR=from_file" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.extra", .data = "MY_VAR=from_file" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Run with both --env-file and --env; --env should win
@@ -126,7 +126,7 @@ test "env_file: missing env file prints warning but continues" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // Specify a non-existent env file
@@ -163,10 +163,10 @@ test "env_file: second env file overrides first" {
     defer testing.allocator.free(config);
 
     // Both files define KEY; second should override first
-    try tmp.dir.writeFile(.{ .sub_path = ".env.first", .data = "KEY=first_value" });
-    try tmp.dir.writeFile(.{ .sub_path = ".env.second", .data = "KEY=second_value" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.first", .data = "KEY=first_value" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.second", .data = "KEY=second_value" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "print-key", "--env-file", ".env.first", "--env-file", ".env.second" }, tmp_path);
@@ -205,9 +205,9 @@ test "env_file: handles comments and blank lines correctly" {
         \\# APP_NAME=OtherValue
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env.config", .data = dotenv_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.config", .data = dotenv_content });
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "print-var", "--env-file", ".env.config" }, tmp_path);

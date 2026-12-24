@@ -27,7 +27,7 @@ test "task filtering: glob pattern single wildcard test:*" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with glob pattern: test:*
@@ -63,7 +63,7 @@ test "task filtering: glob pattern double wildcard test:**" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with glob pattern: test:**
@@ -100,7 +100,7 @@ test "task filtering: glob pattern prefix match build*" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with glob pattern: build*
@@ -131,7 +131,7 @@ test "task filtering: glob pattern no matches returns error" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with non-existent glob pattern
@@ -140,11 +140,9 @@ test "task filtering: glob pattern no matches returns error" {
 
     // Should fail with no matching tasks
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(
-        std.mem.indexOf(u8, result.stderr, "nonexistent") != null or
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "nonexistent") != null or
         std.mem.indexOf(u8, result.stderr, "no matching") != null or
-        std.mem.indexOf(u8, result.stderr, "not found") != null
-    );
+        std.mem.indexOf(u8, result.stderr, "not found") != null);
 }
 
 test "task filtering: glob pattern invalid syntax shows error" {
@@ -161,7 +159,7 @@ test "task filtering: glob pattern invalid syntax shows error" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with invalid glob (unmatched bracket)
@@ -172,12 +170,10 @@ test "task filtering: glob pattern invalid syntax shows error" {
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
 
     // Error output should mention the invalid pattern or glob error
-    try std.testing.expect(
-        std.mem.indexOf(u8, result.stderr, "invalid") != null or
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "invalid") != null or
         std.mem.indexOf(u8, result.stderr, "glob") != null or
         std.mem.indexOf(u8, result.stderr, "pattern") != null or
-        std.mem.indexOf(u8, result.stderr, "test:[") != null
-    );
+        std.mem.indexOf(u8, result.stderr, "test:[") != null);
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -207,7 +203,7 @@ test "task filtering: single tag --tag=integration" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with single tag filter
@@ -242,7 +238,7 @@ test "task filtering: multiple tags AND logic --tag=critical --tag=backend" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with multiple tag filters (AND logic)
@@ -277,7 +273,7 @@ test "task filtering: tag exclusion --exclude-tag=slow" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run excluding slow tasks
@@ -317,7 +313,7 @@ test "task filtering: combined tag include and exclude --tag=test --exclude-tag=
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run test tasks but exclude slow ones
@@ -362,7 +358,7 @@ test "task filtering: glob pattern plus tag filter test:* --tag=critical" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run glob pattern test:* filtered by critical tag
@@ -398,7 +394,7 @@ test "task filtering: glob pattern with tag exclusion build* --exclude-tag=dev" 
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run glob pattern excluding dev builds
@@ -439,7 +435,7 @@ test "task filtering: all filters combined pattern + include + exclude" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run pattern ci:* with tag=fast, exclude slow
@@ -476,7 +472,7 @@ test "task filtering: combination filters with dry-run preview" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with dry-run to preview filtered tasks
@@ -513,7 +509,7 @@ test "task filtering: multiple glob matches execute in dependency order" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run all build:* tasks
@@ -550,7 +546,7 @@ test "task filtering: tag selection runs multiple tasks in parallel if no deps" 
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run all lint tasks (no dependencies, can run in parallel)
@@ -591,7 +587,7 @@ test "task filtering: combination filters execute all matching tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run ci:* tasks with fast tag
@@ -627,7 +623,7 @@ test "task filtering: empty result set from glob returns error" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Try to run tasks that don't exist
@@ -657,7 +653,7 @@ test "task filtering: all tasks filtered out by exclusion returns error" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Try to run with wildcard but exclude all
@@ -687,7 +683,7 @@ test "task filtering: single task match runs normally" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with filter that matches only one task
@@ -727,7 +723,7 @@ test "task filtering: nested glob pattern with multiple levels test:*:**" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with nested glob pattern
@@ -771,7 +767,7 @@ test "task filtering: multiple tag include with different logical groups" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with critical + complete tags (AND logic)
@@ -808,7 +804,7 @@ test "task filtering: glob with special characters in task names" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with pattern matching hyphens and underscores
@@ -852,7 +848,7 @@ test "task filtering: --tag without task name runs all matching tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--tag=backend" }, tmp_path);
@@ -888,7 +884,7 @@ test "task filtering: --exclude-tag without task name excludes matching tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--exclude-tag=slow" }, tmp_path);
@@ -924,7 +920,7 @@ test "task filtering: multiple --tag flags without task name apply AND logic" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // AND logic: only tasks with BOTH "test" AND "fast" tags → only unit

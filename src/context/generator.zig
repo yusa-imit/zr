@@ -1,4 +1,6 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const fs_util = @import("../util/fs_util.zig");
 const types = @import("types.zig");
 const config_types = @import("../config/types.zig");
 const config_loader = @import("../config/loader.zig");
@@ -11,37 +13,38 @@ const TaskInfo = types.TaskInfo;
 const ToolchainInfo = types.ToolchainInfo;
 
 /// Generate project context metadata
-pub fn generateContext(allocator: std.mem.Allocator, scope: ?[]const u8) !ProjectContext {
+pub fn generateContext(io: std.Io, allocator: std.mem.Allocator, scope: ?[]const u8) !ProjectContext {
     var ctx = ProjectContext.init(allocator);
     errdefer ctx.deinit();
 
     // Load config
-    var config = config_loader.loadFromFile(allocator, "zr.toml") catch |err| {
+    var config = config_loader.loadFromFile(io, allocator, "zr.toml") catch |err| {
         std.debug.print("warning: failed to load zr.toml: {s}\n", .{@errorName(err)});
         return ctx;
     };
     defer config.deinit();
 
     // Collect project graph
-    try collectProjectGraph(allocator, &ctx.project_graph, &config, scope);
+    try collectProjectGraph(io, allocator, &ctx.project_graph, &config, scope);
 
     // Collect task catalog
-    try collectTaskCatalog(allocator, &ctx, &config, scope);
+    try collectTaskCatalog(io, allocator, &ctx, &config, scope);
 
     // Collect toolchain info
     try collectToolchains(allocator, &ctx, &config);
 
     // Collect ownership mapping (from CODEOWNERS if exists)
-    try collectOwnership(allocator, &ctx);
+    try collectOwnership(io, allocator, &ctx);
 
     // Collect recent changes
-    try collectRecentChanges(allocator, &ctx);
+    try collectRecentChanges(io, allocator, &ctx);
 
     return ctx;
 }
 
 /// Collect project dependency graph
 fn collectProjectGraph(
+    io: std.Io,
     allocator: std.mem.Allocator,
     graph: *types.ProjectGraph,
     config: *const config_types.Config,
@@ -68,7 +71,7 @@ fn collectProjectGraph(
             const member_config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{member_path});
             defer allocator.free(member_config_path);
 
-            var member_config = config_loader.loadFromFile(allocator, member_config_path) catch continue;
+            var member_config = config_loader.loadFromFile(io, allocator, member_config_path) catch continue;
             defer member_config.deinit();
             {
 
@@ -88,7 +91,7 @@ fn collectProjectGraph(
         }
     } else {
         // Single project mode - add root project
-        const name = try getCurrentProjectName(allocator);
+        const name = try getCurrentProjectName(io, allocator);
         defer allocator.free(name);
 
         var node = try PackageNode.init(allocator, name, ".");
@@ -107,6 +110,7 @@ fn collectProjectGraph(
 
 /// Collect task catalog from workspace members
 fn collectTaskCatalog(
+    io: std.Io,
     allocator: std.mem.Allocator,
     ctx: *ProjectContext,
     config: *const config_types.Config,
@@ -130,7 +134,7 @@ fn collectTaskCatalog(
             const member_config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{member_path});
             defer allocator.free(member_config_path);
 
-            var member_config = config_loader.loadFromFile(allocator, member_config_path) catch continue;
+            var member_config = config_loader.loadFromFile(io, allocator, member_config_path) catch continue;
             defer member_config.deinit();
             {
 
@@ -161,7 +165,7 @@ fn collectTaskCatalog(
         }
     } else {
         // Single project mode
-        const name = try getCurrentProjectName(allocator);
+        const name = try getCurrentProjectName(io, allocator);
         defer allocator.free(name);
 
         var pkg_info = try PackageTaskInfo.init(allocator, name);
@@ -231,7 +235,7 @@ fn collectToolchains(
 }
 
 /// Collect ownership mapping from CODEOWNERS file
-fn collectOwnership(allocator: std.mem.Allocator, ctx: *ProjectContext) !void {
+fn collectOwnership(io: std.Io, allocator: std.mem.Allocator, ctx: *ProjectContext) !void {
     // Try to read CODEOWNERS file
     const codeowners_paths = [_][]const u8{
         ".github/CODEOWNERS",
@@ -240,10 +244,10 @@ fn collectOwnership(allocator: std.mem.Allocator, ctx: *ProjectContext) !void {
     };
 
     for (codeowners_paths) |path| {
-        const file = std.fs.cwd().openFile(path, .{}) catch continue;
-        defer file.close();
+        const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch continue;
+        defer file.close(io);
 
-        const content = file.readToEndAlloc(allocator, 1024 * 1024) catch continue;
+        const content = fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024) catch continue;
         defer allocator.free(content);
 
         // Parse CODEOWNERS format
@@ -256,7 +260,7 @@ fn collectOwnership(allocator: std.mem.Allocator, ctx: *ProjectContext) !void {
             var parts = std.mem.tokenizeAny(u8, trimmed, " \t");
             const file_path = parts.next() orelse continue;
 
-            var owners = std.ArrayList([]const u8){};
+            var owners = std.ArrayList([]const u8).empty;
             errdefer {
                 for (owners.items) |owner| {
                     allocator.free(owner);
@@ -284,7 +288,7 @@ fn collectOwnership(allocator: std.mem.Allocator, ctx: *ProjectContext) !void {
 }
 
 /// Collect recent changes from git
-fn collectRecentChanges(allocator: std.mem.Allocator, ctx: *ProjectContext) !void {
+fn collectRecentChanges(io: std.Io, allocator: std.mem.Allocator, ctx: *ProjectContext) !void {
     // Get recent commits (last 7 days by default)
     const days = ctx.recent_changes.time_range_days;
     const since_arg = try std.fmt.allocPrint(allocator, "--since={d} days ago", .{days});
@@ -292,16 +296,16 @@ fn collectRecentChanges(allocator: std.mem.Allocator, ctx: *ProjectContext) !voi
 
     const argv = [_][]const u8{ "git", "log", since_arg, "--oneline" };
 
-    var child = std.process.Child.init(&argv, allocator);
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Ignore;
+    var child = subprocess.spawn(io, allocator, .{
+        .argv = &argv,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    }) catch return; // Git not available or not a git repo
 
-    child.spawn() catch return; // Git not available or not a git repo
-
-    const stdout = child.stdout.?.readToEndAlloc(allocator, 10 * 1024 * 1024) catch return;
+    const stdout = fs_util.readToEndAlloc(io, child.stdout.?, allocator, 10 * 1024 * 1024) catch return;
     defer allocator.free(stdout);
 
-    _ = child.wait() catch return;
+    _ = child.wait(io) catch return;
 
     // Count commits
     var line_count: usize = 0;
@@ -315,30 +319,30 @@ fn collectRecentChanges(allocator: std.mem.Allocator, ctx: *ProjectContext) !voi
     ctx.recent_changes.commit_count = line_count;
 
     // Get affected files from git diff
-    collectAffectedFiles(allocator, ctx, @intCast(days)) catch {
+    collectAffectedFiles(io, allocator, ctx, @intCast(days)) catch {
         // If git diff fails, just continue without affected files
     };
 }
 
 /// Collect affected files from git diff
-fn collectAffectedFiles(allocator: std.mem.Allocator, ctx: *ProjectContext, days: u32) !void {
+fn collectAffectedFiles(io: std.Io, allocator: std.mem.Allocator, ctx: *ProjectContext, days: u32) !void {
     // Get changed files in the time range
     const since_arg = try std.fmt.allocPrint(allocator, "HEAD@{{'{d} days ago'}}", .{days});
     defer allocator.free(since_arg);
 
     const argv = [_][]const u8{ "git", "diff", "--name-only", since_arg, "HEAD" };
 
-    var child = std.process.Child.init(&argv, allocator);
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Ignore;
+    var child = try subprocess.spawn(io, allocator, .{
+        .argv = &argv,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    });
 
-    try child.spawn();
-
-    const stdout = try child.stdout.?.readToEndAlloc(allocator, 10 * 1024 * 1024);
+    const stdout = try fs_util.readToEndAlloc(io, child.stdout.?, allocator, 10 * 1024 * 1024);
     defer allocator.free(stdout);
 
-    const term = try child.wait();
-    if (term != .Exited or term.Exited != 0) {
+    const term = try child.wait(io);
+    if (term != .exited or term.exited != 0) {
         return error.GitDiffFailed;
     }
 
@@ -355,37 +359,37 @@ fn collectAffectedFiles(allocator: std.mem.Allocator, ctx: *ProjectContext, days
 }
 
 /// Get current project name from directory or git
-fn getCurrentProjectName(allocator: std.mem.Allocator) ![]const u8 {
+fn getCurrentProjectName(io: std.Io, allocator: std.mem.Allocator) ![]const u8 {
     // Try to get from git remote
     const argv = [_][]const u8{ "git", "remote", "get-url", "origin" };
 
-    var child = std.process.Child.init(&argv, allocator);
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Ignore;
+    var child = subprocess.spawn(io, allocator, .{
+        .argv = &argv,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    }) catch return allocator.dupe(u8, "unknown");
 
-    child.spawn() catch return allocator.dupe(u8, "unknown");
-
-    const stdout = child.stdout.?.readToEndAlloc(allocator, 1024) catch {
-        _ = child.wait() catch {};
+    const stdout = fs_util.readToEndAlloc(io, child.stdout.?, allocator, 1024) catch {
+        _ = child.wait(io) catch {};
         return allocator.dupe(u8, "unknown");
     };
     defer allocator.free(stdout);
 
-    _ = child.wait() catch return allocator.dupe(u8, "unknown");
+    _ = child.wait(io) catch return allocator.dupe(u8, "unknown");
 
-        // Parse repo name from URL
-        // e.g., git@github.com:user/repo.git -> repo
-        const trimmed = std.mem.trim(u8, stdout, " \t\r\n");
-        if (std.mem.lastIndexOfScalar(u8, trimmed, '/')) |slash_idx| {
-            const after_slash = trimmed[slash_idx + 1 ..];
-            if (std.mem.endsWith(u8, after_slash, ".git")) {
-                return allocator.dupe(u8, after_slash[0 .. after_slash.len - 4]);
-            }
-            return allocator.dupe(u8, after_slash);
+    // Parse repo name from URL
+    // e.g., git@github.com:user/repo.git -> repo
+    const trimmed = std.mem.trim(u8, stdout, " \t\r\n");
+    if (std.mem.lastIndexOfScalar(u8, trimmed, '/')) |slash_idx| {
+        const after_slash = trimmed[slash_idx + 1 ..];
+        if (std.mem.endsWith(u8, after_slash, ".git")) {
+            return allocator.dupe(u8, after_slash[0 .. after_slash.len - 4]);
         }
+        return allocator.dupe(u8, after_slash);
+    }
 
     // Fallback to current directory name
-    const cwd = std.fs.cwd().realpathAlloc(allocator, ".") catch return allocator.dupe(u8, "unknown");
+    const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch return allocator.dupe(u8, "unknown");
     defer allocator.free(cwd);
 
     const basename = std.fs.path.basename(cwd);
@@ -406,10 +410,11 @@ test "generateContext basic" {
 }
 
 test "getCurrentProjectName from git repository" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // This test runs in a git repo (zr itself), so it should extract the name
-    const name = try getCurrentProjectName(allocator);
+    const name = try getCurrentProjectName(io, allocator);
     defer allocator.free(name);
 
     // Should not be "unknown" since we're in a git repo

@@ -4,6 +4,7 @@
 // All 9 MCP tools have real implementations
 
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const list = @import("../cli/list.zig");
 const show = @import("../cli/show.zig");
 const validate = @import("../cli/validate.zig");
@@ -27,28 +28,29 @@ pub const ToolResult = struct {
 
 /// Handle MCP tool call
 pub fn handleTool(
+    io: std.Io,
     allocator: std.mem.Allocator,
     tool_name: []const u8,
     params_json: ?[]const u8,
 ) !ToolResult {
     if (std.mem.eql(u8, tool_name, "run_task")) {
-        return try handleRunTask(allocator, params_json orelse "{}");
+        return try handleRunTask(io, allocator, params_json orelse "{}");
     } else if (std.mem.eql(u8, tool_name, "list_tasks")) {
-        return try handleListTasks(allocator, params_json orelse "{}");
+        return try handleListTasks(io, allocator, params_json orelse "{}");
     } else if (std.mem.eql(u8, tool_name, "show_task")) {
-        return try handleShowTask(allocator, params_json orelse "{}");
+        return try handleShowTask(io, allocator, params_json orelse "{}");
     } else if (std.mem.eql(u8, tool_name, "validate_config")) {
-        return try handleValidateConfig(allocator, params_json orelse "{}");
+        return try handleValidateConfig(io, allocator, params_json orelse "{}");
     } else if (std.mem.eql(u8, tool_name, "show_graph")) {
-        return try handleShowGraph(allocator, params_json orelse "{}");
+        return try handleShowGraph(io, allocator, params_json orelse "{}");
     } else if (std.mem.eql(u8, tool_name, "run_workflow")) {
-        return try handleRunWorkflow(allocator, params_json orelse "{}");
+        return try handleRunWorkflow(io, allocator, params_json orelse "{}");
     } else if (std.mem.eql(u8, tool_name, "task_history")) {
-        return try handleTaskHistory(allocator, params_json orelse "{}");
+        return try handleTaskHistory(io, allocator, params_json orelse "{}");
     } else if (std.mem.eql(u8, tool_name, "estimate_duration")) {
-        return try handleEstimateDuration(allocator, params_json orelse "{}");
+        return try handleEstimateDuration(io, allocator, params_json orelse "{}");
     } else if (std.mem.eql(u8, tool_name, "generate_config")) {
-        return try handleGenerateConfig(allocator, params_json orelse "{}");
+        return try handleGenerateConfig(io, allocator, params_json orelse "{}");
     }
 
     return error.MethodNotFound;
@@ -87,14 +89,14 @@ fn parseStringParam(params_json: []const u8, field_name: []const u8, default_val
 fn createBufferedWriter(buf: *std.ArrayList(u8)) std.io.FixedBufferStream([]u8) {
     // Use a FixedBufferStream to write to a dynamically growing buffer
     // We'll use the ArrayList's internal buffer
-    return std.io.fixedBufferStream(@as([]u8, buf.items[0.. buf.items.len]));
+    return std.io.fixedBufferStream(@as([]u8, buf.items[0..buf.items.len]));
 }
 
 // ────────────────────────────────────────────────────────────────────────────
 // Individual tool handlers
 // ────────────────────────────────────────────────────────────────────────────
 
-fn handleListTasks(allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleListTasks(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
     const config_path = parseStringParam(params_json, "config_path", "zr.toml");
     const filter_pattern_str = parseStringParam(params_json, "filter_pattern", "");
     const filter_pattern = if (filter_pattern_str.len > 0) filter_pattern_str else null;
@@ -106,18 +108,19 @@ fn handleListTasks(allocator: std.mem.Allocator, params_json: []const u8) !ToolR
     const stdout_path = "mcp_stdout.txt";
     const stderr_path = "mcp_stderr.txt";
 
-    const stdout_file = try tmp_dir.dir.createFile(stdout_path, .{ .read = true });
-    defer stdout_file.close();
-    const stderr_file = try tmp_dir.dir.createFile(stderr_path, .{ .read = true });
-    defer stderr_file.close();
+    const stdout_file = try tmp_dir.dir.createFile(io, stdout_path, .{ .read = true });
+    defer stdout_file.close(io);
+    const stderr_file = try tmp_dir.dir.createFile(io, stderr_path, .{ .read = true });
+    defer stderr_file.close(io);
 
     var stdout_buf: [8192]u8 = undefined;
     var stderr_buf: [4096]u8 = undefined;
-    var stdout_writer = stdout_file.writer(&stdout_buf);
-    var stderr_writer = stderr_file.writer(&stderr_buf);
+    var stdout_writer = stdout_file.writer(io, &stdout_buf);
+    var stderr_writer = stderr_file.writer(io, &stderr_buf);
 
     // Call real CLI function with JSON output enabled
     const exit_code = list.cmdList(
+        io,
         allocator,
         config_path,
         true, // json_output = true
@@ -158,7 +161,7 @@ fn handleListTasks(allocator: std.mem.Allocator, params_json: []const u8) !ToolR
 
     // Read back the output
     try stdout_file.seekTo(0);
-    const output = try stdout_file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+    const output = try fs_util.readToEndAlloc(io, stdout_file, allocator, 1024 * 1024); // 1MB max
     errdefer allocator.free(output);
 
     // cmdList returns JSON directly, so just return it
@@ -170,7 +173,7 @@ fn handleListTasks(allocator: std.mem.Allocator, params_json: []const u8) !ToolR
     } else {
         allocator.free(output);
         try stderr_file.seekTo(0);
-        const err_output = try stderr_file.readToEndAlloc(allocator, 64 * 1024); // 64KB max
+        const err_output = try fs_util.readToEndAlloc(io, stderr_file, allocator, 64 * 1024); // 64KB max
         defer allocator.free(err_output);
 
         const error_json = try std.fmt.allocPrint(allocator,
@@ -180,7 +183,7 @@ fn handleListTasks(allocator: std.mem.Allocator, params_json: []const u8) !ToolR
     }
 }
 
-fn handleShowTask(allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleShowTask(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
     const task_name = parseStringParam(params_json, "task", "");
     const config_path = parseStringParam(params_json, "config_path", "zr.toml");
 
@@ -198,18 +201,19 @@ fn handleShowTask(allocator: std.mem.Allocator, params_json: []const u8) !ToolRe
     const stdout_path = "mcp_stdout.txt";
     const stderr_path = "mcp_stderr.txt";
 
-    const stdout_file = try tmp_dir.dir.createFile(stdout_path, .{ .read = true });
-    defer stdout_file.close();
-    const stderr_file = try tmp_dir.dir.createFile(stderr_path, .{ .read = true });
-    defer stderr_file.close();
+    const stdout_file = try tmp_dir.dir.createFile(io, stdout_path, .{ .read = true });
+    defer stdout_file.close(io);
+    const stderr_file = try tmp_dir.dir.createFile(io, stderr_path, .{ .read = true });
+    defer stderr_file.close(io);
 
     var stdout_buf: [8192]u8 = undefined;
     var stderr_buf: [4096]u8 = undefined;
-    var stdout_writer = stdout_file.writer(&stdout_buf);
-    var stderr_writer = stderr_file.writer(&stderr_buf);
+    var stdout_writer = stdout_file.writer(io, &stdout_buf);
+    var stderr_writer = stderr_file.writer(io, &stderr_buf);
 
     const output_opts = show.ShowOutputOptions{};
     const exit_code = show.cmdShow(
+        io,
         allocator,
         task_name,
         config_path,
@@ -231,11 +235,11 @@ fn handleShowTask(allocator: std.mem.Allocator, params_json: []const u8) !ToolRe
 
     if (exit_code == 0) {
         try stdout_file.seekTo(0);
-        const output_text = try stdout_file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+        const output_text = try fs_util.readToEndAlloc(io, stdout_file, allocator, 1024 * 1024); // 1MB max
         defer allocator.free(output_text);
 
         // Simple JSON escaping for newlines and quotes
-        var escaped = std.ArrayList(u8){};
+        var escaped = std.ArrayList(u8).empty;
         defer escaped.deinit(allocator);
         for (output_text) |c| {
             switch (c) {
@@ -262,7 +266,7 @@ fn handleShowTask(allocator: std.mem.Allocator, params_json: []const u8) !ToolRe
 
 // Stub implementations for remaining handlers (to be implemented in future commits)
 
-fn handleRunTask(allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleRunTask(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
     const task_name = parseStringParam(params_json, "task", "");
     const config_path = parseStringParam(params_json, "config_path", "zr.toml");
 
@@ -280,15 +284,15 @@ fn handleRunTask(allocator: std.mem.Allocator, params_json: []const u8) !ToolRes
     const stdout_path = "mcp_stdout.txt";
     const stderr_path = "mcp_stderr.txt";
 
-    const stdout_file = try tmp_dir.dir.createFile(stdout_path, .{ .read = true });
-    defer stdout_file.close();
-    const stderr_file = try tmp_dir.dir.createFile(stderr_path, .{ .read = true });
-    defer stderr_file.close();
+    const stdout_file = try tmp_dir.dir.createFile(io, stdout_path, .{ .read = true });
+    defer stdout_file.close(io);
+    const stderr_file = try tmp_dir.dir.createFile(io, stderr_path, .{ .read = true });
+    defer stderr_file.close(io);
 
     var stdout_buf: [8192]u8 = undefined;
     var stderr_buf: [4096]u8 = undefined;
-    var stdout_writer = stdout_file.writer(&stdout_buf);
-    var stderr_writer = stderr_file.writer(&stderr_buf);
+    var stdout_writer = stdout_file.writer(io, &stdout_buf);
+    var stderr_writer = stderr_file.writer(io, &stderr_buf);
 
     // Call run command
     var empty_params = std.StringHashMap([]const u8).init(allocator);
@@ -296,20 +300,21 @@ fn handleRunTask(allocator: std.mem.Allocator, params_json: []const u8) !ToolRes
     var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
     defer empty_cli_env.deinit();
     const exit_code = run.cmdRun(
+        io,
         allocator,
         task_name,
-        null,  // profile_name
+        null, // profile_name
         false, // dry_run
         false, // force_run
-        0,     // max_jobs (0 = use all cores)
+        0, // max_jobs (0 = use all cores)
         config_path,
         false, // json_output
         false, // monitor
         &stdout_writer.interface,
         &stderr_writer.interface,
         false, // use_color
-        null,  // task_control
-        .{},   // filter_options
+        null, // task_control
+        .{}, // filter_options
         false, // silent_override
         false, // show_env
         empty_params,
@@ -340,11 +345,11 @@ fn handleRunTask(allocator: std.mem.Allocator, params_json: []const u8) !ToolRes
 
     if (exit_code == 0) {
         try stdout_file.seekTo(0);
-        const output_text = try stdout_file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+        const output_text = try fs_util.readToEndAlloc(io, stdout_file, allocator, 1024 * 1024); // 1MB max
         defer allocator.free(output_text);
 
         // Escape output for JSON
-        var escaped = std.ArrayList(u8){};
+        var escaped = std.ArrayList(u8).empty;
         defer escaped.deinit(allocator);
         for (output_text) |c| {
             switch (c) {
@@ -363,7 +368,7 @@ fn handleRunTask(allocator: std.mem.Allocator, params_json: []const u8) !ToolRes
         return ToolResult{ .json = result_json, .exit_code = exit_code };
     } else {
         try stderr_file.seekTo(0);
-        const err_output = try stderr_file.readToEndAlloc(allocator, 64 * 1024); // 64KB max
+        const err_output = try fs_util.readToEndAlloc(io, stderr_file, allocator, 64 * 1024); // 64KB max
         defer allocator.free(err_output);
 
         const error_json = try std.fmt.allocPrint(allocator,
@@ -373,7 +378,7 @@ fn handleRunTask(allocator: std.mem.Allocator, params_json: []const u8) !ToolRes
     }
 }
 
-fn handleValidateConfig(allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleValidateConfig(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
     const config_path = parseStringParam(params_json, "config_path", "zr.toml");
 
     // Create temporary file for stdout/stderr
@@ -383,17 +388,18 @@ fn handleValidateConfig(allocator: std.mem.Allocator, params_json: []const u8) !
     const stdout_path = "mcp_stdout.txt";
     const stderr_path = "mcp_stderr.txt";
 
-    const stdout_file = try tmp_dir.dir.createFile(stdout_path, .{ .read = true });
-    defer stdout_file.close();
-    const stderr_file = try tmp_dir.dir.createFile(stderr_path, .{ .read = true });
-    defer stderr_file.close();
+    const stdout_file = try tmp_dir.dir.createFile(io, stdout_path, .{ .read = true });
+    defer stdout_file.close(io);
+    const stderr_file = try tmp_dir.dir.createFile(io, stderr_path, .{ .read = true });
+    defer stderr_file.close(io);
 
     var stdout_buf: [8192]u8 = undefined;
     var stderr_buf: [4096]u8 = undefined;
-    var stdout_writer = stdout_file.writer(&stdout_buf);
-    var stderr_writer = stderr_file.writer(&stderr_buf);
+    var stdout_writer = stdout_file.writer(io, &stdout_buf);
+    var stderr_writer = stderr_file.writer(io, &stderr_buf);
 
     const exit_code = validate.cmdValidate(
+        io,
         allocator,
         config_path,
         .{ .strict = false, .show_schema = false },
@@ -418,11 +424,11 @@ fn handleValidateConfig(allocator: std.mem.Allocator, params_json: []const u8) !
         return ToolResult{ .json = result_json, .exit_code = exit_code };
     } else {
         try stderr_file.seekTo(0);
-        const err_output = try stderr_file.readToEndAlloc(allocator, 64 * 1024); // 64KB max
+        const err_output = try fs_util.readToEndAlloc(io, stderr_file, allocator, 64 * 1024); // 64KB max
         defer allocator.free(err_output);
 
         // Escape the error output for JSON
-        var escaped = std.ArrayList(u8){};
+        var escaped = std.ArrayList(u8).empty;
         defer escaped.deinit(allocator);
         for (err_output) |c| {
             switch (c) {
@@ -442,7 +448,7 @@ fn handleValidateConfig(allocator: std.mem.Allocator, params_json: []const u8) !
     }
 }
 
-fn handleShowGraph(allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleShowGraph(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
     const config_path = parseStringParam(params_json, "config_path", "zr.toml");
     const format_str = parseStringParam(params_json, "format", "ascii");
 
@@ -453,15 +459,15 @@ fn handleShowGraph(allocator: std.mem.Allocator, params_json: []const u8) !ToolR
     const stdout_path = "mcp_stdout.txt";
     const stderr_path = "mcp_stderr.txt";
 
-    const stdout_file = try tmp_dir.dir.createFile(stdout_path, .{ .read = true });
-    defer stdout_file.close();
-    const stderr_file = try tmp_dir.dir.createFile(stderr_path, .{ .read = true });
-    defer stderr_file.close();
+    const stdout_file = try tmp_dir.dir.createFile(io, stdout_path, .{ .read = true });
+    defer stdout_file.close(io);
+    const stderr_file = try tmp_dir.dir.createFile(io, stderr_path, .{ .read = true });
+    defer stderr_file.close(io);
 
     var stdout_buf: [8192]u8 = undefined;
     var stderr_buf: [4096]u8 = undefined;
-    var stdout_writer = stdout_file.writer(&stdout_buf);
-    var stderr_writer = stderr_file.writer(&stderr_buf);
+    var stdout_writer = stdout_file.writer(io, &stdout_buf);
+    var stderr_writer = stderr_file.writer(io, &stderr_buf);
 
     // Build args array with format flag
     const format_arg = try std.fmt.allocPrint(allocator, "--format={s}", .{format_str});
@@ -471,6 +477,7 @@ fn handleShowGraph(allocator: std.mem.Allocator, params_json: []const u8) !ToolR
     const args = [_][]const u8{ format_arg, config_arg };
 
     const exit_code = graph.graphCommand(
+        io,
         allocator,
         &args,
         &stdout_writer.interface,
@@ -489,11 +496,11 @@ fn handleShowGraph(allocator: std.mem.Allocator, params_json: []const u8) !ToolR
 
     if (exit_code == 0) {
         try stdout_file.seekTo(0);
-        const output_text = try stdout_file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+        const output_text = try fs_util.readToEndAlloc(io, stdout_file, allocator, 1024 * 1024); // 1MB max
         defer allocator.free(output_text);
 
         // Escape the graph output for JSON
-        var escaped = std.ArrayList(u8){};
+        var escaped = std.ArrayList(u8).empty;
         defer escaped.deinit(allocator);
         for (output_text) |c| {
             switch (c) {
@@ -512,7 +519,7 @@ fn handleShowGraph(allocator: std.mem.Allocator, params_json: []const u8) !ToolR
         return ToolResult{ .json = result_json, .exit_code = exit_code };
     } else {
         try stderr_file.seekTo(0);
-        const err_output = try stderr_file.readToEndAlloc(allocator, 64 * 1024); // 64KB max
+        const err_output = try fs_util.readToEndAlloc(io, stderr_file, allocator, 64 * 1024); // 64KB max
         defer allocator.free(err_output);
 
         const error_json = try std.fmt.allocPrint(allocator,
@@ -522,7 +529,7 @@ fn handleShowGraph(allocator: std.mem.Allocator, params_json: []const u8) !ToolR
     }
 }
 
-fn handleRunWorkflow(allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleRunWorkflow(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
     const workflow_name = parseStringParam(params_json, "workflow", "");
     const config_path = parseStringParam(params_json, "config_path", "zr.toml");
 
@@ -540,29 +547,30 @@ fn handleRunWorkflow(allocator: std.mem.Allocator, params_json: []const u8) !Too
     const stdout_path = "mcp_stdout.txt";
     const stderr_path = "mcp_stderr.txt";
 
-    const stdout_file = try tmp_dir.dir.createFile(stdout_path, .{ .read = true });
-    defer stdout_file.close();
-    const stderr_file = try tmp_dir.dir.createFile(stderr_path, .{ .read = true });
-    defer stderr_file.close();
+    const stdout_file = try tmp_dir.dir.createFile(io, stdout_path, .{ .read = true });
+    defer stdout_file.close(io);
+    const stderr_file = try tmp_dir.dir.createFile(io, stderr_path, .{ .read = true });
+    defer stderr_file.close(io);
 
     var stdout_buf: [8192]u8 = undefined;
     var stderr_buf: [4096]u8 = undefined;
-    var stdout_writer = stdout_file.writer(&stdout_buf);
-    var stderr_writer = stderr_file.writer(&stderr_buf);
+    var stdout_writer = stdout_file.writer(io, &stdout_buf);
+    var stderr_writer = stderr_file.writer(io, &stderr_buf);
 
     // Call workflow command
     const exit_code = run.cmdWorkflow(
+        io,
         allocator,
         workflow_name,
-        null,  // profile_name
+        null, // profile_name
         false, // dry_run
-        0,     // max_jobs (0 = use all cores)
+        0, // max_jobs (0 = use all cores)
         config_path,
         false, // matrix_show
         &stdout_writer.interface,
         &stderr_writer.interface,
         false, // use_color
-        .{},   // filter_options
+        .{}, // filter_options
         false, // silent_override
         &.{},
     ) catch |err| {
@@ -578,11 +586,11 @@ fn handleRunWorkflow(allocator: std.mem.Allocator, params_json: []const u8) !Too
 
     if (exit_code == 0) {
         try stdout_file.seekTo(0);
-        const output_text = try stdout_file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+        const output_text = try fs_util.readToEndAlloc(io, stdout_file, allocator, 1024 * 1024); // 1MB max
         defer allocator.free(output_text);
 
         // Escape output for JSON
-        var escaped = std.ArrayList(u8){};
+        var escaped = std.ArrayList(u8).empty;
         defer escaped.deinit(allocator);
         for (output_text) |c| {
             switch (c) {
@@ -601,7 +609,7 @@ fn handleRunWorkflow(allocator: std.mem.Allocator, params_json: []const u8) !Too
         return ToolResult{ .json = result_json, .exit_code = exit_code };
     } else {
         try stderr_file.seekTo(0);
-        const err_output = try stderr_file.readToEndAlloc(allocator, 64 * 1024); // 64KB max
+        const err_output = try fs_util.readToEndAlloc(io, stderr_file, allocator, 64 * 1024); // 64KB max
         defer allocator.free(err_output);
 
         const error_json = try std.fmt.allocPrint(allocator,
@@ -611,7 +619,7 @@ fn handleRunWorkflow(allocator: std.mem.Allocator, params_json: []const u8) !Too
     }
 }
 
-fn handleTaskHistory(allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleTaskHistory(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
     _ = params_json; // history doesn't take parameters
 
     // Create temporary file for stdout/stderr
@@ -621,18 +629,19 @@ fn handleTaskHistory(allocator: std.mem.Allocator, params_json: []const u8) !Too
     const stdout_path = "mcp_stdout.txt";
     const stderr_path = "mcp_stderr.txt";
 
-    const stdout_file = try tmp_dir.dir.createFile(stdout_path, .{ .read = true });
-    defer stdout_file.close();
-    const stderr_file = try tmp_dir.dir.createFile(stderr_path, .{ .read = true });
-    defer stderr_file.close();
+    const stdout_file = try tmp_dir.dir.createFile(io, stdout_path, .{ .read = true });
+    defer stdout_file.close(io);
+    const stderr_file = try tmp_dir.dir.createFile(io, stderr_path, .{ .read = true });
+    defer stderr_file.close(io);
 
     var stdout_buf: [8192]u8 = undefined;
     var stderr_buf: [4096]u8 = undefined;
-    var stdout_writer = stdout_file.writer(&stdout_buf);
-    var stderr_writer = stderr_file.writer(&stderr_buf);
+    var stdout_writer = stdout_file.writer(io, &stdout_buf);
+    var stderr_writer = stderr_file.writer(io, &stderr_buf);
 
     // Call history command with JSON output
     const exit_code = run.cmdHistory(
+        io,
         allocator,
         &.{}, // no extra args
         true, // json_output
@@ -652,7 +661,7 @@ fn handleTaskHistory(allocator: std.mem.Allocator, params_json: []const u8) !Too
 
     if (exit_code == 0) {
         try stdout_file.seekTo(0);
-        const output_text = try stdout_file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+        const output_text = try fs_util.readToEndAlloc(io, stdout_file, allocator, 1024 * 1024); // 1MB max
         defer allocator.free(output_text);
 
         // History already returns JSON, so just wrap it in success envelope
@@ -668,7 +677,7 @@ fn handleTaskHistory(allocator: std.mem.Allocator, params_json: []const u8) !Too
     }
 }
 
-fn handleEstimateDuration(allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleEstimateDuration(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
     const task_name = parseStringParam(params_json, "task", "");
     const config_path = parseStringParam(params_json, "config_path", "zr.toml");
 
@@ -686,18 +695,19 @@ fn handleEstimateDuration(allocator: std.mem.Allocator, params_json: []const u8)
     const stdout_path = "mcp_stdout.txt";
     const stderr_path = "mcp_stderr.txt";
 
-    const stdout_file = try tmp_dir.dir.createFile(stdout_path, .{ .read = true });
-    defer stdout_file.close();
-    const stderr_file = try tmp_dir.dir.createFile(stderr_path, .{ .read = true });
-    defer stderr_file.close();
+    const stdout_file = try tmp_dir.dir.createFile(io, stdout_path, .{ .read = true });
+    defer stdout_file.close(io);
+    const stderr_file = try tmp_dir.dir.createFile(io, stderr_path, .{ .read = true });
+    defer stderr_file.close(io);
 
     var stdout_buf: [8192]u8 = undefined;
     var stderr_buf: [4096]u8 = undefined;
-    var stdout_writer = stdout_file.writer(&stdout_buf);
-    var stderr_writer = stderr_file.writer(&stderr_buf);
+    var stdout_writer = stdout_file.writer(io, &stdout_buf);
+    var stderr_writer = stderr_file.writer(io, &stderr_buf);
 
     // Call estimate command with JSON output
     const exit_code = estimate.cmdEstimate(
+        io,
         allocator,
         task_name,
         config_path,
@@ -719,7 +729,7 @@ fn handleEstimateDuration(allocator: std.mem.Allocator, params_json: []const u8)
 
     if (exit_code == 0) {
         try stdout_file.seekTo(0);
-        const output_text = try stdout_file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+        const output_text = try fs_util.readToEndAlloc(io, stdout_file, allocator, 1024 * 1024); // 1MB max
         defer allocator.free(output_text);
 
         // Estimate already returns JSON, so just wrap it in success envelope
@@ -735,7 +745,7 @@ fn handleEstimateDuration(allocator: std.mem.Allocator, params_json: []const u8)
     }
 }
 
-fn handleGenerateConfig(allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
+fn handleGenerateConfig(io: std.Io, allocator: std.mem.Allocator, params_json: []const u8) !ToolResult {
     _ = params_json; // generate_config uses current directory, no params needed
 
     // Create temporary file for stdout/stderr
@@ -745,20 +755,21 @@ fn handleGenerateConfig(allocator: std.mem.Allocator, params_json: []const u8) !
     const stdout_path = "mcp_stdout.txt";
     const stderr_path = "mcp_stderr.txt";
 
-    const stdout_file = try tmp_dir.dir.createFile(stdout_path, .{ .read = true });
-    defer stdout_file.close();
-    const stderr_file = try tmp_dir.dir.createFile(stderr_path, .{ .read = true });
-    defer stderr_file.close();
+    const stdout_file = try tmp_dir.dir.createFile(io, stdout_path, .{ .read = true });
+    defer stdout_file.close(io);
+    const stderr_file = try tmp_dir.dir.createFile(io, stderr_path, .{ .read = true });
+    defer stderr_file.close(io);
 
     var stdout_buf: [8192]u8 = undefined;
     var stderr_buf: [4096]u8 = undefined;
-    var stdout_writer = stdout_file.writer(&stdout_buf);
-    var stderr_writer = stderr_file.writer(&stderr_buf);
+    var stdout_writer = stdout_file.writer(io, &stdout_buf);
+    var stderr_writer = stderr_file.writer(io, &stderr_buf);
 
     // Call init command with detect mode
     const exit_code = init_cli.cmdInit(
+        io,
         allocator,
-        std.fs.cwd(),
+        std.Io.Dir.cwd(),
         true, // detect_mode
         .none, // migrate_mode
         false, // dry_run
@@ -778,11 +789,11 @@ fn handleGenerateConfig(allocator: std.mem.Allocator, params_json: []const u8) !
 
     if (exit_code == 0) {
         try stdout_file.seekTo(0);
-        const output_text = try stdout_file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+        const output_text = try fs_util.readToEndAlloc(io, stdout_file, allocator, 1024 * 1024); // 1MB max
         defer allocator.free(output_text);
 
         // Escape output for JSON
-        var escaped = std.ArrayList(u8){};
+        var escaped = std.ArrayList(u8).empty;
         defer escaped.deinit(allocator);
         for (output_text) |c| {
             switch (c) {
@@ -801,7 +812,7 @@ fn handleGenerateConfig(allocator: std.mem.Allocator, params_json: []const u8) !
         return ToolResult{ .json = result_json, .exit_code = exit_code };
     } else {
         try stderr_file.seekTo(0);
-        const err_output = try stderr_file.readToEndAlloc(allocator, 64 * 1024); // 64KB max
+        const err_output = try fs_util.readToEndAlloc(io, stderr_file, allocator, 64 * 1024); // 64KB max
         defer allocator.free(err_output);
 
         const error_json = try allocator.dupe(u8,
@@ -816,16 +827,18 @@ fn handleGenerateConfig(allocator: std.mem.Allocator, params_json: []const u8) !
 // ────────────────────────────────────────────────────────────────────────────
 
 test "handleTool: unknown tool returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    try std.testing.expectError(error.MethodNotFound, handleTool(allocator, "unknown_tool", null));
+    try std.testing.expectError(error.MethodNotFound, handleTool(io, allocator, "unknown_tool", null));
 }
 
 test "handleTool: list_tasks calls real implementation" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Note: Will fail without a real zr.toml, but that's expected in test environment
     // The test verifies the handler doesn't crash and returns proper error JSON
-    var result = handleTool(allocator, "list_tasks", null) catch |err| {
+    var result = handleTool(io, allocator, "list_tasks", null) catch |err| {
         // Expected to fail - just verify it's a known error type
         try std.testing.expect(err == error.OutOfMemory or err == error.FileNotFound or err == error.AccessDenied);
         return;
@@ -838,9 +851,10 @@ test "handleTool: list_tasks calls real implementation" {
 }
 
 test "handleTool: show_task requires task parameter" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var result = try handleTool(allocator, "show_task", "{}");
+    var result = try handleTool(io, allocator, "show_task", "{}");
     defer result.deinit(allocator);
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
@@ -848,6 +862,7 @@ test "handleTool: show_task requires task parameter" {
 }
 
 test "handleTool: all handlers implemented" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // All 9 MCP tools should now have real implementations
@@ -867,7 +882,7 @@ test "handleTool: all handlers implemented" {
 
     for (all_tools) |tool_name| {
         // Call handler - it may fail (FileNotFound, etc.) which is expected
-        var result = handleTool(allocator, tool_name, null) catch |err| {
+        var result = handleTool(io, allocator, tool_name, null) catch |err| {
             // Expected errors in test environment (no zr.toml, no history, etc.)
             try std.testing.expect(
                 err == error.OutOfMemory or

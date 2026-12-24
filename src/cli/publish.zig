@@ -1,4 +1,5 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
 const config_mod = @import("../config/types.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../versioning/types.zig");
@@ -9,6 +10,7 @@ const common = @import("common.zig");
 const output = @import("../output/color.zig");
 
 pub fn cmdPublish(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.io.Writer,
@@ -75,7 +77,7 @@ pub fn cmdPublish(
     }
 
     // Load config
-    const cfg = loader.loadFromFile(allocator, config_path) catch |err| {
+    const cfg = loader.loadFromFile(io, allocator, config_path) catch |err| {
         try output.printError(ew, use_color, "[Publish]: Failed to load config from {s}\n\n  Error: {s}\n  Hint: Check that {s} exists and is valid TOML\n", .{ config_path, @errorName(err), config_path });
         return 1;
     };
@@ -102,7 +104,7 @@ pub fn cmdPublish(
     defer if (package_name != null) allocator.free(pkg_json_path);
 
     // Read current version
-    const current_version = bump.readPackageJsonVersion(allocator, pkg_json_path) catch |err| {
+    const current_version = bump.readPackageJsonVersion(io, allocator, pkg_json_path) catch |err| {
         try output.printError(ew, use_color, "[Publish]: Failed to read {s}\n\n  Error: {s}\n  Hint: Ensure {s} exists and contains a valid version field\n", .{ pkg_json_path, @errorName(err), pkg_json_path });
         return 1;
     };
@@ -119,7 +121,7 @@ pub fn cmdPublish(
             const ref = since_ref orelse try std.fmt.allocPrint(allocator, "v{s}", .{current_version});
             defer if (since_ref == null) allocator.free(ref);
 
-            var commits = try conventional.getCommitsSince(allocator, ref);
+            var commits = try conventional.getCommitsSince(io, allocator, ref);
             defer {
                 for (commits.items) |*c| c.deinit();
                 commits.deinit(allocator);
@@ -156,7 +158,7 @@ pub fn cmdPublish(
     }
 
     // Update package.json
-    try bump.writePackageJsonVersion(allocator, pkg_json_path, new_version);
+    try bump.writePackageJsonVersion(io, allocator, pkg_json_path, new_version);
     try output.printSuccess(w, use_color, "Updated {s}\n", .{pkg_json_path});
 
     // Generate and update CHANGELOG.md
@@ -164,17 +166,17 @@ pub fn cmdPublish(
         const ref = since_ref orelse try std.fmt.allocPrint(allocator, "v{s}", .{current_version});
         defer if (since_ref == null) allocator.free(ref);
 
-        var commits = try conventional.getCommitsSince(allocator, ref);
+        var commits = try conventional.getCommitsSince(io, allocator, ref);
         defer {
             for (commits.items) |*c| c.deinit();
             commits.deinit(allocator);
         }
 
         if (commits.items.len > 0) {
-            const changelog_section = try changelog.generateChangelog(allocator, new_version, commits.items, null);
+            const changelog_section = try changelog.generateChangelog(io, allocator, new_version, commits.items, null);
             defer allocator.free(changelog_section);
 
-            try changelog.prependToChangelog(allocator, changelog_path, changelog_section);
+            try changelog.prependToChangelog(io, allocator, changelog_path, changelog_section);
             try output.printSuccess(w, use_color, "Updated {s}\n", .{changelog_path});
         }
     }
@@ -183,8 +185,7 @@ pub fn cmdPublish(
     const tag_name = try std.fmt.allocPrint(allocator, "v{s}", .{new_version});
     defer allocator.free(tag_name);
 
-    const tag_result = std.process.Child.run(.{
-        .allocator = allocator,
+    const tag_result = subprocess.run(io, allocator, .{
         .argv = &[_][]const u8{ "git", "tag", tag_name },
     }) catch |err| {
         try output.printError(ew, use_color, "[Publish]: Failed to create git tag\n\n  Error: {s}\n", .{@errorName(err)});
@@ -195,7 +196,7 @@ pub fn cmdPublish(
         allocator.free(tag_result.stderr);
     }
 
-    if (tag_result.term.Exited != 0) {
+    if (tag_result.term.exited != 0) {
         try output.printWarning(w, use_color, "Failed to create git tag: {s}\n", .{tag_result.stderr});
     } else {
         try output.printSuccess(w, use_color, "Created git tag {s}\n", .{tag_name});
@@ -247,6 +248,7 @@ fn printPublishHelp(w: *std.io.Writer, ew: *std.io.Writer, use_color: bool) !voi
 }
 
 test "cmdPublish help does not error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
@@ -255,11 +257,12 @@ test "cmdPublish help does not error" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const args = [_][]const u8{"--help"};
-    const exit_code = try cmdPublish(allocator, &args, &out_w, &err_w, false);
+    const exit_code = try cmdPublish(io, allocator, &args, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }
 
 test "cmdPublish handles invalid options gracefully" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
@@ -268,11 +271,12 @@ test "cmdPublish handles invalid options gracefully" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const invalid_args = [_][]const u8{"--invalid-option"};
-    const exit_code = try cmdPublish(allocator, &invalid_args, &out_w, &err_w, false);
+    const exit_code = try cmdPublish(io, allocator, &invalid_args, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), exit_code);
 }
 
 test "cmdPublish handles missing option values" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
@@ -282,27 +286,27 @@ test "cmdPublish handles missing option values" {
 
     // Test missing bump value (prints error and returns)
     const missing_bump = [_][]const u8{"--bump"};
-    const exit_code1 = try cmdPublish(allocator, &missing_bump, &out_w, &err_w, false);
+    const exit_code1 = try cmdPublish(io, allocator, &missing_bump, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), exit_code1);
 
     // Test missing package value
     const missing_package = [_][]const u8{"--package"};
-    const exit_code2 = try cmdPublish(allocator, &missing_package, &out_w, &err_w, false);
+    const exit_code2 = try cmdPublish(io, allocator, &missing_package, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), exit_code2);
 
     // Test missing config value
     const missing_config = [_][]const u8{"--config"};
-    const exit_code3 = try cmdPublish(allocator, &missing_config, &out_w, &err_w, false);
+    const exit_code3 = try cmdPublish(io, allocator, &missing_config, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), exit_code3);
 
     // Test missing changelog value
     const missing_changelog = [_][]const u8{"--changelog"};
-    const exit_code4 = try cmdPublish(allocator, &missing_changelog, &out_w, &err_w, false);
+    const exit_code4 = try cmdPublish(io, allocator, &missing_changelog, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), exit_code4);
 
     // Test missing since value
     const missing_since = [_][]const u8{"--since"};
-    const exit_code5 = try cmdPublish(allocator, &missing_since, &out_w, &err_w, false);
+    const exit_code5 = try cmdPublish(io, allocator, &missing_since, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), exit_code5);
 }
 

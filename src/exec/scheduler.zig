@@ -1,4 +1,6 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
 const loader = @import("../config/loader.zig");
@@ -131,7 +133,7 @@ fn interpolateParams(
         return try allocator.dupe(u8, input);
     }
 
-    var result = std.ArrayList(u8){};
+    var result = std.ArrayList(u8).empty;
     defer result.deinit(allocator);
 
     var i: usize = 0;
@@ -217,7 +219,7 @@ pub fn interpolateMatrixEnv(allocator: std.mem.Allocator, input: []const u8, ext
     }
     const extra = extra_env.?;
 
-    var result: std.ArrayList(u8) = .{};
+    var result: std.ArrayList(u8) = .empty;
     errdefer result.deinit(allocator);
 
     var i: usize = 0;
@@ -331,7 +333,7 @@ const CircuitBreakerState = struct {
 const RetryBudgetTracker = struct {
     budget: u32,
     used: std.atomic.Value(u32),
-    mutex: std.Thread.Mutex = .{},
+    mutex: std.Io.Mutex = .init,
 
     fn init(budget: u32) RetryBudgetTracker {
         return .{
@@ -341,9 +343,9 @@ const RetryBudgetTracker = struct {
     }
 
     /// Try to consume retry budget. Returns true if retry is allowed.
-    fn tryConsume(self: *RetryBudgetTracker) bool {
-        self.mutex.lock();
-        defer self.mutex.unlock();
+    fn tryConsume(self: *RetryBudgetTracker, io: std.Io) bool {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
 
         const current = self.used.load(.acquire);
         if (current >= self.budget) {
@@ -392,6 +394,7 @@ pub const DryRunPlan = struct {
 /// execute in parallel at that level.
 /// If only_mode is true, only the explicitly requested tasks are included (no dependencies).
 pub fn planDryRun(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config: *const loader.Config,
     task_names: []const []const u8,
@@ -406,10 +409,10 @@ pub fn planDryRun(
             try n.put(name, {});
         }
         break :blk n;
-    } else try collectDeps(allocator, config, task_names);
+    } else try collectDeps(io, allocator, config, task_names);
     defer needed.deinit();
 
-    var subdag = try buildSubgraph(allocator, config, &needed);
+    var subdag = try buildSubgraph(io, allocator, config, &needed);
     defer subdag.deinit();
 
     var levels = topo_sort.getExecutionLevels(allocator, &subdag) catch {
@@ -479,6 +482,7 @@ pub const ScheduleResult = struct {
 
 /// Context for checkpoint output callback (v1.31.0)
 const CheckpointCallbackCtx = struct {
+    io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
     checkpoint_config: *const types.CheckpointConfig,
@@ -517,6 +521,7 @@ fn combinedOutputCallback(line: []const u8, is_stderr: bool, ctx_opaque: ?*anyop
 
 /// Implementation of checkpoint output monitoring (v1.31.0)
 fn checkpointOutputCallbackImpl(line: []const u8, is_stderr: bool, ctx: *CheckpointCallbackCtx) void {
+    const io = ctx.io;
     if (is_stderr) return; // Only monitor stdout for checkpoints
 
     // Look for "CHECKPOINT: " prefix
@@ -529,7 +534,7 @@ fn checkpointOutputCallbackImpl(line: []const u8, is_stderr: bool, ctx: *Checkpo
     const json_str = line[json_start..];
 
     // Check if enough time has elapsed since last save (respect interval_ms)
-    const now_ms = std.time.milliTimestamp();
+    const now_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
     const last_save = ctx.last_save_ms.load(.acquire);
     if (now_ms - last_save < ctx.checkpoint_config.interval_ms) {
         return; // Too soon, skip this checkpoint
@@ -558,7 +563,7 @@ fn checkpointOutputCallbackImpl(line: []const u8, is_stderr: bool, ctx: *Checkpo
     }
 
     // Save checkpoint
-    var fs_storage = checkpoint.FileSystemStorage.init(ctx.checkpoint_config.checkpoint_dir, ctx.allocator) catch return;
+    var fs_storage = checkpoint.FileSystemStorage.init(io, ctx.checkpoint_config.checkpoint_dir, ctx.allocator) catch return;
     defer fs_storage.storage().deinit(ctx.allocator);
 
     fs_storage.storage().save(state, ctx.allocator) catch {};
@@ -598,12 +603,12 @@ const WorkerCtx = struct {
     retry_on_patterns: []const []const u8,
     /// Pointer to shared results list — protected by results_mutex.
     results: *std.ArrayList(TaskResult),
-    results_mutex: *std.Thread.Mutex,
+    results_mutex: *std.Io.Mutex,
     /// Semaphore used to limit concurrency; released when worker finishes.
-    semaphore: *std.Thread.Semaphore,
+    semaphore: *std.Io.Semaphore,
     /// Optional per-task semaphore (from max_concurrent). null = unlimited.
     /// The semaphore is owned by the `task_semaphores` map in `run()`, not by worker.
-    task_semaphore: ?*std.Thread.Semaphore,
+    task_semaphore: ?*std.Io.Semaphore,
     /// Set to true if any task fails; checked before launching new tasks.
     failed: *std.atomic.Value(bool),
     /// If true, check/update the cache for this task.
@@ -795,6 +800,7 @@ fn buildEnvWithToolchains(
 /// task_env[explicit_count..] = auto-dotenv merged vars (lower priority than env_file)
 /// Returns owned array (caller must free with toolchain_path.freeToolchainEnv if non-null).
 fn loadAndMergeEnvFiles(
+    io: std.Io,
     allocator: std.mem.Allocator,
     env_file_paths: []const []const u8,
     task_env: ?[]const [2][]const u8,
@@ -814,12 +820,12 @@ fn loadAndMergeEnvFiles(
     for (env_file_paths) |env_path| {
         const is_abs = std.fs.path.isAbsolute(env_path);
         const exists = if (is_abs)
-            if (std.fs.openFileAbsolute(env_path, .{})) |f| blk: {
-                f.close();
+            if (std.Io.Dir.openFileAbsolute(io, env_path, .{})) |f| blk: {
+                f.close(io);
                 break :blk true;
             } else |_| false
-        else if (std.fs.cwd().openFile(env_path, .{})) |f| blk: {
-            f.close();
+        else if (std.Io.Dir.cwd().openFile(io, env_path, .{})) |f| blk: {
+            f.close(io);
             break :blk true;
         } else |_| false;
         if (!exists) {
@@ -828,7 +834,7 @@ fn loadAndMergeEnvFiles(
     }
 
     // Load all .env files and merge with override semantics (later files override earlier)
-    var file_env_map = env_loader.loadEnvFiles(allocator, env_file_paths) catch {
+    var file_env_map = env_loader.loadEnvFiles(io, allocator, env_file_paths) catch {
         // If loading fails, fall back to null
         return null;
     };
@@ -965,15 +971,15 @@ fn loadAndMergeEnvFiles(
     return final_env;
 }
 
-fn workerFn(ctx: WorkerCtx) void {
+fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     // Record task started event (v1.14.0)
     if (ctx.timeline_tracker) |tt| {
-        tt.recordEvent(.started, ctx.task_name, null) catch {};
+        tt.recordEvent(io, .started, ctx.task_name, null) catch {};
     }
 
     defer {
-        if (ctx.task_semaphore) |ts| ts.post();
-        ctx.semaphore.post();
+        if (ctx.task_semaphore) |ts| ts.post(io);
+        ctx.semaphore.post(io);
         ctx.allocator.free(ctx.task_name);
         if (ctx.cache_key) |k| ctx.allocator.free(k);
         ctx.allocator.free(ctx.task_deps);
@@ -1007,11 +1013,11 @@ fn workerFn(ctx: WorkerCtx) void {
         .duration_ms = null,
         .error_message = null,
     };
-    if (!executeHooks(task_allocator, ctx.task_hooks, .before, before_ctx)) {
+    if (!executeHooks(io, task_allocator, ctx.task_hooks, .before, before_ctx)) {
         // Before hook failed with abort_task strategy
         const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-        ctx.results_mutex.lock();
-        defer ctx.results_mutex.unlock();
+        ctx.results_mutex.lockUncancelable(io);
+        defer ctx.results_mutex.unlock(io);
         ctx.results.append(task_allocator, .{
             .task_name = owned_name,
             .success = false,
@@ -1024,15 +1030,15 @@ fn workerFn(ctx: WorkerCtx) void {
 
     // Load .env files and merge with task env (v1.78.0)
     var had_circular_env_ref = false;
-    const env_with_files = loadAndMergeEnvFiles(task_allocator, ctx.env_file, ctx.env, ctx.env_explicit_count, null, ctx.task_cwd, &had_circular_env_ref);
+    const env_with_files = loadAndMergeEnvFiles(io, task_allocator, ctx.env_file, ctx.env, ctx.env_explicit_count, null, ctx.task_cwd, &had_circular_env_ref);
     defer if (env_with_files) |env| toolchain_path.freeToolchainEnv(task_allocator, env);
 
     // Circular .env variable reference is an unrecoverable config error (v2.x)
     if (had_circular_env_ref) {
         std.debug.print("✗ [env_file]: circular variable reference detected in task '{s}'\n", .{ctx.task_name});
         const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-        ctx.results_mutex.lock();
-        defer ctx.results_mutex.unlock();
+        ctx.results_mutex.lockUncancelable(io);
+        defer ctx.results_mutex.unlock(io);
         ctx.results.append(task_allocator, .{
             .task_name = owned_name,
             .success = false,
@@ -1045,7 +1051,7 @@ fn workerFn(ctx: WorkerCtx) void {
 
     // Check required environment variables (v1.84.0)
     if (ctx.required_env.len > 0) {
-        var missing = std.ArrayList([]const u8){};
+        var missing = std.ArrayList([]const u8).empty;
         defer missing.deinit(task_allocator);
 
         for (ctx.required_env) |var_name| {
@@ -1067,7 +1073,7 @@ fn workerFn(ctx: WorkerCtx) void {
                     }
                 }
                 // Check system env
-                if (std.process.getEnvVarOwned(task_allocator, var_name)) |val| {
+                if (environ.getOwned(task_allocator, var_name)) |val| {
                     task_allocator.free(val);
                     break :blk true;
                 } else |_| {}
@@ -1086,8 +1092,8 @@ fn workerFn(ctx: WorkerCtx) void {
             std.debug.print("\n  Hint: Set them in your shell or add to .env file\n\n", .{});
 
             const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-            ctx.results_mutex.lock();
-            defer ctx.results_mutex.unlock();
+            ctx.results_mutex.lockUncancelable(io);
+            defer ctx.results_mutex.unlock(io);
             ctx.results.append(task_allocator, .{
                 .task_name = owned_name,
                 .success = false,
@@ -1101,7 +1107,7 @@ fn workerFn(ctx: WorkerCtx) void {
 
     // Check secrets environment variables (v1.98.0) — same validation as required_env
     if (ctx.secrets.len > 0) {
-        var missing = std.ArrayList([]const u8){};
+        var missing = std.ArrayList([]const u8).empty;
         defer missing.deinit(task_allocator);
 
         for (ctx.secrets) |var_name| {
@@ -1123,7 +1129,7 @@ fn workerFn(ctx: WorkerCtx) void {
                     }
                 }
                 // Check system env
-                if (std.process.getEnvVarOwned(task_allocator, var_name)) |val| {
+                if (environ.getOwned(task_allocator, var_name)) |val| {
                     task_allocator.free(val);
                     break :blk true;
                 } else |_| {}
@@ -1142,8 +1148,8 @@ fn workerFn(ctx: WorkerCtx) void {
             std.debug.print("\n  Hint: Set them in your shell or add to .env file\n\n", .{});
 
             const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-            ctx.results_mutex.lock();
-            defer ctx.results_mutex.unlock();
+            ctx.results_mutex.lockUncancelable(io);
+            defer ctx.results_mutex.unlock(io);
             ctx.results.append(task_allocator, .{
                 .task_name = owned_name,
                 .success = false,
@@ -1156,7 +1162,7 @@ fn workerFn(ctx: WorkerCtx) void {
     }
 
     // Build combined extra_env: workflow matrix vars + ZR_OUTPUT_* captured task outputs (v1.87.0)
-    var combined_extra_env_list: std.ArrayList([2][]u8) = .{};
+    var combined_extra_env_list: std.ArrayList([2][]u8) = .empty;
     var combined_extra_env_used = false;
     defer if (combined_extra_env_used) {
         for (combined_extra_env_list.items) |pair| {
@@ -1222,7 +1228,7 @@ fn workerFn(ctx: WorkerCtx) void {
 
     if (ctx.checkpoint_config) |ckpt_cfg| {
         if (ckpt_cfg.enabled) {
-            var fs_storage = checkpoint.FileSystemStorage.init(ckpt_cfg.checkpoint_dir, task_allocator) catch null;
+            var fs_storage = checkpoint.FileSystemStorage.init(io, ckpt_cfg.checkpoint_dir, task_allocator) catch null;
             if (fs_storage) |*storage| {
                 defer storage.storage().deinit(task_allocator);
                 checkpoint_state = storage.storage().load(ctx.task_name, task_allocator) catch null;
@@ -1252,7 +1258,7 @@ fn workerFn(ctx: WorkerCtx) void {
             .filter_options = ctx.filter_options,
             .use_color = ctx.use_color,
         };
-        output_cap = output_capture.OutputCapture.init(task_allocator, capture_config) catch null;
+        output_cap = output_capture.OutputCapture.init(io, task_allocator, capture_config) catch null;
     }
 
     // Check if task is up-to-date (v1.74.0) — skip if generates are newer than sources
@@ -1261,18 +1267,19 @@ fn workerFn(ctx: WorkerCtx) void {
         // First check if any dependencies actually executed (not skipped)
         // If a dependency ran, we must run too (dependency propagation)
         var any_dep_executed = false;
-        ctx.results_mutex.lock();
+        ctx.results_mutex.lockUncancelable(io);
         for (ctx.task_deps) |dep_name| {
             if (ctx.executed_tasks.contains(dep_name)) {
                 any_dep_executed = true;
                 break;
             }
         }
-        ctx.results_mutex.unlock();
+        ctx.results_mutex.unlock(io);
 
         // Only check up-to-date status if no dependencies executed
         if (!any_dep_executed) {
             const is_up_to_date = uptodate.isUpToDate(
+                io,
                 task_allocator,
                 ctx.sources,
                 ctx.generates,
@@ -1282,8 +1289,8 @@ fn workerFn(ctx: WorkerCtx) void {
             if (is_up_to_date) {
                 // Task is up-to-date: record a skipped success result
                 const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-                ctx.results_mutex.lock();
-                defer ctx.results_mutex.unlock();
+                ctx.results_mutex.lockUncancelable(io);
+                defer ctx.results_mutex.unlock(io);
                 ctx.results.append(task_allocator, .{
                     .task_name = owned_name,
                     .success = true,
@@ -1294,7 +1301,7 @@ fn workerFn(ctx: WorkerCtx) void {
 
                 // Record event for timeline
                 if (ctx.timeline_tracker) |tt| {
-                    tt.recordEvent(.skipped, ctx.task_name, null) catch {};
+                    tt.recordEvent(io, .skipped, ctx.task_name, null) catch {};
                 }
 
                 return;
@@ -1308,7 +1315,7 @@ fn workerFn(ctx: WorkerCtx) void {
             // Try to retrieve cached entry
             var store = cache_storage.CacheStore.init(task_allocator);
             defer store.deinit();
-            var cached_entry = store.retrieve(key) catch null;
+            var cached_entry = store.retrieve(io, key) catch null;
 
             // If cache hit, restore outputs and skip execution
             if (cached_entry) |*entry| {
@@ -1316,20 +1323,20 @@ fn workerFn(ctx: WorkerCtx) void {
 
                 // Write cached stdout if not empty
                 if (entry.stdout.len > 0) {
-                    const stdout_f = std.fs.File.stdout();
-                    if (stdout_f.isTty()) stdout_f.writeAll("\r\x1b[K") catch {};
-                    stdout_f.writeAll(entry.stdout) catch {};
+                    const stdout_f = std.Io.File.stdout();
+                    if (stdout_f.isTty(io)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                    stdout_f.writeStreamingAll(io, entry.stdout) catch {};
                 }
 
                 // Write cached stderr if not empty
                 if (entry.stderr.len > 0) {
-                    std.fs.File.stderr().writeAll(entry.stderr) catch {};
+                    std.Io.File.stderr().writeStreamingAll(io, entry.stderr) catch {};
                 }
 
                 // Record success with cached metadata
                 const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-                ctx.results_mutex.lock();
-                defer ctx.results_mutex.unlock();
+                ctx.results_mutex.lockUncancelable(io);
+                defer ctx.results_mutex.unlock(io);
                 ctx.results.append(task_allocator, .{
                     .task_name = owned_name,
                     .success = true,
@@ -1395,7 +1402,7 @@ fn workerFn(ctx: WorkerCtx) void {
     defer if (effective_cwd != null and ctx.cwd != null and effective_cwd.?.ptr != ctx.cwd.?.ptr) task_allocator.free(effective_cwd.?);
 
     // Interpolate env values (not keys)
-    var interp_env_list = std.ArrayList([2][]const u8){};
+    var interp_env_list = std.ArrayList([2][]const u8).empty;
     defer {
         for (interp_env_list.items) |pair| {
             task_allocator.free(pair[0]);
@@ -1419,8 +1426,8 @@ fn workerFn(ctx: WorkerCtx) void {
     if (ctx.cmd.len == 0) {
         // Skip execution for cmd-less tasks - they only run their dependencies
         const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-        ctx.results_mutex.lock();
-        defer ctx.results_mutex.unlock();
+        ctx.results_mutex.lockUncancelable(io);
+        defer ctx.results_mutex.unlock(io);
         ctx.results.append(task_allocator, .{
             .task_name = owned_name,
             .success = true,
@@ -1433,7 +1440,7 @@ fn workerFn(ctx: WorkerCtx) void {
     // Evaluate output_if condition to determine whether to show task output
     var should_show_output = ctx.inherit_stdio;
     if (ctx.output_if) |output_cond| {
-        const show_output = expr.evalCondition(task_allocator, output_cond, ctx.env) catch true;
+        const show_output = expr.evalCondition(io, task_allocator, output_cond, ctx.env) catch true;
         if (!show_output) {
             should_show_output = false;
         }
@@ -1441,7 +1448,7 @@ fn workerFn(ctx: WorkerCtx) void {
 
     // Set up combined callback context for checkpoint + output capture (v1.31.0, v1.37.0)
     var checkpoint_callback_ctx: ?CheckpointCallbackCtx = null;
-    var last_save_ms = std.atomic.Value(i64).init(std.time.milliTimestamp());
+    var last_save_ms = std.atomic.Value(i64).init(std.Io.Timestamp.now(io, .real).toMilliseconds());
     defer {
         // No cleanup needed for atomic value
         _ = &last_save_ms;
@@ -1450,6 +1457,7 @@ fn workerFn(ctx: WorkerCtx) void {
     if (ctx.checkpoint_config) |ckpt_cfg| {
         if (ckpt_cfg.enabled and !should_show_output) {
             checkpoint_callback_ctx = CheckpointCallbackCtx{
+                .io = io,
                 .allocator = task_allocator,
                 .task_name = ctx.task_name,
                 .checkpoint_config = ckpt_cfg,
@@ -1534,7 +1542,7 @@ fn workerFn(ctx: WorkerCtx) void {
 
         // Execute remotely based on target type
         const remote_result = switch (target) {
-            .ssh => |_| blk3: {
+            .ssh => blk3: {
                 var ssh_executor = remote.SSHExecutor{
                     .allocator = task_allocator,
                     .config = .{
@@ -1542,7 +1550,7 @@ fn workerFn(ctx: WorkerCtx) void {
                     },
                 };
 
-                const result = ssh_executor.execute(target, remote_task) catch {
+                const result = ssh_executor.execute(io, target, remote_task) catch {
                     // SSH connection failure or other error
                     break :blk3 remote.RemoteTaskResult{
                         .exit_code = 255, // SSH convention for connection failure
@@ -1554,7 +1562,7 @@ fn workerFn(ctx: WorkerCtx) void {
                 };
                 break :blk3 result;
             },
-            .http => |_| blk3: {
+            .http => blk3: {
                 var http_executor = remote.HTTPExecutor{
                     .allocator = task_allocator,
                     .config = .{
@@ -1587,7 +1595,7 @@ fn workerFn(ctx: WorkerCtx) void {
             .duration_ms = remote_result.duration_ms,
             .success = remote_result.exit_code == 0,
         };
-    } else process.run(task_allocator, .{
+    } else process.run(io, task_allocator, .{
         .cmd = effective_cmd,
         .cwd = effective_cwd,
         .env = effective_env,
@@ -1619,13 +1627,13 @@ fn workerFn(ctx: WorkerCtx) void {
         };
 
         // Initialize random number generator for jitter (if enabled)
-        var prng = if (strategy.jitter) std.Random.DefaultPrng.init(@intCast(std.time.milliTimestamp())) else undefined;
+        var prng = if (strategy.jitter) std.Random.DefaultPrng.init(@intCast(std.Io.Timestamp.now(io, .real).toMilliseconds())) else undefined;
         var rand_impl = if (strategy.jitter) prng.random() else undefined;
         const rand_ptr: ?*std.Random = if (strategy.jitter) &rand_impl else null;
 
         // Record initial failure for circuit breaker (v1.30.0)
         if (ctx.circuit_breaker) |cb| {
-            const now_ms = std.time.milliTimestamp();
+            const now_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
             cb.recordFailure(now_ms);
         }
 
@@ -1637,7 +1645,7 @@ fn workerFn(ctx: WorkerCtx) void {
         if (!should_retry_on_conditions) {
             // Exit code or output pattern don't match retry conditions — skip retry
             if (ctx.timeline_tracker) |tt| {
-                tt.recordEvent(.retry_started, ctx.task_name, "retry conditions not met") catch {};
+                tt.recordEvent(io, .retry_started, ctx.task_name, "retry conditions not met") catch {};
             }
         } else {
             var attempt: u32 = 0;
@@ -1647,7 +1655,7 @@ fn workerFn(ctx: WorkerCtx) void {
                     if (cb.shouldPreventRetry()) {
                         // Circuit breaker is open — stop retrying
                         if (ctx.timeline_tracker) |tt| {
-                            tt.recordEvent(.retry_started, ctx.task_name, "circuit breaker tripped") catch {};
+                            tt.recordEvent(io, .retry_started, ctx.task_name, "circuit breaker tripped") catch {};
                         }
                         break;
                     }
@@ -1655,10 +1663,10 @@ fn workerFn(ctx: WorkerCtx) void {
 
                 // Check retry budget (v1.30.0)
                 if (ctx.retry_budget) |rb| {
-                    if (!rb.tryConsume()) {
+                    if (!rb.tryConsume(io)) {
                         // Retry budget exhausted — stop retrying
                         if (ctx.timeline_tracker) |tt| {
-                            tt.recordEvent(.retry_started, ctx.task_name, "retry budget exhausted") catch {};
+                            tt.recordEvent(io, .retry_started, ctx.task_name, "retry budget exhausted") catch {};
                         }
                         break;
                     }
@@ -1673,13 +1681,13 @@ fn workerFn(ctx: WorkerCtx) void {
                 if (ctx.timeline_tracker) |tt| {
                     const context_buf = std.fmt.allocPrint(task_allocator, "retry {d}/{d} (delay: {d}ms)", .{ retry_count, ctx.retry_max, delay_ms }) catch null;
                     defer if (context_buf) |buf| task_allocator.free(buf);
-                    tt.recordEvent(.retry_started, ctx.task_name, context_buf) catch {};
+                    tt.recordEvent(io, .retry_started, ctx.task_name, context_buf) catch {};
                 }
 
                 if (delay_ms > 0) {
-                    std.Thread.sleep(delay_ms * std.time.ns_per_ms);
+                    io.sleep(.fromNanoseconds(delay_ms * std.time.ns_per_ms), .awake) catch return;
                 }
-                proc_result = process.run(task_allocator, .{
+                proc_result = process.run(io, task_allocator, .{
                     .cmd = effective_cmd,
                     .cwd = effective_cwd,
                     .env = effective_env,
@@ -1700,7 +1708,7 @@ fn workerFn(ctx: WorkerCtx) void {
 
                 // Update circuit breaker with retry result (v1.30.0)
                 if (ctx.circuit_breaker) |cb| {
-                    const now_ms = std.time.milliTimestamp();
+                    const now_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
                     if (proc_result.success) {
                         cb.recordSuccess(now_ms);
                     } else {
@@ -1713,7 +1721,7 @@ fn workerFn(ctx: WorkerCtx) void {
                 if (!strategy.shouldRetry(proc_result.exit_code, retry_output)) {
                     // Stop retrying if conditions no longer met
                     if (ctx.timeline_tracker) |tt| {
-                        tt.recordEvent(.retry_started, ctx.task_name, "retry conditions not met") catch {};
+                        tt.recordEvent(io, .retry_started, ctx.task_name, "retry conditions not met") catch {};
                     }
                     break;
                 }
@@ -1724,7 +1732,7 @@ fn workerFn(ctx: WorkerCtx) void {
     // Record final success for circuit breaker (v1.30.0)
     if (proc_result.success and ctx.circuit_breaker != null) {
         if (ctx.circuit_breaker) |cb| {
-            const now_ms = std.time.milliTimestamp();
+            const now_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
             cb.recordSuccess(now_ms);
         }
     }
@@ -1741,13 +1749,13 @@ fn workerFn(ctx: WorkerCtx) void {
     };
 
     // Execute "after" hooks (always run)
-    _ = executeHooks(task_allocator, ctx.task_hooks, .after, after_ctx);
+    _ = executeHooks(io, task_allocator, ctx.task_hooks, .after, after_ctx);
 
     // Execute specific hooks based on result
     if (was_timeout) {
-        _ = executeHooks(task_allocator, ctx.task_hooks, .timeout, after_ctx);
+        _ = executeHooks(io, task_allocator, ctx.task_hooks, .timeout, after_ctx);
     } else if (proc_result.success) {
-        _ = executeHooks(task_allocator, ctx.task_hooks, .success, after_ctx);
+        _ = executeHooks(io, task_allocator, ctx.task_hooks, .success, after_ctx);
 
         // Collect artifacts after successful task execution (v1.80.0)
         if (ctx.artifacts) |artifact_patterns| {
@@ -1763,16 +1771,16 @@ fn workerFn(ctx: WorkerCtx) void {
                     .artifact_retention = ctx.artifact_retention,
                     .compress_artifacts = ctx.compress_artifacts,
                 };
-                artifacts.collectArtifacts(task_allocator, artifact_task, proc_result.exit_code, proc_result.duration_ms) catch |err| {
+                artifacts.collectArtifacts(io, task_allocator, artifact_task, proc_result.exit_code, proc_result.duration_ms) catch |err| {
                     std.debug.print("Warning: Failed to collect artifacts for task '{s}': {}\n", .{ ctx.task_name, err });
                 };
-                artifacts.enforceRetentionPolicy(task_allocator, artifact_task) catch |err| {
+                artifacts.enforceRetentionPolicy(io, task_allocator, artifact_task) catch |err| {
                     std.debug.print("Warning: Failed to enforce retention policy for task '{s}': {}\n", .{ ctx.task_name, err });
                 };
             }
         }
     } else {
-        _ = executeHooks(task_allocator, ctx.task_hooks, .failure, after_ctx);
+        _ = executeHooks(io, task_allocator, ctx.task_hooks, .failure, after_ctx);
     }
 
     // Send desktop notification if configured (v1.83.1)
@@ -1789,7 +1797,7 @@ fn workerFn(ctx: WorkerCtx) void {
             if (msg) |m| {
                 defer task_allocator.free(m);
                 const title = ctx.notify_title orelse "zr";
-                notification.send(task_allocator, title, m, proc_result.success);
+                notification.send(io, task_allocator, title, m, proc_result.success);
             }
         }
     }
@@ -1827,16 +1835,16 @@ fn workerFn(ctx: WorkerCtx) void {
                 if (oc.getBuffer()) |buffered_output| {
                     defer task_allocator.free(buffered_output);
                     if (buffered_output.len > 0) {
-                        const stdout_f = std.fs.File.stdout();
+                        const stdout_f = std.Io.File.stdout();
                         // Clear any in-progress spinner/monitor line before printing buffered output.
-                        if (stdout_f.isTty()) stdout_f.writeAll("\r\x1b[K") catch {};
-                        stdout_f.writeAll(buffered_output) catch {};
+                        if (stdout_f.isTty(io)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                        stdout_f.writeStreamingAll(io, buffered_output) catch {};
                     }
                 } else |_| {}
                 if (oc.getStderrBuffer()) |buffered_stderr| {
                     defer task_allocator.free(buffered_stderr);
                     if (buffered_stderr.len > 0) {
-                        std.fs.File.stderr().writeAll(buffered_stderr) catch {};
+                        std.Io.File.stderr().writeStreamingAll(io, buffered_stderr) catch {};
                     }
                 } else |_| {}
             }
@@ -1850,9 +1858,9 @@ fn workerFn(ctx: WorkerCtx) void {
                 if (oc.getBuffer()) |buffered_output| {
                     defer task_allocator.free(buffered_output);
                     if (buffered_output.len > 0) {
-                        const stdout_f = std.fs.File.stdout();
-                        if (stdout_f.isTty()) stdout_f.writeAll("\r\x1b[K") catch {};
-                        stdout_f.writeAll(buffered_output) catch {};
+                        const stdout_f = std.Io.File.stdout();
+                        if (stdout_f.isTty(io)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                        stdout_f.writeStreamingAll(io, buffered_output) catch {};
                     }
                 } else |_| {}
             }
@@ -1866,9 +1874,9 @@ fn workerFn(ctx: WorkerCtx) void {
                 if (oc.getBuffer()) |buffered_output| {
                     defer task_allocator.free(buffered_output);
                     if (buffered_output.len > 0) {
-                        const stdout_f = std.fs.File.stdout();
-                        if (stdout_f.isTty()) stdout_f.writeAll("\r\x1b[K") catch {};
-                        stdout_f.writeAll(buffered_output) catch {};
+                        const stdout_f = std.Io.File.stdout();
+                        if (stdout_f.isTty(io)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                        stdout_f.writeStreamingAll(io, buffered_output) catch {};
                     }
                 } else |_| {}
             }
@@ -1920,7 +1928,7 @@ fn workerFn(ctx: WorkerCtx) void {
                         }
                         // Mask secret values from system/process environment (v1.98.0)
                         for (ctx.secrets) |name| {
-                            const val = std.process.getEnvVarOwned(task_allocator, name) catch continue;
+                            const val = environ.getOwned(task_allocator, name) catch continue;
                             defer task_allocator.free(val);
                             if (val.len > 0) {
                                 const new_output = std.mem.replaceOwned(u8, task_allocator, redacted, val, "***") catch continue;
@@ -1929,7 +1937,7 @@ fn workerFn(ctx: WorkerCtx) void {
                                 redacted = new_output;
                             }
                         }
-                        std.fs.File.stdout().writeAll(redacted) catch {};
+                        std.Io.File.stdout().writeStreamingAll(io, redacted) catch {};
                     }
                 } else |_| {}
             }
@@ -1943,11 +1951,11 @@ fn workerFn(ctx: WorkerCtx) void {
             if (output_cap) |*oc| {
                 if (oc.getBuffer()) |captured| {
                     defer task_allocator.free(captured);
-                    const trimmed = std.mem.trimRight(u8, captured, " \t\r\n");
+                    const trimmed = std.mem.trimEnd(u8, captured, " \t\r\n");
                     const name_dupe = ctx.allocator.dupe(u8, ctx.task_name) catch null;
                     const val_dupe = ctx.allocator.dupe(u8, trimmed) catch null;
                     if (name_dupe != null and val_dupe != null) {
-                        ctx.results_mutex.lock();
+                        ctx.results_mutex.lockUncancelable(io);
                         if (outputs.fetchRemove(name_dupe.?)) |old| {
                             ctx.allocator.free(old.key);
                             ctx.allocator.free(old.value);
@@ -1956,7 +1964,7 @@ fn workerFn(ctx: WorkerCtx) void {
                             ctx.allocator.free(name_dupe.?);
                             ctx.allocator.free(val_dupe.?);
                         };
-                        ctx.results_mutex.unlock();
+                        ctx.results_mutex.unlock(io);
                     } else {
                         if (name_dupe) |n| ctx.allocator.free(n);
                         if (val_dupe) |v| ctx.allocator.free(v);
@@ -1972,8 +1980,8 @@ fn workerFn(ctx: WorkerCtx) void {
         return;
     };
 
-    ctx.results_mutex.lock();
-    defer ctx.results_mutex.unlock();
+    ctx.results_mutex.lockUncancelable(io);
+    defer ctx.results_mutex.unlock(io);
 
     ctx.results.append(task_allocator, .{
         .task_name = owned_name,
@@ -1999,7 +2007,7 @@ fn workerFn(ctx: WorkerCtx) void {
 
     // Record completion event (v1.14.0)
     if (ctx.timeline_tracker) |tt| {
-        tt.recordEvent(.completed, ctx.task_name, null) catch {};
+        tt.recordEvent(io, .completed, ctx.task_name, null) catch {};
     }
 
     // Capture failure context for replay (v1.14.0)
@@ -2007,9 +2015,9 @@ fn workerFn(ctx: WorkerCtx) void {
         if (ctx.replay_mgr) |rm| {
             // Get timeline events for this task
             var task_events = if (ctx.timeline_tracker) |tt|
-                tt.getTaskEvents(task_allocator, ctx.task_name) catch std.ArrayList(timeline.TimelineEvent){}
+                tt.getTaskEvents(task_allocator, ctx.task_name) catch std.ArrayList(timeline.TimelineEvent).empty
             else
-                std.ArrayList(timeline.TimelineEvent){};
+                std.ArrayList(timeline.TimelineEvent).empty;
             defer task_events.deinit(task_allocator);
 
             // Get captured output if available (v1.37.0)
@@ -2031,6 +2039,7 @@ fn workerFn(ctx: WorkerCtx) void {
 
             // Capture failure with individual parameters
             rm.captureFailure(
+                io,
                 ctx.task_name,
                 ctx.cmd,
                 effective_cwd,
@@ -2052,10 +2061,10 @@ fn workerFn(ctx: WorkerCtx) void {
     if (proc_result.success and ctx.cache) {
         if (ctx.cache_key) |key| {
             // Write to global cache (hit marker)
-            var store = cache_store.CacheStore.init(task_allocator) catch null;
+            var store = cache_store.CacheStore.init(io, task_allocator) catch null;
             if (store) |*s| {
                 defer s.deinit();
-                s.recordHit(key) catch {};
+                s.recordHit(io, key) catch {};
             }
             // Write to local project cache (.zr/cache/<key>/manifest.json)
             var local_store = cache_storage.CacheStore.init(task_allocator);
@@ -2076,13 +2085,13 @@ fn workerFn(ctx: WorkerCtx) void {
                     cached_stderr_needs_free = true;
                 } else |_| {}
             }
-            local_store.store(key, ctx.task_name, proc_result.exit_code, proc_result.duration_ms, cached_stdout, cached_stderr) catch {};
+            local_store.store(io, key, ctx.task_name, proc_result.exit_code, proc_result.duration_ms, cached_stdout, cached_stderr) catch {};
             // Push to remote cache (Phase 7)
             if (ctx.cache_remote_config) |remote_cfg| {
                 var remote_cache = cache_remote.RemoteCache.init(task_allocator, remote_cfg.*);
                 defer remote_cache.deinit();
                 // Push marker (empty data for now, just indicates success)
-                remote_cache.push(key, &[_]u8{}) catch {};
+                remote_cache.push(io, key, &[_]u8{}) catch {};
             }
         }
     }
@@ -2093,6 +2102,7 @@ fn workerFn(ctx: WorkerCtx) void {
 /// `deps_serial` tasks are NOT included here — they run on-demand via runSerialChain.
 /// Returns a StringHashMap(void) of all task names that need DAG scheduling.
 fn collectDeps(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config: *const loader.Config,
     task_names: []const []const u8,
@@ -2101,7 +2111,7 @@ fn collectDeps(
     errdefer needed.deinit();
 
     // Stack-based DFS to find all transitive deps (via `deps` only)
-    var stack = std.ArrayList([]const u8){};
+    var stack = std.ArrayList([]const u8).empty;
     defer stack.deinit(allocator);
 
     for (task_names) |name| {
@@ -2123,6 +2133,7 @@ fn collectDeps(
         // Traverse conditional dependencies (only if condition is true)
         for (task.deps_if) |dep_if| {
             const condition_met = expr.evalConditionalDep(
+                io,
                 allocator,
                 dep_if.condition,
                 task.env,
@@ -2150,6 +2161,7 @@ fn collectDeps(
 
 /// Build a DAG from a subset of tasks in the config.
 fn buildSubgraph(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config: *const loader.Config,
     needed: *const std.StringHashMap(void),
@@ -2175,6 +2187,7 @@ fn buildSubgraph(
         // Add conditional dependencies (only if condition evaluates to true)
         for (task.deps_if) |dep_if| {
             const condition_met = expr.evalConditionalDep(
+                io,
                 allocator,
                 dep_if.condition,
                 task.env,
@@ -2209,7 +2222,7 @@ fn resolveMaxJobs(max_jobs: u32) u32 {
 /// Parse and auto-install missing toolchains for a task.
 /// Returns error if parsing fails. Installation errors are logged but don't fail the task.
 /// Parses toolchain specs like "node@20.11", "python@3.12" from the task's toolchain field.
-fn ensureToolchainsInstalled(allocator: std.mem.Allocator, task: loader.Task) SchedulerError!void {
+fn ensureToolchainsInstalled(io: std.Io, allocator: std.mem.Allocator, task: loader.Task) SchedulerError!void {
     if (task.toolchain.len == 0) return; // No toolchains needed
 
     for (task.toolchain) |spec_str| {
@@ -2235,11 +2248,11 @@ fn ensureToolchainsInstalled(allocator: std.mem.Allocator, task: loader.Task) Sc
         };
 
         // Check if installed
-        const installed = toolchain_installer.isInstalled(allocator, kind, version) catch false;
+        const installed = toolchain_installer.isInstalled(io, allocator, kind, version) catch false;
         if (!installed) {
             std.debug.print("Installing {s} {s}...\n", .{ kind.toString(), version_str });
             // Don't fail the task if installation fails; just log the error
-            toolchain_installer.install(allocator, kind, version) catch |err| {
+            toolchain_installer.install(io, allocator, kind, version) catch |err| {
                 std.debug.print("Warning: Failed to install {s} {s}: {}\n", .{ kind.toString(), version_str, err });
                 continue;
             };
@@ -2252,6 +2265,7 @@ fn ensureToolchainsInstalled(allocator: std.mem.Allocator, task: loader.Task) Sc
 /// Returns false if any hook with abort_task strategy fails, otherwise returns true.
 /// Prints hook stdout/stderr to the console.
 fn executeHooks(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task_hooks: []const loader.TaskHook,
     point: hooks.HookPoint,
@@ -2280,7 +2294,7 @@ fn executeHooks(
             .env = env_map,
         };
 
-        const result = executor.execute(&hook, context) catch {
+        const result = executor.execute(io, &hook, context) catch {
             // Hook execution failed catastrophically
             if (task_hook.failure_strategy == .abort_task) {
                 return false;
@@ -2290,10 +2304,10 @@ fn executeHooks(
 
         // Print hook output to console
         if (result.stdout.len > 0) {
-            std.fs.File.stdout().writeAll(result.stdout) catch {};
+            std.Io.File.stdout().writeStreamingAll(io, result.stdout) catch {};
         }
         if (result.stderr.len > 0) {
-            std.fs.File.stderr().writeAll(result.stderr) catch {};
+            std.Io.File.stderr().writeStreamingAll(io, result.stderr) catch {};
         }
 
         const should_abort = !result.success and task_hook.failure_strategy == .abort_task;
@@ -2317,6 +2331,7 @@ fn syncTaskOutputCallback(line: []const u8, is_stderr: bool, ctx_opaque: ?*anyop
 /// Holds results_mutex while appending so it is safe to call concurrently with worker threads.
 /// Returns true if the task succeeded (or has allow_failure set).
 fn runTaskSync(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task: loader.Task,
     env: ?[]const [2][]const u8,
@@ -2324,14 +2339,14 @@ fn runTaskSync(
     toolchains: []const loader.ToolSpec,
     inherit_stdio: bool,
     results: *std.ArrayList(TaskResult),
-    results_mutex: *std.Thread.Mutex,
+    results_mutex: *std.Io.Mutex,
     runtime_params: ?*const std.StringHashMap([]const u8),
     config_vars: ?*const std.StringHashMap([]const u8),
     default_timeout_ms: ?u64,
     task_outputs: ?*std.StringHashMap([]const u8),
 ) !bool {
     // Auto-install any missing toolchains specified in task.toolchain
-    try ensureToolchainsInstalled(allocator, task);
+    try ensureToolchainsInstalled(io, allocator, task);
 
     // Handle dependency-only tasks (tasks without cmd)
     if (task.cmd.len == 0) {
@@ -2343,8 +2358,8 @@ fn runTaskSync(
             .duration_ms = 0,
             .retry_count = 0,
         };
-        results_mutex.lock();
-        defer results_mutex.unlock();
+        results_mutex.lockUncancelable(io);
+        defer results_mutex.unlock(io);
         try results.append(allocator, success_result);
         return true;
     }
@@ -2356,7 +2371,7 @@ fn runTaskSync(
         .duration_ms = null,
         .error_message = null,
     };
-    if (!executeHooks(allocator, task.hooks, .before, before_ctx)) {
+    if (!executeHooks(io, allocator, task.hooks, .before, before_ctx)) {
         // Before hook failed with abort_task strategy
         const failed_result = TaskResult{
             .task_name = try allocator.dupe(u8, task.name),
@@ -2365,8 +2380,8 @@ fn runTaskSync(
             .duration_ms = 0,
             .retry_count = 0,
         };
-        results_mutex.lock();
-        defer results_mutex.unlock();
+        results_mutex.lockUncancelable(io);
+        defer results_mutex.unlock(io);
         try results.append(allocator, failed_result);
         return false;
     }
@@ -2374,7 +2389,7 @@ fn runTaskSync(
     // Build combined extra_env: ZR_OUTPUT_* captured task outputs from prior
     // deps_serial (or deps) tasks with share_output=true (mirrors the async
     // scheduler path so deps_serial gets the same env injection).
-    var combined_extra_env_list: std.ArrayList([2][]u8) = .{};
+    var combined_extra_env_list: std.ArrayList([2][]u8) = .empty;
     var combined_extra_env_used = false;
     defer if (combined_extra_env_used) {
         for (combined_extra_env_list.items) |pair| {
@@ -2445,7 +2460,7 @@ fn runTaskSync(
     defer if (interpolated_cwd) |cwd| allocator.free(cwd);
 
     // Interpolate env values (not keys)
-    var interpolated_env_pairs = std.ArrayList([2][]const u8){};
+    var interpolated_env_pairs = std.ArrayList([2][]const u8).empty;
     defer {
         for (interpolated_env_pairs.items) |pair| {
             allocator.free(pair[0]);
@@ -2472,16 +2487,16 @@ fn runTaskSync(
     var output_cap: ?output_capture.OutputCapture = null;
     defer if (output_cap) |*oc| oc.deinit();
     if (task.share_output) {
-        output_cap = output_capture.OutputCapture.init(allocator, .{
+        output_cap = output_capture.OutputCapture.init(io, allocator, .{
             .mode = .buffer,
             .max_buffer_size = 1024 * 1024,
         }) catch null;
     }
     const capture_inherit_stdio = if (output_cap != null) false else inherit_stdio;
 
-    const task_start = std.time.milliTimestamp();
+    const task_start = std.Io.Timestamp.now(io, .real).toMilliseconds();
     const effective_timeout_ms: ?u64 = task.timeout_ms orelse default_timeout_ms;
-    var proc_result = process.run(allocator, .{
+    var proc_result = process.run(io, allocator, .{
         .cmd = interpolated_cmd,
         .cwd = interpolated_cwd orelse task.cwd,
         .env = final_env,
@@ -2494,7 +2509,7 @@ fn runTaskSync(
         .duration_ms = 0,
         .success = false,
     };
-    const task_duration: u64 = @intCast(std.time.milliTimestamp() - task_start);
+    const task_duration: u64 = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds() - task_start);
 
     // Retry on failure up to retry_max times
     var retry_count: u32 = 0;
@@ -2505,10 +2520,10 @@ fn runTaskSync(
         while (!proc_result.success and attempt < task.retry_max) : (attempt += 1) {
             retry_count += 1;
             if (delay_ms > 0) {
-                std.Thread.sleep(delay_ms * std.time.ns_per_ms);
+                try io.sleep(.fromNanoseconds(delay_ms * std.time.ns_per_ms), .awake);
             }
             if (output_cap) |*oc| oc.clearBuffer();
-            proc_result = process.run(allocator, .{
+            proc_result = process.run(io, allocator, .{
                 .cmd = interpolated_cmd,
                 .cwd = interpolated_cwd orelse task.cwd,
                 .env = final_env,
@@ -2538,17 +2553,17 @@ fn runTaskSync(
         if (oc.getBuffer()) |buffered_output| {
             defer allocator.free(buffered_output);
             if (buffered_output.len > 0) {
-                const stdout_f = std.fs.File.stdout();
-                if (stdout_f.isTty()) stdout_f.writeAll("\r\x1b[K") catch {};
-                stdout_f.writeAll(buffered_output) catch {};
+                const stdout_f = std.Io.File.stdout();
+                if (stdout_f.isTty(io)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
+                stdout_f.writeStreamingAll(io, buffered_output) catch {};
             }
             if (proc_result.success) {
                 if (task_outputs) |outputs| {
-                    const trimmed = std.mem.trimRight(u8, buffered_output, " \t\r\n");
+                    const trimmed = std.mem.trimEnd(u8, buffered_output, " \t\r\n");
                     const name_dupe = allocator.dupe(u8, task.name) catch null;
                     const val_dupe = allocator.dupe(u8, trimmed) catch null;
                     if (name_dupe != null and val_dupe != null) {
-                        results_mutex.lock();
+                        results_mutex.lockUncancelable(io);
                         if (outputs.fetchRemove(name_dupe.?)) |old| {
                             allocator.free(old.key);
                             allocator.free(old.value);
@@ -2557,7 +2572,7 @@ fn runTaskSync(
                             allocator.free(name_dupe.?);
                             allocator.free(val_dupe.?);
                         };
-                        results_mutex.unlock();
+                        results_mutex.unlock(io);
                     } else {
                         if (name_dupe) |n| allocator.free(n);
                         if (val_dupe) |v| allocator.free(v);
@@ -2576,13 +2591,13 @@ fn runTaskSync(
     };
 
     // Execute "after" hooks (always run)
-    _ = executeHooks(allocator, task.hooks, .after, after_ctx);
+    _ = executeHooks(io, allocator, task.hooks, .after, after_ctx);
 
     // Execute specific hooks based on result
     if (was_timeout) {
-        _ = executeHooks(allocator, task.hooks, .timeout, after_ctx);
+        _ = executeHooks(io, allocator, task.hooks, .timeout, after_ctx);
     } else if (proc_result.success) {
-        _ = executeHooks(allocator, task.hooks, .success, after_ctx);
+        _ = executeHooks(io, allocator, task.hooks, .success, after_ctx);
 
         // Store execution result in cache (Phase 2 - Cache Key Generation)
         const task_env_slice: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
@@ -2592,30 +2607,30 @@ fn runTaskSync(
             var store = cache_storage.CacheStore.init(allocator);
             defer store.deinit();
             // Store with empty stdout/stderr for now (Phase 2) — will capture actual output in Phase 3
-            store.store(key, task.name, proc_result.exit_code, proc_result.duration_ms, "", "") catch |err| {
+            store.store(io, key, task.name, proc_result.exit_code, proc_result.duration_ms, "", "") catch |err| {
                 // Log error but don't fail the task
                 std.debug.print("Warning: Failed to store cache for task '{s}': {}\n", .{ task.name, err });
             };
         }
 
         // Collect artifacts after successful task execution (v1.80.0)
-        artifacts.collectArtifacts(allocator, task, proc_result.exit_code, task_duration) catch |err| {
+        artifacts.collectArtifacts(io, allocator, task, proc_result.exit_code, task_duration) catch |err| {
             // Log error but don't fail the task
             std.debug.print("Warning: Failed to collect artifacts for task '{s}': {}\n", .{ task.name, err });
         };
 
         // Enforce retention policy after collecting artifacts (v1.80.0)
-        artifacts.enforceRetentionPolicy(allocator, task) catch |err| {
+        artifacts.enforceRetentionPolicy(io, allocator, task) catch |err| {
             // Log error but don't fail the task
             std.debug.print("Warning: Failed to enforce retention policy for task '{s}': {}\n", .{ task.name, err });
         };
     } else {
-        _ = executeHooks(allocator, task.hooks, .failure, after_ctx);
+        _ = executeHooks(io, allocator, task.hooks, .failure, after_ctx);
     }
 
     const owned_name = try allocator.dupe(u8, task.name);
-    results_mutex.lock();
-    defer results_mutex.unlock();
+    results_mutex.lockUncancelable(io);
+    defer results_mutex.unlock(io);
     results.append(allocator, .{
         .task_name = owned_name,
         .success = proc_result.success,
@@ -2637,6 +2652,7 @@ fn runTaskSync(
 /// `completed` uses a false sentinel to detect dep_serial cycles and prevent infinite recursion.
 /// Returns true if all serial deps passed.
 fn runSerialChain(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config: *const loader.Config,
     serial_deps: []const []const u8,
@@ -2644,7 +2660,7 @@ fn runSerialChain(
     toolchains: []const loader.ToolSpec,
     inherit_stdio: bool,
     results: *std.ArrayList(TaskResult),
-    results_mutex: *std.Thread.Mutex,
+    results_mutex: *std.Io.Mutex,
     completed: *std.StringHashMap(bool),
     runtime_params: ?*const std.StringHashMap([]const u8),
     default_timeout_ms: ?u64,
@@ -2668,6 +2684,7 @@ fn runSerialChain(
         // Recursively run this dep's own serial chain first
         if (dep_task.deps_serial.len > 0) {
             const chain_ok = try runSerialChain(
+                io,
                 allocator,
                 config,
                 dep_task.deps_serial,
@@ -2685,7 +2702,7 @@ fn runSerialChain(
         }
 
         const task_env: ?[]const [2][]const u8 = if (dep_task.env.len > 0) dep_task.env else null;
-        const ok = try runTaskSync(allocator, dep_task, task_env, extra_env, toolchains, inherit_stdio, results, results_mutex, runtime_params, config_vars, default_timeout_ms, task_outputs);
+        const ok = try runTaskSync(io, allocator, dep_task, task_env, extra_env, toolchains, inherit_stdio, results, results_mutex, runtime_params, config_vars, default_timeout_ms, task_outputs);
         // Update sentinel to real result
         try completed.put(dep_name, ok);
         if (!ok) return false;
@@ -2697,13 +2714,14 @@ fn runSerialChain(
 /// Tasks within the same execution level have no inter-dependencies and are run concurrently
 /// up to `sched_config.max_jobs` threads. Levels are executed sequentially.
 pub fn run(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config: *const loader.Config,
     task_names: []const []const u8,
     sched_config: SchedulerConfig,
 ) SchedulerError!ScheduleResult {
     stdx.maybe(task_names.len == 0); // Running with no explicit targets is legitimate.
-    var results = std.ArrayList(TaskResult){};
+    var results = std.ArrayList(TaskResult).empty;
     assert(results.items.len == 0); // A freshly created results list starts empty.
     errdefer {
         for (results.items) |r| {
@@ -2721,11 +2739,11 @@ pub fn run(
             try n.put(name, {});
         }
         break :blk n;
-    } else try collectDeps(allocator, config, task_names);
+    } else try collectDeps(io, allocator, config, task_names);
     defer needed.deinit();
 
     // Build subgraph
-    var subdag = try buildSubgraph(allocator, config, &needed);
+    var subdag = try buildSubgraph(io, allocator, config, &needed);
     defer subdag.deinit();
 
     // Get execution levels (each level can run in parallel)
@@ -2737,12 +2755,12 @@ pub fn run(
     const concurrency = resolveMaxJobs(sched_config.max_jobs);
     assert(concurrency > 0); // Semaphore permits must be positive or every task deadlocks.
 
-    var results_mutex = std.Thread.Mutex{};
+    var results_mutex = std.Io.Mutex.init;
     var failed = std.atomic.Value(bool).init(false);
-    var semaphore = std.Thread.Semaphore{ .permits = concurrency };
+    var semaphore = std.Io.Semaphore{ .permits = concurrency };
 
     // Initialize timeline tracker (v1.14.0)
-    var timeline_tracker = timeline.Timeline.init(allocator);
+    var timeline_tracker = timeline.Timeline.init(io, allocator);
     defer timeline_tracker.deinit();
 
     // Initialize replay manager (v1.14.0)
@@ -2756,7 +2774,7 @@ pub fn run(
     // Detect NUMA topology for CPU affinity validation (Resource Affinity & NUMA Enhancements milestone)
     const numa_mod = @import("../util/numa.zig");
     var numa_topology = blk: {
-        const detected = numa_mod.detectTopology(allocator) catch {
+        const detected = numa_mod.detectTopology(io, allocator) catch {
             // If detection fails, create a fallback single-node topology
             // This ensures validation still works on systems without NUMA support
             const total_cpu_count = cpu_count_blk: {
@@ -2764,10 +2782,10 @@ pub fn run(
                 const os_tag = builtin.os.tag;
                 if (os_tag == .linux) {
                     // Try to read /sys/devices/system/cpu/online
-                    const online_file = std.fs.openFileAbsolute("/sys/devices/system/cpu/online", .{}) catch break :cpu_count_blk 1;
-                    defer online_file.close();
+                    const online_file = std.Io.Dir.openFileAbsolute(io, "/sys/devices/system/cpu/online", .{}) catch break :cpu_count_blk 1;
+                    defer online_file.close(io);
                     var buf: [256]u8 = undefined;
-                    const bytes_read = online_file.readAll(&buf) catch break :cpu_count_blk 1;
+                    const bytes_read = fs_util.readAll(io, online_file, &buf) catch break :cpu_count_blk 1;
                     // Parse "0-7" format (8 CPUs) or single number
                     const content = std.mem.trim(u8, buf[0..bytes_read], "\n\r ");
                     if (std.mem.indexOf(u8, content, "-")) |dash_pos| {
@@ -2810,7 +2828,7 @@ pub fn run(
     // Per-task semaphores for max_concurrent limits.
     // Keys are task name slices (pointing into config.tasks keys — not owned).
     // Values are heap-allocated semaphores.
-    var task_semaphores = std.StringHashMap(*std.Thread.Semaphore).init(allocator);
+    var task_semaphores = std.StringHashMap(*std.Io.Semaphore).init(allocator);
     defer {
         var ts_it = task_semaphores.iterator();
         while (ts_it.next()) |entry| {
@@ -2822,7 +2840,7 @@ pub fn run(
     // Concurrency group semaphores (v1.62.0).
     // Keys are group names (pointing into config.concurrency_groups keys — not owned).
     // Values are heap-allocated semaphores.
-    var group_semaphores = std.StringHashMap(*std.Thread.Semaphore).init(allocator);
+    var group_semaphores = std.StringHashMap(*std.Io.Semaphore).init(allocator);
     defer {
         var gs_it = group_semaphores.iterator();
         while (gs_it.next()) |entry| {
@@ -2863,7 +2881,7 @@ pub fn run(
         // Collect threads for this level so we can join them all.
         // Pre-reserve capacity to ensure append() cannot fail after a thread is spawned
         // (which would leave a live thread whose join is skipped on OOM unwind).
-        var threads = std.ArrayList(std.Thread){};
+        var threads = std.ArrayList(std.Thread).empty;
         defer threads.deinit(allocator);
         try threads.ensureTotalCapacity(allocator, level.items.len);
 
@@ -2893,8 +2911,8 @@ pub fn run(
                         // Print warning to stderr using unbuffered writer
                         const color_mod = @import("../output/color.zig");
                         var err_buf: [512]u8 = undefined;
-                        const stderr_file = std.fs.File.stderr();
-                        var err_writer = stderr_file.writer(&err_buf);
+                        const stderr_file = std.Io.File.stderr();
+                        var err_writer = stderr_file.writer(io, &err_buf);
                         color_mod.printWarning(
                             &err_writer.interface,
                             sched_config.use_color,
@@ -2917,7 +2935,7 @@ pub fn run(
             // Dry-run: record a synthetic skipped result without executing.
             if (sched_config.dry_run) {
                 const owned_name = try allocator.dupe(u8, task_name);
-                results_mutex.lock();
+                results_mutex.lockUncancelable(io);
                 results.append(allocator, .{
                     .task_name = owned_name,
                     .success = true,
@@ -2927,7 +2945,7 @@ pub fn run(
                 }) catch {
                     allocator.free(owned_name);
                 };
-                results_mutex.unlock();
+                results_mutex.unlock(io);
                 continue;
             }
 
@@ -2942,7 +2960,7 @@ pub fn run(
                 }
                 if (should_explicit_skip) {
                     const owned_name = try allocator.dupe(u8, task_name);
-                    results_mutex.lock();
+                    results_mutex.lockUncancelable(io);
                     results.append(allocator, .{
                         .task_name = owned_name,
                         .success = true,
@@ -2952,7 +2970,7 @@ pub fn run(
                     }) catch {
                         allocator.free(owned_name);
                     };
-                    results_mutex.unlock();
+                    results_mutex.unlock(io);
                     continue;
                 }
             }
@@ -2960,10 +2978,10 @@ pub fn run(
             // Evaluate condition expression — skip task if condition is false.
             if (task.condition) |cond| {
                 const task_env_for_cond: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
-                const should_run = expr.evalCondition(allocator, cond, task_env_for_cond) catch true;
+                const should_run = expr.evalCondition(io, allocator, cond, task_env_for_cond) catch true;
                 if (!should_run) {
                     const owned_name = try allocator.dupe(u8, task_name);
-                    results_mutex.lock();
+                    results_mutex.lockUncancelable(io);
                     results.append(allocator, .{
                         .task_name = owned_name,
                         .success = true,
@@ -2973,7 +2991,7 @@ pub fn run(
                     }) catch {
                         allocator.free(owned_name);
                     };
-                    results_mutex.unlock();
+                    results_mutex.unlock(io);
                     continue;
                 }
             }
@@ -2981,10 +2999,10 @@ pub fn run(
             // Evaluate skip_if expression — skip task if expression is true.
             if (task.skip_if) |skip_cond| {
                 const task_env_for_cond: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
-                const should_skip = expr.evalCondition(allocator, skip_cond, task_env_for_cond) catch false;
+                const should_skip = expr.evalCondition(io, allocator, skip_cond, task_env_for_cond) catch false;
                 if (should_skip) {
                     const owned_name = try allocator.dupe(u8, task_name);
-                    results_mutex.lock();
+                    results_mutex.lockUncancelable(io);
                     results.append(allocator, .{
                         .task_name = owned_name,
                         .success = true,
@@ -2994,7 +3012,7 @@ pub fn run(
                     }) catch {
                         allocator.free(owned_name);
                     };
-                    results_mutex.unlock();
+                    results_mutex.unlock(io);
                     continue;
                 }
             }
@@ -3004,6 +3022,7 @@ pub fn run(
             // from the subgraph above.
             if (task.deps_serial.len > 0 and !sched_config.only_mode) {
                 const serial_ok = try runSerialChain(
+                    io,
                     allocator,
                     config,
                     task.deps_serial,
@@ -3027,7 +3046,7 @@ pub fn run(
 
             // Determine which concurrency semaphore to use (v1.62.0).
             // If task has concurrency_group, use that group's semaphore; otherwise use global.
-            var concurrency_sem: *std.Thread.Semaphore = &semaphore;
+            var concurrency_sem: *std.Io.Semaphore = &semaphore;
             if (task.concurrency_group) |group_name| {
                 if (config.concurrency_groups.get(group_name)) |group| {
                     // Get or create semaphore for this group
@@ -3038,9 +3057,9 @@ pub fn run(
                         // global worker count), same as leaving it unset —
                         // a literal 0-permit semaphore would deadlock forever.
                         const permits = if (group.max_workers) |mw| (if (mw == 0) concurrency else mw) else concurrency;
-                        const new_sem = try allocator.create(std.Thread.Semaphore);
+                        const new_sem = try allocator.create(std.Io.Semaphore);
                         errdefer allocator.destroy(new_sem);
-                        new_sem.* = std.Thread.Semaphore{ .permits = permits };
+                        new_sem.* = std.Io.Semaphore{ .permits = permits };
                         try group_semaphores.put(group_name, new_sem);
                         concurrency_sem = new_sem;
                     }
@@ -3051,33 +3070,33 @@ pub fn run(
             // Acquire the concurrency slot first to avoid hold-and-wait deadlock.
             // The task semaphore is acquired after, so a blocked task_sem never holds
             // a concurrency slot while waiting.
-            concurrency_sem.wait();
+            concurrency_sem.waitUncancelable(io);
 
             // If failure was detected while we were waiting, release and stop
             if (failed.load(.acquire)) {
-                concurrency_sem.post();
+                concurrency_sem.post(io);
                 break;
             }
 
             // Get or create per-task semaphore for max_concurrent (acquired after global slot).
-            var task_sem_ptr: ?*std.Thread.Semaphore = null;
+            var task_sem_ptr: ?*std.Io.Semaphore = null;
             if (task.max_concurrent > 0) {
                 if (task_semaphores.get(task_name)) |existing| {
                     task_sem_ptr = existing;
                 } else {
-                    const new_sem = try allocator.create(std.Thread.Semaphore);
+                    const new_sem = try allocator.create(std.Io.Semaphore);
                     errdefer allocator.destroy(new_sem);
-                    new_sem.* = std.Thread.Semaphore{ .permits = task.max_concurrent };
+                    new_sem.* = std.Io.Semaphore{ .permits = task.max_concurrent };
                     try task_semaphores.put(task_name, new_sem);
                     task_sem_ptr = new_sem;
                 }
-                task_sem_ptr.?.wait();
+                task_sem_ptr.?.waitUncancelable(io);
             }
 
             // If failure was detected after acquiring semaphores, release and stop
             if (failed.load(.acquire)) {
-                if (task_sem_ptr) |ts| ts.post();
-                semaphore.post();
+                if (task_sem_ptr) |ts| ts.post(io);
+                semaphore.post(io);
                 break;
             }
 
@@ -3088,6 +3107,7 @@ pub fn run(
             const task_env_slice: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
             const cache_key: ?[]u8 = if (task.sources.len > 0)
                 cache_store.CacheStore.computeKeyWithSources(
+                    io,
                     allocator,
                     task.cmd,
                     task_env_slice,
@@ -3114,7 +3134,7 @@ pub fn run(
             // Owned by the spawned worker (freed in workerFn's defer) since the worker
             // thread outlives this loop iteration — a stack-scoped ArrayList would be
             // deinit'd before the thread reads it, causing a use-after-free.
-            var all_deps = std.ArrayList([]const u8){};
+            var all_deps = std.ArrayList([]const u8).empty;
             defer all_deps.deinit(allocator);
             try all_deps.appendSlice(allocator, task.deps);
             try all_deps.appendSlice(allocator, task.deps_serial);
@@ -3194,10 +3214,10 @@ pub fn run(
                 .output_on_failure = sched_config.output_on_failure,
             };
 
-            const thread = std.Thread.spawn(.{}, workerFn, .{ctx}) catch {
+            const thread = std.Thread.spawn(.{}, workerFn, .{ io, ctx }) catch {
                 // If spawn fails, release the semaphore slots we reserved and the name
-                if (task_sem_ptr) |ts| ts.post();
-                concurrency_sem.post();
+                if (task_sem_ptr) |ts| ts.post(io);
+                concurrency_sem.post(io);
                 allocator.free(owned_task_name);
                 if (cache_key) |k| allocator.free(k);
                 allocator.free(owned_task_deps);
@@ -3233,7 +3253,7 @@ test "ScheduleResult: deinit frees memory" {
     const allocator = std.testing.allocator;
 
     var result = ScheduleResult{
-        .results = std.ArrayList(TaskResult){},
+        .results = std.ArrayList(TaskResult).empty,
         .total_success = true,
     };
 
@@ -3264,13 +3284,14 @@ test "TaskResult: struct fields are correct" {
 }
 
 test "collectDeps: returns task not found for missing task" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
     defer config.deinit();
 
     const names = [_][]const u8{"nonexistent"};
-    const result = collectDeps(allocator, &config, &names);
+    const result = collectDeps(io, allocator, &config, &names);
     try std.testing.expectError(error.TaskNotFound, result);
 }
 
@@ -3285,6 +3306,7 @@ test "resolveMaxJobs: explicit value is preserved" {
 }
 
 test "run: single task succeeds" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3292,7 +3314,7 @@ test "run: single task succeeds" {
     try config.addTask("echo-task", "echo hello", null, null, &[_][]const u8{});
 
     const task_names = [_][]const u8{"echo-task"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     try std.testing.expect(result.total_success);
@@ -3301,6 +3323,7 @@ test "run: single task succeeds" {
 }
 
 test "run: failing task sets total_success false" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3308,13 +3331,14 @@ test "run: failing task sets total_success false" {
     try config.addTask("fail-task", "exit 1", null, null, &[_][]const u8{});
 
     const task_names = [_][]const u8{"fail-task"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     try std.testing.expect(!result.total_success);
 }
 
 test "run: parallel tasks within a level" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3324,7 +3348,7 @@ test "run: parallel tasks within a level" {
     try config.addTask("task-b", "true", null, null, &[_][]const u8{});
 
     const task_names = [_][]const u8{ "task-a", "task-b" };
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 2, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 2, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     try std.testing.expect(result.total_success);
@@ -3332,6 +3356,7 @@ test "run: parallel tasks within a level" {
 }
 
 test "run: dependency order is respected" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3340,7 +3365,7 @@ test "run: dependency order is respected" {
     try config.addTask("child", "true", null, null, &[_][]const u8{"base"});
 
     const task_names = [_][]const u8{"child"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 2, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 2, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     try std.testing.expect(result.total_success);
@@ -3348,6 +3373,7 @@ test "run: dependency order is respected" {
 }
 
 test "run: allow_failure lets pipeline continue on failure" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3356,7 +3382,7 @@ test "run: allow_failure lets pipeline continue on failure" {
     try config.addTaskFull("fail-ok", "exit 1", null, null, &[_][]const u8{}, null, true);
 
     const task_names = [_][]const u8{"fail-ok"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     // total_success should be true because allow_failure is set
@@ -3367,6 +3393,7 @@ test "run: allow_failure lets pipeline continue on failure" {
 }
 
 test "run: allow_failure false (default) fails pipeline" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3374,13 +3401,14 @@ test "run: allow_failure false (default) fails pipeline" {
     try config.addTaskFull("fail-bad", "exit 1", null, null, &[_][]const u8{}, null, false);
 
     const task_names = [_][]const u8{"fail-bad"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     try std.testing.expect(!result.total_success);
 }
 
 test "run: cycle detected returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3389,11 +3417,12 @@ test "run: cycle detected returns error" {
     try config.addTask("b", "true", null, null, &[_][]const u8{"a"});
 
     const task_names = [_][]const u8{"a"};
-    const result = run(allocator, &config, &task_names, .{ .inherit_stdio = false });
+    const result = run(io, allocator, &config, &task_names, .{ .inherit_stdio = false });
     try std.testing.expectError(error.CycleDetected, result);
 }
 
 test "run: deps_serial run in order and all succeed" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3404,7 +3433,7 @@ test "run: deps_serial run in order and all succeed" {
     try config.addTaskWithSerial("deploy", "true", null, null, &[_][]const u8{}, &[_][]const u8{ "step-a", "step-b", "step-c" });
 
     const task_names = [_][]const u8{"deploy"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     try std.testing.expect(result.total_success);
@@ -3413,6 +3442,7 @@ test "run: deps_serial run in order and all succeed" {
 }
 
 test "run: deps_serial failure stops chain and marks pipeline failed" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3423,7 +3453,7 @@ test "run: deps_serial failure stops chain and marks pipeline failed" {
     try config.addTaskWithSerial("deploy", "true", null, null, &[_][]const u8{}, &[_][]const u8{ "step-ok", "step-fail", "step-skip" });
 
     const task_names = [_][]const u8{"deploy"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     try std.testing.expect(!result.total_success);
@@ -3433,6 +3463,7 @@ test "run: deps_serial failure stops chain and marks pipeline failed" {
 }
 
 test "run: retry succeeds on second attempt" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Use a counter file to make a task fail once then succeed.
@@ -3448,7 +3479,7 @@ test "run: retry succeeds on second attempt" {
     try config.addTaskWithRetry("always-ok", "true", null, null, &[_][]const u8{}, 3, 0, false);
 
     const task_names = [_][]const u8{"always-ok"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     try std.testing.expect(result.total_success);
@@ -3456,6 +3487,7 @@ test "run: retry succeeds on second attempt" {
 }
 
 test "run: retry exhausted still fails pipeline" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3465,7 +3497,7 @@ test "run: retry exhausted still fails pipeline" {
     try config.addTaskWithRetry("always-fail", "exit 1", null, null, &[_][]const u8{}, 2, 0, false);
 
     const task_names = [_][]const u8{"always-fail"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     // Should still fail after retries
@@ -3475,6 +3507,7 @@ test "run: retry exhausted still fails pipeline" {
 }
 
 test "run: task with condition=false is skipped" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3484,7 +3517,7 @@ test "run: task with condition=false is skipped" {
     try config.addTaskWithCondition("skip-me", "exit 1", "false");
 
     const task_names = [_][]const u8{"skip-me"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     // Skipped task should not fail the pipeline
@@ -3495,6 +3528,7 @@ test "run: task with condition=false is skipped" {
 }
 
 test "run: task with condition=true runs normally" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3504,7 +3538,7 @@ test "run: task with condition=true runs normally" {
     try config.addTaskWithCondition("run-me", "true", "true");
 
     const task_names = [_][]const u8{"run-me"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     try std.testing.expect(result.total_success);
@@ -3514,6 +3548,7 @@ test "run: task with condition=true runs normally" {
 }
 
 test "run: task with no condition always runs" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3523,7 +3558,7 @@ test "run: task with no condition always runs" {
     try config.addTaskWithCondition("no-cond-task", "true", null);
 
     const task_names = [_][]const u8{"no-cond-task"};
-    var result = try run(allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
+    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
     defer result.deinit(allocator);
 
     try std.testing.expect(result.total_success);
@@ -3532,6 +3567,7 @@ test "run: task with no condition always runs" {
 }
 
 test "planDryRun: single task returns one level" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3539,7 +3575,7 @@ test "planDryRun: single task returns one level" {
     try config.addTask("build", "zig build", null, null, &[_][]const u8{});
 
     const task_names = [_][]const u8{"build"};
-    var plan = try planDryRun(allocator, &config, &task_names, false);
+    var plan = try planDryRun(io, allocator, &config, &task_names, false);
     defer plan.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), plan.levels.len);
@@ -3548,6 +3584,7 @@ test "planDryRun: single task returns one level" {
 }
 
 test "planDryRun: dependency chain produces ordered levels" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3557,7 +3594,7 @@ test "planDryRun: dependency chain produces ordered levels" {
     try config.addTask("top", "true", null, null, &[_][]const u8{"mid"});
 
     const task_names = [_][]const u8{"top"};
-    var plan = try planDryRun(allocator, &config, &task_names, false);
+    var plan = try planDryRun(io, allocator, &config, &task_names, false);
     defer plan.deinit();
 
     // 3 levels: base → mid → top
@@ -3569,6 +3606,7 @@ test "planDryRun: dependency chain produces ordered levels" {
 }
 
 test "planDryRun: parallel tasks appear in same level" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3578,7 +3616,7 @@ test "planDryRun: parallel tasks appear in same level" {
     try config.addTask("b", "true", null, null, &[_][]const u8{});
 
     const task_names = [_][]const u8{ "a", "b" };
-    var plan = try planDryRun(allocator, &config, &task_names, false);
+    var plan = try planDryRun(io, allocator, &config, &task_names, false);
     defer plan.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), plan.levels.len);
@@ -3586,6 +3624,7 @@ test "planDryRun: parallel tasks appear in same level" {
 }
 
 test "planDryRun: cycle returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3594,11 +3633,12 @@ test "planDryRun: cycle returns error" {
     try config.addTask("y", "true", null, null, &[_][]const u8{"x"});
 
     const task_names = [_][]const u8{"x"};
-    const result = planDryRun(allocator, &config, &task_names, false);
+    const result = planDryRun(io, allocator, &config, &task_names, false);
     try std.testing.expectError(error.CycleDetected, result);
 }
 
 test "run: dry_run flag skips execution and marks tasks skipped" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3607,7 +3647,7 @@ test "run: dry_run flag skips execution and marks tasks skipped" {
     try config.addTask("fail-if-run", "exit 1", null, null, &[_][]const u8{});
 
     const task_names = [_][]const u8{"fail-if-run"};
-    var result = try run(allocator, &config, &task_names, .{
+    var result = try run(io, allocator, &config, &task_names, .{
         .max_jobs = 1,
         .inherit_stdio = false,
         .dry_run = true,
@@ -3623,6 +3663,7 @@ test "run: dry_run flag skips execution and marks tasks skipped" {
 }
 
 test "run: dry_run with dependency chain skips all tasks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var config = loader.Config.init(allocator);
@@ -3631,7 +3672,7 @@ test "run: dry_run with dependency chain skips all tasks" {
     try config.addTask("main", "exit 1", null, null, &[_][]const u8{"dep"});
 
     const task_names = [_][]const u8{"main"};
-    var result = try run(allocator, &config, &task_names, .{
+    var result = try run(io, allocator, &config, &task_names, .{
         .max_jobs = 1,
         .inherit_stdio = false,
         .dry_run = true,
@@ -3665,9 +3706,10 @@ test "CircuitBreakerState: init with default config" {
 }
 
 test "CircuitBreakerState: record success" {
+    const io = std.testing.io;
     const config = types.CircuitBreakerConfig{};
     var cb = CircuitBreakerState.init(config);
-    const now_ms: i64 = std.time.milliTimestamp();
+    const now_ms: i64 = std.Io.Timestamp.now(io, .real).toMilliseconds();
     cb.recordSuccess(now_ms);
     try std.testing.expectEqual(@as(u32, 1), cb.success_count);
     try std.testing.expectEqual(@as(u32, 0), cb.failure_count);
@@ -3675,21 +3717,23 @@ test "CircuitBreakerState: record success" {
 }
 
 test "CircuitBreakerState: record failure" {
+    const io = std.testing.io;
     const config = types.CircuitBreakerConfig{};
     var cb = CircuitBreakerState.init(config);
-    const now_ms: i64 = std.time.milliTimestamp();
+    const now_ms: i64 = std.Io.Timestamp.now(io, .real).toMilliseconds();
     cb.recordFailure(now_ms);
     try std.testing.expectEqual(@as(u32, 1), cb.failure_count);
     try std.testing.expectEqual(@as(u32, 0), cb.success_count);
 }
 
 test "CircuitBreakerState: opens after threshold exceeded" {
+    const io = std.testing.io;
     const config = types.CircuitBreakerConfig{
         .failure_threshold = 0.5, // 50% failure rate
         .min_attempts = 3,
     };
     var cb = CircuitBreakerState.init(config);
-    const now_ms: i64 = std.time.milliTimestamp();
+    const now_ms: i64 = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // First 3 attempts: 2 failures, 1 success = 66% failure rate
     cb.recordFailure(now_ms);
@@ -3702,12 +3746,13 @@ test "CircuitBreakerState: opens after threshold exceeded" {
 }
 
 test "CircuitBreakerState: stays closed below threshold" {
+    const io = std.testing.io;
     const config = types.CircuitBreakerConfig{
         .failure_threshold = 0.5, // 50% failure rate
         .min_attempts = 3,
     };
     var cb = CircuitBreakerState.init(config);
-    const now_ms: i64 = std.time.milliTimestamp();
+    const now_ms: i64 = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // 3 attempts: 1 failure, 2 success = 33% failure rate
     cb.recordFailure(now_ms);
@@ -3720,13 +3765,14 @@ test "CircuitBreakerState: stays closed below threshold" {
 }
 
 test "CircuitBreakerState: resets after timeout" {
+    const io = std.testing.io;
     const config = types.CircuitBreakerConfig{
         .failure_threshold = 0.5,
         .min_attempts = 2,
         .reset_timeout_ms = 100, // 100ms reset timeout
     };
     var cb = CircuitBreakerState.init(config);
-    const now_ms: i64 = std.time.milliTimestamp();
+    const now_ms: i64 = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Open the circuit with 2 failures
     cb.recordFailure(now_ms);
@@ -3747,20 +3793,22 @@ test "RetryBudgetTracker: init with budget" {
 }
 
 test "RetryBudgetTracker: consume budget" {
+    const io = std.testing.io;
     var tracker = RetryBudgetTracker.init(3);
-    try std.testing.expect(tracker.tryConsume());
+    try std.testing.expect(tracker.tryConsume(io));
     try std.testing.expectEqual(@as(u32, 2), tracker.remaining());
-    try std.testing.expect(tracker.tryConsume());
+    try std.testing.expect(tracker.tryConsume(io));
     try std.testing.expectEqual(@as(u32, 1), tracker.remaining());
-    try std.testing.expect(tracker.tryConsume());
+    try std.testing.expect(tracker.tryConsume(io));
     try std.testing.expectEqual(@as(u32, 0), tracker.remaining());
 }
 
 test "RetryBudgetTracker: exhausted budget prevents retry" {
+    const io = std.testing.io;
     var tracker = RetryBudgetTracker.init(2);
-    try std.testing.expect(tracker.tryConsume()); // 1 remaining
-    try std.testing.expect(tracker.tryConsume()); // 0 remaining
-    try std.testing.expect(!tracker.tryConsume()); // Exhausted
+    try std.testing.expect(tracker.tryConsume(io)); // 1 remaining
+    try std.testing.expect(tracker.tryConsume(io)); // 0 remaining
+    try std.testing.expect(!tracker.tryConsume(io)); // Exhausted
     try std.testing.expectEqual(@as(u32, 0), tracker.remaining());
 }
 

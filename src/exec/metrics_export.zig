@@ -22,14 +22,15 @@ pub const ExportOptions = struct {
 
 /// Export a single ResourceMetrics sample to a writer
 pub fn exportMetrics(
+    io: std.Io,
     allocator: Allocator,
     metrics: []const ResourceMetrics,
     options: ExportOptions,
 ) !void {
     const output_file = if (options.output_path) |path|
-        try std.fs.cwd().createFile(path, .{})
+        try std.Io.Dir.cwd().createFile(io, path, .{})
     else
-        std.fs.File.stdout();
+        std.Io.File.stdout();
     defer if (options.output_path != null) output_file.close();
 
     const writer = output_file.deprecatedWriter();
@@ -42,6 +43,7 @@ pub fn exportMetrics(
 
 /// Export windowed metrics (5min/1hr/24hr) to a file
 pub fn exportWindowedMetrics(
+    io: std.Io,
     allocator: Allocator,
     five_min: ?WindowedMetrics,
     one_hour: ?WindowedMetrics,
@@ -49,9 +51,9 @@ pub fn exportWindowedMetrics(
     options: ExportOptions,
 ) !void {
     const output_file = if (options.output_path) |path|
-        try std.fs.cwd().createFile(path, .{})
+        try std.Io.Dir.cwd().createFile(io, path, .{})
     else
-        std.fs.File.stdout();
+        std.Io.File.stdout();
     defer if (options.output_path != null) output_file.close();
 
     const writer = output_file.deprecatedWriter();

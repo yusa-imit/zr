@@ -2,6 +2,8 @@
 /// Uses sailor.tui widgets (Buffer, List) for layout and composing the screen.
 /// On non-TTY environments (pipes, CI) falls back to a plain text message.
 const std = @import("std");
+const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const common = @import("common.zig");
 const run_cmd = @import("run.zig");
@@ -34,7 +36,7 @@ const Item = struct {
 fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
     if (comptime !IS_POSIX) return;
 
-    const stdin = std.fs.File.stdin();
+    const stdin = std.Io.File.stdin();
     const original = try std.posix.tcgetattr(stdin.handle);
     var raw = original;
 
@@ -44,8 +46,8 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
     raw.lflag.IEXTEN = false;
     raw.iflag.IXON = false;
     raw.iflag.ICRNL = false;
-    raw.cc[@intFromEnum(std.posix.V.MIN)] = 1;
-    raw.cc[@intFromEnum(std.posix.V.TIME)] = 0;
+    raw.cc[@backingInt(std.posix.V.MIN)] = 1;
+    raw.cc[@backingInt(std.posix.V.TIME)] = 0;
 
     try std.posix.tcsetattr(stdin.handle, .NOW, raw);
     return original;
@@ -54,14 +56,14 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
 /// Restore the original termios saved by enterRawMode().
 fn leaveRawMode(original: if (IS_POSIX) std.posix.termios else void) void {
     if (comptime !IS_POSIX) return;
-    std.posix.tcsetattr(std.fs.File.stdin().handle, .NOW, original) catch {};
+    std.posix.tcsetattr(std.Io.File.stdin().handle, .NOW, original) catch {};
 }
 
 /// Read a single byte from stdin.  Returns null on EOF or error.
-fn readByte() ?u8 {
-    const stdin = std.fs.File.stdin();
+fn readByte(io: std.Io) ?u8 {
+    const stdin = std.Io.File.stdin();
     var b: [1]u8 = undefined;
-    const n = stdin.read(&b) catch return null;
+    const n = fs_util.read(io, stdin, &b) catch return null;
     if (n == 0) return null;
     return b[0];
 }
@@ -214,13 +216,12 @@ fn drawScreen(
     // Header with item count and position indicator for accessibility
     var header_buf: [128]u8 = undefined;
     const header = if (items.len > 0)
-        std.fmt.bufPrint(&header_buf, "zr Interactive Mode — {d} items (selected: {d}/{d})", .{items.len, selected + 1, items.len}) catch "zr Interactive Mode"
+        std.fmt.bufPrint(&header_buf, "zr Interactive Mode — {d} items (selected: {d}/{d})", .{ items.len, selected + 1, items.len }) catch "zr Interactive Mode"
     else
         "zr Interactive Mode — 0 items";
 
     buf.setString(0, 0, header, stui.Style{ .bold = true });
-    buf.setString(0, 1, "[j/k/arrows/click] Move  [g/G] Top/Bottom  [Enter] Run  [q] Quit",
-        stui.Style{ .fg = .bright_cyan });
+    buf.setString(0, 1, "[j/k/arrows/click] Move  [g/G] Top/Bottom  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
 
     if (items.len == 0) {
         buf.setString(2, 3, "(no tasks or workflows defined)", .{});
@@ -263,7 +264,7 @@ fn drawScreen(
             .workflow => "Workflow",
         };
         var footer_buf: [256]u8 = undefined;
-        const footer = std.fmt.bufPrint(&footer_buf, "Selected: {s} '{s}'", .{kind_name, current_item.name}) catch "Selected item";
+        const footer = std.fmt.bufPrint(&footer_buf, "Selected: {s} '{s}'", .{ kind_name, current_item.name }) catch "Selected item";
         const footer_y = if (screen_height > 1) screen_height - 1 else 0;
         buf.setString(0, footer_y, footer, stui.Style{ .fg = .bright_black });
     }
@@ -282,6 +283,7 @@ fn drawScreen(
 // ---------------------------------------------------------------------------
 
 pub fn cmdInteractive(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     w: *std.Io.Writer,
@@ -289,12 +291,13 @@ pub fn cmdInteractive(
     use_color: bool,
 ) !u8 {
     return cmdInteractiveInner(
+        io,
         allocator,
         config_path,
         w,
         ew,
         use_color,
-        std.fs.File.stdout().isTty(),
+        std.Io.File.stdout().isTty(io),
     );
 }
 
@@ -303,6 +306,7 @@ pub fn cmdInteractive(
 // ---------------------------------------------------------------------------
 
 fn cmdInteractiveInner(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     w: *std.Io.Writer,
@@ -310,7 +314,7 @@ fn cmdInteractiveInner(
     use_color: bool,
     is_tty: bool,
 ) !u8 {
-    var config = (try common.loadConfig(allocator, config_path, null, ew, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse return 1;
     defer config.deinit();
 
     var items: std.ArrayListUnmanaged(Item) = .empty;
@@ -363,7 +367,7 @@ fn cmdInteractiveInner(
     defer tui_mouse.disableMouseTracking(w) catch {};
 
     // Initialize performance profiler (disabled by default, enable via ZR_PROFILE=1)
-    const enable_profiling = std.process.hasEnvVarConstant("ZR_PROFILE");
+    const enable_profiling = environ.has("ZR_PROFILE");
     var profiler: ?TuiProfiler = if (enable_profiling)
         try TuiProfiler.init(allocator)
     else
@@ -377,7 +381,7 @@ fn cmdInteractiveInner(
     try w.flush();
 
     while (true) {
-        const byte = readByte() orelse break;
+        const byte = readByte(io) orelse break;
 
         // Track event processing latency
         var event_guard = if (profiler) |*p|
@@ -424,9 +428,9 @@ fn cmdInteractiveInner(
             },
 
             0x1b => {
-                const b2 = readByte() orelse continue;
+                const b2 = readByte(io) orelse continue;
                 if (b2 == '[') {
-                    const b3 = readByte() orelse continue;
+                    const b3 = readByte(io) orelse continue;
 
                     // Check for mouse event (SGR format: ESC [ <...)
                     if (b3 == '<') {
@@ -436,7 +440,7 @@ fn cmdInteractiveInner(
                         var seq_len: usize = 1;
 
                         while (seq_len < seq_buf.len) {
-                            const next = readByte() orelse break;
+                            const next = readByte(io) orelse break;
                             seq_buf[seq_len] = next;
                             seq_len += 1;
 
@@ -490,7 +494,7 @@ fn cmdInteractiveInner(
                         },
                         // Page Up (ESC [ 5 ~) / Page Down (ESC [ 6 ~)
                         '5', '6' => {
-                            const tilde = readByte() orelse continue;
+                            const tilde = readByte(io) orelse continue;
                             if (tilde != '~') continue;
 
                             const page_size: usize = 10;
@@ -533,6 +537,7 @@ fn cmdInteractiveInner(
                 var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
                 defer empty_cli_env.deinit();
                 _ = run_cmd.cmdRun(
+                    io,
                     allocator,
                     sel_item.name,
                     null,
@@ -570,7 +575,7 @@ fn cmdInteractiveInner(
 
                 try w.writeAll("\n--- Press any key to return ---");
                 try w.flush();
-                _ = readByte();
+                _ = readByte(io);
 
                 try drawScreen(allocator, w, items.items, selected, use_color, if (profiler) |*p| p else null);
                 try w.flush();
@@ -591,6 +596,7 @@ fn cmdInteractiveInner(
 // ---------------------------------------------------------------------------
 
 test "cmdInteractive: missing config returns error code 1" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [512]u8 = undefined;
@@ -599,6 +605,7 @@ test "cmdInteractive: missing config returns error code 1" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const result = try cmdInteractiveInner(
+        io,
         allocator,
         "/nonexistent/path/that/does/not/exist/zr.toml",
         &out_w,
@@ -611,15 +618,16 @@ test "cmdInteractive: missing config returns error code 1" {
 }
 
 test "cmdInteractive: non-TTY falls back gracefully" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     const toml = "[tasks.hello]\ncmd = \"echo hello\"\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -631,6 +639,7 @@ test "cmdInteractive: non-TTY falls back gracefully" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const result = try cmdInteractiveInner(
+        io,
         allocator,
         config_path,
         &out_w,
@@ -646,14 +655,15 @@ test "cmdInteractive: non-TTY falls back gracefully" {
 }
 
 test "cmdInteractive: empty config shows no-TTY message" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -665,6 +675,7 @@ test "cmdInteractive: empty config shows no-TTY message" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const result = try cmdInteractiveInner(
+        io,
         allocator,
         config_path,
         &out_w,
@@ -694,8 +705,7 @@ test "TUI list: MockTerminal snapshot - empty items" {
 
     // Simulate empty list screen
     buffer.setString(0, 0, "zr Interactive Mode — 0 items", stui.Style{ .bold = true });
-    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
-        stui.Style{ .fg = .bright_cyan });
+    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
     buffer.setString(2, 3, "(no tasks or workflows defined)", .{});
 
     // Copy buffer to mock terminal
@@ -732,8 +742,7 @@ test "TUI list: MockTerminal snapshot - single task" {
 
     // Simulate list screen with one task
     buffer.setString(0, 0, "zr Interactive Mode — 1 items (selected: 1/1)", stui.Style{ .bold = true });
-    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
-        stui.Style{ .fg = .bright_cyan });
+    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
 
     // Single selected item
     buffer.setString(0, 3, "> [T]  build", stui.Style{ .fg = .bright_cyan });
@@ -775,8 +784,7 @@ test "TUI list: MockTerminal snapshot - multiple items mixed" {
 
     // Simulate list screen with multiple items, second selected
     buffer.setString(0, 0, "zr Interactive Mode — 3 items (selected: 2/3)", stui.Style{ .bold = true });
-    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
-        stui.Style{ .fg = .bright_cyan });
+    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
 
     buffer.setString(0, 3, "  [T]  build", .{});
     buffer.setString(0, 4, "> [W]  deploy", stui.Style{ .fg = .bright_cyan });
@@ -822,8 +830,7 @@ test "TUI list: MockTerminal snapshot - navigation top to bottom" {
         defer buffer.deinit();
 
         buffer.setString(0, 0, "zr Interactive Mode — 3 items (selected: 1/3)", stui.Style{ .bold = true });
-        buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
-            stui.Style{ .fg = .bright_cyan });
+        buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
 
         buffer.setString(0, 3, "> [T]  lint", stui.Style{ .fg = .bright_cyan });
         buffer.setString(0, 4, "  [T]  build", .{});
@@ -856,8 +863,7 @@ test "TUI list: MockTerminal snapshot - navigation top to bottom" {
         defer buffer.deinit();
 
         buffer.setString(0, 0, "zr Interactive Mode — 3 items (selected: 3/3)", stui.Style{ .bold = true });
-        buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
-            stui.Style{ .fg = .bright_cyan });
+        buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
 
         buffer.setString(0, 3, "  [T]  lint", .{});
         buffer.setString(0, 4, "  [T]  build", .{});
@@ -896,8 +902,7 @@ test "TUI list: MockTerminal snapshot - long task name truncation" {
     defer buffer.deinit();
 
     buffer.setString(0, 0, "zr Interactive Mode — 1 items (selected: 1/1)", stui.Style{ .bold = true });
-    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit",
-        stui.Style{ .fg = .bright_cyan });
+    buffer.setString(0, 1, "[j/k/^v] Move  [g/G] Top/Bottom  [PgUp/PgDn] Page  [Enter] Run  [q] Quit", stui.Style{ .fg = .bright_cyan });
 
     // Simulate truncated name (max 50 chars for name, -3 for "...")
     buffer.setString(0, 3, "> [T]  very-long-task-name-that-should-be-truncat...", stui.Style{ .fg = .bright_cyan });

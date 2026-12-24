@@ -109,11 +109,11 @@ test "29000: before_all tasks run before the main task" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with before_all configuration
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BEFORE_ALL_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BEFORE_ALL_TOML });
 
     // Run: zr run main
     var result = try runZr(allocator, &.{ "run", "main" }, tmp_path);
@@ -136,11 +136,11 @@ test "29001: after_all always runs even when main task fails" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with after_all configuration
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = AFTER_ALL_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = AFTER_ALL_TOML });
 
     // Run: zr run fail
     var result = try runZr(allocator, &.{ "run", "fail" }, tmp_path);
@@ -160,10 +160,10 @@ test "29002: on_error runs when main task fails, does NOT run on success" {
     {
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
-        const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+        const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
         defer allocator.free(tmp_path);
 
-        try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = ON_ERROR_TOML });
+        try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = ON_ERROR_TOML });
 
         // Run the failing task
         var result = try runZr(allocator, &.{ "run", "fail-task" }, tmp_path);
@@ -180,10 +180,10 @@ test "29002: on_error runs when main task fails, does NOT run on success" {
     {
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
-        const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+        const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
         defer allocator.free(tmp_path);
 
-        try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = ON_ERROR_TOML });
+        try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = ON_ERROR_TOML });
 
         // Run the successful task
         var result = try runZr(allocator, &.{ "run", "ok" }, tmp_path);
@@ -207,10 +207,10 @@ test "29003: on_success runs when all tasks succeed, does NOT run on failure" {
     {
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
-        const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+        const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
         defer allocator.free(tmp_path);
 
-        try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = ON_SUCCESS_TOML });
+        try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = ON_SUCCESS_TOML });
 
         // Run the successful task
         var result = try runZr(allocator, &.{ "run", "build" }, tmp_path);
@@ -230,10 +230,10 @@ test "29003: on_success runs when all tasks succeed, does NOT run on failure" {
     {
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
-        const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+        const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
         defer allocator.free(tmp_path);
 
-        try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = ON_SUCCESS_TOML });
+        try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = ON_SUCCESS_TOML });
 
         // Run the failing task
         var result = try runZr(allocator, &.{ "run", "fail-build" }, tmp_path);
@@ -251,11 +251,11 @@ test "29004: before_all failure aborts the run without executing main tasks" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml where before_all task fails
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BEFORE_ALL_ABORTS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BEFORE_ALL_ABORTS_TOML });
 
     // Run: zr run main
     var result = try runZr(allocator, &.{ "run", "main" }, tmp_path);
@@ -273,11 +273,11 @@ test "29005: --dry-run shows Run lifecycle hooks section when hooks are configur
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with all lifecycle hooks configured
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = DRY_RUN_HOOKS_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = DRY_RUN_HOOKS_TOML });
 
     // Run: zr run --dry-run main
     var result = try runZr(allocator, &.{ "run", "--dry-run", "main" }, tmp_path);

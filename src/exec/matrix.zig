@@ -44,7 +44,7 @@ pub fn expandMatrix(
     }
 
     // Start with empty combinations
-    var combinations: std.ArrayList(MatrixCombination) = .{};
+    var combinations: std.ArrayList(MatrixCombination) = .empty;
     errdefer {
         for (combinations.items) |*combo| combo.deinit();
         combinations.deinit(allocator);
@@ -55,7 +55,7 @@ pub fn expandMatrix(
 
     // For each dimension, multiply current combinations by dimension values
     for (matrix.dimensions) |dim| {
-        var new_combinations: std.ArrayList(MatrixCombination) = .{};
+        var new_combinations: std.ArrayList(MatrixCombination) = .empty;
         errdefer {
             for (new_combinations.items) |*combo| combo.deinit();
             new_combinations.deinit(allocator);
@@ -82,7 +82,7 @@ pub fn expandMatrix(
     }
 
     // Apply exclusions
-    var filtered: std.ArrayList(MatrixCombination) = .{};
+    var filtered: std.ArrayList(MatrixCombination) = .empty;
     errdefer {
         for (filtered.items) |*combo| combo.deinit();
         filtered.deinit(allocator);

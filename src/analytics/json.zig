@@ -11,7 +11,7 @@ const types = @import("types.zig");
 
 /// Generate JSON report from analytics data
 pub fn generateJsonReport(allocator: std.mem.Allocator, report: *const types.AnalyticsReport) ![]const u8 {
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     errdefer buf.deinit(allocator);
 
     const writer = buf.writer(allocator);
@@ -134,7 +134,7 @@ test "generateJsonReport escapes task names and series keys" {
         .start_time = 0,
         .end_time = 1,
     });
-    try report.time_series.put(try gpa.dupe(u8, name), std.ArrayList(types.TimeSeriesPoint){});
+    try report.time_series.put(try gpa.dupe(u8, name), std.ArrayList(types.TimeSeriesPoint).empty);
 
     const json = try generateJsonReport(gpa, &report);
     defer gpa.free(json);

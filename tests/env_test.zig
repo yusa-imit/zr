@@ -25,7 +25,7 @@ test "122: env command displays environment variables" {
     const config = try writeTmpConfig(allocator, tmp.dir, ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "env", "--task", "hello" }, tmp_path);
@@ -46,9 +46,9 @@ test "186: env command with --task flag shows task-specific environment" {
         \\cmd = "echo build"
         \\env = { BUILD_MODE = "production" }
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr.toml" });
@@ -67,7 +67,7 @@ test "215: env command displays system environment variables" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create minimal config
     const env_toml =
@@ -76,9 +76,9 @@ test "215: env command displays system environment variables" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(env_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, env_toml);
 
     // Run env command - should show system env vars
     var result = try runZr(allocator, &.{"env"}, tmp_path);
@@ -94,7 +94,7 @@ test "236: env with --format json outputs structured environment data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const env_toml =
         \\[tasks.test]
@@ -103,9 +103,9 @@ test "236: env with --format json outputs structured environment data" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(env_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, env_toml);
 
     // Env with JSON format
     var result = try runZr(allocator, &.{ "env", "--task", "test", "--format", "json" }, tmp_path);
@@ -120,7 +120,7 @@ test "282: env vars with special characters in values are preserved" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const env_special_toml =
         \\[tasks.test]
@@ -129,9 +129,9 @@ test "282: env vars with special characters in values are preserved" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(env_special_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, env_special_toml);
 
     var result = try runZr(allocator, &.{ "run", "test" }, tmp_path);
     defer result.deinit();
@@ -147,7 +147,7 @@ test "345: env command with --task flag shows task-specific environment" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const task_env_toml =
         \\[tasks.deploy]
@@ -156,9 +156,9 @@ test "345: env command with --task flag shows task-specific environment" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(task_env_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, task_env_toml);
 
     var result = try runZr(allocator, &.{ "env", "--task", "deploy" }, tmp_path);
     defer result.deinit();
@@ -173,11 +173,11 @@ test "390: env command with multiple --export flags" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.hello]
         \\cmd = "echo hi"
         \\env = { VAR1 = "val1", VAR2 = "val2", VAR3 = "val3" }
@@ -199,7 +199,7 @@ test "410: env command with --task flag shows task-specific environment" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const env_toml =
         \\[tasks.serve]
@@ -210,9 +210,9 @@ test "410: env command with --task flag shows task-specific environment" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(env_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, env_toml);
 
     var result = try runZr(allocator, &.{ "env", "--task", "serve" }, tmp_path);
     defer result.deinit();
@@ -228,7 +228,7 @@ test "444: env command with task that has no environment variables" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const no_env_toml =
         \\[tasks.simple]
@@ -252,7 +252,7 @@ test "573: env command with --format json shows environment variables in JSON fo
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -280,7 +280,7 @@ test "639: env with --format yaml outputs environment variables in YAML" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =

@@ -28,7 +28,7 @@ test "62: export command with default bash format" {
     const config = try writeTmpConfig(allocator, tmp.dir, ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "export", "--task", "hello" }, tmp_path);
@@ -45,7 +45,7 @@ test "63: export command with fish format" {
     const config = try writeTmpConfig(allocator, tmp.dir, ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "export", "--task", "hello", "--shell", "fish" }, tmp_path);
@@ -62,7 +62,7 @@ test "64: export command with powershell format" {
     const config = try writeTmpConfig(allocator, tmp.dir, ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "export", "--task", "hello", "--shell", "powershell" }, tmp_path);
@@ -79,7 +79,7 @@ test "74: export with missing task argument" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "export", "--task" }, tmp_path);
@@ -96,7 +96,7 @@ test "75: export with nonexistent task" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "export", "--task", "nonexistent" }, tmp_path);
@@ -112,7 +112,7 @@ test "104: export with invalid shell format fails" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "export", "--task", "hello", "--shell", "invalid-shell" }, tmp_path);
@@ -136,7 +136,7 @@ test "138: export with toolchain paths and custom env" {
     const config = try writeTmpConfig(allocator, tmp.dir, toolchain_export_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "export", "--task", "node-app", "--shell", "bash" }, tmp_path);
@@ -152,7 +152,7 @@ test "240: export with --format text outputs shell-sourceable environment" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const export_toml =
         \\[tasks.build]
@@ -161,9 +161,9 @@ test "240: export with --format text outputs shell-sourceable environment" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(export_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, export_toml);
 
     // Export with text format (default shell-sourceable format)
     var result = try runZr(allocator, &.{ "export", "--task", "build" }, tmp_path);
@@ -178,7 +178,7 @@ test "328: export command with task that has multiple environment variables" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const multi_env_toml =
         \\[tasks.deploy]
@@ -187,9 +187,9 @@ test "328: export command with task that has multiple environment variables" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(multi_env_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, multi_env_toml);
 
     var result = try runZr(allocator, &.{ "export", "--task", "deploy" }, tmp_path);
     defer result.deinit();
@@ -206,7 +206,7 @@ test "471: export with --format=json outputs JSON environment" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const export_toml =
         \\[tasks.build]
@@ -215,9 +215,9 @@ test "471: export with --format=json outputs JSON environment" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(export_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, export_toml);
 
     var result = try runZr(allocator, &.{ "export", "--task", "build", "--format=json" }, tmp_path);
     defer result.deinit();
@@ -232,7 +232,7 @@ test "606: export with --shell powershell outputs Windows-compatible syntax" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -256,7 +256,7 @@ test "670: export with --shell and --task combines shell format with task-specif
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -276,14 +276,14 @@ test "670: export with --shell and --task combines shell format with task-specif
     try std.testing.expect(result.exit_code == 0);
     const output = result.stdout;
     try std.testing.expect(std.mem.indexOf(u8, output, "export") != null or
-                            std.mem.indexOf(u8, output, "BUILD_MODE") != null);
+        std.mem.indexOf(u8, output, "BUILD_MODE") != null);
 }
 
 test "681: export with multiple environment sources combines all env vars" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -316,7 +316,7 @@ test "704: export with --format json and --task combines JSON output with task-s
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =

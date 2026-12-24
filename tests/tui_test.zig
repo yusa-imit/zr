@@ -26,10 +26,10 @@ test "827: interactive graceful fallback in non-TTY environment" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Run zr interactive in non-TTY environment (the test harness redirects stdin)
     // Should show a fallback message rather than entering interactive mode
@@ -56,10 +56,10 @@ test "828: interactive works with empty config" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
 
     // Run zr interactive - should exit cleanly even with no tasks
     var result = try runZr(allocator, &.{"i"}, tmp_path);
@@ -73,10 +73,10 @@ test "829: interactive shows error on invalid config" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = INVALID_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = INVALID_TOML });
 
     // Run zr interactive - should fail with parse error
     var result = try runZr(allocator, &.{"interactive"}, tmp_path);
@@ -91,10 +91,10 @@ test "830: interactive respects --no-color flag" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Run with --no-color
     var result = try runZr(allocator, &.{ "i", "--no-color" }, tmp_path);
@@ -111,10 +111,10 @@ test "831: interactive alias i works correctly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Test that 'i' is an alias for 'interactive'
     var result_full = try runZr(allocator, &.{"interactive"}, tmp_path);

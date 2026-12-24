@@ -181,7 +181,7 @@ pub const TuiProfiler = struct {
             self.allocator.free(flame_data);
         }
 
-        var scope_stats: std.ArrayList(PerformanceReport.RenderMetrics.ScopeStats) = .{};
+        var scope_stats: std.ArrayList(PerformanceReport.RenderMetrics.ScopeStats) = .empty;
         errdefer scope_stats.deinit(self.allocator);
 
         var total_time: u64 = 0;
@@ -236,7 +236,7 @@ pub const TuiProfiler = struct {
         }
 
         // Get stats for each event type
-        var stats_list: std.ArrayList(EventLoopStats) = .{};
+        var stats_list: std.ArrayList(EventLoopStats) = .empty;
         errdefer stats_list.deinit(self.allocator);
 
         var iter = event_types.keyIterator();
@@ -270,7 +270,7 @@ pub const TuiProfiler = struct {
             allocator.free(flame_data);
         }
 
-        var json_buf: std.ArrayList(u8) = .{};
+        var json_buf: std.ArrayList(u8) = .empty;
         errdefer json_buf.deinit(allocator);
 
         const writer = json_buf.writer(allocator);
@@ -359,17 +359,18 @@ test "TuiProfiler custom thresholds" {
 }
 
 test "TuiProfiler nested scope tracking" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
     var profiler = try TuiProfiler.init(allocator);
     defer profiler.deinit();
 
     // Nested render scopes: render -> widgets -> buffer_flush
     try profiler.beginScope("render");
-    std.Thread.sleep(1_000_000); // 1ms
+    try io.sleep(.fromNanoseconds(1_000_000), .awake); // 1ms
     try profiler.beginScope("widgets");
-    std.Thread.sleep(500_000); // 0.5ms
+    try io.sleep(.fromNanoseconds(500_000), .awake); // 0.5ms
     try profiler.beginScope("buffer_flush");
-    std.Thread.sleep(200_000); // 0.2ms
+    try io.sleep(.fromNanoseconds(200_000), .awake); // 0.2ms
     try profiler.endScope(); // buffer_flush
     try profiler.endScope(); // widgets
     try profiler.endScope(); // render
@@ -411,6 +412,7 @@ test "TuiProfiler memory allocation tracking" {
 }
 
 test "TuiProfiler event latency tracking" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
     var profiler = try TuiProfiler.init(allocator);
     defer profiler.deinit();
@@ -418,17 +420,17 @@ test "TuiProfiler event latency tracking" {
     // Simulate event processing
     {
         var guard = profiler.trackEvent("key", 0);
-        std.Thread.sleep(1_000_000); // 1ms
+        try io.sleep(.fromNanoseconds(1_000_000), .awake); // 1ms
         try guard.end();
     }
     {
         var guard = profiler.trackEvent("mouse", 1);
-        std.Thread.sleep(2_000_000); // 2ms
+        try io.sleep(.fromNanoseconds(2_000_000), .awake); // 2ms
         try guard.end();
     }
     {
         var guard = profiler.trackEvent("key", 0);
-        std.Thread.sleep(3_000_000); // 3ms
+        try io.sleep(.fromNanoseconds(3_000_000), .awake); // 3ms
         try guard.end();
     }
 
@@ -459,13 +461,14 @@ test "TuiProfiler report generation with empty profile" {
 }
 
 test "TuiProfiler report generation with single sample" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
     var profiler = try TuiProfiler.init(allocator);
     defer profiler.deinit();
 
     // Single scope
     try profiler.beginScope("single");
-    std.Thread.sleep(500_000); // 0.5ms
+    try io.sleep(.fromNanoseconds(500_000), .awake); // 0.5ms
     try profiler.endScope();
 
     // Single allocation
@@ -474,7 +477,7 @@ test "TuiProfiler report generation with single sample" {
     // Single event
     {
         var guard = profiler.trackEvent("single_event", 0);
-        std.Thread.sleep(500_000);
+        try io.sleep(.fromNanoseconds(500_000), .awake);
         try guard.end();
     }
 
@@ -488,6 +491,7 @@ test "TuiProfiler report generation with single sample" {
 }
 
 test "TuiProfiler report with deep nesting" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
     var profiler = try TuiProfiler.init(allocator);
     defer profiler.deinit();
@@ -498,7 +502,7 @@ test "TuiProfiler report with deep nesting" {
     try profiler.beginScope("level3");
     try profiler.beginScope("level4");
     try profiler.beginScope("level5");
-    std.Thread.sleep(100_000); // 0.1ms
+    try io.sleep(.fromNanoseconds(100_000), .awake); // 0.1ms
     try profiler.endScope(); // level5
     try profiler.endScope(); // level4
     try profiler.endScope(); // level3
@@ -552,6 +556,7 @@ test "TuiProfiler flame graph export with empty profile" {
 }
 
 test "TuiProfiler event percentile calculation" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
     var profiler = try TuiProfiler.init(allocator);
     defer profiler.deinit();
@@ -562,7 +567,7 @@ test "TuiProfiler event percentile calculation" {
     while (i < 10) : (i += 1) { // Reduced to 10 for test speed
         const sleep_time = i * 1_000_000; // 0-9ms
         var guard = profiler.trackEvent("test", 0);
-        std.Thread.sleep(sleep_time);
+        try io.sleep(.fromNanoseconds(sleep_time), .awake);
         try guard.end();
     }
 
@@ -578,6 +583,7 @@ test "TuiProfiler event percentile calculation" {
 }
 
 test "TuiProfiler slow event detection" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
     var profiler = try TuiProfiler.initWithThresholds(allocator, 16.0, 5.0); // 5ms event threshold
     defer profiler.deinit();
@@ -592,12 +598,12 @@ test "TuiProfiler slow event detection" {
     // Slow events (well above 5ms)
     {
         var guard = profiler.trackEvent("slow1", 0);
-        std.Thread.sleep(10_000_000); // 10ms
+        try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
         try guard.end();
     }
     {
         var guard = profiler.trackEvent("slow2", 0);
-        std.Thread.sleep(15_000_000); // 15ms
+        try io.sleep(.fromNanoseconds(15_000_000), .awake); // 15ms
         try guard.end();
     }
 
@@ -671,16 +677,17 @@ test "TuiProfiler memory free tracking" {
 }
 
 test "TuiProfiler scope stats accuracy" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
     var profiler = try TuiProfiler.init(allocator);
     defer profiler.deinit();
 
     try profiler.beginScope("parent");
-    std.Thread.sleep(1_000_000); // 1ms self
+    try io.sleep(.fromNanoseconds(1_000_000), .awake); // 1ms self
     try profiler.beginScope("child");
-    std.Thread.sleep(500_000); // 0.5ms child
+    try io.sleep(.fromNanoseconds(500_000), .awake); // 0.5ms child
     try profiler.endScope();
-    std.Thread.sleep(500_000); // 0.5ms more self
+    try io.sleep(.fromNanoseconds(500_000), .awake); // 0.5ms more self
     try profiler.endScope();
 
     var report = try profiler.generateReport();
@@ -702,6 +709,7 @@ test "TuiProfiler scope stats accuracy" {
 }
 
 test "TuiProfiler multiple event types statistics" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
     var profiler = try TuiProfiler.init(allocator);
     defer profiler.deinit();
@@ -709,36 +717,36 @@ test "TuiProfiler multiple event types statistics" {
     // Multiple key events
     {
         var guard = profiler.trackEvent("key", 0);
-        std.Thread.sleep(1_000_000);
+        try io.sleep(.fromNanoseconds(1_000_000), .awake);
         try guard.end();
     }
     {
         var guard = profiler.trackEvent("key", 1);
-        std.Thread.sleep(2_000_000);
+        try io.sleep(.fromNanoseconds(2_000_000), .awake);
         try guard.end();
     }
     {
         var guard = profiler.trackEvent("key", 2);
-        std.Thread.sleep(3_000_000);
+        try io.sleep(.fromNanoseconds(3_000_000), .awake);
         try guard.end();
     }
 
     // Multiple mouse events
     {
         var guard = profiler.trackEvent("mouse", 0);
-        std.Thread.sleep(4_000_000);
+        try io.sleep(.fromNanoseconds(4_000_000), .awake);
         try guard.end();
     }
     {
         var guard = profiler.trackEvent("mouse", 1);
-        std.Thread.sleep(5_000_000);
+        try io.sleep(.fromNanoseconds(5_000_000), .awake);
         try guard.end();
     }
 
     // Single resize event
     {
         var guard = profiler.trackEvent("resize", 0);
-        std.Thread.sleep(10_000_000);
+        try io.sleep(.fromNanoseconds(10_000_000), .awake);
         try guard.end();
     }
 
@@ -754,19 +762,20 @@ test "TuiProfiler multiple event types statistics" {
 }
 
 test "TuiProfiler flame graph with sibling scopes" {
+    const io = std.testing.io;
     const allocator = testing.allocator;
     var profiler = try TuiProfiler.init(allocator);
     defer profiler.deinit();
 
     try profiler.beginScope("root");
     try profiler.beginScope("sibling1");
-    std.Thread.sleep(100_000);
+    try io.sleep(.fromNanoseconds(100_000), .awake);
     try profiler.endScope();
     try profiler.beginScope("sibling2");
-    std.Thread.sleep(200_000);
+    try io.sleep(.fromNanoseconds(200_000), .awake);
     try profiler.endScope();
     try profiler.beginScope("sibling3");
-    std.Thread.sleep(150_000);
+    try io.sleep(.fromNanoseconds(150_000), .awake);
     try profiler.endScope();
     try profiler.endScope();
 

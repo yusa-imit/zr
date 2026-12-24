@@ -30,13 +30,13 @@ test "6000: basic shared task inheritance" {
     defer allocator.free(root_config);
 
     // Create member directory with zr.toml (empty)
-    try tmp.dir.makeDir("member");
+    try tmp.dir.createDir(io, "member", .default_dir);
     const member_toml = "[tasks.build]\ncmd = \"echo build\"\n";
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll(member_toml);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, member_toml);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // List tasks in member should show both inherited and local tasks
@@ -73,18 +73,18 @@ test "6001: member overrides workspace task" {
     defer allocator.free(root_config);
 
     // Member overrides the test task
-    try tmp.dir.makeDir("member");
+    try tmp.dir.createDir(io, "member", .default_dir);
     const member_toml =
         \\[tasks.test]
         \\cmd = "echo 'member test override'"
         \\description = "Member test"
         \\
     ;
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll(member_toml);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, member_toml);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -120,12 +120,12 @@ test "6002: shared task with dependencies" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll("");
+    try tmp.dir.createDir(io, "member", .default_dir);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, "");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -163,12 +163,12 @@ test "6003: shared task with serial dependencies" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll("");
+    try tmp.dir.createDir(io, "member", .default_dir);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, "");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -200,12 +200,12 @@ test "6004: shared task with optional dependencies" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll("");
+    try tmp.dir.createDir(io, "member", .default_dir);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, "");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -237,12 +237,12 @@ test "6005: shared task with environment variables" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll("");
+    try tmp.dir.createDir(io, "member", .default_dir);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, "");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -273,12 +273,12 @@ test "6006: shared task with timeout" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll("");
+    try tmp.dir.createDir(io, "member", .default_dir);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, "");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -291,9 +291,9 @@ test "6006: shared task with timeout" {
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     // Task output should show it failed (contains "(exit: 1)" or similar failure indicator)
     const has_exit_1 = (std.mem.indexOf(u8, result.stdout, "(exit: 1)") != null) or
-                       (std.mem.indexOf(u8, result.stdout, "exit: 1") != null) or
-                       (std.mem.indexOf(u8, result.stderr, "(exit: 1)") != null) or
-                       (std.mem.indexOf(u8, result.stderr, "exit: 1") != null);
+        (std.mem.indexOf(u8, result.stdout, "exit: 1") != null) or
+        (std.mem.indexOf(u8, result.stderr, "(exit: 1)") != null) or
+        (std.mem.indexOf(u8, result.stderr, "exit: 1") != null);
     try std.testing.expect(has_exit_1);
 }
 
@@ -315,12 +315,12 @@ test "6007: shared task with allow_failure" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll("");
+    try tmp.dir.createDir(io, "member", .default_dir);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, "");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -350,17 +350,17 @@ test "6008: multiple members inherit same shared tasks" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("pkg1");
-    const pkg1_file = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg1_file.close();
-    try pkg1_file.writeAll("");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    const pkg1_file = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg1_file.close(io);
+    try pkg1_file.writeStreamingAll(io, "");
 
-    try tmp.dir.makeDir("pkg2");
-    const pkg2_file = try tmp.dir.createFile("pkg2/zr.toml", .{});
-    defer pkg2_file.close();
-    try pkg2_file.writeAll("");
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
+    const pkg2_file = try tmp.dir.createFile(io, "pkg2/zr.toml", .{});
+    defer pkg2_file.close(io);
+    try pkg2_file.writeStreamingAll(io, "");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Check pkg1
@@ -400,7 +400,7 @@ test "6009: mixed inherited and local tasks" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
+    try tmp.dir.createDir(io, "member", .default_dir);
     const member_toml =
         \\[tasks.build]
         \\cmd = "echo member build"
@@ -409,11 +409,11 @@ test "6009: mixed inherited and local tasks" {
         \\cmd = "echo member deploy"
         \\
     ;
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll(member_toml);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, member_toml);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -455,12 +455,12 @@ test "6010: shared task cross-dependencies" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll("");
+    try tmp.dir.createDir(io, "member", .default_dir);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, "");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -492,13 +492,13 @@ test "6011: empty workspace shared_tasks" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
+    try tmp.dir.createDir(io, "member", .default_dir);
     const member_toml = "[tasks.build]\ncmd = \"echo build\"\n";
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll(member_toml);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, member_toml);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -531,17 +531,17 @@ test "6012: inherited task can depend on local task" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
+    try tmp.dir.createDir(io, "member", .default_dir);
     const member_toml =
         \\[tasks.build]
         \\cmd = "echo member build"
         \\
     ;
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll(member_toml);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, member_toml);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -573,12 +573,12 @@ test "6013: validation - nonexistent shared task dependency" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll("");
+    try tmp.dir.createDir(io, "member", .default_dir);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, "");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });
@@ -609,12 +609,12 @@ test "6014: list shows inherited marker for tag-grouped view" {
     const root_config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(root_config);
 
-    try tmp.dir.makeDir("member");
-    const member_file = try tmp.dir.createFile("member/zr.toml", .{});
-    defer member_file.close();
-    try member_file.writeAll("");
+    try tmp.dir.createDir(io, "member", .default_dir);
+    const member_file = try tmp.dir.createFile(io, "member/zr.toml", .{});
+    defer member_file.close(io);
+    try member_file.writeStreamingAll(io, "");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const member_path = try std.fs.path.join(allocator, &[_][]const u8{ tmp_path, "member" });

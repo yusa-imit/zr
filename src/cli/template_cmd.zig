@@ -175,7 +175,7 @@ test "listTemplates with all categories" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     try listTemplates(buf.writer(allocator), null);
@@ -191,7 +191,7 @@ test "listTemplates with specific category" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     try listTemplates(buf.writer(allocator), .build);
@@ -205,7 +205,7 @@ test "showTemplate existing template" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     try showTemplate(buf.writer(allocator), "go-build");
@@ -220,7 +220,7 @@ test "showTemplate non-existent template" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     const result = showTemplate(buf.writer(allocator), "nonexistent");
@@ -231,7 +231,7 @@ test "addTemplate with all variables" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     var variables = std.StringHashMap([]const u8).init(allocator);
@@ -251,7 +251,7 @@ test "addTemplate missing required variable" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     var variables = std.StringHashMap([]const u8).init(allocator);

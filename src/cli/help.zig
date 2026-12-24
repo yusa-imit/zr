@@ -117,6 +117,7 @@ pub fn cmdHelp(
 }
 
 pub fn cmdMan(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config: *const Config,
     task_name: []const u8,
@@ -130,7 +131,7 @@ pub fn cmdMan(
     };
 
     // Generate man page
-    try man_gen.formatManPage(allocator, task, w);
+    try man_gen.formatManPage(io, allocator, task, w);
 }
 
 // Integration tests for help.zig exist in tests/task_documentation_test.zig
@@ -141,9 +142,9 @@ test "cmdHelp returns error for non-existent task" {
     var config = Config.init(allocator);
     defer config.deinit();
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
-    var err_buf = std.ArrayList(u8){};
+    var err_buf = std.ArrayList(u8).empty;
     defer err_buf.deinit(allocator);
 
     const result = cmdHelp(&config, "nonexistent", true, buf.writer(allocator), err_buf.writer(allocator));
@@ -154,16 +155,17 @@ test "cmdHelp returns error for non-existent task" {
 }
 
 test "cmdMan returns error for non-existent task" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var config = Config.init(allocator);
     defer config.deinit();
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
-    var err_buf = std.ArrayList(u8){};
+    var err_buf = std.ArrayList(u8).empty;
     defer err_buf.deinit(allocator);
 
-    const result = cmdMan(allocator, &config, "nonexistent", buf.writer(allocator), err_buf.writer(allocator));
+    const result = cmdMan(io, allocator, &config, "nonexistent", buf.writer(allocator), err_buf.writer(allocator));
     try std.testing.expectError(error.TaskNotFound, result);
 
     const err_output = err_buf.items;

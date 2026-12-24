@@ -45,7 +45,7 @@ pub const ErrorCode = enum(u16) {
     system_out_of_memory = 502,
 
     pub fn format(code: ErrorCode, comptime _: []const u8, _: std.fmt.FormatOptions, writer: anytype) !void {
-        try writer.print("E{d:0>3}", .{@intFromEnum(code)});
+        try writer.print("E{d:0>3}", .{@backingInt(code)});
     }
 };
 
@@ -77,7 +77,7 @@ pub const ErrorDetail = struct {
             try writer.writeAll("✗ ");
         }
         // Format error code manually to avoid Zig 0.15 format ambiguity
-        try writer.print("[E{d:0>3}]: {s}\n", .{ @intFromEnum(self.code), self.message });
+        try writer.print("[E{d:0>3}]: {s}\n", .{ @backingInt(self.code), self.message });
 
         // Location info if available
         if (self.file_path) |path| {
@@ -185,10 +185,10 @@ const testing = std.testing;
 test "ErrorCode format" {
     var buf: [256]u8 = undefined;
     // Format using the manual approach to match the actual usage
-    const result = try std.fmt.bufPrint(&buf, "E{d:0>3}", .{@intFromEnum(ErrorCode.task_not_found)});
+    const result = try std.fmt.bufPrint(&buf, "E{d:0>3}", .{@backingInt(ErrorCode.task_not_found)});
     try testing.expectEqualStrings("E100", result);
 
-    const result2 = try std.fmt.bufPrint(&buf, "E{d:0>3}", .{@intFromEnum(ErrorCode.config_parse_error)});
+    const result2 = try std.fmt.bufPrint(&buf, "E{d:0>3}", .{@backingInt(ErrorCode.config_parse_error)});
     try testing.expectEqualStrings("E001", result2);
 }
 

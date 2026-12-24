@@ -1,4 +1,6 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
 const types = @import("../config/types.zig");
 const glob_mod = @import("../util/glob.zig");
 const stdx = @import("../stdx.zig");
@@ -14,9 +16,9 @@ pub const CacheStore = struct {
     dir_path: []const u8,
     allocator: std.mem.Allocator,
 
-    pub fn init(allocator: std.mem.Allocator) !CacheStore {
+    pub fn init(io: std.Io, allocator: std.mem.Allocator) !CacheStore {
         const builtin = @import("builtin");
-        const home = std.process.getEnvVarOwned(allocator, "HOME") catch null;
+        const home = environ.getOwned(allocator, "HOME") catch null;
         defer if (home) |h| allocator.free(h);
 
         const dir_path = if (home) |h|
@@ -24,10 +26,10 @@ pub const CacheStore = struct {
         else blk: {
             // Fallback to system temp directory (platform-agnostic)
             const tmp_path = switch (builtin.os.tag) {
-                .windows => std.process.getEnvVarOwned(allocator, "TEMP") catch
-                    std.process.getEnvVarOwned(allocator, "TMP") catch
+                .windows => environ.getOwned(allocator, "TEMP") catch
+                    environ.getOwned(allocator, "TMP") catch
                     try allocator.dupe(u8, "C:\\Windows\\Temp"),
-                else => std.process.getEnvVarOwned(allocator, "TMPDIR") catch
+                else => environ.getOwned(allocator, "TMPDIR") catch
                     try allocator.dupe(u8, "/tmp"),
             };
             defer allocator.free(tmp_path);
@@ -37,7 +39,7 @@ pub const CacheStore = struct {
         assert(dir_path.len > 0); // $HOME and fallback-temp branches both build a non-empty path.
 
         // Ensure directory exists
-        std.fs.cwd().makePath(dir_path) catch |err| switch (err) {
+        std.Io.Dir.cwd().createDirPath(io, dir_path) catch |err| switch (err) {
             error.PathAlreadyExists => {},
             else => return err,
         };
@@ -87,6 +89,7 @@ pub const CacheStore = struct {
     /// `cwd` is the directory from which glob patterns are resolved.
     /// Returns a 16-char hex string (caller owns).
     pub fn computeKeyWithSources(
+        io: std.Io,
         allocator: std.mem.Allocator,
         cmd: []const u8,
         env: ?[]const [2][]const u8,
@@ -107,21 +110,21 @@ pub const CacheStore = struct {
         }
 
         if (sources.len > 0) {
-            var base_dir = std.fs.cwd().openDir(cwd, .{ .iterate = true }) catch {
+            var base_dir = std.Io.Dir.cwd().openDir(io, cwd, .{ .iterate = true }) catch {
                 // If we can't open the cwd, fall back to key without source hashes
                 return finalizeKey(allocator, &hasher);
             };
-            defer base_dir.close();
+            defer base_dir.close(io);
 
             // Collect all matching file paths
-            var matched = std.ArrayList([]const u8){};
+            var matched = std.ArrayList([]const u8).empty;
             defer {
                 for (matched.items) |f| allocator.free(f);
                 matched.deinit(allocator);
             }
 
             for (sources) |pattern| {
-                const files = glob_mod.find(allocator, base_dir, pattern) catch continue;
+                const files = glob_mod.find(io, allocator, base_dir, pattern) catch continue;
                 defer {
                     for (files) |f| allocator.free(f);
                     allocator.free(files);
@@ -141,7 +144,7 @@ pub const CacheStore = struct {
             for (matched.items) |file_path| {
                 hasher.update(file_path);
                 hasher.update("\x00");
-                const content = base_dir.readFileAlloc(allocator, file_path, 10 * 1024 * 1024) catch |err| {
+                const content = fs_util.readFileAlloc(io, base_dir, allocator, file_path, 10 * 1024 * 1024) catch |err| {
                     hasher.update(@errorName(err));
                     hasher.update("\x00");
                     continue;
@@ -156,7 +159,7 @@ pub const CacheStore = struct {
     }
 
     /// Check if a successful cache entry exists for the given key.
-    pub fn hasHit(self: *const CacheStore, key: []const u8) bool {
+    pub fn hasHit(self: *const CacheStore, io: std.Io, key: []const u8) bool {
         assert(key.len > 0); // Every caller passes a computeKey()/computeKeyWithSources() result.
         assert(self.dir_path.len > 0); // Same invariant established at init(), still holding.
         const file_name = std.fmt.allocPrint(self.allocator, "{s}.ok", .{key}) catch return false;
@@ -166,13 +169,13 @@ pub const CacheStore = struct {
         defer self.allocator.free(path);
 
         // Try to stat the file; success means cache hit
-        std.fs.cwd().access(path, .{}) catch return false;
+        std.Io.Dir.cwd().access(io, path, .{}) catch return false;
         return true;
     }
 
     /// Record a successful task execution in the cache.
     /// Uses atomic write (temp file + rename) to prevent race conditions in concurrent writes.
-    pub fn recordHit(self: *const CacheStore, key: []const u8) !void {
+    pub fn recordHit(self: *const CacheStore, io: std.Io, key: []const u8) !void {
         assert(key.len > 0); // Every caller passes a computeKey()/computeKeyWithSources() result.
         const file_name = try std.fmt.allocPrint(self.allocator, "{s}.ok", .{key});
         defer self.allocator.free(file_name);
@@ -181,7 +184,7 @@ pub const CacheStore = struct {
         defer self.allocator.free(path);
 
         // Write to temporary file first (use timestamp + thread ID for uniqueness)
-        const timestamp = std.time.nanoTimestamp();
+        const timestamp = std.Io.Timestamp.now(io, .real).toNanoseconds();
         const thread_id = std.Thread.getCurrentId();
         const temp_name = try std.fmt.allocPrint(self.allocator, "{s}.tmp.{d}.{d}", .{ key, timestamp, thread_id });
         defer self.allocator.free(temp_name);
@@ -190,21 +193,21 @@ pub const CacheStore = struct {
         defer self.allocator.free(temp_path);
 
         // Create temp file
-        const file = try std.fs.cwd().createFile(temp_path, .{ .truncate = true });
-        file.close();
+        const file = try std.Io.Dir.cwd().createFile(io, temp_path, .{ .truncate = true });
+        file.close(io);
 
         // Atomically rename to final name (this operation is atomic on POSIX and Windows).
         // Not re-verified with a stat after rename: recordHit is on the task-completion hot
         // path, and rename()'s own success/error result is already the authoritative signal.
-        std.fs.cwd().rename(temp_path, path) catch |err| {
+        std.Io.Dir.cwd().rename(temp_path, std.Io.Dir.cwd(), path, io) catch |err| {
             // Clean up temp file on failure
-            std.fs.cwd().deleteFile(temp_path) catch {};
+            std.Io.Dir.cwd().deleteFile(io, temp_path) catch {};
             return err;
         };
     }
 
     /// Remove a specific cache entry.
-    pub fn invalidate(self: *const CacheStore, key: []const u8) void {
+    pub fn invalidate(self: *const CacheStore, io: std.Io, key: []const u8) void {
         assert(key.len > 0); // Every caller passes a computeKey()/computeKeyWithSources() result.
         const file_name = std.fmt.allocPrint(self.allocator, "{s}.ok", .{key}) catch return;
         defer self.allocator.free(file_name);
@@ -212,24 +215,24 @@ pub const CacheStore = struct {
         const path = std.fs.path.join(self.allocator, &[_][]const u8{ self.dir_path, file_name }) catch return;
         defer self.allocator.free(path);
 
-        std.fs.cwd().deleteFile(path) catch {};
+        std.Io.Dir.cwd().deleteFile(io, path) catch {};
     }
 
     /// Remove all cache entries. Returns the number of entries deleted.
-    pub fn clearAll(self: *const CacheStore) !usize {
-        var dir = std.fs.cwd().openDir(self.dir_path, .{ .iterate = true }) catch return 0;
-        defer dir.close();
+    pub fn clearAll(self: *const CacheStore, io: std.Io) !usize {
+        var dir = std.Io.Dir.cwd().openDir(io, self.dir_path, .{ .iterate = true }) catch return 0;
+        defer dir.close(io);
 
         var count: usize = 0;
         var it = dir.iterate();
         // Collect file names first to avoid iterator invalidation during deletion
-        var names = std.ArrayList([]u8){};
+        var names = std.ArrayList([]u8).empty;
         defer {
             for (names.items) |n| self.allocator.free(n);
             names.deinit(self.allocator);
         }
 
-        while (try it.next()) |entry| {
+        while (try it.next(io)) |entry| {
             if (entry.kind != .file) continue;
             if (!std.mem.endsWith(u8, entry.name, ".ok")) continue;
             const name_copy = try self.allocator.dupe(u8, entry.name);
@@ -237,7 +240,7 @@ pub const CacheStore = struct {
         }
 
         for (names.items) |name| {
-            dir.deleteFile(name) catch continue;
+            dir.deleteFile(io, name) catch continue;
             count += 1;
         }
 
@@ -250,6 +253,7 @@ pub const CacheStore = struct {
     /// Returns the number of entries deleted.
     pub fn clearForMember(
         self: *const CacheStore,
+        io: std.Io,
         member_path: []const u8,
         config: types.Config,
     ) !usize {
@@ -267,8 +271,8 @@ pub const CacheStore = struct {
             defer self.allocator.free(key);
 
             // Check if cache entry exists
-            if (self.hasHit(key)) {
-                self.invalidate(key);
+            if (self.hasHit(io, key)) {
+                self.invalidate(io, key);
                 count += 1;
             }
         }
@@ -281,30 +285,30 @@ pub const CacheStore = struct {
     }
 
     /// Get cache statistics.
-    pub fn getStats(self: *const CacheStore) !CacheStats {
+    pub fn getStats(self: *const CacheStore, io: std.Io) !CacheStats {
         var stats = CacheStats{
             .total_entries = 0,
             .total_size_bytes = 0,
             .cache_dir = self.dir_path,
         };
 
-        var dir = std.fs.cwd().openDir(self.dir_path, .{ .iterate = true }) catch {
+        var dir = std.Io.Dir.cwd().openDir(io, self.dir_path, .{ .iterate = true }) catch {
             // Directory doesn't exist yet
             return stats;
         };
-        defer dir.close();
+        defer dir.close(io);
 
         var it = dir.iterate();
-        while (try it.next()) |entry| {
+        while (try it.next(io)) |entry| {
             if (entry.kind != .file) continue;
             if (!std.mem.endsWith(u8, entry.name, ".ok")) continue;
 
             stats.total_entries += 1;
 
             // Get file size
-            const file = dir.openFile(entry.name, .{}) catch continue;
-            defer file.close();
-            const stat = file.stat() catch continue;
+            const file = dir.openFile(io, entry.name, .{}) catch continue;
+            defer file.close(io);
+            const stat = file.stat(io) catch continue;
             stats.total_size_bytes += stat.size;
         }
 
@@ -363,35 +367,38 @@ test "key is 16 hex chars" {
 }
 
 test "hasHit returns false for unknown key" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var store = try CacheStore.init(allocator);
+    var store = try CacheStore.init(io, allocator);
     defer store.deinit();
-    try std.testing.expect(!store.hasHit("deadbeefdeadbeef"));
+    try std.testing.expect(!store.hasHit(io, "deadbeefdeadbeef"));
 }
 
 test "recordHit and hasHit roundtrip" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var store = try CacheStore.init(allocator);
+    var store = try CacheStore.init(io, allocator);
     defer store.deinit();
 
     const key = try CacheStore.computeKey(allocator, "zr-test-cache-roundtrip", null);
     defer allocator.free(key);
 
     // Ensure clean state
-    store.invalidate(key);
-    try std.testing.expect(!store.hasHit(key));
+    store.invalidate(io, key);
+    try std.testing.expect(!store.hasHit(io, key));
 
-    try store.recordHit(key);
-    try std.testing.expect(store.hasHit(key));
+    try store.recordHit(io, key);
+    try std.testing.expect(store.hasHit(io, key));
 
     // Cleanup
-    store.invalidate(key);
-    try std.testing.expect(!store.hasHit(key));
+    store.invalidate(io, key);
+    try std.testing.expect(!store.hasHit(io, key));
 }
 
 test "clearAll removes cache entries" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var store = try CacheStore.init(allocator);
+    var store = try CacheStore.init(io, allocator);
     defer store.deinit();
 
     const key1 = try CacheStore.computeKey(allocator, "zr-clear-test-1", null);
@@ -399,31 +406,33 @@ test "clearAll removes cache entries" {
     const key2 = try CacheStore.computeKey(allocator, "zr-clear-test-2", null);
     defer allocator.free(key2);
 
-    try store.recordHit(key1);
-    try store.recordHit(key2);
+    try store.recordHit(io, key1);
+    try store.recordHit(io, key2);
 
-    try std.testing.expect(store.hasHit(key1));
-    try std.testing.expect(store.hasHit(key2));
+    try std.testing.expect(store.hasHit(io, key1));
+    try std.testing.expect(store.hasHit(io, key2));
 
-    const removed = try store.clearAll();
+    const removed = try store.clearAll(io);
     try std.testing.expect(removed >= 2);
 
-    try std.testing.expect(!store.hasHit(key1));
-    try std.testing.expect(!store.hasHit(key2));
+    try std.testing.expect(!store.hasHit(io, key1));
+    try std.testing.expect(!store.hasHit(io, key2));
 }
 
 test "computeKeyWithSources changes when file content changes" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     var buf: [512]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    try tmp.dir.writeFile(.{ .sub_path = "input.txt", .data = "v1" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "input.txt", .data = "v1" });
 
     const key1 = try CacheStore.computeKeyWithSources(
+        io,
         allocator,
         "cat input.txt",
         null,
@@ -432,9 +441,10 @@ test "computeKeyWithSources changes when file content changes" {
     );
     defer allocator.free(key1);
 
-    try tmp.dir.writeFile(.{ .sub_path = "input.txt", .data = "v2" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "input.txt", .data = "v2" });
 
     const key2 = try CacheStore.computeKeyWithSources(
+        io,
         allocator,
         "cat input.txt",
         null,
@@ -455,15 +465,17 @@ test "computeKey handles empty cmd and no env" {
 }
 
 test "computeKeyWithSources tolerates a pattern matching no files" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     var buf: [512]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const key = try CacheStore.computeKeyWithSources(
+        io,
         allocator,
         "echo hi",
         null,
@@ -475,17 +487,19 @@ test "computeKeyWithSources tolerates a pattern matching no files" {
 }
 
 test "computeKeyWithSources stable for unchanged files" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     var buf: [512]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    try tmp.dir.writeFile(.{ .sub_path = "input.txt", .data = "stable" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "input.txt", .data = "stable" });
 
     const key1 = try CacheStore.computeKeyWithSources(
+        io,
         allocator,
         "cat input.txt",
         null,
@@ -495,6 +509,7 @@ test "computeKeyWithSources stable for unchanged files" {
     defer allocator.free(key1);
 
     const key2 = try CacheStore.computeKeyWithSources(
+        io,
         allocator,
         "cat input.txt",
         null,

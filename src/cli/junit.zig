@@ -1,8 +1,10 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const scheduler = @import("../exec/scheduler.zig");
 
 /// Write a JUnit XML report to `path` based on scheduler task results.
 pub fn writeJunitXml(
+    io: std.Io,
     allocator: std.mem.Allocator,
     path: []const u8,
     suite_name: []const u8,
@@ -17,7 +19,7 @@ pub fn writeJunitXml(
     const tests_count = results.len;
     const total_secs = @as(f64, @floatFromInt(elapsed_ms)) / 1000.0;
 
-    var buf = std.ArrayList(u8){};
+    var buf = std.ArrayList(u8).empty;
     defer buf.deinit(allocator);
 
     try buf.appendSlice(allocator, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
@@ -25,9 +27,7 @@ pub fn writeJunitXml(
     // <testsuites>
     {
         var tmp: [256]u8 = undefined;
-        const header = try std.fmt.bufPrint(&tmp,
-            "<testsuites name=\"zr\" tests=\"{d}\" failures=\"{d}\" errors=\"0\" skipped=\"{d}\" time=\"{d:.3}\">\n",
-            .{ tests_count, failures, skipped, total_secs });
+        const header = try std.fmt.bufPrint(&tmp, "<testsuites name=\"zr\" tests=\"{d}\" failures=\"{d}\" errors=\"0\" skipped=\"{d}\" time=\"{d:.3}\">\n", .{ tests_count, failures, skipped, total_secs });
         try buf.appendSlice(allocator, header);
     }
 
@@ -36,9 +36,7 @@ pub fn writeJunitXml(
     try appendXmlEscaped(&buf, allocator, suite_name);
     {
         var tmp: [256]u8 = undefined;
-        const attrs = try std.fmt.bufPrint(&tmp,
-            "\" tests=\"{d}\" failures=\"{d}\" errors=\"0\" skipped=\"{d}\" time=\"{d:.3}\">\n",
-            .{ tests_count, failures, skipped, total_secs });
+        const attrs = try std.fmt.bufPrint(&tmp, "\" tests=\"{d}\" failures=\"{d}\" errors=\"0\" skipped=\"{d}\" time=\"{d:.3}\">\n", .{ tests_count, failures, skipped, total_secs });
         try buf.appendSlice(allocator, attrs);
     }
 
@@ -58,8 +56,7 @@ pub fn writeJunitXml(
         } else if (!r.success) {
             {
                 var tmp: [256]u8 = undefined;
-                const fail_open = try std.fmt.bufPrint(&tmp,
-                    ">\n      <failure message=\"exit code {d}\" type=\"ExecutionFailure\">Task '", .{r.exit_code});
+                const fail_open = try std.fmt.bufPrint(&tmp, ">\n      <failure message=\"exit code {d}\" type=\"ExecutionFailure\">Task '", .{r.exit_code});
                 try buf.appendSlice(allocator, fail_open);
             }
             try appendXmlEscaped(&buf, allocator, r.task_name);
@@ -75,9 +72,9 @@ pub fn writeJunitXml(
 
     try buf.appendSlice(allocator, "  </testsuite>\n</testsuites>\n");
 
-    const file = try std.fs.cwd().createFile(path, .{ .truncate = true });
-    defer file.close();
-    try file.writeAll(buf.items);
+    const file = try std.Io.Dir.cwd().createFile(io, path, .{ .truncate = true });
+    defer file.close(io);
+    try file.writeStreamingAll(io, buf.items);
 }
 
 fn appendXmlEscaped(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, s: []const u8) !void {
@@ -93,6 +90,7 @@ fn appendXmlEscaped(buf: *std.ArrayList(u8), allocator: std.mem.Allocator, s: []
 }
 
 test "writeJunitXml: generates valid XML for success/failure/skip" {
+    const io = std.testing.io;
     const testing = std.testing;
     const allocator = testing.allocator;
 
@@ -110,13 +108,13 @@ test "writeJunitXml: generates valid XML for success/failure/skip" {
 
     // Get absolute path of temp directory
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const realpath = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const realpath = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(realpath);
-    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{realpath, full_path});
+    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{ realpath, full_path });
 
-    try writeJunitXml(allocator, abs_path, "build", &results, 800);
+    try writeJunitXml(io, allocator, abs_path, "build", &results, 800);
 
-    const content = try tmp_dir.dir.readFileAlloc(allocator, full_path, 65536);
+    const content = try fs_util.readFileAlloc(io, tmp_dir.dir, allocator, full_path, 65536);
     defer allocator.free(content);
 
     // Verify XML header
@@ -135,6 +133,7 @@ test "writeJunitXml: generates valid XML for success/failure/skip" {
 }
 
 test "writeJunitXml: XML-escapes special characters in task names" {
+    const io = std.testing.io;
     const testing = std.testing;
     const allocator = testing.allocator;
 
@@ -148,13 +147,13 @@ test "writeJunitXml: XML-escapes special characters in task names" {
     };
 
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const realpath = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const realpath = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(realpath);
-    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{realpath, full_path});
+    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{ realpath, full_path });
 
-    try writeJunitXml(allocator, abs_path, "test<suite>", &results, 100);
+    try writeJunitXml(io, allocator, abs_path, "test<suite>", &results, 100);
 
-    const content = try tmp_dir.dir.readFileAlloc(allocator, full_path, 65536);
+    const content = try fs_util.readFileAlloc(io, tmp_dir.dir, allocator, full_path, 65536);
     defer allocator.free(content);
 
     // Verify XML escaping
@@ -165,6 +164,7 @@ test "writeJunitXml: XML-escapes special characters in task names" {
 }
 
 test "writeJunitXml: empty results generates valid XML" {
+    const io = std.testing.io;
     const testing = std.testing;
     const allocator = testing.allocator;
 
@@ -176,13 +176,13 @@ test "writeJunitXml: empty results generates valid XML" {
     const results = [_]scheduler.TaskResult{};
 
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const realpath = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const realpath = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(realpath);
-    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{realpath, full_path});
+    const abs_path = try std.fmt.bufPrint(&buf, "{s}/{s}", .{ realpath, full_path });
 
-    try writeJunitXml(allocator, abs_path, "empty", &results, 0);
+    try writeJunitXml(io, allocator, abs_path, "empty", &results, 0);
 
-    const content = try tmp_dir.dir.readFileAlloc(allocator, full_path, 65536);
+    const content = try fs_util.readFileAlloc(io, tmp_dir.dir, allocator, full_path, 65536);
     defer allocator.free(content);
 
     try testing.expect(std.mem.indexOf(u8, content, "tests=\"0\"") != null);

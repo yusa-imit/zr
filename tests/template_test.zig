@@ -10,7 +10,7 @@ test "921: template with no subcommand shows usage error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const result = try runZr(allocator, &[_][]const u8{"template"}, tmp_path);
@@ -26,7 +26,7 @@ test "922: template with invalid subcommand shows error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create minimal config
@@ -50,7 +50,7 @@ test "923: template list with no templates shows message" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with no templates
@@ -74,7 +74,7 @@ test "924: template list shows available templates" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with templates (using section format)
@@ -112,7 +112,7 @@ test "925: template show without name shows usage error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create minimal config
@@ -137,7 +137,7 @@ test "926: template show with non-existent template shows error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with no templates
@@ -161,7 +161,7 @@ test "927: template show displays detailed template information" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with a comprehensive template (using section format)
@@ -209,7 +209,7 @@ test "928: template apply without template name shows usage error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create minimal config
@@ -233,7 +233,7 @@ test "929: template apply without task name shows usage error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create config with a template (using section format)
@@ -260,7 +260,7 @@ test "930: template apply with non-existent template shows error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create minimal config
@@ -341,7 +341,7 @@ test "932: template apply creates task with parameter substitution" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "params = { port = \"3000\" }") != null);
 
     // Verify the task was appended to zr.toml
-    const content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 10000);
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(10000));
     defer allocator.free(content);
 
     try std.testing.expect(std.mem.indexOf(u8, content, "name = \"dev-server\"") != null);
@@ -354,7 +354,7 @@ test "template --help: exits 0 and shows usage" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "template", "--help" }, tmp_path);

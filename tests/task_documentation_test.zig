@@ -26,7 +26,7 @@ test "documentation: rich description with short and long fields" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Help command should display rich description
@@ -37,7 +37,7 @@ test "documentation: rich description with short and long fields" {
     // Should contain both short and long description
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Build project") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Compile the entire project") != null or
-                          std.mem.indexOf(u8, result.stdout, "incremental compilation") != null);
+        std.mem.indexOf(u8, result.stdout, "incremental compilation") != null);
 }
 
 test "documentation: string description still works (backward compatibility)" {
@@ -55,7 +55,7 @@ test "documentation: string description still works (backward compatibility)" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Task should run normally with string description
@@ -92,7 +92,7 @@ test "documentation: multiline long description in triple quotes" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "deploy" }, tmp_path);
@@ -102,7 +102,7 @@ test "documentation: multiline long description in triple quotes" {
     // Should contain multiline content
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Deploy to production") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "production servers") != null or
-                          std.mem.indexOf(u8, result.stdout, "AWS") != null);
+        std.mem.indexOf(u8, result.stdout, "AWS") != null);
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -125,7 +125,7 @@ test "documentation: task examples array displayed in help" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "build" }, tmp_path);
@@ -134,7 +134,7 @@ test "documentation: task examples array displayed in help" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should show examples section
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr run build") != null or
-                          std.mem.indexOf(u8, result.stdout, "example") != null);
+        std.mem.indexOf(u8, result.stdout, "example") != null);
 }
 
 test "documentation: examples with multiple formats and variations" {
@@ -158,7 +158,7 @@ test "documentation: examples with multiple formats and variations" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "test" }, tmp_path);
@@ -184,7 +184,7 @@ test "documentation: empty examples array handled gracefully" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "simple" }, tmp_path);
@@ -217,7 +217,7 @@ test "documentation: outputs map describes generated artifacts" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "build" }, tmp_path);
@@ -226,7 +226,7 @@ test "documentation: outputs map describes generated artifacts" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should display outputs section
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "dist") != null or
-                          std.mem.indexOf(u8, result.stdout, "Compiled") != null);
+        std.mem.indexOf(u8, result.stdout, "Compiled") != null);
 }
 
 test "documentation: outputs empty map handled gracefully" {
@@ -244,7 +244,7 @@ test "documentation: outputs empty map handled gracefully" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "lint" }, tmp_path);
@@ -285,7 +285,7 @@ test "documentation: see_also field lists related tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "build" }, tmp_path);
@@ -294,8 +294,8 @@ test "documentation: see_also field lists related tasks" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should show related tasks
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "test") != null or
-                          std.mem.indexOf(u8, result.stdout, "deploy") != null or
-                          std.mem.indexOf(u8, result.stdout, "see also") != null);
+        std.mem.indexOf(u8, result.stdout, "deploy") != null or
+        std.mem.indexOf(u8, result.stdout, "see also") != null);
 }
 
 test "documentation: see_also with empty array handled gracefully" {
@@ -314,7 +314,7 @@ test "documentation: see_also with empty array handled gracefully" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "standalone" }, tmp_path);
@@ -342,7 +342,7 @@ test "documentation: help command displays task name and description" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "hello" }, tmp_path);
@@ -366,7 +366,7 @@ test "documentation: help with non-existent task shows error" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "nonexistent" }, tmp_path);
@@ -374,8 +374,8 @@ test "documentation: help with non-existent task shows error" {
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "nonexistent") != null or
-                          std.mem.indexOf(u8, result.stderr, "not found") != null or
-                          std.mem.indexOf(u8, result.stderr, "error") != null);
+        std.mem.indexOf(u8, result.stderr, "not found") != null or
+        std.mem.indexOf(u8, result.stderr, "error") != null);
 }
 
 test "documentation: help shows all available metadata sections" {
@@ -407,7 +407,7 @@ test "documentation: help shows all available metadata sections" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "full-featured" }, tmp_path);
@@ -438,7 +438,7 @@ test "documentation: help with parameters shows parameter metadata" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "deploy" }, tmp_path);
@@ -476,7 +476,7 @@ test "documentation: list --verbose shows task descriptions" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--verbose" }, tmp_path);
@@ -507,7 +507,7 @@ test "documentation: list --verbose with rich descriptions shows short form" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--verbose" }, tmp_path);
@@ -516,7 +516,7 @@ test "documentation: list --verbose with rich descriptions shows short form" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should show short description in list
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "build") != null or
-                          std.mem.indexOf(u8, result.stdout, "Build") != null);
+        std.mem.indexOf(u8, result.stdout, "Build") != null);
 }
 
 test "documentation: list verbose without descriptions works" {
@@ -540,7 +540,7 @@ test "documentation: list verbose without descriptions works" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--verbose" }, tmp_path);
@@ -571,7 +571,7 @@ test "documentation: task without any documentation works normally" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "minimal" }, tmp_path);
@@ -596,7 +596,7 @@ test "documentation: help shows examples even with minimal metadata" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "minimal" }, tmp_path);
@@ -624,7 +624,7 @@ test "documentation: special characters in descriptions handled correctly" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "special" }, tmp_path);
@@ -639,7 +639,7 @@ test "documentation: very long description handled gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const long_desc = "This is a very long description. " ** 20; // Repeat 20 times
+    const long_desc = @as(*const [20 * 33]u8, @ptrCast(&@as([20][33]u8, @splat("This is a very long description. ".*)))); // Repeat 20 times
 
     const config_toml =
         \\[tasks.verbose]
@@ -647,7 +647,7 @@ test "documentation: very long description handled gracefully" {
         \\
     ;
 
-    var config_str = std.ArrayList(u8){};
+    var config_str = std.ArrayList(u8).empty;
     defer config_str.deinit(allocator);
 
     try config_str.appendSlice(allocator, config_toml);
@@ -660,7 +660,7 @@ test "documentation: very long description handled gracefully" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_str.items);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "verbose" }, tmp_path);
@@ -694,7 +694,7 @@ test "documentation: help for task with dependencies shows all metadata" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "test" }, tmp_path);
@@ -732,7 +732,7 @@ test "documentation: help works with task parameters and interpolation" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "deploy" }, tmp_path);
@@ -768,7 +768,7 @@ test "documentation: list verbose respects other filter options" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // List verbose with tag filter
@@ -802,7 +802,7 @@ test "documentation: help for task in workspace config" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "workspace-task" }, tmp_path);
@@ -827,7 +827,7 @@ test "documentation: json output format for help (if available)" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Try JSON format if available
@@ -880,7 +880,7 @@ test "documentation: multiple tasks with complete documentation" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Test help for each task
@@ -914,7 +914,7 @@ test "documentation: search/filter tasks by description keywords" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // List all tasks
@@ -953,7 +953,7 @@ test "documentation: help displays formatted output with proper alignment" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);

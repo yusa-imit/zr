@@ -53,7 +53,7 @@ test "15000: zr explain with no args prints error and returns 1" {
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain" }, tmp_path);
@@ -74,7 +74,7 @@ test "15001: zr explain unknown-task for nonexistent task returns 1 with not fou
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "nonexistent" }, tmp_path);
@@ -96,7 +96,7 @@ test "15002: zr explain simple-task shows task command in output" {
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "hello" }, tmp_path);
@@ -118,7 +118,7 @@ test "15003: zr explain task-with-deps shows all deps in execution order" {
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_DEPS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "build" }, tmp_path);
@@ -147,7 +147,7 @@ test "15004: zr explain task-with-deps --tree shows tree format" {
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_DEPS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "build", "--tree" }, tmp_path);
@@ -174,7 +174,7 @@ test "15005: zr explain task-with-deps --json produces valid JSON with tasks arr
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_DEPS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "build", "--json" }, tmp_path);
@@ -200,7 +200,7 @@ test "15006: zr explain --help returns 0 with usage info" {
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "--help" }, tmp_path);
@@ -223,7 +223,7 @@ test "15007: zr explain multi-level-deps shows correct execution order" {
     const config = try writeTmpConfig(allocator, tmp.dir, MULTI_LEVEL_DEPS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "package" }, tmp_path);
@@ -256,7 +256,7 @@ test "15008: zr explain task-with-deps --tree shows recursive dependency structu
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_DEPS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "build", "--tree" }, tmp_path);
@@ -297,7 +297,7 @@ test "15009: zr explain build test shows merged dependency plan with deduplicati
     const config = try writeTmpConfig(allocator, tmp.dir, TWO_TASK_SHARED_DEP_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "build", "test" }, tmp_path);
@@ -329,7 +329,7 @@ test "15010: zr explain unknown1 unknown2 returns error code 1 with not found me
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "unknown1", "unknown2" }, tmp_path);
@@ -350,7 +350,7 @@ test "15011: zr explain build (single task) still works after multiple-task supp
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_DEPS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "build" }, tmp_path);
@@ -392,7 +392,7 @@ test "15012: zr run --explain shows task name and command without executing" {
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--explain", "hello" }, tmp_path);
@@ -416,7 +416,7 @@ test "15013: zr run --explain with task having cwd shows cwd in output" {
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_CWD_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--explain", "build" }, tmp_path);
@@ -439,7 +439,7 @@ test "15014: zr run --explain with no task name returns error code 1" {
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--explain" }, tmp_path);
@@ -467,7 +467,7 @@ test "15015: zr explain shows timeout for task with timeout = \"30s\"" {
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_TIMEOUT_MS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "long-runner" }, tmp_path);
@@ -496,7 +496,7 @@ test "15016: zr explain shows env vars for task with env = { MY_VAR = \"hello\" 
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_ENV_VARS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "build-with-env" }, tmp_path);
@@ -525,7 +525,7 @@ test "15017: zr explain shows required_env for task with required_env = [\"DATAB
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_REQUIRED_ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "deploy" }, tmp_path);
@@ -554,7 +554,7 @@ test "15018: zr explain shows skip_if condition for task with skip_if = \"CI\"" 
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_SKIP_IF_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "linux-only" }, tmp_path);
@@ -584,7 +584,7 @@ test "15019: zr explain shows cache-enabled label for task with cache = true" {
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_CACHE_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "build-cached" }, tmp_path);
@@ -612,7 +612,7 @@ test "15020: zr explain shows sources pattern for task with sources = [\"src/**/
     const config = try writeTmpConfig(allocator, tmp.dir, TASK_WITH_SOURCES_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "compile" }, tmp_path);

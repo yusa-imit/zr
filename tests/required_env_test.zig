@@ -29,7 +29,7 @@ test "required_env: task succeeds when all required vars are set" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create task with required_env and provide all vars via task env
@@ -57,7 +57,7 @@ test "required_env: task fails when required var is missing" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create task with required_env but don't provide all required vars
@@ -80,8 +80,8 @@ test "required_env: task fails when required var is missing" {
     // Error message should mention the missing var
     const error_msg = result.stderr;
     try std.testing.expect(std.mem.indexOf(u8, error_msg, "DATABASE_URL") != null or
-                          std.mem.indexOf(u8, error_msg, "missing") != null or
-                          std.mem.indexOf(u8, error_msg, "required") != null);
+        std.mem.indexOf(u8, error_msg, "missing") != null or
+        std.mem.indexOf(u8, error_msg, "required") != null);
 }
 
 test "required_env: error lists all missing variables" {
@@ -89,7 +89,7 @@ test "required_env: error lists all missing variables" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create task requiring 3 variables but provide none
@@ -119,7 +119,7 @@ test "required_env: partially missing vars — only missing ones are reported" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create task requiring 3 variables but provide only 2
@@ -149,7 +149,7 @@ test "required_env: empty required_env list has no effect" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create task with empty required_env (should not prevent execution)
@@ -175,7 +175,7 @@ test "required_env: vars from env_file satisfy required_env" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .env file with required variables
@@ -184,7 +184,7 @@ test "required_env: vars from env_file satisfy required_env" {
         \\API_KEY=secret123
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     // Create task with required_env and env_file
     const config_toml =
@@ -210,7 +210,7 @@ test "required_env: var set in task env satisfies required_env" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create task with required_env and all vars in task env

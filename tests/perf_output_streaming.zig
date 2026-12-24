@@ -25,8 +25,8 @@ test "streaming 1GB+ output uses <50MB memory" {
     line_buf[100] = '\n';
 
     const large_file_path = "large_output.txt";
-    const large_file = try tmp_dir.dir.createFile(large_file_path, .{});
-    defer large_file.close();
+    const large_file = try tmp_dir.dir.createFile(io, large_file_path, .{});
+    defer large_file.close(io);
 
     // Write lines in chunks to avoid memory spike during generation
     const chunk_size = 100_000; // Write 100k lines at a time
@@ -35,12 +35,12 @@ test "streaming 1GB+ output uses <50MB memory" {
     while (lines_written < total_lines) {
         const lines_in_chunk = @min(chunk_size, total_lines - lines_written);
         for (0..lines_in_chunk) |_| {
-            try large_file.writeAll(&line_buf);
+            try large_file.writeStreamingAll(io, &line_buf);
         }
         lines_written += lines_in_chunk;
     }
 
-    try large_file.sync(); // Flush to disk
+    try large_file.sync(io); // Flush to disk
 
     // Now stream the file using OutputCapture (simulating task output capture)
     const output_capture = @import("zr").exec_output_capture;
@@ -53,12 +53,12 @@ test "streaming 1GB+ output uses <50MB memory" {
     defer capture.deinit();
 
     // Stream the large file line-by-line
-    const reader_file = try tmp_dir.dir.openFile(large_file_path, .{});
-    defer reader_file.close();
+    const reader_file = try tmp_dir.dir.openFile(io, large_file_path, .{});
+    defer reader_file.close(io);
 
     const reader = reader_file.deprecatedReader();
 
-    var line_buffer = std.ArrayList(u8){};
+    var line_buffer = std.ArrayList(u8).empty;
     defer line_buffer.deinit(allocator);
 
     // Track memory usage (rough estimate via allocator tracking)
@@ -87,11 +87,11 @@ test "streaming 1GB+ output uses <50MB memory" {
 
     // Verify output file exists and has content
     // (We don't read it back into memory — that would defeat the streaming test)
-    const stat = try std.fs.cwd().statFile("streamed_output.txt");
+    const stat = try std.Io.Dir.cwd().statFile(io, "streamed_output.txt", .{});
     try testing.expect(stat.size > 1_000_000_000); // At least 1GB
 
     // Cleanup output file
-    try std.fs.cwd().deleteFile("streamed_output.txt");
+    try std.Io.Dir.cwd().deleteFile(io, "streamed_output.txt");
 }
 
 // Performance test: Verify streaming with compression also stays memory-efficient.
@@ -114,13 +114,13 @@ test "streaming 500MB+ output with gzip compression uses <50MB memory" {
     line_buf[100] = '\n';
 
     const large_file_path = "medium_output.txt";
-    const large_file = try tmp_dir.dir.createFile(large_file_path, .{});
-    defer large_file.close();
+    const large_file = try tmp_dir.dir.createFile(io, large_file_path, .{});
+    defer large_file.close(io);
 
     for (0..total_lines) |_| {
-        try large_file.writeAll(&line_buf);
+        try large_file.writeStreamingAll(io, &line_buf);
     }
-    try large_file.sync();
+    try large_file.sync(io);
 
     // Stream with compression enabled
     const output_capture = @import("zr").exec_output_capture;
@@ -133,12 +133,12 @@ test "streaming 500MB+ output with gzip compression uses <50MB memory" {
     defer capture.deinit(); // This triggers gzip compression
 
     // Stream the file line-by-line
-    const reader_file = try tmp_dir.dir.openFile(large_file_path, .{});
-    defer reader_file.close();
+    const reader_file = try tmp_dir.dir.openFile(io, large_file_path, .{});
+    defer reader_file.close(io);
 
     const reader = reader_file.deprecatedReader();
 
-    var line_buffer = std.ArrayList(u8){};
+    var line_buffer = std.ArrayList(u8).empty;
     defer line_buffer.deinit(allocator);
     var lines_streamed: usize = 0;
 
