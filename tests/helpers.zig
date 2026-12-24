@@ -128,29 +128,34 @@ pub fn spawnAndWait(options: std.process.SpawnOptions) !std.process.Child.Term {
     return child.wait(io);
 }
 
-/// Spawn the `zr` binary with the given arguments and optional cwd.
-/// Returns captured stdout, stderr, and exit code.
-pub fn runZr(allocator: std.mem.Allocator, args: []const []const u8, cwd: ?[]const u8) !ZrResult {
-    // Resolve binary to absolute path so it works even with a different child cwd
-    const resolved_bin = try std.Io.Dir.cwd().realPathFileAlloc(io, ZR_BIN, allocator);
-    defer allocator.free(resolved_bin);
+var home_dir: ?std.testing.TmpDir = null;
+var home_buffer: [std.fs.max_path_bytes]u8 = undefined;
+var home_path: []const u8 = "";
 
-    var argv = std.ArrayList([]const u8).empty;
-    defer argv.deinit(allocator);
-    try argv.append(allocator, resolved_bin);
-    for (args) |arg| {
-        try argv.append(allocator, arg);
+/// The HOME of every `zr` the tests start: one empty directory per test process, inside
+/// .zig-cache/tmp. `zr clean --all`, `zr alias add` and others change files under HOME, so with the
+/// real one the tests would delete the toolchains, plugins and history of whoever runs them.
+pub fn testHome() ![]const u8 {
+    if (home_dir == null) {
+        const dir = std.testing.tmpDir(.{});
+        home_path = home_buffer[0..try dir.dir.realPathFile(io, ".", &home_buffer)];
+        home_dir = dir;
     }
+    std.debug.assert(std.fs.path.isAbsolute(home_path));
+    return home_path;
+}
 
-    var child = try std.process.spawn(io, .{
-        .argv = argv.items,
-        .stdout = .pipe,
-        .stderr = .pipe,
-        .stdin = .close,
-        .cwd = if (cwd) |path| .{ .path = path } else .inherit,
-    });
+/// The environment of the test process with HOME replaced. Caller calls `deinit` on the result.
+pub fn testEnviron(allocator: std.mem.Allocator) !std.process.Environ.Map {
+    var env_map = try std.testing.environ.createMap(allocator);
+    errdefer env_map.deinit();
+    try env_map.put("HOME", try testHome());
+    try env_map.put("USERPROFILE", try testHome());
+    return env_map;
+}
 
-    // Read stdout/stderr BEFORE wait() — Zig 0.15 closes pipes in wait()
+/// Reads both pipes to their end, then waits. In this order, because `wait` closes the pipes.
+fn collectAndWait(allocator: std.mem.Allocator, child: *std.process.Child) !ZrResult {
     var stdout_list = std.ArrayList(u8).empty;
     errdefer stdout_list.deinit(allocator);
     var stderr_list = std.ArrayList(u8).empty;
@@ -189,7 +194,37 @@ pub fn runZr(allocator: std.mem.Allocator, args: []const []const u8, cwd: ?[]con
     };
 }
 
-/// Spawn the `zr` binary with custom environment variables.
+/// Spawn the `zr` binary with the given arguments and optional cwd.
+/// Returns captured stdout, stderr, and exit code.
+pub fn runZr(allocator: std.mem.Allocator, args: []const []const u8, cwd: ?[]const u8) !ZrResult {
+    // Resolve binary to absolute path so it works even with a different child cwd
+    const resolved_bin = try std.Io.Dir.cwd().realPathFileAlloc(io, ZR_BIN, allocator);
+    defer allocator.free(resolved_bin);
+
+    var argv = std.ArrayList([]const u8).empty;
+    defer argv.deinit(allocator);
+    try argv.append(allocator, resolved_bin);
+    for (args) |arg| {
+        try argv.append(allocator, arg);
+    }
+
+    var env_map = try testEnviron(allocator);
+    defer env_map.deinit();
+
+    var child = try std.process.spawn(io, .{
+        .argv = argv.items,
+        .stdout = .pipe,
+        .stderr = .pipe,
+        .stdin = .close,
+        .cwd = if (cwd) |path| .{ .path = path } else .inherit,
+        .environ_map = &env_map,
+    });
+
+    return collectAndWait(allocator, &child);
+}
+
+/// Spawn the `zr` binary with exactly the variables in `env_map`. Set HOME there, if the test needs
+/// one, to `testHome()` or to a directory of its own, never to the real one.
 /// Returns captured stdout, stderr, and exit code.
 pub fn runZrEnv(
     allocator: std.mem.Allocator,
@@ -217,43 +252,7 @@ pub fn runZrEnv(
         .environ_map = env_map,
     });
 
-    // Read stdout/stderr BEFORE wait() — Zig 0.15 closes pipes in wait()
-    var stdout_list = std.ArrayList(u8).empty;
-    errdefer stdout_list.deinit(allocator);
-    var stderr_list = std.ArrayList(u8).empty;
-    errdefer stderr_list.deinit(allocator);
-
-    if (child.stdout) |pipe| {
-        var buf: [4096]u8 = undefined;
-        while (true) {
-            const n = read(pipe, &buf) catch break;
-            if (n == 0) break;
-            try stdout_list.appendSlice(allocator, buf[0..n]);
-        }
-    }
-    if (child.stderr) |pipe| {
-        var buf: [4096]u8 = undefined;
-        while (true) {
-            const n = read(pipe, &buf) catch break;
-            if (n == 0) break;
-            try stderr_list.appendSlice(allocator, buf[0..n]);
-        }
-    }
-
-    const term = try child.wait(io);
-    const exit_code: u8 = switch (term) {
-        .exited => |code| code,
-        .signal => 255,
-        .stopped => 255,
-        .unknown => 255,
-    };
-
-    return ZrResult{
-        .exit_code = exit_code,
-        .stdout = try stdout_list.toOwnedSlice(allocator),
-        .stderr = try stderr_list.toOwnedSlice(allocator),
-        .allocator = allocator,
-    };
+    return collectAndWait(allocator, &child);
 }
 
 /// Spawn the `zr` binary with stdin input.
@@ -279,12 +278,16 @@ pub fn runZrWithStdin(
         try argv.append(allocator, arg);
     }
 
+    var env_map = try testEnviron(allocator);
+    defer env_map.deinit();
+
     var child = try std.process.spawn(io, .{
         .argv = argv.items,
         .stdout = .pipe,
         .stderr = .pipe,
         .stdin = .pipe,
         .cwd = .{ .path = cwd_path },
+        .environ_map = &env_map,
     });
 
     // Write stdin content
@@ -294,43 +297,7 @@ pub fn runZrWithStdin(
         child.stdin = null; // Mark as closed
     }
 
-    // Read stdout/stderr BEFORE wait()
-    var stdout_list = std.ArrayList(u8).empty;
-    errdefer stdout_list.deinit(allocator);
-    var stderr_list = std.ArrayList(u8).empty;
-    errdefer stderr_list.deinit(allocator);
-
-    if (child.stdout) |pipe| {
-        var buf: [4096]u8 = undefined;
-        while (true) {
-            const n = read(pipe, &buf) catch break;
-            if (n == 0) break;
-            try stdout_list.appendSlice(allocator, buf[0..n]);
-        }
-    }
-    if (child.stderr) |pipe| {
-        var buf: [4096]u8 = undefined;
-        while (true) {
-            const n = read(pipe, &buf) catch break;
-            if (n == 0) break;
-            try stderr_list.appendSlice(allocator, buf[0..n]);
-        }
-    }
-
-    const term = try child.wait(io);
-    const exit_code: u8 = switch (term) {
-        .exited => |code| code,
-        .signal => 255,
-        .stopped => 255,
-        .unknown => 255,
-    };
-
-    return ZrResult{
-        .exit_code = exit_code,
-        .stdout = try stdout_list.toOwnedSlice(allocator),
-        .stderr = try stderr_list.toOwnedSlice(allocator),
-        .allocator = allocator,
-    };
+    return collectAndWait(allocator, &child);
 }
 
 /// Write a zr.toml into the given directory and return its absolute path.
@@ -360,43 +327,7 @@ pub fn runCommand(allocator: std.mem.Allocator, argv: []const []const u8, cwd: [
         .cwd = .{ .path = cwd },
     });
 
-    // Read stdout/stderr BEFORE wait() — Zig 0.15 closes pipes in wait()
-    var stdout_list = std.ArrayList(u8).empty;
-    errdefer stdout_list.deinit(allocator);
-    var stderr_list = std.ArrayList(u8).empty;
-    errdefer stderr_list.deinit(allocator);
-
-    if (child.stdout) |pipe| {
-        var buf: [4096]u8 = undefined;
-        while (true) {
-            const n = read(pipe, &buf) catch break;
-            if (n == 0) break;
-            try stdout_list.appendSlice(allocator, buf[0..n]);
-        }
-    }
-    if (child.stderr) |pipe| {
-        var buf: [4096]u8 = undefined;
-        while (true) {
-            const n = read(pipe, &buf) catch break;
-            if (n == 0) break;
-            try stderr_list.appendSlice(allocator, buf[0..n]);
-        }
-    }
-
-    const term = try child.wait(io);
-    const exit_code: u8 = switch (term) {
-        .exited => |code| code,
-        .signal => 255,
-        .stopped => 255,
-        .unknown => 255,
-    };
-
-    return ZrResult{
-        .exit_code = exit_code,
-        .stdout = try stdout_list.toOwnedSlice(allocator),
-        .stderr = try stderr_list.toOwnedSlice(allocator),
-        .allocator = allocator,
-    };
+    return collectAndWait(allocator, &child);
 }
 
 /// IsolatedTmpDir represents a temporary directory outside the project tree.

@@ -18,9 +18,8 @@ test "abbreviation: simple expansion (zr b -> zr run build)" {
     defer zr_file.close(io);
     try zr_file.writeStreamingAll(io, zr_config);
 
-    // Create ~/.zrconfig with abbreviations
-    const home = try std.testing.environ.getAlloc(allocator, "HOME");
-    defer allocator.free(home);
+    // Create .zrconfig in the test HOME with abbreviations
+    const home = try helpers.testHome();
 
     const config_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zrconfig" });
     defer allocator.free(config_path);
@@ -83,8 +82,7 @@ test "abbreviation: flag pass-through (zr b --verbose)" {
     defer zr_file.close(io);
     try zr_file.writeStreamingAll(io, zr_config);
 
-    const home = try std.testing.environ.getAlloc(allocator, "HOME");
-    defer allocator.free(home);
+    const home = try helpers.testHome();
 
     const config_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zrconfig" });
     defer allocator.free(config_path);
@@ -143,8 +141,7 @@ test "abbreviation: unknown abbreviation error" {
     defer zr_file.close(io);
     try zr_file.writeStreamingAll(io, zr_config);
 
-    const home = try std.testing.environ.getAlloc(allocator, "HOME");
-    defer allocator.free(home);
+    const home = try helpers.testHome();
 
     const config_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zrconfig" });
     defer allocator.free(config_path);
@@ -204,8 +201,7 @@ test "abbreviation: builtin command takes precedence" {
     defer zr_file.close(io);
     try zr_file.writeStreamingAll(io, zr_config);
 
-    const home = try std.testing.environ.getAlloc(allocator, "HOME");
-    defer allocator.free(home);
+    const home = try helpers.testHome();
 
     const config_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zrconfig" });
     defer allocator.free(config_path);
@@ -269,8 +265,7 @@ test "abbreviation: no config file" {
     defer zr_file.close(io);
     try zr_file.writeStreamingAll(io, zr_config);
 
-    const home = try std.testing.environ.getAlloc(allocator, "HOME");
-    defer allocator.free(home);
+    const home = try helpers.testHome();
 
     const config_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zrconfig" });
     defer allocator.free(config_path);
