@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const builtin = @import("builtin");
 const helpers = @import("helpers.zig");
 

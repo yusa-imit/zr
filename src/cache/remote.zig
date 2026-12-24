@@ -163,10 +163,10 @@ pub const RemoteCache = struct {
 
     /// Serialize manifest to JSON
     fn serializeManifest(self: *const RemoteCache, manifest: *const Manifest) ![]u8 {
-        var buf = std.ArrayList(u8).empty;
-        defer buf.deinit(self.allocator);
+        var buf: std.Io.Writer.Allocating = .init(self.allocator);
+        defer buf.deinit();
 
-        var writer = buf.writer(self.allocator);
+        const writer = &buf.writer;
         try writer.writeAll("{\"original_size\":");
         try writer.print("{d}", .{manifest.original_size});
         try writer.writeAll(",\"chunk_size\":");
@@ -183,7 +183,7 @@ pub const RemoteCache = struct {
         }
 
         try writer.writeAll("]}");
-        return try self.allocator.dupe(u8, buf.items);
+        return try self.allocator.dupe(u8, buf.written());
     }
 
     /// Deserialize manifest from JSON

@@ -1275,7 +1275,7 @@ pub fn appendLastFailureName(io: std.Io, allocator: std.mem.Allocator, config_pa
     const file = std.Io.Dir.cwd().openFile(io, failures_path, .{ .mode = .write_only }) catch
         (std.Io.Dir.cwd().createFile(io, failures_path, .{}) catch return);
     defer file.close(io);
-    file.seekFromEnd(0) catch {};
+    fs_util.seekToEnd(io, file) catch {};
     file.writeStreamingAll(io, task_name) catch {};
     file.writeStreamingAll(io, "\n") catch {};
 }

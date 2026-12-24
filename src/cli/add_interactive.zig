@@ -9,8 +9,8 @@ const parser = @import("../config/parser.zig");
 const types = @import("../config/types.zig");
 
 /// Check if stdout is connected to a TTY (interactive terminal).
-pub fn isTty() bool {
-    return color.isTty(std.Io.File.stdout());
+pub fn isTty(io: std.Io) bool {
+    return color.isTty(io, std.Io.File.stdout());
 }
 
 /// Prompt user for input with a message.
@@ -208,43 +208,43 @@ pub fn addTaskInteractive(
     }
 
     // Generate TOML preview
-    var toml_entry = std.ArrayList(u8).empty;
-    defer toml_entry.deinit(allocator);
+    var toml_entry: std.Io.Writer.Allocating = .init(allocator);
+    defer toml_entry.deinit();
 
-    try toml_entry.writer(allocator).print("\n[tasks.{s}]\n", .{task_name});
+    try toml_entry.writer.print("\n[tasks.{s}]\n", .{task_name});
 
     if (cmd) |c| {
         const escaped_cmd = try escapeTomlString(allocator, c);
         defer if (escaped_cmd.ptr != c.ptr) allocator.free(escaped_cmd);
-        try toml_entry.writer(allocator).print("cmd = \"{s}\"\n", .{escaped_cmd});
+        try toml_entry.writer.print("cmd = \"{s}\"\n", .{escaped_cmd});
     }
 
     if (deps) |d| {
         if (d.len > 0) {
-            try toml_entry.writer(allocator).writeAll("deps = [");
+            try toml_entry.writer.writeAll("deps = [");
             var it = std.mem.splitSequence(u8, d, ",");
             var first = true;
             while (it.next()) |dep| {
                 const trimmed = std.mem.trim(u8, dep, " \t\r\n");
                 if (trimmed.len > 0) {
-                    if (!first) try toml_entry.writer(allocator).writeAll(", ");
-                    try toml_entry.writer(allocator).print("\"{s}\"", .{trimmed});
+                    if (!first) try toml_entry.writer.writeAll(", ");
+                    try toml_entry.writer.print("\"{s}\"", .{trimmed});
                     first = false;
                 }
             }
-            try toml_entry.writer(allocator).writeAll("]\n");
+            try toml_entry.writer.writeAll("]\n");
         }
     }
 
     if (condition) |c| {
         const escaped_cond = try escapeTomlString(allocator, c);
         defer if (escaped_cond.ptr != c.ptr) allocator.free(escaped_cond);
-        try toml_entry.writer(allocator).print("condition = \"{s}\"\n", .{escaped_cond});
+        try toml_entry.writer.print("condition = \"{s}\"\n", .{escaped_cond});
     }
 
     // Show preview
     try color.printBold(w, use_color, "\n--- TOML Preview ---\n", .{});
-    try w.print("{s}\n", .{toml_entry.items});
+    try w.print("{s}\n", .{toml_entry.written()});
     try w.flush();
 
     // Ask for confirmation
@@ -269,8 +269,8 @@ pub fn addTaskInteractive(
     };
     defer cfg_file.close(io);
 
-    try cfg_file.seekFromEnd(0);
-    try cfg_file.writeStreamingAll(io, toml_entry.items);
+    try fs_util.seekToEnd(io, cfg_file);
+    try cfg_file.writeStreamingAll(io, toml_entry.written());
 
     // Re-parse to validate
     const updated_content = fs_util.readToEndAlloc(io, cfg_file, allocator, 10 * 1024 * 1024) catch |err| {
@@ -416,29 +416,29 @@ pub fn addWorkflowInteractive(
     }
 
     // Generate TOML preview
-    var toml_entry = std.ArrayList(u8).empty;
-    defer toml_entry.deinit(allocator);
+    var toml_entry: std.Io.Writer.Allocating = .init(allocator);
+    defer toml_entry.deinit();
 
-    try toml_entry.writer(allocator).print("\n[[workflows.{s}.stages]]\n", .{workflow_name});
+    try toml_entry.writer.print("\n[[workflows.{s}.stages]]\n", .{workflow_name});
 
     for (stages.items) |stage_tasks| {
-        try toml_entry.writer(allocator).writeAll("tasks = [");
+        try toml_entry.writer.writeAll("tasks = [");
         var it = std.mem.splitSequence(u8, stage_tasks, ",");
         var first = true;
         while (it.next()) |task| {
             const trimmed = std.mem.trim(u8, task, " \t\r\n");
             if (trimmed.len > 0) {
-                if (!first) try toml_entry.writer(allocator).writeAll(", ");
-                try toml_entry.writer(allocator).print("\"{s}\"", .{trimmed});
+                if (!first) try toml_entry.writer.writeAll(", ");
+                try toml_entry.writer.print("\"{s}\"", .{trimmed});
                 first = false;
             }
         }
-        try toml_entry.writer(allocator).writeAll("]\n");
+        try toml_entry.writer.writeAll("]\n");
     }
 
     // Show preview
     try color.printBold(w, use_color, "\n--- TOML Preview ---\n", .{});
-    try w.print("{s}\n", .{toml_entry.items});
+    try w.print("{s}\n", .{toml_entry.written()});
     try w.flush();
 
     // Ask for confirmation
@@ -463,8 +463,8 @@ pub fn addWorkflowInteractive(
     };
     defer cfg_file.close(io);
 
-    try cfg_file.seekFromEnd(0);
-    try cfg_file.writeStreamingAll(io, toml_entry.items);
+    try fs_util.seekToEnd(io, cfg_file);
+    try cfg_file.writeStreamingAll(io, toml_entry.written());
 
     // Re-parse to validate
     const updated_content = fs_util.readToEndAlloc(io, cfg_file, allocator, 10 * 1024 * 1024) catch |err| {
@@ -484,7 +484,8 @@ pub fn addWorkflowInteractive(
 }
 
 test "isTty returns boolean" {
-    const is_tty = isTty();
+    const io = std.testing.io;
+    const is_tty = isTty(io);
     // isTty should return either true or false (never error)
     try std.testing.expect(is_tty == true or is_tty == false);
 }

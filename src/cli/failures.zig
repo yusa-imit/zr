@@ -84,11 +84,11 @@ pub fn cmdFailures(io: std.Io, allocator: std.mem.Allocator, options: FailuresOp
             }
         }
 
-        var buf = std.ArrayList(u8).empty;
-        defer buf.deinit(allocator);
-        const buf_writer = buf.writer(allocator);
+        var buf: std.Io.Writer.Allocating = .init(allocator);
+        defer buf.deinit();
+        const buf_writer = &buf.writer;
         try failure.formatReport(buf_writer);
-        try ew.print("{s}", .{buf.items});
+        try ew.print("{s}", .{buf.written()});
     }
 
     return 0;

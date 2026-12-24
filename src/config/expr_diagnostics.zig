@@ -123,13 +123,13 @@ test "StackFrame formatting" {
         .column = 10,
     };
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(std.testing.allocator);
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
 
-    try frame1.format("", .{}, buf.writer(std.testing.allocator));
+    try frame1.format("", .{}, &buf.writer);
     try std.testing.expectEqualStrings(
         "  at platform (line 42, col 10): platform == \"linux\"",
-        buf.items,
+        buf.written(),
     );
 }
 
@@ -168,10 +168,10 @@ test "DiagContext stack trace formatting" {
         .column = 15,
     });
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(std.testing.allocator);
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
 
-    try ctx.formatStackTrace(buf.writer(std.testing.allocator));
+    try ctx.formatStackTrace(&buf.writer);
 
     const expected =
         \\Expression evaluation stack:
@@ -179,5 +179,5 @@ test "DiagContext stack trace formatting" {
         \\  at OR (line 10): outer expression
         \\
     ;
-    try std.testing.expectEqualStrings(expected, buf.items);
+    try std.testing.expectEqualStrings(expected, buf.written());
 }

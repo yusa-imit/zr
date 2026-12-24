@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const runZrEnv = helpers.runZrEnv;
@@ -830,7 +831,7 @@ test "469: graph with --affected and no changes shows no highlights" {
 
     // Initialize git repo
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "init" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -838,7 +839,7 @@ test "469: graph with --affected and no changes shows no highlights" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -846,7 +847,7 @@ test "469: graph with --affected and no changes shows no highlights" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.name", "Test" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -854,7 +855,7 @@ test "469: graph with --affected and no changes shows no highlights" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "add", "." },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -862,7 +863,7 @@ test "469: graph with --affected and no changes shows no highlights" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "commit", "-m", "Initial commit" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,

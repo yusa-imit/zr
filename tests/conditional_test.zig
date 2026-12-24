@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const builtin = @import("builtin");
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
@@ -6,10 +7,10 @@ const runZrEnv = helpers.runZrEnv;
 const writeTmpConfig = helpers.writeTmpConfig;
 
 // Helper to run git commands
-fn runGitCommand(allocator: std.mem.Allocator, args: []const []const u8, cwd: []const u8) !void {
+fn runGitCommand(_: std.mem.Allocator, args: []const []const u8, cwd: []const u8) !void {
     var child = try std.process.spawn(io, .{
         .argv = args,
-        .cwd = if (cwd) |path| .{ .path = path } else .inherit,
+        .cwd = .{ .path = cwd },
         .stdout = .ignore,
         .stderr = .ignore,
     });

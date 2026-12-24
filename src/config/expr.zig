@@ -563,7 +563,7 @@ fn evalFileNewer(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
 
     // Get modification time for target
     const target_stat = std.Io.Dir.cwd().statFile(io, target, .{}) catch return false;
-    const target_mtime = target_stat.mtime;
+    const target_mtime = target_stat.mtime.nanoseconds;
 
     // Get modification time for source (could be file or directory)
     const source_stat = std.Io.Dir.cwd().statFile(io, source, .{}) catch |err| {
@@ -575,7 +575,7 @@ fn evalFileNewer(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
         return false;
     };
 
-    return target_mtime > source_stat.mtime;
+    return target_mtime > source_stat.mtime.nanoseconds;
 }
 
 /// Find the newest file modification time in a directory tree
@@ -590,8 +590,8 @@ fn findNewestFileInDir(io: std.Io, allocator: std.mem.Allocator, dir_path: []con
     while (walker.next(io) catch null) |entry| {
         if (entry.kind == .file) {
             const stat = entry.dir.statFile(io, entry.basename, .{}) catch continue;
-            if (stat.mtime > newest) {
-                newest = stat.mtime;
+            if (stat.mtime.nanoseconds > newest) {
+                newest = stat.mtime.nanoseconds;
             }
         }
     }

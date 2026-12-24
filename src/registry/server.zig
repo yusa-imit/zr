@@ -1,4 +1,6 @@
 const std = @import("std");
+const net_util = @import("../util/net_util.zig");
+const net = std.Io.net;
 const storage = @import("storage.zig");
 
 pub const ServerConfig = struct {
@@ -11,15 +13,15 @@ pub const Server = struct {
     allocator: std.mem.Allocator,
     config: ServerConfig,
     storage: storage.Storage,
-    server: std.net.Server,
+    server: net.Server,
 
     pub fn init(io: std.Io, allocator: std.mem.Allocator, config: ServerConfig) !Server {
         // Initialize storage.
         const store = try storage.Storage.init(io, allocator, config.data_dir);
 
         // Create TCP server.
-        const address = try std.net.Address.parseIp(config.host, config.port);
-        const server_socket = try address.listen(.{
+        const address = try net.IpAddress.parse(config.host, config.port);
+        const server_socket = try address.listen(io, .{
             .reuse_address = true,
         });
 
@@ -33,7 +35,7 @@ pub const Server = struct {
 
     pub fn deinit(self: *Server) void {
         self.storage.deinit();
-        self.server.deinit();
+        self.server.deinit(io);
     }
 
     /// Start the server and accept connections.
@@ -41,19 +43,19 @@ pub const Server = struct {
         std.debug.print("Registry server listening on {s}:{d}\n", .{ self.config.host, self.config.port });
 
         while (true) {
-            const connection = try self.server.accept();
+            const stream = try self.server.accept(io);
             // Handle request in same thread (simple implementation).
-            self.handleConnection(connection) catch |err| {
+            self.handleConnection(stream) catch |err| {
                 std.debug.print("Error handling connection: {}\n", .{err});
             };
         }
     }
 
-    fn handleConnection(self: *Server, connection: std.net.Server.Connection) !void {
-        defer connection.stream.close();
+    fn handleConnection(self: *Server, stream: net.Stream) !void {
+        defer stream.close(io);
 
         var buf: [4096]u8 = undefined;
-        const n = try connection.stream.read(&buf);
+        const n = try net_util.read(io, stream, &buf);
         if (n == 0) return;
 
         const request_line = std.mem.sliceTo(buf[0..n], '\r');
@@ -64,13 +66,13 @@ pub const Server = struct {
         const path = parts.next() orelse return error.InvalidRequest;
 
         if (!std.mem.eql(u8, method, "GET")) {
-            return self.sendResponse(connection.stream, 405, "Method Not Allowed", "text/plain");
+            return self.sendResponse(stream, 405, "Method Not Allowed", "text/plain");
         }
 
-        try self.handleRequest(connection.stream, path);
+        try self.handleRequest(stream, path);
     }
 
-    fn handleRequest(self: *Server, stream: std.net.Stream, path: []const u8) !void {
+    fn handleRequest(self: *Server, stream: net.Stream, path: []const u8) !void {
         // Parse path and query string.
         var path_iter = std.mem.splitScalar(u8, path, '?');
         const base_path = path_iter.next() orelse return error.InvalidRequest;
@@ -94,7 +96,7 @@ pub const Server = struct {
         }
     }
 
-    fn handleSearch(self: *Server, stream: std.net.Stream, query_string: ?[]const u8) !void {
+    fn handleSearch(self: *Server, stream: net.Stream, query_string: ?[]const u8) !void {
         const query = self.parseQueryParam(query_string, "q") orelse "";
         const limit = self.parseIntParam(query_string, "limit") orelse 50;
         const offset = self.parseIntParam(query_string, "offset") orelse 0;
@@ -103,9 +105,9 @@ pub const Server = struct {
         defer self.allocator.free(results);
 
         // Build JSON response.
-        var json_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer json_buf.deinit(self.allocator);
-        const writer = json_buf.writer(self.allocator);
+        var json_buf: std.Io.Writer.Allocating = .init(self.allocator);
+        defer json_buf.deinit();
+        const writer = &json_buf.writer;
 
         try writer.writeAll("{\"total\":");
         try writer.print("{d}", .{self.storage.count()});
@@ -122,10 +124,10 @@ pub const Server = struct {
 
         try writer.writeAll("]}");
 
-        try self.sendResponse(stream, 200, json_buf.items, "application/json");
+        try self.sendResponse(stream, 200, json_buf.written(), "application/json");
     }
 
-    fn handleGet(self: *Server, stream: std.net.Stream, path: []const u8) !void {
+    fn handleGet(self: *Server, stream: net.Stream, path: []const u8) !void {
         // Parse org/name from path.
         var path_iter = std.mem.splitScalar(u8, path, '/');
         const org = path_iter.next() orelse return error.InvalidRequest;
@@ -137,16 +139,16 @@ pub const Server = struct {
         }
 
         // Build JSON response with full details.
-        var json_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer json_buf.deinit(self.allocator);
-        const writer = json_buf.writer(self.allocator);
+        var json_buf: std.Io.Writer.Allocating = .init(self.allocator);
+        defer json_buf.deinit();
+        const writer = &json_buf.writer;
 
         try self.writePluginDetailsJson(writer, entry.?);
 
-        try self.sendResponse(stream, 200, json_buf.items, "application/json");
+        try self.sendResponse(stream, 200, json_buf.written(), "application/json");
     }
 
-    fn handleList(self: *Server, stream: std.net.Stream, query_string: ?[]const u8) !void {
+    fn handleList(self: *Server, stream: net.Stream, query_string: ?[]const u8) !void {
         const limit = self.parseIntParam(query_string, "limit") orelse 50;
         const offset = self.parseIntParam(query_string, "offset") orelse 0;
 
@@ -154,9 +156,9 @@ pub const Server = struct {
         defer self.allocator.free(results);
 
         // Build JSON response.
-        var json_buf: std.ArrayListUnmanaged(u8) = .empty;
-        defer json_buf.deinit(self.allocator);
-        const writer = json_buf.writer(self.allocator);
+        var json_buf: std.Io.Writer.Allocating = .init(self.allocator);
+        defer json_buf.deinit();
+        const writer = &json_buf.writer;
 
         try writer.writeAll("{\"total\":");
         try writer.print("{d}", .{self.storage.count()});
@@ -173,7 +175,7 @@ pub const Server = struct {
 
         try writer.writeAll("]}");
 
-        try self.sendResponse(stream, 200, json_buf.items, "application/json");
+        try self.sendResponse(stream, 200, json_buf.written(), "application/json");
     }
 
     fn writePluginJson(self: *Server, writer: anytype, entry: *const storage.PluginEntry) !void {
@@ -246,7 +248,7 @@ pub const Server = struct {
 
     fn sendResponse(
         self: *Server,
-        stream: std.net.Stream,
+        stream: net.Stream,
         status: u16,
         body: []const u8,
         content_type: []const u8,
@@ -272,7 +274,7 @@ pub const Server = struct {
             .{ status, status_text, content_type, body.len, body },
         );
 
-        _ = try stream.writeAll(response);
+        try net_util.writeAll(io, stream, response);
     }
 };
 

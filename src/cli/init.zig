@@ -71,10 +71,10 @@ fn generateConfigFromDetected(
     detected: []const registry.DetectedLanguage,
     dir_path: []const u8,
 ) ![]const u8 {
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    const writer = buf.writer(allocator);
+    const writer = &buf.writer;
 
     // Header
     try writer.writeAll(
@@ -147,7 +147,7 @@ fn generateConfigFromDetected(
         );
     }
 
-    return try buf.toOwnedSlice(allocator);
+    return try buf.toOwnedSlice();
 }
 
 pub const INIT_TEMPLATE =

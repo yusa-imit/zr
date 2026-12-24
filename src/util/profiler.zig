@@ -307,8 +307,8 @@ test "Profiler: getOperationNames" {
 
 test "Stats: format" {
     var buffer: [256]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buffer);
-    const writer = fbs.writer();
+    var fbs: std.Io.Writer = .fixed(&buffer);
+    const writer = &fbs;
 
     const stats = Stats{
         .count = 5,
@@ -322,6 +322,6 @@ test "Stats: format" {
     try stats.format("", .{}, writer);
 
     const expected = "count=5, avg=2000µs, min=1000µs, max=3000µs";
-    const actual = fbs.getWritten();
+    const actual = fbs.buffered();
     try std.testing.expectEqualStrings(expected, actual);
 }

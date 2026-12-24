@@ -11,10 +11,10 @@ const types = @import("types.zig");
 
 /// Generate JSON report from analytics data
 pub fn generateJsonReport(allocator: std.mem.Allocator, report: *const types.AnalyticsReport) ![]const u8 {
-    var buf = std.ArrayList(u8).empty;
-    errdefer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    errdefer buf.deinit();
 
-    const writer = buf.writer(allocator);
+    const writer = &buf.writer;
 
     try writer.writeAll("{\n");
     try writer.print("  \"total_executions\": {d},\n", .{report.total_executions});
@@ -91,7 +91,7 @@ pub fn generateJsonReport(allocator: std.mem.Allocator, report: *const types.Ana
 
     try writer.writeAll("}\n");
 
-    return buf.toOwnedSlice(allocator);
+    return buf.toOwnedSlice();
 }
 
 test "generateJsonReport basic" {

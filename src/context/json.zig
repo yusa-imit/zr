@@ -11,10 +11,10 @@ const types = @import("types.zig");
 
 /// Generate JSON output for project context
 pub fn generateJsonOutput(allocator: std.mem.Allocator, ctx: *const types.ProjectContext) ![]const u8 {
-    var output = std.ArrayList(u8).empty;
-    errdefer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
 
-    const writer = output.writer(allocator);
+    const writer = &output.writer;
 
     try writer.writeAll("{\n");
 
@@ -164,7 +164,7 @@ pub fn generateJsonOutput(allocator: std.mem.Allocator, ctx: *const types.Projec
     try writer.writeAll("  ]\n");
     try writer.writeAll("}\n");
 
-    return output.toOwnedSlice(allocator);
+    return output.toOwnedSlice();
 }
 
 test "generateJsonOutput basic" {

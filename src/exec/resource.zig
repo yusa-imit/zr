@@ -1,4 +1,5 @@
 const std = @import("std");
+const win32 = @import("../util/win32.zig");
 const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 
@@ -12,8 +13,7 @@ else
 /// Sends SIGKILL on POSIX; uses TerminateProcess on Windows.
 fn killProcess(pid: if (builtin.os.tag == .windows) std.os.windows.HANDLE else std.posix.pid_t) void {
     if (comptime builtin.os.tag == .windows) {
-        const windows = std.os.windows;
-        _ = windows.TerminateProcess(pid, 1);
+        _ = win32.TerminateProcess(pid, 1);
     } else {
         std.posix.kill(pid, std.posix.SIG.KILL) catch {};
     }
@@ -208,8 +208,7 @@ fn getProcessUsageMacOS(pid: std.posix.pid_t) ?ResourceUsage {
 fn getProcessUsageWindows(handle: std.os.windows.HANDLE) ?ResourceUsage {
     const windows = std.os.windows;
 
-    // Get memory info using Zig's stdlib wrapper (uses NtQueryInformationProcess)
-    const vmc = windows.GetProcessMemoryInfo(handle) catch return null;
+    const rss_bytes = win32.working_set_bytes(handle) orelse return null;
 
     // Declare GetProcessTimes from kernel32.dll
     const GetProcessTimes = @extern(*const fn (
@@ -218,7 +217,7 @@ fn getProcessUsageWindows(handle: std.os.windows.HANDLE) ?ResourceUsage {
         *windows.FILETIME,
         *windows.FILETIME,
         *windows.FILETIME,
-    ) callconv(.c) windows.BOOL, .{ .name = "GetProcessTimes", .library_name = "kernel32" });
+    ) callconv(.c) win32.BOOL, .{ .name = "GetProcessTimes", .library_name = "kernel32" });
 
     var creation_time: windows.FILETIME = undefined;
     var exit_time: windows.FILETIME = undefined;
@@ -230,7 +229,7 @@ fn getProcessUsageWindows(handle: std.os.windows.HANDLE) ?ResourceUsage {
     }
 
     var usage = ResourceUsage{};
-    usage.rss_bytes = vmc.WorkingSetSize;
+    usage.rss_bytes = rss_bytes;
 
     // Convert FILETIME (100ns intervals since 1601) to nanoseconds
     const user_ns = (@as(u64, user_time.dwHighDateTime) << 32 | user_time.dwLowDateTime) * 100;
@@ -326,7 +325,7 @@ pub const HardLimitHandle = switch (builtin.os.tag) {
         pub fn deinit(self: *@This()) void {
             if (self.job_handle) |handle| {
                 const windows = std.os.windows;
-                const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) windows.BOOL, .{ .name = "CloseHandle" });
+                const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) win32.BOOL, .{ .name = "CloseHandle" });
                 _ = CloseHandle(handle);
             }
         }
@@ -501,13 +500,13 @@ fn createJobObject(config: HardLimitConfig) !HardLimitHandle {
         windows.DWORD,
         ?*const anyopaque,
         windows.DWORD,
-    ) callconv(.c) windows.BOOL, .{ .name = "SetInformationJobObject" });
+    ) callconv(.c) win32.BOOL, .{ .name = "SetInformationJobObject" });
 
     const job_handle = CreateJobObjectW(null, null) orelse {
         return HardLimitHandle{ .job_handle = null }; // Fallback to soft limits
     };
     errdefer {
-        const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) windows.BOOL, .{ .name = "CloseHandle" });
+        const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) win32.BOOL, .{ .name = "CloseHandle" });
         _ = CloseHandle(job_handle);
     }
 
@@ -555,7 +554,7 @@ fn createJobObject(config: HardLimitConfig) !HardLimitHandle {
 
         if (result == 0) {
             // If setting limits fails, close handle and fall back to soft limits
-            const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) windows.BOOL, .{ .name = "CloseHandle" });
+            const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) win32.BOOL, .{ .name = "CloseHandle" });
             _ = CloseHandle(job_handle);
             return HardLimitHandle{ .job_handle = null };
         }
@@ -578,7 +577,7 @@ fn applyWindowsJob(handle: *HardLimitHandle, process_handle: std.os.windows.HAND
     const AssignProcessToJobObject = @extern(*const fn (
         windows.HANDLE,
         windows.HANDLE,
-    ) callconv(.c) windows.BOOL, .{ .name = "AssignProcessToJobObject" });
+    ) callconv(.c) win32.BOOL, .{ .name = "AssignProcessToJobObject" });
 
     const result = AssignProcessToJobObject(handle.job_handle.?, process_handle);
     if (result == 0) {

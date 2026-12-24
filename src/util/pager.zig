@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("fs_util.zig");
 const subprocess = @import("subprocess.zig");
 const environ = @import("environ.zig");
 const builtin = @import("builtin");
@@ -22,12 +23,12 @@ pub const PagerConfig = struct {
 ///   - config.enabled is false
 ///   - not a TTY
 ///   - output is small enough to fit on terminal
-pub fn shouldUsePager(output_lines: usize, terminal_height: ?usize, config: PagerConfig) bool {
+pub fn shouldUsePager(io: std.Io, output_lines: usize, terminal_height: ?usize, config: PagerConfig) bool {
     // If pager is disabled, don't use it
     if (!config.enabled) return false;
 
     // If not a TTY, don't use pager (piped output)
-    if (!isTerminal()) return false;
+    if (!isTerminal(io)) return false;
 
     // If we don't know terminal height, check if output is likely large
     // Default to 24 lines (minimum terminal height) if unknown
@@ -75,27 +76,8 @@ pub fn getPagerCommand(allocator: std.mem.Allocator) !?[]const u8 {
 }
 
 /// Check if stdout is connected to a terminal (TTY)
-pub fn isTerminal() bool {
-    const stdout = std.Io.File.stdout();
-    return isTtyInternal(stdout);
-}
-
-/// Internal TTY check using std.fs.File
-fn isTtyInternal(file: std.Io.File) bool {
-    const is_tty = switch (builtin.os.tag) {
-        .linux, .macos => blk: {
-            const posix = std.posix;
-            break :blk posix.isatty(file.handle);
-        },
-        .windows => blk: {
-            const windows = std.os.windows;
-            // On Windows, file.handle is HANDLE (*anyopaque)
-            var mode: windows.DWORD = 0;
-            break :blk windows.kernel32.GetConsoleMode(file.handle, &mode) != 0;
-        },
-        else => false,
-    };
-    return is_tty;
+pub fn isTerminal(io: std.Io) bool {
+    return fs_util.isTty(io, std.Io.File.stdout());
 }
 
 /// Spawn pager process with stdin from caller
@@ -175,31 +157,31 @@ pub fn countLines(output: []const u8) usize {
 
 test "shouldUsePager returns false when disabled" {
     const config = PagerConfig{ .enabled = false };
-    try std.testing.expectEqual(false, shouldUsePager(100, 24, config));
+    try std.testing.expectEqual(false, shouldUsePager(std.testing.io, 100, 24, config));
 }
 
 test "shouldUsePager returns false when output fits in terminal" {
     const config = PagerConfig{ .enabled = true };
-    try std.testing.expectEqual(false, shouldUsePager(20, 24, config));
+    try std.testing.expectEqual(false, shouldUsePager(std.testing.io, 20, 24, config));
 }
 
 test "shouldUsePager returns true when output exceeds terminal height" {
     const config = PagerConfig{ .enabled = true };
     // In test environment (piped output, not TTY), should return false
-    try std.testing.expectEqual(false, shouldUsePager(50, 24, config));
+    try std.testing.expectEqual(false, shouldUsePager(std.testing.io, 50, 24, config));
 }
 
 test "shouldUsePager uses default terminal height when unknown" {
     const config = PagerConfig{ .enabled = true };
     // In test environment (piped output, not TTY), should return false
     // regardless of line count vs default height
-    try std.testing.expectEqual(false, shouldUsePager(25, null, config));
+    try std.testing.expectEqual(false, shouldUsePager(std.testing.io, 25, null, config));
 }
 
 test "shouldUsePager respects zero terminal height" {
     const config = PagerConfig{ .enabled = true };
     // In test environment (piped output, not TTY), should return false
-    try std.testing.expectEqual(false, shouldUsePager(1, 0, config));
+    try std.testing.expectEqual(false, shouldUsePager(std.testing.io, 1, 0, config));
 }
 
 test "getPagerCommand prefers ZR_PAGER environment variable" {
@@ -228,7 +210,7 @@ test "getPagerCommand returns default less -R" {
 }
 
 test "isTerminal is callable and returns boolean" {
-    const result = isTerminal();
+    const result = isTerminal(std.testing.io);
     // Verify it returns a valid boolean value (true or false)
     const is_valid = result == true or result == false;
     try std.testing.expect(is_valid);
@@ -286,20 +268,20 @@ test "shouldUsePager with custom config values" {
     };
     // In test environment, isTerminal() returns false (piped output)
     // So shouldUsePager should return false regardless of output size
-    try std.testing.expectEqual(false, shouldUsePager(100, 24, config));
+    try std.testing.expectEqual(false, shouldUsePager(std.testing.io, 100, 24, config));
 }
 
 test "shouldUsePager boundary: output equals terminal height" {
     const config = PagerConfig{ .enabled = true };
     // Output same as height should NOT trigger pager (only if greater)
-    try std.testing.expectEqual(false, shouldUsePager(24, 24, config));
+    try std.testing.expectEqual(false, shouldUsePager(std.testing.io, 24, 24, config));
 }
 
 test "shouldUsePager boundary: output one more than terminal height" {
     const config = PagerConfig{ .enabled = true };
     // In test environment, isTerminal() returns false (piped output)
     // So even 25 > 24 won't trigger pager
-    try std.testing.expectEqual(false, shouldUsePager(25, 24, config));
+    try std.testing.expectEqual(false, shouldUsePager(std.testing.io, 25, 24, config));
 }
 
 test "countLines with multiple trailing newlines" {

@@ -144,21 +144,21 @@ pub fn saveSyntheticWorkspace(
     defer file.close(io);
 
     // Build JSON string
-    var json = std.ArrayList(u8).empty;
-    defer json.deinit(allocator);
+    var json: std.Io.Writer.Allocating = .init(allocator);
+    defer json.deinit();
 
-    try json.appendSlice(allocator, "{");
-    try json.writer(allocator).print("\"name\":\"{s}\",", .{workspace.name});
-    try json.writer(allocator).print("\"root_path\":\"{s}\",", .{workspace.root_path});
-    try json.appendSlice(allocator, "\"members\":[");
+    try json.writer.writeAll("{");
+    try json.writer.print("\"name\":\"{s}\",", .{workspace.name});
+    try json.writer.print("\"root_path\":\"{s}\",", .{workspace.root_path});
+    try json.writer.writeAll("\"members\":[");
     for (workspace.members, 0..) |m, i| {
-        if (i > 0) try json.appendSlice(allocator, ",");
-        try json.writer(allocator).print("\"{s}\"", .{m});
+        if (i > 0) try json.writer.writeAll(",");
+        try json.writer.print("\"{s}\"", .{m});
     }
-    try json.appendSlice(allocator, "]");
-    try json.appendSlice(allocator, "}");
+    try json.writer.writeAll("]");
+    try json.writer.writeAll("}");
 
-    try file.writeStreamingAll(io, json.items);
+    try file.writeStreamingAll(io, json.written());
 }
 
 /// Load synthetic workspace metadata from cache.

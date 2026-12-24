@@ -235,9 +235,9 @@ pub const ReplayManager = struct {
         defer file.close(io);
 
         // Build JSON string in memory first
-        var buf = std.ArrayList(u8).empty;
-        defer buf.deinit(self.allocator);
-        const buf_writer = buf.writer(self.allocator);
+        var buf: std.Io.Writer.Allocating = .init(self.allocator);
+        defer buf.deinit();
+        const buf_writer = &buf.writer;
 
         try buf_writer.writeAll("{\n");
         try buf_writer.print("  \"task_name\": \"{s}\",\n", .{context.task_name});
@@ -254,7 +254,7 @@ pub const ReplayManager = struct {
         try buf_writer.writeAll("}\n");
 
         // Write to file
-        try file.writeStreamingAll(io, buf.items);
+        try file.writeStreamingAll(io, buf.written());
     }
 
     /// Load all failure contexts from disk.
@@ -335,12 +335,12 @@ test "FailureContext basic" {
         .timeline_events = &[_]timeline.TimelineEvent{},
     };
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(std.testing.allocator);
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
 
-    try ctx.formatReport(buf.writer(std.testing.allocator));
-    try std.testing.expect(buf.items.len > 0);
-    try std.testing.expect(std.mem.indexOf(u8, buf.items, "Task: build") != null);
+    try ctx.formatReport(&buf.writer);
+    try std.testing.expect(buf.written().len > 0);
+    try std.testing.expect(std.mem.indexOf(u8, buf.written(), "Task: build") != null);
 }
 
 test "ReplayManager capture and retrieve" {

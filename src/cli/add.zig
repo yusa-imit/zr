@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const line_input = @import("line_input.zig");
@@ -53,7 +54,7 @@ pub fn cmdAdd(
     // If interactive mode requested, check if TTY available
     if (is_interactive) {
         const add_interactive = @import("add_interactive.zig");
-        if (!add_interactive.isTty()) {
+        if (!add_interactive.isTty(io)) {
             try color.printError(ew, use_color, "Interactive mode requires a TTY terminal.\n\n  Hint: Run without --interactive flag for prompt-based mode\n", .{});
             return 1;
         }
@@ -177,36 +178,36 @@ fn addTask(
     defer if (deps) |d| allocator.free(d);
 
     // Build TOML entry
-    var toml_entry = std.ArrayList(u8).empty;
-    defer toml_entry.deinit(allocator);
+    var toml_entry: std.Io.Writer.Allocating = .init(allocator);
+    defer toml_entry.deinit();
 
-    try toml_entry.writer(allocator).print("\n[tasks.{s}]\n", .{task_name});
+    try toml_entry.writer.print("\n[tasks.{s}]\n", .{task_name});
 
     if (description) |d| {
         const escaped_desc = try escapeTomlString(allocator, d);
         defer if (escaped_desc.ptr != d.ptr) allocator.free(escaped_desc);
-        try toml_entry.writer(allocator).print("description = \"{s}\"\n", .{escaped_desc});
+        try toml_entry.writer.print("description = \"{s}\"\n", .{escaped_desc});
     }
 
     if (cmd) |c| {
         const escaped_cmd = try escapeTomlString(allocator, c);
         defer if (escaped_cmd.ptr != c.ptr) allocator.free(escaped_cmd);
-        try toml_entry.writer(allocator).print("cmd = \"{s}\"\n", .{escaped_cmd});
+        try toml_entry.writer.print("cmd = \"{s}\"\n", .{escaped_cmd});
     }
 
     if (deps) |d| {
-        try toml_entry.writer(allocator).writeAll("deps = [");
+        try toml_entry.writer.writeAll("deps = [");
         var it = std.mem.splitSequence(u8, d, ",");
         var first = true;
         while (it.next()) |dep| {
             const trimmed = std.mem.trim(u8, dep, " \t\r\n");
             if (trimmed.len > 0) {
-                if (!first) try toml_entry.writer(allocator).writeAll(", ");
-                try toml_entry.writer(allocator).print("\"{s}\"", .{trimmed});
+                if (!first) try toml_entry.writer.writeAll(", ");
+                try toml_entry.writer.print("\"{s}\"", .{trimmed});
                 first = false;
             }
         }
-        try toml_entry.writer(allocator).writeAll("]\n");
+        try toml_entry.writer.writeAll("]\n");
     }
 
     // Append to config file
@@ -220,8 +221,8 @@ fn addTask(
     defer config_file.close(io);
 
     // Seek to end and append
-    try config_file.seekFromEnd(0);
-    try config_file.writeStreamingAll(io, toml_entry.items);
+    try fs_util.seekToEnd(io, config_file);
+    try config_file.writeStreamingAll(io, toml_entry.written());
 
     try color.printSuccess(w, use_color, "Task '{s}' added to {s}\n", .{ task_name, config_path });
 
@@ -295,30 +296,30 @@ fn addWorkflow(
     }
 
     // Build TOML entry
-    var toml_entry = std.ArrayList(u8).empty;
-    defer toml_entry.deinit(allocator);
+    var toml_entry: std.Io.Writer.Allocating = .init(allocator);
+    defer toml_entry.deinit();
 
-    try toml_entry.writer(allocator).print("\n[[workflows.{s}.stages]]\n", .{workflow_name});
+    try toml_entry.writer.print("\n[[workflows.{s}.stages]]\n", .{workflow_name});
 
     if (description) |d| {
         const escaped_desc = try escapeTomlString(allocator, d);
         defer if (escaped_desc.ptr != d.ptr) allocator.free(escaped_desc);
-        try toml_entry.writer(allocator).print("description = \"{s}\"\n", .{escaped_desc});
+        try toml_entry.writer.print("description = \"{s}\"\n", .{escaped_desc});
     }
 
     for (stages.items) |stage_tasks| {
-        try toml_entry.writer(allocator).writeAll("tasks = [");
+        try toml_entry.writer.writeAll("tasks = [");
         var it = std.mem.splitSequence(u8, stage_tasks, ",");
         var first = true;
         while (it.next()) |task| {
             const trimmed = std.mem.trim(u8, task, " \t\r\n");
             if (trimmed.len > 0) {
-                if (!first) try toml_entry.writer(allocator).writeAll(", ");
-                try toml_entry.writer(allocator).print("\"{s}\"", .{trimmed});
+                if (!first) try toml_entry.writer.writeAll(", ");
+                try toml_entry.writer.print("\"{s}\"", .{trimmed});
                 first = false;
             }
         }
-        try toml_entry.writer(allocator).writeAll("]\n");
+        try toml_entry.writer.writeAll("]\n");
     }
 
     // Append to config file
@@ -332,8 +333,8 @@ fn addWorkflow(
     defer config_file.close(io);
 
     // Seek to end and append
-    try config_file.seekFromEnd(0);
-    try config_file.writeStreamingAll(io, toml_entry.items);
+    try fs_util.seekToEnd(io, config_file);
+    try config_file.writeStreamingAll(io, toml_entry.written());
 
     try color.printSuccess(w, use_color, "Workflow '{s}' added to {s}\n", .{ workflow_name, config_path });
 
@@ -406,19 +407,19 @@ fn addProfile(
     }
 
     // Build TOML entry
-    var toml_entry = std.ArrayList(u8).empty;
-    defer toml_entry.deinit(allocator);
+    var toml_entry: std.Io.Writer.Allocating = .init(allocator);
+    defer toml_entry.deinit();
 
-    try toml_entry.writer(allocator).print("\n[profiles.{s}]\n", .{profile_name});
+    try toml_entry.writer.print("\n[profiles.{s}]\n", .{profile_name});
 
     if (env_vars.items.len > 0) {
-        try toml_entry.writer(allocator).writeAll("env = {\n");
+        try toml_entry.writer.writeAll("env = {\n");
         for (env_vars.items) |item| {
             const escaped_value = try escapeTomlString(allocator, item.value);
             defer if (escaped_value.ptr != item.value.ptr) allocator.free(escaped_value);
-            try toml_entry.writer(allocator).print("  {s} = \"{s}\",\n", .{ item.key, escaped_value });
+            try toml_entry.writer.print("  {s} = \"{s}\",\n", .{ item.key, escaped_value });
         }
-        try toml_entry.writer(allocator).writeAll("}\n");
+        try toml_entry.writer.writeAll("}\n");
     }
 
     // Append to config file
@@ -432,8 +433,8 @@ fn addProfile(
     defer config_file.close(io);
 
     // Seek to end and append
-    try config_file.seekFromEnd(0);
-    try config_file.writeStreamingAll(io, toml_entry.items);
+    try fs_util.seekToEnd(io, config_file);
+    try config_file.writeStreamingAll(io, toml_entry.written());
 
     try color.printSuccess(w, use_color, "Profile '{s}' added to {s}\n", .{ profile_name, config_path });
 

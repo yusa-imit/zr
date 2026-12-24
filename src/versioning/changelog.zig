@@ -14,10 +14,10 @@ pub fn generateChangelog(
     commits: []const ConventionalCommit,
     date: ?[]const u8,
 ) ![]const u8 {
-    var output = std.ArrayList(u8).empty;
-    errdefer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
 
-    const writer = output.writer(allocator);
+    const writer = &output.writer;
 
     // Header
     const date_str = date orelse try getCurrentDate(io, allocator);
@@ -91,7 +91,7 @@ pub fn generateChangelog(
         try writer.writeAll("\n");
     }
 
-    return output.toOwnedSlice(allocator);
+    return output.toOwnedSlice();
 }
 
 fn writeCommitEntry(writer: anytype, commit: *const ConventionalCommit) !void {

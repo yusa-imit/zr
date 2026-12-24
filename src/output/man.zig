@@ -249,15 +249,13 @@ test "formatManPage: basic task" {
         .generates = &[_][]const u8{},
     };
 
-    // std.testing.allocator only fails on genuine OOM or a deliberately wrapped failing
-    // allocator, neither of which applies to this fixed-size test allocation.
-    var buf = std.ArrayList(u8).initCapacity(allocator, 1024) catch unreachable;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    const writer = buf.writer(allocator);
+    const writer = &buf.writer;
     try formatManPage(io, allocator, task, writer);
 
-    const output = buf.items;
+    const output = buf.written();
 
     // Check for key man page sections
     try std.testing.expect(std.mem.indexOf(u8, output, ".TH ZR-BUILD") != null);

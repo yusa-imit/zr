@@ -5,6 +5,7 @@
 //! and resume are no-ops; kill failures are ignored because the target may already be gone.
 
 const std = @import("std");
+const win32 = @import("win32.zig");
 const environ = @import("environ.zig");
 const builtin = @import("builtin");
 const native_os = builtin.os.tag;
@@ -20,9 +21,7 @@ pub fn getHome() []const u8 {
 /// Sends SIGKILL on POSIX; uses TerminateProcess on Windows.
 pub fn killProcess(pid: std.process.Child.Id) void {
     if (comptime native_os == .windows) {
-        const windows = std.os.windows;
-        const handle: windows.HANDLE = @ptrCast(pid);
-        windows.TerminateProcess(handle, 1) catch {};
+        _ = win32.TerminateProcess(pid, 1);
     } else {
         std.posix.kill(pid, std.posix.SIG.KILL) catch {};
     }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const build_options = @import("build_options");
 
 pub const ZR_BIN: []const u8 = build_options.zr_bin_path;
@@ -92,6 +93,41 @@ pub const ZrResult = struct {
     }
 };
 
+/// Reads at the current position. Returns 0 at end of file.
+pub fn read(file: std.Io.File, buffer: []u8) !usize {
+    return file.readStreaming(io, &.{buffer}) catch |err| switch (err) {
+        error.EndOfStream => 0,
+        else => |e| e,
+    };
+}
+
+/// Reads until `buffer` is full or the file ends. Returns the number of bytes read.
+pub fn readAll(file: std.Io.File, buffer: []u8) !usize {
+    var index: usize = 0;
+    while (index < buffer.len) {
+        const n = try read(file, buffer[index..]);
+        if (n == 0) break;
+        index += n;
+    }
+    return index;
+}
+
+/// Reads the rest of the file from the current position. Caller owns the returned memory.
+pub fn readToEndAlloc(file: std.Io.File, allocator: std.mem.Allocator, max_bytes: usize) ![]u8 {
+    var reader = file.readerStreaming(io, &.{});
+    return reader.interface.allocRemaining(allocator, .limited(max_bytes));
+}
+
+/// Moves the position to the end of the file, so that the next streaming write appends.
+pub fn seekToEnd(file: std.Io.File) !void {
+    try io.vtable.fileSeekTo(io.userdata, file, try file.length(io));
+}
+
+pub fn spawnAndWait(options: std.process.SpawnOptions) !std.process.Child.Term {
+    var child = try std.process.spawn(io, options);
+    return child.wait(io);
+}
+
 /// Spawn the `zr` binary with the given arguments and optional cwd.
 /// Returns captured stdout, stderr, and exit code.
 pub fn runZr(allocator: std.mem.Allocator, args: []const []const u8, cwd: ?[]const u8) !ZrResult {
@@ -123,7 +159,7 @@ pub fn runZr(allocator: std.mem.Allocator, args: []const []const u8, cwd: ?[]con
     if (child.stdout) |pipe| {
         var buf: [4096]u8 = undefined;
         while (true) {
-            const n = fs_util.read(io, pipe, &buf) catch break;
+            const n = read(pipe, &buf) catch break;
             if (n == 0) break;
             try stdout_list.appendSlice(allocator, buf[0..n]);
         }
@@ -131,7 +167,7 @@ pub fn runZr(allocator: std.mem.Allocator, args: []const []const u8, cwd: ?[]con
     if (child.stderr) |pipe| {
         var buf: [4096]u8 = undefined;
         while (true) {
-            const n = fs_util.read(io, pipe, &buf) catch break;
+            const n = read(pipe, &buf) catch break;
             if (n == 0) break;
             try stderr_list.appendSlice(allocator, buf[0..n]);
         }
@@ -190,7 +226,7 @@ pub fn runZrEnv(
     if (child.stdout) |pipe| {
         var buf: [4096]u8 = undefined;
         while (true) {
-            const n = fs_util.read(io, pipe, &buf) catch break;
+            const n = read(pipe, &buf) catch break;
             if (n == 0) break;
             try stdout_list.appendSlice(allocator, buf[0..n]);
         }
@@ -198,7 +234,7 @@ pub fn runZrEnv(
     if (child.stderr) |pipe| {
         var buf: [4096]u8 = undefined;
         while (true) {
-            const n = fs_util.read(io, pipe, &buf) catch break;
+            const n = read(pipe, &buf) catch break;
             if (n == 0) break;
             try stderr_list.appendSlice(allocator, buf[0..n]);
         }
@@ -267,7 +303,7 @@ pub fn runZrWithStdin(
     if (child.stdout) |pipe| {
         var buf: [4096]u8 = undefined;
         while (true) {
-            const n = fs_util.read(io, pipe, &buf) catch break;
+            const n = read(pipe, &buf) catch break;
             if (n == 0) break;
             try stdout_list.appendSlice(allocator, buf[0..n]);
         }
@@ -275,7 +311,7 @@ pub fn runZrWithStdin(
     if (child.stderr) |pipe| {
         var buf: [4096]u8 = undefined;
         while (true) {
-            const n = fs_util.read(io, pipe, &buf) catch break;
+            const n = read(pipe, &buf) catch break;
             if (n == 0) break;
             try stderr_list.appendSlice(allocator, buf[0..n]);
         }
@@ -333,7 +369,7 @@ pub fn runCommand(allocator: std.mem.Allocator, argv: []const []const u8, cwd: [
     if (child.stdout) |pipe| {
         var buf: [4096]u8 = undefined;
         while (true) {
-            const n = fs_util.read(io, pipe, &buf) catch break;
+            const n = read(pipe, &buf) catch break;
             if (n == 0) break;
             try stdout_list.appendSlice(allocator, buf[0..n]);
         }
@@ -341,7 +377,7 @@ pub fn runCommand(allocator: std.mem.Allocator, argv: []const []const u8, cwd: [
     if (child.stderr) |pipe| {
         var buf: [4096]u8 = undefined;
         while (true) {
-            const n = fs_util.read(io, pipe, &buf) catch break;
+            const n = read(pipe, &buf) catch break;
             if (n == 0) break;
             try stderr_list.appendSlice(allocator, buf[0..n]);
         }

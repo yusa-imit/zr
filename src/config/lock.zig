@@ -62,10 +62,10 @@ pub fn generateLockFile(
     zr_version: []const u8,
 ) !void {
     // Build TOML content
-    var content: std.ArrayList(u8) = .empty;
-    defer content.deinit(allocator);
+    var content: std.Io.Writer.Allocating = .init(allocator);
+    defer content.deinit();
 
-    const writer = content.writer(allocator);
+    const writer = &content.writer;
 
     // Write metadata section
     try writer.print("[metadata]\n", .{});
@@ -88,7 +88,7 @@ pub fn generateLockFile(
     // Write to file
     var file = try std.Io.Dir.cwd().createFile(io, output_path, .{});
     defer file.close(io);
-    try file.writeStreamingAll(io, content.items);
+    try file.writeStreamingAll(io, content.written());
 }
 
 /// Parse an existing lock file from disk.

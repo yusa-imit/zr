@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -640,9 +641,9 @@ test "432: validate with task containing very deeply nested deps (30+ levels)" {
     const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Build a chain of 30 tasks
-    var toml_buf = std.ArrayList(u8).empty;
-    defer toml_buf.deinit(allocator);
-    const writer = toml_buf.writer(allocator);
+    var toml_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer toml_buf.deinit();
+    const writer = &toml_buf.writer;
 
     var i: u32 = 0;
     while (i < 30) : (i += 1) {
@@ -653,7 +654,7 @@ test "432: validate with task containing very deeply nested deps (30+ levels)" {
         }
     }
 
-    const config = try writeTmpConfig(allocator, tmp.dir, toml_buf.items);
+    const config = try writeTmpConfig(allocator, tmp.dir, toml_buf.written());
     defer allocator.free(config);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -1357,12 +1358,12 @@ test "3902: validate warns about large task count (>100 tasks)" {
     defer tmp.cleanup();
 
     // Create config with 101 tasks
-    var config_buf = std.ArrayList(u8).empty;
-    defer config_buf.deinit(allocator);
+    var config_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer config_buf.deinit();
 
     var i: usize = 0;
     while (i < 101) : (i += 1) {
-        const writer = config_buf.writer(allocator);
+        const writer = &config_buf.writer;
         try writer.print(
             \\[tasks.task{d}]
             \\cmd = "echo task {d}"
@@ -1371,7 +1372,7 @@ test "3902: validate warns about large task count (>100 tasks)" {
         , .{ i, i });
     }
 
-    const config = try writeTmpConfig(allocator, tmp.dir, config_buf.items);
+    const config = try writeTmpConfig(allocator, tmp.dir, config_buf.written());
     defer allocator.free(config);
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
@@ -1392,10 +1393,10 @@ test "3903: validate warns about deep dependency chain (>10 levels)" {
     defer tmp.cleanup();
 
     // Create config with 12-level deep dependency chain
-    var config_buf = std.ArrayList(u8).empty;
-    defer config_buf.deinit(allocator);
+    var config_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer config_buf.deinit();
 
-    const writer = config_buf.writer(allocator);
+    const writer = &config_buf.writer;
     try writer.writeAll(
         \\[tasks.task0]
         \\cmd = "echo task0"
@@ -1414,7 +1415,7 @@ test "3903: validate warns about deep dependency chain (>10 levels)" {
         , .{ i, i, i - 1 });
     }
 
-    const config = try writeTmpConfig(allocator, tmp.dir, config_buf.items);
+    const config = try writeTmpConfig(allocator, tmp.dir, config_buf.written());
     defer allocator.free(config);
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);

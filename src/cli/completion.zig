@@ -521,7 +521,7 @@ fn installBashCompletion(
     defer file.close(io);
 
     // Seek to end
-    try file.seekFromEnd(0);
+    try fs_util.seekToEnd(io, file);
 
     // Write newline if file has content
     if (existing_content) |_| {
@@ -572,7 +572,7 @@ fn installZshCompletion(
     defer file.close(io);
 
     // Seek to end
-    try file.seekFromEnd(0);
+    try fs_util.seekToEnd(io, file);
 
     // Write newline if file has content
     if (existing_content) |_| {

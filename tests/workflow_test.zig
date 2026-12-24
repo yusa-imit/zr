@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -262,9 +263,9 @@ test "242: workflow with ZR_APPROVE_ALL env var bypasses approval prompt" {
         .stderr = .pipe,
         .environ_map = &env_map,
     });
-    const stdout = try fs_util.readToEndAlloc(io, child.stdout.?, allocator, 1024 * 1024);
+    const stdout = try helpers.readToEndAlloc(child.stdout.?, allocator, 1024 * 1024);
     defer allocator.free(stdout);
-    const stderr = try fs_util.readToEndAlloc(io, child.stderr.?, allocator, 1024 * 1024);
+    const stderr = try helpers.readToEndAlloc(child.stderr.?, allocator, 1024 * 1024);
     defer allocator.free(stderr);
     _ = try child.wait(io);
 

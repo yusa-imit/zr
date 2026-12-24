@@ -599,11 +599,11 @@ pub fn cmdShow(
         // - Output exceeds terminal height
         const should_use_pager = blk: {
             if (output_opts.no_pager) break :blk false;
-            if (!pager.isTerminal()) break :blk false;
+            if (!pager.isTerminal(io)) break :blk false;
 
             // Count lines in file for pager decision
             const file_size = try file.length(io);
-            try file.seekTo(0);
+            try fs_util.seekTo(io, file, 0);
 
             // Read file to count lines
             const contents = try fs_util.readToEndAlloc(io, file, allocator, file_size);
@@ -613,10 +613,10 @@ pub fn cmdShow(
             const terminal_height = pager.getTerminalHeight();
 
             // Reset file position for streaming
-            try file.seekTo(0);
+            try fs_util.seekTo(io, file, 0);
 
             const pager_config = pager.PagerConfig{ .enabled = true };
-            break :blk pager.shouldUsePager(line_count, terminal_height, pager_config);
+            break :blk pager.shouldUsePager(io, line_count, terminal_height, pager_config);
         };
 
         if (should_use_pager) {
@@ -825,13 +825,13 @@ test "processOutput with search pattern" {
     const contents = "line 1 ERROR\nline 2 OK\nline 3 ERROR\nline 4 OK\n";
 
     var out_buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var writer_iface = fbs.writer().any();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .search_pattern = "ERROR" };
     try processOutput(allocator, contents, opts, &writer_iface, false);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "line 1 ERROR") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "line 3 ERROR") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "line 2 OK") == null);
@@ -842,13 +842,13 @@ test "processOutput with head limit" {
     const contents = "line 1\nline 2\nline 3\nline 4\nline 5\n";
 
     var out_buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var writer_iface = fbs.writer().any();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .head_lines = 2 };
     try processOutput(allocator, contents, opts, &writer_iface, false);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "line 1") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "line 2") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "line 3") == null);
@@ -859,13 +859,13 @@ test "processOutput with tail limit" {
     const contents = "line 1\nline 2\nline 3\nline 4\nline 5\n";
 
     var out_buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var writer_iface = fbs.writer().any();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .tail_lines = 2 };
     try processOutput(allocator, contents, opts, &writer_iface, false);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "line 4") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "line 5") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "line 1") == null);
@@ -877,12 +877,12 @@ test "highlightMatches highlights all occurrences" {
     const line = "ERROR at position 5, another ERROR at position 30";
 
     var out_buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var writer_iface = fbs.writer().any();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const writer_iface = &fbs;
 
     try highlightMatches(line, "ERROR", &writer_iface, false);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expectEqualStrings(line, output);
 }
 
@@ -900,7 +900,7 @@ test "StreamingLineReader reads line-by-line without loading full file" {
 
     const test_file = try tmp.dir.createFile(io, "streaming_test.txt", .{ .read = true });
     try test_file.writeStreamingAll(io, "line 1\nline 2\nline 3\nline 4\nline 5\n");
-    try test_file.seekTo(0);
+    try fs_util.seekTo(io, test_file, 0);
 
     // This will fail until StreamingLineReader is implemented
     var reader = StreamingLineReader.init(allocator, test_file);
@@ -926,7 +926,7 @@ test "StreamingLineReader handles file without trailing newline" {
 
     const test_file = try tmp.dir.createFile(io, "no_trailing_newline.txt", .{ .read = true });
     try test_file.writeStreamingAll(io, "line 1\nline 2\nlast line without newline");
-    try test_file.seekTo(0);
+    try fs_util.seekTo(io, test_file, 0);
 
     var reader = StreamingLineReader.init(allocator, test_file);
     defer reader.deinit();
@@ -955,7 +955,7 @@ test "StreamingLineReader handles empty file" {
     defer tmp.cleanup();
 
     const test_file = try tmp.dir.createFile(io, "empty.txt", .{ .read = true });
-    try test_file.seekTo(0);
+    try fs_util.seekTo(io, test_file, 0);
 
     var reader = StreamingLineReader.init(allocator, test_file);
     defer reader.deinit();
@@ -973,7 +973,7 @@ test "StreamingLineReader handles single line" {
 
     const test_file = try tmp.dir.createFile(io, "single_line.txt", .{ .read = true });
     try test_file.writeStreamingAll(io, "only one line\n");
-    try test_file.seekTo(0);
+    try fs_util.seekTo(io, test_file, 0);
 
     var reader = StreamingLineReader.init(allocator, test_file);
     defer reader.deinit();
@@ -991,7 +991,7 @@ test "StreamingLineReader handles single line" {
 fn bounded_test_file(io: std.Io, tmp: *std.testing.TmpDir, bytes: []const u8) !std.Io.File {
     const file = try tmp.dir.createFile(io, "bounded.txt", .{ .read = true });
     try file.writeStreamingAll(io, bytes);
-    try file.seekTo(0);
+    try fs_util.seekTo(io, file, 0);
     return file;
 }
 
@@ -1091,16 +1091,16 @@ test "streamProcessOutput filters lines while streaming" {
     // Create file with mixed content
     const test_file = try tmp.dir.createFile(io, "filter_test.txt", .{ .read = true });
     try test_file.writeStreamingAll(io, "ERROR: line 1\nINFO: line 2\nERROR: line 3\nINFO: line 4\n");
-    try test_file.seekTo(0);
+    try fs_util.seekTo(io, test_file, 0);
 
     var out_buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var writer_iface = fbs.writer().any();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .search_pattern = "ERROR" };
     try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, false);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "ERROR: line 1") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "ERROR: line 3") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "INFO") == null);
@@ -1121,16 +1121,16 @@ test "streamProcessOutput stops after head limit reached" {
         const line = try std.fmt.bufPrint(&line_buf, "Line {d}\n", .{i});
         try test_file.writeStreamingAll(io, line);
     }
-    try test_file.seekTo(0);
+    try fs_util.seekTo(io, test_file, 0);
 
     var out_buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var writer_iface = fbs.writer().any();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .head_lines = 3 };
     try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, false);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "Line 0") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "Line 1") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "Line 2") != null);
@@ -1154,16 +1154,16 @@ test "streamProcessOutput keeps only last N lines for tail" {
         const line = try std.fmt.bufPrint(&line_buf, "Line {d}\n", .{i});
         try test_file.writeStreamingAll(io, line);
     }
-    try test_file.seekTo(0);
+    try fs_util.seekTo(io, test_file, 0);
 
     var out_buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var writer_iface = fbs.writer().any();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .tail_lines = 3 };
     try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, false);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "Line 997") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "Line 998") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "Line 999") != null);
@@ -1189,11 +1189,11 @@ test "streamProcessOutput combines search and head filters" {
             try std.fmt.bufPrint(&line_buf, "Other: Line {d}\n", .{i});
         try test_file.writeStreamingAll(io, line);
     }
-    try test_file.seekTo(0);
+    try fs_util.seekTo(io, test_file, 0);
 
     var out_buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var writer_iface = fbs.writer().any();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{
         .search_pattern = "MATCH",
@@ -1201,7 +1201,7 @@ test "streamProcessOutput combines search and head filters" {
     };
     try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, false);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
 
     // Should get only first 2 matching lines
     var match_count: usize = 0;
@@ -1222,16 +1222,16 @@ test "streamProcessOutput preserves search highlighting" {
 
     const test_file = try tmp.dir.createFile(io, "highlight_test.txt", .{ .read = true });
     try test_file.writeStreamingAll(io, "This line has ERROR in it\nThis line has ERROR twice ERROR\n");
-    try test_file.seekTo(0);
+    try fs_util.seekTo(io, test_file, 0);
 
     var out_buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var writer_iface = fbs.writer().any();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{ .search_pattern = "ERROR" };
     try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, true);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     // When use_color=true, output should contain ANSI escape codes
     try std.testing.expect(std.mem.indexOf(u8, output, "\x1b[1;33m") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "\x1b[0m") != null);
@@ -1245,15 +1245,15 @@ test "streamProcessOutput handles empty file without error" {
     defer tmp.cleanup();
 
     const test_file = try tmp.dir.createFile(io, "empty_stream.txt", .{ .read = true });
-    try test_file.seekTo(0);
+    try fs_util.seekTo(io, test_file, 0);
 
     var out_buf: [4096]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var writer_iface = fbs.writer().any();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const writer_iface = &fbs;
 
     const opts = ShowOutputOptions{};
     try streamProcessOutput(io, allocator, test_file, opts, &writer_iface, false);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expectEqual(@as(usize, 0), output.len);
 }

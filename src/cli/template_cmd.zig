@@ -175,12 +175,12 @@ test "listTemplates with all categories" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    try listTemplates(buf.writer(allocator), null);
+    try listTemplates(&buf.writer, null);
 
-    const output = buf.items;
+    const output = buf.written();
     try testing.expect(mem.indexOf(u8, output, "Available templates") != null);
     try testing.expect(mem.indexOf(u8, output, "[build]") != null);
     try testing.expect(mem.indexOf(u8, output, "[test]") != null);
@@ -191,12 +191,12 @@ test "listTemplates with specific category" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    try listTemplates(buf.writer(allocator), .build);
+    try listTemplates(&buf.writer, .build);
 
-    const output = buf.items;
+    const output = buf.written();
     try testing.expect(mem.indexOf(u8, output, "category 'build'") != null);
     try testing.expect(mem.indexOf(u8, output, "go-build") != null);
 }
@@ -205,12 +205,12 @@ test "showTemplate existing template" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    try showTemplate(buf.writer(allocator), "go-build");
+    try showTemplate(&buf.writer, "go-build");
 
-    const output = buf.items;
+    const output = buf.written();
     try testing.expect(mem.indexOf(u8, output, "Template: go-build") != null);
     try testing.expect(mem.indexOf(u8, output, "Category: build") != null);
     try testing.expect(mem.indexOf(u8, output, "Variables:") != null);
@@ -220,10 +220,10 @@ test "showTemplate non-existent template" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    const result = showTemplate(buf.writer(allocator), "nonexistent");
+    const result = showTemplate(&buf.writer, "nonexistent");
     try testing.expectError(error.TemplateNotFound, result);
 }
 
@@ -231,8 +231,8 @@ test "addTemplate with all variables" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     var variables = std.StringHashMap([]const u8).init(allocator);
     defer variables.deinit();
@@ -240,9 +240,9 @@ test "addTemplate with all variables" {
     try variables.put("PROJECT_NAME", "myapp");
     try variables.put("OUTPUT_DIR", "./dist");
 
-    try addTemplate(allocator, buf.writer(allocator), "go-build", variables, null);
+    try addTemplate(allocator, &buf.writer, "go-build", variables, null);
 
-    const output = buf.items;
+    const output = buf.written();
     try testing.expect(mem.indexOf(u8, output, "myapp") != null);
     try testing.expect(mem.indexOf(u8, output, "./dist") != null);
 }
@@ -251,13 +251,13 @@ test "addTemplate missing required variable" {
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     var variables = std.StringHashMap([]const u8).init(allocator);
     defer variables.deinit();
     // Not providing PROJECT_NAME which is required
 
-    const result = addTemplate(allocator, buf.writer(allocator), "go-build", variables, null);
+    const result = addTemplate(allocator, &buf.writer, "go-build", variables, null);
     try testing.expectError(error.MissingRequiredVariable, result);
 }

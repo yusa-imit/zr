@@ -270,10 +270,10 @@ pub const TuiProfiler = struct {
             allocator.free(flame_data);
         }
 
-        var json_buf: std.ArrayList(u8) = .empty;
-        errdefer json_buf.deinit(allocator);
+        var json_buf: std.Io.Writer.Allocating = .init(allocator);
+        errdefer json_buf.deinit();
 
-        const writer = json_buf.writer(allocator);
+        const writer = &json_buf.writer;
         try writer.writeAll("[");
 
         for (flame_data, 0..) |*frame, i| {
@@ -282,14 +282,14 @@ pub const TuiProfiler = struct {
         }
 
         try writer.writeAll("]");
-        return json_buf.toOwnedSlice(allocator);
+        return json_buf.toOwnedSlice();
     }
 
     fn writeFrameJson(writer: anytype, frame: *const ProfilerFrame) !void {
         try writer.writeAll("{");
-        try std.fmt.format(writer, "\"name\":\"{s}\",", .{frame.name});
-        try std.fmt.format(writer, "\"total_time_ns\":{d},", .{frame.total_time_ns});
-        try std.fmt.format(writer, "\"self_time_ns\":{d},", .{frame.self_time_ns});
+        try writer.print("\"name\":\"{s}\",", .{frame.name});
+        try writer.print("\"total_time_ns\":{d},", .{frame.total_time_ns});
+        try writer.print("\"self_time_ns\":{d},", .{frame.self_time_ns});
         try writer.writeAll("\"children\":[");
 
         for (frame.children, 0..) |*child, i| {

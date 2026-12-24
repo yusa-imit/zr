@@ -169,11 +169,11 @@ test "cmdVersion help does not error" {
 
 test "printHelp writes expected output" {
     var buf: [4096]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    const writer = stream.writer();
+    var stream: std.Io.Writer = .fixed(&buf);
+    const writer = &stream;
 
     try printHelp(writer);
-    const output = stream.getWritten();
+    const output = stream.buffered();
 
     // Verify help output contains key sections and information
     try std.testing.expect(output.len > 0);

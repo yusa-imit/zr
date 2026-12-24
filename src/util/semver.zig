@@ -180,8 +180,8 @@ test "Version.eql" {
 test "Version.format" {
     const v = try Version.parse("1.2.3");
     var buf: [64]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    try v.format("", .{}, stream.writer());
-    const result = stream.getWritten();
+    var stream: std.Io.Writer = .fixed(&buf);
+    try v.format("", .{}, &stream);
+    const result = stream.buffered();
     try std.testing.expectEqualStrings("1.2.3", result);
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -1018,22 +1019,22 @@ test "parser: task with 100 examples array elements" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    var config_str = std.ArrayList(u8).empty;
-    defer config_str.deinit(allocator);
+    var config_str: std.Io.Writer.Allocating = .init(allocator);
+    defer config_str.deinit();
 
-    try config_str.appendSlice(allocator, "[tasks.many-examples]\n");
-    try config_str.appendSlice(allocator, "cmd = \"echo Many\"\n");
-    try config_str.appendSlice(allocator, "description = \"Many examples\"\n");
-    try config_str.appendSlice(allocator, "examples = [\n");
+    try config_str.writer.writeAll("[tasks.many-examples]\n");
+    try config_str.writer.writeAll("cmd = \"echo Many\"\n");
+    try config_str.writer.writeAll("description = \"Many examples\"\n");
+    try config_str.writer.writeAll("examples = [\n");
 
     var i: u32 = 0;
     while (i < 100) : (i += 1) {
-        try config_str.writer(allocator).print("  \"zr run many-examples --arg={d}\"", .{i});
-        if (i < 99) try config_str.appendSlice(allocator, ",\n") else try config_str.appendSlice(allocator, "\n");
+        try config_str.writer.print("  \"zr run many-examples --arg={d}\"", .{i});
+        if (i < 99) try config_str.writer.writeAll(",\n") else try config_str.writer.writeAll("\n");
     }
-    try config_str.appendSlice(allocator, "]\n");
+    try config_str.writer.writeAll("]\n");
 
-    const config = try writeTmpConfig(allocator, tmp.dir, config_str.items);
+    const config = try writeTmpConfig(allocator, tmp.dir, config_str.written());
     defer allocator.free(config);
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
@@ -1051,20 +1052,20 @@ test "parser: task with 50 output entries" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    var config_str = std.ArrayList(u8).empty;
-    defer config_str.deinit(allocator);
+    var config_str: std.Io.Writer.Allocating = .init(allocator);
+    defer config_str.deinit();
 
-    try config_str.appendSlice(allocator, "[tasks.many-outputs]\n");
-    try config_str.appendSlice(allocator, "cmd = \"echo Many\"\n");
-    try config_str.appendSlice(allocator, "description = \"Many outputs\"\n");
-    try config_str.appendSlice(allocator, "\n[tasks.many-outputs.outputs]\n");
+    try config_str.writer.writeAll("[tasks.many-outputs]\n");
+    try config_str.writer.writeAll("cmd = \"echo Many\"\n");
+    try config_str.writer.writeAll("description = \"Many outputs\"\n");
+    try config_str.writer.writeAll("\n[tasks.many-outputs.outputs]\n");
 
     var i: u32 = 0;
     while (i < 50) : (i += 1) {
-        try config_str.writer(allocator).print("\"output{d}.txt\" = \"Output file {d}\"\n", .{ i, i });
+        try config_str.writer.print("\"output{d}.txt\" = \"Output file {d}\"\n", .{ i, i });
     }
 
-    const config = try writeTmpConfig(allocator, tmp.dir, config_str.items);
+    const config = try writeTmpConfig(allocator, tmp.dir, config_str.written());
     defer allocator.free(config);
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);

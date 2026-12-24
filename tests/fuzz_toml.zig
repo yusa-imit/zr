@@ -7,7 +7,8 @@ const std = @import("std");
 const zr = @import("zr");
 const parser = zr.config_parser;
 
-pub fn main() !void {
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
     var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
@@ -36,7 +37,7 @@ pub fn main() !void {
         defer allocator.free(input);
 
         // Try to parse
-        var parsed = parser.parseToml(allocator, input) catch |err| {
+        var parsed = parser.parseToml(io, allocator, input) catch |err| {
             if (err == error.OutOfMemory) {
                 oom_errors += 1;
             } else {
@@ -85,7 +86,7 @@ fn generateFuzzInput(allocator: std.mem.Allocator, random: std.Random) ![]const 
             }
             try buf.appendSlice(allocator, "\"\n");
             try buf.appendSlice(allocator, "timeout = \"");
-            try buf.writer(allocator).print("{d}s\"\n", .{random.intRangeAtMost(u32, 1, 3600)});
+            try buf.print(allocator, "{d}s\"\n", .{random.intRangeAtMost(u32, 1, 3600)});
         },
         2 => {
             // Malformed sections
@@ -107,7 +108,7 @@ fn generateFuzzInput(allocator: std.mem.Allocator, random: std.Random) ![]const 
             // Mix of valid and invalid TOML
             const sections = random.intRangeAtMost(usize, 1, 10);
             for (0..sections) |i| {
-                try buf.writer(allocator).print("[tasks.task{d}]\n", .{i});
+                try buf.print(allocator, "[tasks.task{d}]\n", .{i});
                 try buf.appendSlice(allocator, "cmd = ");
                 if (random.boolean()) {
                     try buf.appendSlice(allocator, "\"echo test\"\n");
@@ -120,7 +121,7 @@ fn generateFuzzInput(allocator: std.mem.Allocator, random: std.Random) ![]const 
                     const dep_count = random.intRangeAtMost(usize, 0, 5);
                     for (0..dep_count) |j| {
                         if (j > 0) try buf.appendSlice(allocator, ", ");
-                        try buf.writer(allocator).print("\"dep{d}\"", .{j});
+                        try buf.print(allocator, "\"dep{d}\"", .{j});
                     }
                     try buf.appendSlice(allocator, "]\n");
                 }

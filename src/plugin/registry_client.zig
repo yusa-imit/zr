@@ -4,6 +4,7 @@
 //! `PluginDetails` values own their strings (see their `deinit`).
 
 const std = @import("std");
+const net_util = @import("../util/net_util.zig");
 
 /// Plugin metadata returned from registry search/list.
 pub const PluginEntry = struct {
@@ -213,15 +214,9 @@ pub const Client = struct {
 
         // For now, we'll use a simple HTTP/1.1 implementation.
         // In production, this would use std.http.Client or a dedicated HTTP library.
-        const address_list = std.net.getAddressList(self.allocator, host.percent_encoded, port) catch
+        const stream = net_util.connectHost(io, host.percent_encoded, port) catch
             return RegistryClientError.NetworkError;
-        defer address_list.deinit();
-
-        if (address_list.addrs.len == 0) return RegistryClientError.NetworkError;
-
-        const stream = std.net.tcpConnectToAddress(address_list.addrs[0]) catch
-            return RegistryClientError.NetworkError;
-        defer stream.close();
+        defer stream.close(io);
 
         // Build HTTP request.
         const path = uri.path.percent_encoded;
@@ -245,10 +240,11 @@ pub const Client = struct {
         defer self.allocator.free(request);
 
         // Send request.
-        _ = stream.writeAll(request) catch return RegistryClientError.NetworkError;
+        net_util.writeAll(io, stream, request) catch return RegistryClientError.NetworkError;
 
         // Read response.
-        const response = try readResponseBounded(self.allocator, &stream, response_bytes_max);
+        const source: net_util.Source = .{ .io = io, .stream = stream };
+        const response = try readResponseBounded(self.allocator, &source, response_bytes_max);
         defer self.allocator.free(response);
 
         // Parse HTTP response.

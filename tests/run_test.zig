@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const builtin = @import("builtin");
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
@@ -1602,17 +1603,17 @@ test "321: run with very deeply nested task dependencies (20+ levels)" {
     const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create a config with 25 levels of dependencies
-    var config_buf = std.ArrayList(u8).empty;
-    defer config_buf.deinit(allocator);
-    try config_buf.appendSlice(allocator, "[tasks.task0]\ncmd = \"echo task0\"\n\n");
+    var config_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer config_buf.deinit();
+    try config_buf.writer.writeAll("[tasks.task0]\ncmd = \"echo task0\"\n\n");
     var i: u32 = 1;
     while (i <= 24) : (i += 1) {
-        try config_buf.writer(allocator).print("[tasks.task{d}]\ncmd = \"echo task{d}\"\ndeps = [\"task{d}\"]\n\n", .{ i, i, i - 1 });
+        try config_buf.writer.print("[tasks.task{d}]\ncmd = \"echo task{d}\"\ndeps = [\"task{d}\"]\n\n", .{ i, i, i - 1 });
     }
 
     const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
     defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, config_buf.items);
+    try zr_toml.writeStreamingAll(io, config_buf.written());
 
     var result = try runZr(allocator, &.{ "run", "task24" }, tmp_path);
     defer result.deinit();

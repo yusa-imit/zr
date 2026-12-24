@@ -886,15 +886,15 @@ test "cmdValidate: strict mode treats warnings as errors" {
     // expect --strict to pass on similarly minimal configs. Use a deep
     // dependency chain (>10 levels) instead: a real warning_count-tracked
     // issue that genuinely should fail --strict.
-    var toml_buf = std.ArrayList(u8).empty;
-    defer toml_buf.deinit(allocator);
-    const w = toml_buf.writer(allocator);
+    var toml_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer toml_buf.deinit();
+    const w = &toml_buf.writer;
     try w.writeAll("[tasks.task0]\ncmd = \"echo task0\"\n\n");
     var i: usize = 1;
     while (i < 12) : (i += 1) {
         try w.print("[tasks.task{d}]\ncmd = \"echo task{d}\"\ndeps = [\"task{d}\"]\n\n", .{ i, i, i - 1 });
     }
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_buf.items });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_buf.written() });
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);

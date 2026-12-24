@@ -289,10 +289,10 @@ fn writeManifest(
     path: []const u8,
 ) !void {
     // Build JSON content in memory
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    const writer = buf.writer(allocator);
+    const writer = &buf.writer;
 
     // Write JSON manually (simple format)
     try writer.writeAll("{\n");
@@ -316,7 +316,7 @@ fn writeManifest(
     // Write to file
     try std.Io.Dir.cwd().writeFile(io, .{
         .sub_path = path,
-        .data = buf.items,
+        .data = buf.written(),
     });
 }
 

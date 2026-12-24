@@ -332,7 +332,7 @@ fn evictStaleEntries(io: std.Io, store: *cache_store.CacheStore, allocator: std.
         if (!std.mem.endsWith(u8, entry.name, ".ok")) continue;
 
         const stat = dir.statFile(io, entry.name, .{}) catch continue;
-        const age_ns = now_ns - stat.mtime;
+        const age_ns = now_ns - stat.mtime.nanoseconds;
         if (age_ns > max_age_ns) {
             const name_copy = try allocator.dupe(u8, entry.name);
             try stale.append(allocator, name_copy);

@@ -115,7 +115,7 @@ fn getFileMtime(io: std.Io, path: []const u8, cwd: ?[]const u8) !i128 {
     defer base_dir.close(io);
 
     const stat = try base_dir.statFile(io, path, .{});
-    return stat.mtime;
+    return stat.mtime.nanoseconds;
 }
 
 // Tests

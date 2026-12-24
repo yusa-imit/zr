@@ -7,7 +7,8 @@ const std = @import("std");
 const zr = @import("zr");
 const expr = zr.config_expr;
 
-pub fn main() !void {
+pub fn main(init: std.process.Init) !void {
+    const io = init.io;
     var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
@@ -36,7 +37,7 @@ pub fn main() !void {
         defer allocator.free(input);
 
         // Try to evaluate (use null task_env)
-        if (expr.evalCondition(allocator, input, null)) |_| {
+        if (expr.evalCondition(io, allocator, input, null)) |_| {
             // Success - got a boolean result
         } else |err| switch (err) {
             error.OutOfMemory => oom_errors += 1,

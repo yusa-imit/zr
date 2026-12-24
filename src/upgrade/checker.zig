@@ -5,6 +5,7 @@
 //! `response_bytes_max`. Returned `Release` values own their strings (see `Release.deinit`).
 
 const std = @import("std");
+const net_util = @import("../util/net_util.zig");
 const builtin = @import("builtin");
 const types = @import("types.zig");
 const Release = types.Release;
@@ -46,13 +47,8 @@ fn getLatestRelease(allocator: std.mem.Allocator, selection: Selection) !?Releas
     const host = uri.host orelse return null;
     const port: u16 = uri.port orelse 443;
 
-    const address_list = std.net.getAddressList(allocator, host.percent_encoded, port) catch return null;
-    defer address_list.deinit();
-
-    if (address_list.addrs.len == 0) return null;
-
-    const stream = std.net.tcpConnectToAddress(address_list.addrs[0]) catch return null;
-    defer stream.close();
+    const stream = net_util.connectHost(io, host.percent_encoded, port) catch return null;
+    defer stream.close(io);
 
     // Build HTTP request
     const path = uri.path.percent_encoded;
@@ -69,10 +65,11 @@ fn getLatestRelease(allocator: std.mem.Allocator, selection: Selection) !?Releas
     defer allocator.free(request);
 
     // Send request
-    _ = stream.writeAll(request) catch return null;
+    net_util.writeAll(io, stream, request) catch return null;
 
     // Read response
-    const response = try readResponseBounded(allocator, &stream, response_bytes_max) orelse
+    const source: net_util.Source = .{ .io = io, .stream = stream };
+    const response = try readResponseBounded(allocator, &source, response_bytes_max) orelse
         return null;
     defer allocator.free(response);
 

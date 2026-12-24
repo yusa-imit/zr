@@ -143,23 +143,23 @@ fn formatBytes(writer: anytype, bytes: u64) !void {
 // Tests
 test "formatBytes" {
     var buf: [256]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    const writer = stream.writer();
+    var stream: std.Io.Writer = .fixed(&buf);
+    const writer = &stream;
 
     try formatBytes(writer, 512);
-    try std.testing.expectEqualStrings("512 B", stream.getWritten());
+    try std.testing.expectEqualStrings("512 B", stream.buffered());
 
-    stream.reset();
+    stream.end = 0;
     try formatBytes(writer, 1536);
-    try std.testing.expectEqualStrings("1.5 KB", stream.getWritten());
+    try std.testing.expectEqualStrings("1.5 KB", stream.buffered());
 
-    stream.reset();
+    stream.end = 0;
     try formatBytes(writer, 2 * 1024 * 1024);
-    try std.testing.expectEqualStrings("2.0 MB", stream.getWritten());
+    try std.testing.expectEqualStrings("2.0 MB", stream.buffered());
 
-    stream.reset();
+    stream.end = 0;
     try formatBytes(writer, 3 * 1024 * 1024 * 1024);
-    try std.testing.expectEqualStrings("3.00 GB", stream.getWritten());
+    try std.testing.expectEqualStrings("3.00 GB", stream.buffered());
 }
 
 test "MonitorContext initialization" {

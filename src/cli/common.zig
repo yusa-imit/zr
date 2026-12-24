@@ -201,27 +201,27 @@ pub fn writeJsonString(w: anytype, s: []const u8) !void {
 
 test "writeJsonString escapes special characters" {
     var buf: [256]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    const writer = stream.writer();
+    var stream: std.Io.Writer = .fixed(&buf);
+    const writer = &stream;
 
     // Test basic string
     try writeJsonString(writer, "hello world");
-    try std.testing.expectEqualStrings("\"hello world\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"hello world\"", stream.buffered());
 
     // Test quotes
-    stream.reset();
+    stream.end = 0;
     try writeJsonString(writer, "with \"quotes\"");
-    try std.testing.expectEqualStrings("\"with \\\"quotes\\\"\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with \\\"quotes\\\"\"", stream.buffered());
 
     // Test newline
-    stream.reset();
+    stream.end = 0;
     try writeJsonString(writer, "with\nnewline");
-    try std.testing.expectEqualStrings("\"with\\nnewline\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with\\nnewline\"", stream.buffered());
 
     // Test backslash
-    stream.reset();
+    stream.end = 0;
     try writeJsonString(writer, "with\\backslash");
-    try std.testing.expectEqualStrings("\"with\\\\backslash\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with\\\\backslash\"", stream.buffered());
 }
 
 test "buildDag with conditional dependencies - condition true" {

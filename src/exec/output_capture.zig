@@ -165,10 +165,10 @@ pub const OutputCapture = struct {
         // Apply line filter if present
         if (self.filter) |*f| {
             // Use a temporary buffer to capture filtered output
-            var buf = std.ArrayList(u8).empty;
-            defer buf.deinit(self.allocator);
+            var buf: std.Io.Writer.Allocating = .init(self.allocator);
+            defer buf.deinit();
 
-            const should_show = try f.filterLine(line, buf.writer(self.allocator));
+            const should_show = try f.filterLine(line, &buf.writer);
             if (!should_show) {
                 // Line was filtered out
                 return;
@@ -176,7 +176,7 @@ pub const OutputCapture = struct {
 
             // Filter may have written multiple lines (context buffer flush + current line)
             // Process the filtered output
-            var it = std.mem.splitScalar(u8, buf.items, '\n');
+            var it = std.mem.splitScalar(u8, buf.written(), '\n');
             while (it.next()) |filtered_line| {
                 if (filtered_line.len == 0) continue; // Skip empty lines from split
 

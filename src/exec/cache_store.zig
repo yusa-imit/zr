@@ -332,10 +332,10 @@ pub const CacheStore = struct {
 
     /// Write manifest as JSON to manifest.json file.
     fn writeManifest(self: *CacheStore, io: std.Io, manifest: Manifest, path: []const u8) !void {
-        var json_buf = std.ArrayList(u8).empty;
-        defer json_buf.deinit(self.allocator);
+        var json_buf: std.Io.Writer.Allocating = .init(self.allocator);
+        defer json_buf.deinit();
 
-        const writer = json_buf.writer(self.allocator);
+        const writer = &json_buf.writer;
         try writer.print("{{", .{});
         try writer.print("\"timestamp\":\"{s}\",", .{manifest.timestamp});
         try writer.print("\"task_name\":\"{s}\",", .{manifest.task_name});
@@ -346,7 +346,7 @@ pub const CacheStore = struct {
 
         try std.Io.Dir.cwd().writeFile(io, .{
             .sub_path = path,
-            .data = json_buf.items,
+            .data = json_buf.written(),
         });
     }
 

@@ -1,10 +1,11 @@
-//! Loopback TCP helpers for the live-reload server.
+//! TCP helpers shared by the live-reload server and the registry code.
 
 const std = @import("std");
 const builtin = @import("builtin");
 const Io = std.Io;
 const net = std.Io.net;
 const posix = std.posix;
+const net_util = @This();
 
 pub const ListenError = net.IpAddress.ListenError || posix.SetSockOptError;
 
@@ -58,6 +59,25 @@ pub fn connectLoopback(io: Io, port: u16) net.IpAddress.ConnectError!net.Stream 
     const address: net.IpAddress = .{ .ip4 = .loopback(port) };
     return address.connect(io, .{ .mode = .stream });
 }
+
+/// Connects to an IP address literal or a host name.
+pub fn connectHost(io: Io, host: []const u8, port: u16) !net.Stream {
+    if (net.IpAddress.parse(host, port)) |address| {
+        return address.connect(io, .{ .mode = .stream });
+    } else |_| {}
+    const name: net.HostName = try .init(host);
+    return name.connect(io, port, .{ .mode = .stream });
+}
+
+/// A connection with the one method that zr's bounded readers ask of their source.
+pub const Source = struct {
+    io: Io,
+    stream: net.Stream,
+
+    pub fn read(source: Source, buffer: []u8) net.Stream.Reader.Error!usize {
+        return net_util.read(source.io, source.stream, buffer);
+    }
+};
 
 /// Writes all of `bytes` without buffering.
 pub fn writeAll(io: Io, stream: net.Stream, bytes: []const u8) net.Stream.Writer.Error!void {

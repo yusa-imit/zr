@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -663,7 +664,7 @@ test "951: output_mode=stream creates file with task output" {
     defer output_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try fs_util.readAll(io, output_file, &buf);
+    const bytes_read = try helpers.readAll(output_file, &buf);
     const file_content = buf[0..bytes_read];
 
     // Verify both lines are in the file
@@ -752,7 +753,7 @@ test "953: multiple tasks with different output modes in parallel" {
     defer stream_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try fs_util.readAll(io, stream_file, &buf);
+    const bytes_read = try helpers.readAll(stream_file, &buf);
     const stream_content = buf[0..bytes_read];
     try std.testing.expect(std.mem.indexOf(u8, stream_content, "Stream parallel output") != null);
 
@@ -838,7 +839,7 @@ test "955: task failure with output_mode=stream captures partial output" {
     defer output_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try fs_util.readAll(io, output_file, &buf);
+    const bytes_read = try helpers.readAll(output_file, &buf);
     const file_content = buf[0..bytes_read];
 
     // Partial output should be captured before failure
@@ -922,7 +923,7 @@ test "957: output_file with absolute path" {
     defer output_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try fs_util.readAll(io, output_file, &buf);
+    const bytes_read = try helpers.readAll(output_file, &buf);
     const file_content = buf[0..bytes_read];
     try std.testing.expect(std.mem.indexOf(u8, file_content, "Absolute path output") != null);
 }
@@ -963,7 +964,7 @@ test "958: stream mode captures both stdout and stderr" {
     defer output_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try fs_util.readAll(io, output_file, &buf);
+    const bytes_read = try helpers.readAll(output_file, &buf);
     const file_content = buf[0..bytes_read];
 
     // Both outputs should be captured
@@ -1008,7 +1009,7 @@ test "959: output_file path can include environment variables via expression" {
     defer output_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try fs_util.readAll(io, output_file, &buf);
+    const bytes_read = try helpers.readAll(output_file, &buf);
     const file_content = buf[0..bytes_read];
     try std.testing.expect(std.mem.indexOf(u8, file_content, "Output with env variable") != null);
 }

@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const testing = std.testing;
 const zr = @import("zr");
 const TuiProfiler = zr.tui_profiler.TuiProfiler;

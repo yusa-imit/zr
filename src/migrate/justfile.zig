@@ -42,8 +42,8 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, justfile_path: []
     const content = try fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024); // Max 10MB
     defer allocator.free(content);
 
-    var buf = std.ArrayList(u8).empty;
-    const writer = buf.writer(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    const writer = &buf.writer;
 
     try writer.writeAll(
         \\# zr.toml — migrated from justfile by `zr init --from-just`
@@ -127,7 +127,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, justfile_path: []
         for (current_commands.items) |cmd| allocator.free(cmd);
     }
 
-    return try buf.toOwnedSlice(allocator);
+    return try buf.toOwnedSlice();
 }
 
 fn writeTask(
@@ -155,14 +155,14 @@ fn writeTask(
             try writer.print("cmd = \"{s}\"\n", .{escaped});
         } else {
             // Multiple commands: join with &&
-            var joined = std.ArrayList(u8).empty;
-            defer joined.deinit(allocator);
-            const j_writer = joined.writer(allocator);
+            var joined: std.Io.Writer.Allocating = .init(allocator);
+            defer joined.deinit();
+            const j_writer = &joined.writer;
             for (commands, 0..) |cmd, idx| {
                 if (idx > 0) try j_writer.writeAll(" && ");
                 try j_writer.writeAll(cmd);
             }
-            const escaped = try escapeString(allocator, joined.items);
+            const escaped = try escapeString(allocator, joined.written());
             defer allocator.free(escaped);
             try writer.print("cmd = \"{s}\"\n", .{escaped});
         }
@@ -224,14 +224,14 @@ fn writeTaskWithMetadata(
         } else {
             // Multiple commands: check if parallel
             const joiner = if (metadata.parallel) " & " else " && ";
-            var joined = std.ArrayList(u8).empty;
-            defer joined.deinit(allocator);
-            const j_writer = joined.writer(allocator);
+            var joined: std.Io.Writer.Allocating = .init(allocator);
+            defer joined.deinit();
+            const j_writer = &joined.writer;
             for (commands, 0..) |cmd, idx| {
                 if (idx > 0) try j_writer.writeAll(joiner);
                 try j_writer.writeAll(cmd);
             }
-            const escaped = try escapeString(allocator, joined.items);
+            const escaped = try escapeString(allocator, joined.written());
             defer allocator.free(escaped);
             try writer.print("cmd = \"{s}\"\n", .{escaped});
         }
@@ -243,8 +243,8 @@ fn writeTaskWithMetadata(
 }
 
 fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var buf = std.ArrayList(u8).empty;
-    const writer = buf.writer(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    const writer = &buf.writer;
     for (s) |c| {
         if (c == '"') {
             try writer.writeAll("\\\"");
@@ -254,7 +254,7 @@ fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
             try writer.writeByte(c);
         }
     }
-    return try buf.toOwnedSlice(allocator);
+    return try buf.toOwnedSlice();
 }
 
 /// Infer task tags from recipe name patterns

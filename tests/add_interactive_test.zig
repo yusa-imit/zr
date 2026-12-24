@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const builtin = @import("builtin");
 
@@ -575,7 +576,7 @@ test "1019: save appends task to zr.toml file" {
     if (result.exit_code == 0) {
         var config_file = try tmp.dir.openFile(io, "zr.toml", .{});
         defer config_file.close(io);
-        const content = try fs_util.readToEndAlloc(io, config_file, allocator, 10 * 1024 * 1024);
+        const content = try helpers.readToEndAlloc(config_file, allocator, 10 * 1024 * 1024);
         defer allocator.free(content);
 
         // New task should be in config

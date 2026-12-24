@@ -203,12 +203,12 @@ test "renderGraph - simple chain" {
     try dag.addEdge("test", "build");
     try dag.addEdge("deploy", "test");
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    try renderGraph(allocator, buf.writer(allocator), &dag, .{ .use_color = false });
+    try renderGraph(allocator, &buf.writer, &dag, .{ .use_color = false });
 
-    const output = buf.items;
+    const output = buf.written();
     try std.testing.expect(std.mem.indexOf(u8, output, "build") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "test") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "deploy") != null);
@@ -225,12 +225,12 @@ test "renderGraph - parallel tasks" {
     try dag.addEdge("deploy", "build-frontend");
     try dag.addEdge("deploy", "build-backend");
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    try renderGraph(allocator, buf.writer(allocator), &dag, .{ .use_color = false });
+    try renderGraph(allocator, &buf.writer, &dag, .{ .use_color = false });
 
-    const output = buf.items;
+    const output = buf.written();
     try std.testing.expect(std.mem.indexOf(u8, output, "build-frontend") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "build-backend") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "deploy") != null);
@@ -245,16 +245,16 @@ test "renderGraph - with highlighting" {
     try dag.addNode("test");
     try dag.addEdge("test", "build");
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     const highlighted = [_][]const u8{"build"};
-    try renderGraph(allocator, buf.writer(allocator), &dag, .{
+    try renderGraph(allocator, &buf.writer, &dag, .{
         .use_color = false,
         .highlighted = &highlighted,
     });
 
-    const output = buf.items;
+    const output = buf.written();
     try std.testing.expect(std.mem.indexOf(u8, output, "★") != null);
 }
 
@@ -263,11 +263,11 @@ test "renderGraph - empty graph" {
     var dag = DAG.init(allocator);
     defer dag.deinit();
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    try renderGraph(allocator, buf.writer(allocator), &dag, .{ .use_color = false });
+    try renderGraph(allocator, &buf.writer, &dag, .{ .use_color = false });
 
-    const output = buf.items;
+    const output = buf.written();
     try std.testing.expect(std.mem.indexOf(u8, output, "No tasks") != null);
 }

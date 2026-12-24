@@ -131,10 +131,10 @@ pub const SSHExecutor = struct {
         }
 
         // Build final SSH command
-        var full_cmd: std.ArrayListUnmanaged(u8) = .empty;
-        defer full_cmd.deinit(self.allocator);
+        var full_cmd: std.Io.Writer.Allocating = .init(self.allocator);
+        defer full_cmd.deinit();
 
-        var writer = full_cmd.writer(self.allocator);
+        const writer = &full_cmd.writer;
         // ssh -o ConnectTimeout=T -p PORT USER@HOST 'cd CWD && CMD'
         const timeout_sec = @max(1, self.config.ssh_timeout_ms / 1000);
         try writer.print("ssh -o ConnectTimeout={d} -o BatchMode=yes -p {d} {s}@{s} '", .{ timeout_sec, ssh_target.port, ssh_target.user, ssh_target.host });
@@ -154,7 +154,7 @@ pub const SSHExecutor = struct {
         try writer.writeAll("'");
 
         // Execute SSH command
-        const cmd_str = full_cmd.items;
+        const cmd_str = full_cmd.written();
 
         // Use shell to execute the ssh command
 
@@ -213,15 +213,15 @@ pub const SSHExecutor = struct {
         };
 
         // Build SSH command: ssh -p PORT USER@HOST 'CMD'
-        var full_cmd: std.ArrayListUnmanaged(u8) = .empty;
-        defer full_cmd.deinit(self.allocator);
+        var full_cmd: std.Io.Writer.Allocating = .init(self.allocator);
+        defer full_cmd.deinit();
 
-        var writer = full_cmd.writer(self.allocator);
+        const writer = &full_cmd.writer;
         const timeout_sec = @max(1, self.config.ssh_timeout_ms / 1000);
         try writer.print("ssh -o ConnectTimeout={d} -o BatchMode=yes -p {d} {s}@{s} '{s}'", .{ timeout_sec, ssh_target.port, ssh_target.user, ssh_target.host, cmd });
 
         var child = try subprocess.spawn(io, self.allocator, .{
-            .argv = &.{ "/bin/sh", "-c", full_cmd.items },
+            .argv = &.{ "/bin/sh", "-c", full_cmd.written() },
             .stdout = .pipe,
             .stderr = .pipe,
         });
@@ -443,10 +443,10 @@ pub const RemoteExecutor = struct {
         self: *RemoteExecutor,
         task: types.Task,
     ) !SerializedTask {
-        var json_list: std.ArrayListUnmanaged(u8) = .empty;
-        defer json_list.deinit(self.allocator);
+        var json_list: std.Io.Writer.Allocating = .init(self.allocator);
+        defer json_list.deinit();
 
-        var writer = json_list.writer(self.allocator);
+        const writer = &json_list.writer;
 
         // Start JSON object
         try writer.writeAll("{");
@@ -485,7 +485,7 @@ pub const RemoteExecutor = struct {
         try writer.writeAll("}");
 
         return SerializedTask{
-            .json = try self.allocator.dupe(u8, json_list.items),
+            .json = try self.allocator.dupe(u8, json_list.written()),
         };
     }
 

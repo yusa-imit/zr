@@ -410,7 +410,9 @@ fn inputThread(io: std.Io, runner: *TuiRunner) void {
     defer leaveRawMode(original);
 
     // Enable mouse tracking
-    const stdout = std.io.getStdOut().writer();
+    var stdout_buf: [64]u8 = undefined;
+    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &stdout_buf);
+    const stdout = &stdout_writer.interface;
     tui_mouse.enableMouseTracking(stdout, .drag) catch {};
     defer tui_mouse.disableMouseTracking(stdout) catch {};
 
@@ -636,12 +638,12 @@ test "TuiRunner: render output includes log level tags" {
     try runner.appendTaskLog(io, "deploy", "fatal crash", true);
 
     var out_buf: [16384]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var w = fbs.writer();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const w = &fbs;
 
     try runner.render(io, &w, false, 24);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     // LogViewer shows level tags — stdout lines get [INFO], stderr gets [ERR]
     try std.testing.expect(std.mem.indexOf(u8, output, "[INFO]") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "[ERR]") != null);
@@ -664,12 +666,12 @@ test "TuiRunner: scroll_offset past end does not blank the log pane" {
     runner.scroll_offset = 9999;
 
     var out_buf: [16384]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var w = fbs.writer();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const w = &fbs;
 
     try runner.render(io, &w, false, 24);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     // Both lines must still appear (clamped scroll_offset = 0)
     try std.testing.expect(std.mem.indexOf(u8, output, "line one") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "line two") != null);
@@ -702,12 +704,12 @@ test "TuiRunner: render with no tasks" {
     defer runner.deinit();
 
     var out_buf: [16384]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var w = fbs.writer();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const w = &fbs;
 
     try runner.render(io, &w, false, 24);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "zr Live Execution") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "(no tasks)") != null);
 }
@@ -725,12 +727,12 @@ test "TuiRunner: render with tasks" {
     try runner.appendTaskLog(io, "build", "Compiling...", false);
 
     var out_buf: [16384]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var w = fbs.writer();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const w = &fbs;
 
     try runner.render(io, &w, false, 24);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "build") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "test") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "Compiling...") != null);

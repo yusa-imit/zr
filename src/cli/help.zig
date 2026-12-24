@@ -142,15 +142,15 @@ test "cmdHelp returns error for non-existent task" {
     var config = Config.init(allocator);
     defer config.deinit();
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
-    var err_buf = std.ArrayList(u8).empty;
-    defer err_buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
+    var err_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer err_buf.deinit();
 
-    const result = cmdHelp(&config, "nonexistent", true, buf.writer(allocator), err_buf.writer(allocator));
+    const result = cmdHelp(&config, "nonexistent", true, &buf.writer, &err_buf.writer);
     try std.testing.expectError(error.TaskNotFound, result);
 
-    const err_output = err_buf.items;
+    const err_output = err_buf.written();
     try std.testing.expect(std.mem.indexOf(u8, err_output, "task 'nonexistent' not found") != null);
 }
 
@@ -160,14 +160,14 @@ test "cmdMan returns error for non-existent task" {
     var config = Config.init(allocator);
     defer config.deinit();
 
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
-    var err_buf = std.ArrayList(u8).empty;
-    defer err_buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
+    var err_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer err_buf.deinit();
 
-    const result = cmdMan(io, allocator, &config, "nonexistent", buf.writer(allocator), err_buf.writer(allocator));
+    const result = cmdMan(io, allocator, &config, "nonexistent", &buf.writer, &err_buf.writer);
     try std.testing.expectError(error.TaskNotFound, result);
 
-    const err_output = err_buf.items;
+    const err_output = err_buf.written();
     try std.testing.expect(std.mem.indexOf(u8, err_output, "task 'nonexistent' not found") != null);
 }

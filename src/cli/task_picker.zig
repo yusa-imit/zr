@@ -99,7 +99,7 @@ fn fuzzyFilter(
         }
 
         // Case-insensitive substring match (score = 0 for exact substring)
-        if (std.ascii.indexOfIgnoreCase(item.name, query) != null) {
+        if (std.ascii.findIgnoreCase(item.name, query) != null) {
             try filtered.append(allocator, .{ .name = item.name, .kind = item.kind, .score = 0 });
             continue;
         }
@@ -283,11 +283,11 @@ fn renderPreviewPane(
             if (line >= max_line) return;
 
             var tag_buf: [256]u8 = undefined;
-            var tag_stream = std.io.fixedBufferStream(&tag_buf);
+            var tag_stream: std.Io.Writer = .fixed(&tag_buf);
             for (task.tags, 0..) |tag, i| {
-                tag_stream.writer().print("{s}{s}", .{ if (i > 0) ", " else "", tag }) catch break;
+                tag_stream.print("{s}{s}", .{ if (i > 0) ", " else "", tag }) catch break;
             }
-            const tag_line = tag_stream.getWritten();
+            const tag_line = tag_stream.buffered();
             buf.setString(x + 2, line, tag_line, stui.Style{ .fg = .bright_black });
         }
     }

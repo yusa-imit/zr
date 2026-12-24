@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -274,7 +275,7 @@ test "246: history with partially corrupted entries recovers and shows valid rec
     // Append a corrupted (invalid tab-separated) line to .zr_history (the actual history file)
     const history_file = try tmp.dir.openFile(io, ".zr_history", .{ .mode = .read_write });
     defer history_file.close(io);
-    try history_file.seekFromEnd(0);
+    try helpers.seekToEnd(history_file);
     try history_file.writeStreamingAll(io, "corrupted\tdata\nmalformed\n12345\t\t\n");
 
     // History command should still work and show the valid entry (skips corrupted lines)

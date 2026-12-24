@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const testing = std.testing;
 
 // Performance test: Verify streaming 1GB+ output uses <50MB memory.
@@ -58,8 +59,8 @@ test "streaming 1GB+ output uses <50MB memory" {
 
     const reader = reader_file.deprecatedReader();
 
-    var line_buffer = std.ArrayList(u8).empty;
-    defer line_buffer.deinit(allocator);
+    var line_buffer: std.Io.Writer.Allocating = .init(allocator);
+    defer line_buffer.deinit();
 
     // Track memory usage (rough estimate via allocator tracking)
     // For this test, we rely on the fact that streaming should NOT buffer
@@ -68,12 +69,12 @@ test "streaming 1GB+ output uses <50MB memory" {
     var lines_streamed: usize = 0;
     while (true) {
         line_buffer.clearRetainingCapacity();
-        reader.streamUntilDelimiter(line_buffer.writer(allocator), '\n', null) catch |err| {
+        reader.streamUntilDelimiter(&line_buffer.writer, '\n', null) catch |err| {
             if (err == error.EndOfStream) break;
             return err;
         };
 
-        try capture.writeLine(line_buffer.items, false);
+        try capture.writeLine(line_buffer.written(), false);
         lines_streamed += 1;
 
         // Sample check every 1M lines
@@ -138,18 +139,18 @@ test "streaming 500MB+ output with gzip compression uses <50MB memory" {
 
     const reader = reader_file.deprecatedReader();
 
-    var line_buffer = std.ArrayList(u8).empty;
-    defer line_buffer.deinit(allocator);
+    var line_buffer: std.Io.Writer.Allocating = .init(allocator);
+    defer line_buffer.deinit();
     var lines_streamed: usize = 0;
 
     while (true) {
         line_buffer.clearRetainingCapacity();
-        reader.streamUntilDelimiter(line_buffer.writer(allocator), '\n', null) catch |err| {
+        reader.streamUntilDelimiter(&line_buffer.writer, '\n', null) catch |err| {
             if (err == error.EndOfStream) break;
             return err;
         };
 
-        try capture.writeLine(line_buffer.items, false);
+        try capture.writeLine(line_buffer.written(), false);
         lines_streamed += 1;
     }
 

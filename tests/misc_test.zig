@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -779,7 +780,7 @@ test "271: multi-command workflow init → validate → run → history" {
     defer allocator.free(config_path);
     const file = try std.Io.Dir.openFileAbsolute(io, config_path, .{ .mode = .read_write });
     defer file.close(io);
-    try file.seekFromEnd(0);
+    try helpers.seekToEnd(file);
     try file.writeStreamingAll(io, "\n[tasks.workflow-test]\ncmd = \"echo workflow-test\"\n");
 
     // Step 3: run task
@@ -2020,17 +2021,17 @@ test "624: publish with --since and --dry-run combined shows release preview" {
 
     // Initialize git repo
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "init" },
             .cwd = .{ .path = tmp_path },
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.name", "Test User" },
             .cwd = .{ .path = tmp_path },
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
             .cwd = .{ .path = tmp_path },
         });
@@ -2050,17 +2051,17 @@ test "624: publish with --since and --dry-run combined shows release preview" {
 
     // Create initial commit
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "add", "." },
             .cwd = .{ .path = tmp_path },
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "commit", "-m", "initial" },
             .cwd = .{ .path = tmp_path },
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "tag", "v0.1.0" },
             .cwd = .{ .path = tmp_path },
         });

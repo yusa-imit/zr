@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const Config = @import("../config/types.zig").Config;
 const TaskTemplate = @import("../config/types.zig").TaskTemplate;
 const loader = @import("../config/loader.zig");
@@ -319,7 +320,7 @@ pub fn applyTemplate(io: std.Io, allocator: std.mem.Allocator, args: []const []c
     const file = try std.Io.Dir.cwd().openFile(io, "zr.toml", .{ .mode = .read_write });
     defer file.close(io);
 
-    try file.seekFromEnd(0);
+    try fs_util.seekToEnd(io, file);
 
     var file_buf: [4096]u8 = undefined;
     var file_w = file.writer(io, &file_buf);

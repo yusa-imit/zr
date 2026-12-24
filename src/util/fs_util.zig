@@ -88,10 +88,14 @@ pub fn readFileAlloc(
     return readToEndAlloc(io, file, gpa, max_bytes);
 }
 
-/// Writes `bytes` after the last byte of the file. The position used by streaming reads and
-/// writes does not move.
-pub fn appendAll(io: Io, file: Io.File, bytes: []const u8) !void {
-    try file.writePositionalAll(io, bytes, try file.length(io));
+/// Moves the position that `read`, `readToEndAlloc` and `File.writeStreamingAll` use.
+pub fn seekTo(io: Io, file: Io.File, offset: u64) Io.File.SeekError!void {
+    return io.vtable.fileSeekTo(io.userdata, file, offset);
+}
+
+/// Moves the position to the end of the file, so that the next streaming write appends.
+pub fn seekToEnd(io: Io, file: Io.File) (Io.File.SeekError || Io.File.LengthError)!void {
+    return seekTo(io, file, try file.length(io));
 }
 
 /// Caller owns the returned memory. std returns a sentinel terminated slice, which must not be
@@ -145,7 +149,7 @@ test "readFileAlloc: a file of exactly max_bytes is accepted, one more is not" {
     try std.testing.expectError(error.FileNotFound, readFileAlloc(io, tmp.dir, gpa, "none", 3));
 }
 
-test "appendAll: keeps the existing content" {
+test "seekToEnd: the next write appends, seekTo: the next read starts there" {
     const io = std.testing.io;
     const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -154,8 +158,13 @@ test "appendAll: keeps the existing content" {
     {
         const file = try tmp.dir.openFile(io, "f", .{ .mode = .read_write });
         defer file.close(io);
-        try appendAll(io, file, "two\n");
-        try appendAll(io, file, "three\n");
+        try seekToEnd(io, file);
+        try file.writeStreamingAll(io, "two\n");
+        try file.writeStreamingAll(io, "three\n");
+        try seekTo(io, file, 4);
+        const tail = try readToEndAlloc(io, file, gpa, 64);
+        defer gpa.free(tail);
+        try std.testing.expectEqualStrings("two\nthree\n", tail);
     }
     const content = try readFileAlloc(io, tmp.dir, gpa, "f", 64);
     defer gpa.free(content);

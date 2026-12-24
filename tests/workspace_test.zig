@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfigPath = helpers.writeTmpConfigPath;
@@ -2204,31 +2205,31 @@ test "598: workspace affected with --exclude-self shows only dependents" {
 
     // Initialize git repo
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "init" },
             .cwd = .{ .path = tmp_path },
         });
     }
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.name", "Test" },
             .cwd = .{ .path = tmp_path },
         });
     }
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
             .cwd = .{ .path = tmp_path },
         });
     }
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "add", "." },
             .cwd = .{ .path = tmp_path },
         });
     }
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "commit", "-m", "init" },
             .cwd = .{ .path = tmp_path },
         });
@@ -2237,7 +2238,7 @@ test "598: workspace affected with --exclude-self shows only dependents" {
     // Modify pkg1
     try tmp.dir.writeFile(io, .{ .sub_path = "pkg1/file.txt", .data = "changed" });
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "add", "pkg1/file.txt" },
             .cwd = .{ .path = tmp_path },
         });
@@ -2280,31 +2281,31 @@ test "605: workspace run with --affected and no changes shows informative messag
 
     // Initialize git repo and commit everything
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "init" },
             .cwd = .{ .path = tmp_path },
         });
     }
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.name", "Test" },
             .cwd = .{ .path = tmp_path },
         });
     }
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
             .cwd = .{ .path = tmp_path },
         });
     }
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "add", "." },
             .cwd = .{ .path = tmp_path },
         });
     }
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "commit", "-m", "init" },
             .cwd = .{ .path = tmp_path },
         });

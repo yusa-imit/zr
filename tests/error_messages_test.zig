@@ -1,6 +1,7 @@
 /// Integration tests for error message quality and consistency.
 /// Verifies that error codes, hints, and suggestions appear in actual CLI output.
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 
 const expect = std.testing.expect;

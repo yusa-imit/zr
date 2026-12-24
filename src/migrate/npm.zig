@@ -37,9 +37,9 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, package_json_path
 
     if (scripts_obj != .object) return error.InvalidScripts;
 
-    var buf = std.ArrayList(u8).empty;
-    errdefer buf.deinit(allocator);
-    const writer = buf.writer(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    errdefer buf.deinit();
+    const writer = &buf.writer;
 
     try writer.writeAll(
         \\# zr.toml — migrated from package.json by `zr init --from-npm`
@@ -142,7 +142,7 @@ pub fn parseToZrToml(io: std.Io, allocator: std.mem.Allocator, package_json_path
         try writeTask(allocator, writer, entry.key_ptr.*, entry.value_ptr.*);
     }
 
-    return try buf.toOwnedSlice(allocator);
+    return try buf.toOwnedSlice();
 }
 
 const Script = struct {
@@ -248,9 +248,9 @@ fn writeTask(
 }
 
 fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var buf = std.ArrayList(u8).empty;
-    errdefer buf.deinit(allocator);
-    const writer = buf.writer(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    errdefer buf.deinit();
+    const writer = &buf.writer;
     for (s) |c| {
         if (c == '"') {
             try writer.writeAll("\\\"");
@@ -260,7 +260,7 @@ fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
             try writer.writeByte(c);
         }
     }
-    return try buf.toOwnedSlice(allocator);
+    return try buf.toOwnedSlice();
 }
 
 test "parseToZrToml handles simple package.json" {

@@ -252,8 +252,8 @@ test "cmdExport: help output" {
     const allocator = std.testing.allocator;
 
     // Use ArrayList to capture stdout
-    var help_output = std.ArrayList(u8).empty;
-    defer help_output.deinit(allocator);
+    var help_output: std.Io.Writer.Allocating = .init(allocator);
+    defer help_output.deinit();
 
     // Use ArrayList writer (compatible with anytype in cmdExport)
     var err_buf: [4096]u8 = undefined;
@@ -266,7 +266,7 @@ test "cmdExport: help output" {
         allocator,
         &[_][]const u8{"--help"},
         "zr.toml",
-        help_output.writer(allocator),
+        &help_output.writer,
         &err_w.interface,
         false,
     );
@@ -275,7 +275,7 @@ test "cmdExport: help output" {
     try std.testing.expectEqual(@as(u8, 0), result);
 
     // Get the captured help text
-    const help_text = help_output.items;
+    const help_text = help_output.written();
 
     // Verify help output is not empty
     try std.testing.expect(help_text.len > 0);
@@ -302,38 +302,38 @@ test "cmdExport: help output" {
 
 test "cmdExport: bash format escaping" {
     const allocator = std.testing.allocator;
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     const test_value = "hello $USER \"world\" `cmd`";
-    try writeEscaped(test_value, buf.writer(allocator), .bash);
+    try writeEscaped(test_value, &buf.writer, .bash);
 
     const expected = "hello \\$USER \\\"world\\\" \\`cmd\\`";
-    try std.testing.expectEqualStrings(expected, buf.items);
+    try std.testing.expectEqualStrings(expected, buf.written());
 }
 
 test "cmdExport: fish format escaping" {
     const allocator = std.testing.allocator;
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     const test_value = "value with \"quotes\" and $var";
-    try writeEscaped(test_value, buf.writer(allocator), .fish);
+    try writeEscaped(test_value, &buf.writer, .fish);
 
     const expected = "value with \\\"quotes\\\" and \\$var";
-    try std.testing.expectEqualStrings(expected, buf.items);
+    try std.testing.expectEqualStrings(expected, buf.written());
 }
 
 test "cmdExport: powershell format escaping" {
     const allocator = std.testing.allocator;
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     const test_value = "value with \"quotes\" and `backticks`";
-    try writeEscaped(test_value, buf.writer(allocator), .powershell);
+    try writeEscaped(test_value, &buf.writer, .powershell);
 
     const expected = "value with `\"quotes`\" and ``backticks``";
-    try std.testing.expectEqualStrings(expected, buf.items);
+    try std.testing.expectEqualStrings(expected, buf.written());
 }
 
 test "cmdExport: toolchain PATH injection" {

@@ -59,7 +59,7 @@ pub const Store = struct {
         defer file.close(io);
 
         // Seek to end for appending
-        try file.seekFromEnd(0);
+        try fs_util.seekToEnd(io, file);
 
         var line_buf: [2048]u8 = undefined;
         const status = if (record.success) "ok" else "fail";

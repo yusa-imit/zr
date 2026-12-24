@@ -1,4 +1,5 @@
 const std = @import("std");
+const win32 = @import("win32.zig");
 const fs_util = @import("fs_util.zig");
 const platform = @import("platform.zig");
 
@@ -219,7 +220,7 @@ fn getTotalSystemMemory(io: std.Io) !u64 {
         const kernel32 = struct {
             extern "kernel32" fn GlobalMemoryStatusEx(
                 lpBuffer: *MEMORYSTATUSEX,
-            ) callconv(.c) windows.BOOL;
+            ) callconv(.c) win32.BOOL;
         }.GlobalMemoryStatusEx;
 
         var mem_status: MEMORYSTATUSEX = undefined;
@@ -420,7 +421,7 @@ fn getWindowsNodeMemory(node_number: u32) u64 {
         extern "kernel32" fn GetNumaAvailableMemoryNodeEx(
             Node: windows.WORD,
             AvailableBytes: *u64,
-        ) callconv(.c) windows.BOOL;
+        ) callconv(.c) win32.BOOL;
     }.GetNumaAvailableMemoryNodeEx;
 
     var available_bytes: u64 = 0;
@@ -446,7 +447,7 @@ fn detectWindows(io: std.Io, allocator: std.mem.Allocator) !NumaTopology {
             RelationshipType: c_int,
             Buffer: ?*anyopaque,
             ReturnedLength: *windows.DWORD,
-        ) callconv(.c) windows.BOOL;
+        ) callconv(.c) win32.BOOL;
     }.GetLogicalProcessorInformationEx;
 
     // First call to get required buffer size

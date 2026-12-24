@@ -287,7 +287,7 @@ pub fn main(process_init: std.process.Init) !void {
     const stderr_file = std.Io.File.stderr();
     var err_writer = stderr_file.writerStreaming(io, &err_buf);
 
-    const use_color = color.isTty(stdout);
+    const use_color = color.isTty(io, stdout);
     const result = run(io, allocator, args, &out_writer.interface, &err_writer.interface, use_color);
 
     // Always flush both writers before exiting
@@ -324,8 +324,8 @@ fn printUnknownCommandError(
 
     // Build hint with suggestions
     var hint_buf: [512]u8 = undefined;
-    var hint_stream = std.io.fixedBufferStream(&hint_buf);
-    const hint_writer = hint_stream.writer();
+    var hint_stream: std.Io.Writer = .fixed(&hint_buf);
+    const hint_writer = &hint_stream;
 
     // Detect joined-args pattern: if unknown_cmd contains spaces, argv may have been
     // concatenated. This can happen due to a macOS arm64 / Zig startup interaction
@@ -352,7 +352,7 @@ fn printUnknownCommandError(
     const err = error_codes.ErrorDetail{
         .code = .task_not_found, // Reusing task_not_found for now (command is similar to task)
         .message = msg,
-        .hint = hint_stream.getWritten(),
+        .hint = hint_stream.buffered(),
     };
 
     try err.print(ew, use_color);
@@ -3209,27 +3209,27 @@ test "--format missing value returns error" {
 
 test "writeJsonString escapes special characters" {
     var buf: [4096]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    const writer = stream.writer();
+    var stream: std.Io.Writer = .fixed(&buf);
+    const writer = &stream;
 
     // Test basic string
     try common.writeJsonString(writer, "hello world");
-    try std.testing.expectEqualStrings("\"hello world\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"hello world\"", stream.buffered());
 
     // Test quotes
-    stream.reset();
+    stream.end = 0;
     try common.writeJsonString(writer, "with \"quotes\"");
-    try std.testing.expectEqualStrings("\"with \\\"quotes\\\"\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with \\\"quotes\\\"\"", stream.buffered());
 
     // Test newline
-    stream.reset();
+    stream.end = 0;
     try common.writeJsonString(writer, "with\nnewline");
-    try std.testing.expectEqualStrings("\"with\\nnewline\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with\\nnewline\"", stream.buffered());
 
     // Test backslash
-    stream.reset();
+    stream.end = 0;
     try common.writeJsonString(writer, "with\\backslash");
-    try std.testing.expectEqualStrings("\"with\\\\backslash\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with\\\\backslash\"", stream.buffered());
 }
 
 test "cmdList --format json returns valid JSON with tasks field" {

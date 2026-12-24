@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfigPath = helpers.writeTmpConfigPath;
@@ -31,7 +32,7 @@ test "35: affected lists affected projects" {
 
     // Initialize git repo (affected requires git)
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "init" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -39,7 +40,7 @@ test "35: affected lists affected projects" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -47,7 +48,7 @@ test "35: affected lists affected projects" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.name", "Test" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -55,7 +56,7 @@ test "35: affected lists affected projects" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "add", "." },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -63,7 +64,7 @@ test "35: affected lists affected projects" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "commit", "-m", "init" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -294,19 +295,19 @@ test "311: affected with --exclude-self runs only on dependents" {
 
     // Create git repo
     {
-        _ = helpers.spawnAndWait(io, .{
+        _ = helpers.spawnAndWait(.{
             .argv = &.{ "git", "init" },
             .cwd = .{ .path = tmp_path },
         }) catch return;
     }
     {
-        _ = helpers.spawnAndWait(io, .{
+        _ = helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
             .cwd = .{ .path = tmp_path },
         }) catch return;
     }
     {
-        _ = helpers.spawnAndWait(io, .{
+        _ = helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.name", "Test" },
             .cwd = .{ .path = tmp_path },
         }) catch return;
@@ -343,13 +344,13 @@ test "311: affected with --exclude-self runs only on dependents" {
     try zr_toml.writeStreamingAll(io, workspace_toml);
 
     {
-        _ = helpers.spawnAndWait(io, .{
+        _ = helpers.spawnAndWait(.{
             .argv = &.{ "git", "add", "." },
             .cwd = .{ .path = tmp_path },
         }) catch return;
     }
     {
-        _ = helpers.spawnAndWait(io, .{
+        _ = helpers.spawnAndWait(.{
             .argv = &.{ "git", "commit", "-m", "initial" },
             .cwd = .{ .path = tmp_path },
         }) catch return;
@@ -376,19 +377,19 @@ test "312: affected with --include-dependencies runs on deps of affected" {
 
     // Create git repo
     {
-        _ = helpers.spawnAndWait(io, .{
+        _ = helpers.spawnAndWait(.{
             .argv = &.{ "git", "init" },
             .cwd = .{ .path = tmp_path },
         }) catch return;
     }
     {
-        _ = helpers.spawnAndWait(io, .{
+        _ = helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
             .cwd = .{ .path = tmp_path },
         }) catch return;
     }
     {
-        _ = helpers.spawnAndWait(io, .{
+        _ = helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.name", "Test" },
             .cwd = .{ .path = tmp_path },
         }) catch return;
@@ -425,13 +426,13 @@ test "312: affected with --include-dependencies runs on deps of affected" {
     try zr_toml.writeStreamingAll(io, workspace_toml);
 
     {
-        _ = helpers.spawnAndWait(io, .{
+        _ = helpers.spawnAndWait(.{
             .argv = &.{ "git", "add", "." },
             .cwd = .{ .path = tmp_path },
         }) catch return;
     }
     {
-        _ = helpers.spawnAndWait(io, .{
+        _ = helpers.spawnAndWait(.{
             .argv = &.{ "git", "commit", "-m", "initial" },
             .cwd = .{ .path = tmp_path },
         }) catch return;
@@ -956,19 +957,19 @@ test "611: affected with --list and --format json outputs structured project lis
 
     // Initialize git repo
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "init" },
             .cwd = .{ .path = tmp_path },
         });
     }
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.name", "Test" },
             .cwd = .{ .path = tmp_path },
         });
     }
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
             .cwd = .{ .path = tmp_path },
         });
@@ -1010,7 +1011,7 @@ test "665: affected with --include-dependents shows downstream impact" {
 
     // Initialize git repo (affected requires git)
     {
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "init" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -1018,7 +1019,7 @@ test "665: affected with --include-dependents shows downstream impact" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.email", "test@test.com" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -1026,7 +1027,7 @@ test "665: affected with --include-dependents shows downstream impact" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "config", "user.name", "Test" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -1034,7 +1035,7 @@ test "665: affected with --include-dependents shows downstream impact" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "add", "." },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,
@@ -1042,7 +1043,7 @@ test "665: affected with --include-dependents shows downstream impact" {
             .stderr = .ignore,
         });
 
-        _ = try helpers.spawnAndWait(io, .{
+        _ = try helpers.spawnAndWait(.{
             .argv = &.{ "git", "commit", "-m", "init" },
             .cwd = .{ .path = tmp_path },
             .stdin = .close,

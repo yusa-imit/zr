@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 const config_types = @import("../config/types.zig");
 const config_parser = @import("../config/parser.zig");
@@ -162,7 +163,7 @@ pub const ConfigEditor = struct {
         defer file.close(io);
 
         // Seek to end
-        try file.seekFromEnd(0);
+        try fs_util.seekToEnd(io, file);
 
         // Write newline + generated TOML
         try file.writeStreamingAll(io, "\n");
@@ -174,10 +175,10 @@ pub const ConfigEditor = struct {
     }
 
     fn generateToml(self: *ConfigEditor) ![]const u8 {
-        var buffer = std.ArrayList(u8).empty;
-        errdefer buffer.deinit(self.allocator);
+        var buffer: std.Io.Writer.Allocating = .init(self.allocator);
+        errdefer buffer.deinit();
 
-        const writer = buffer.writer(self.allocator);
+        const writer = &buffer.writer;
 
         switch (self.mode) {
             .task => try self.generateTaskToml(writer),
@@ -185,7 +186,7 @@ pub const ConfigEditor = struct {
             .profile => try self.generateProfileToml(writer),
         }
 
-        return buffer.toOwnedSlice(self.allocator);
+        return buffer.toOwnedSlice();
     }
 
     fn generateTaskToml(self: *ConfigEditor, writer: anytype) !void {

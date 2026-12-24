@@ -94,7 +94,7 @@ pub const Watcher = struct {
 
         if (mode == .native) {
             if (supportsNativeMode()) {
-                if (native.NativeWatcher.init(allocator, paths)) |watcher| {
+                if (native.NativeWatcher.init(io, allocator, paths)) |watcher| {
                     return Self{
                         .mode = .native,
                         .impl = .{ .native = .{ .allocator = allocator, .watcher = watcher } },
@@ -292,7 +292,7 @@ const PollingWatcher = struct {
         if (stat.kind == .directory) {
             try self.snapshotDir(io, root);
         } else {
-            try self.recordMtime(root, stat.mtime);
+            try self.recordMtime(root, stat.mtime.nanoseconds);
         }
     }
 
@@ -311,7 +311,7 @@ const PollingWatcher = struct {
             defer self.allocator.free(full_path);
 
             const stat = dir.statFile(io, entry.path, .{}) catch continue;
-            try self.recordMtime(full_path, stat.mtime);
+            try self.recordMtime(full_path, stat.mtime.nanoseconds);
         }
     }
 
@@ -338,7 +338,7 @@ const PollingWatcher = struct {
         if (stat.kind == .directory) {
             return try self.checkDir(io, root);
         }
-        return try self.checkFile(root, stat.mtime);
+        return try self.checkFile(root, stat.mtime.nanoseconds);
     }
 
     fn checkDir(self: *Self, io: std.Io, dir_path: []const u8) !?[]const u8 {
@@ -356,7 +356,7 @@ const PollingWatcher = struct {
 
             const stat = dir.statFile(io, entry.path, .{}) catch continue;
 
-            if (try self.checkFile(full_path, stat.mtime)) |changed| {
+            if (try self.checkFile(full_path, stat.mtime.nanoseconds)) |changed| {
                 // `changed` points into mtimes map (owned key) — safe to return.
                 return changed;
             }

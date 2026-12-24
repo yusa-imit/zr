@@ -219,10 +219,10 @@ test "detectPlatform with no CI files" {
 
 test "printHelp executes without error" {
     const testing = std.testing;
-    var buffer: std.ArrayList(u8) = .empty;
-    defer buffer.deinit(testing.allocator);
+    var buffer: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer buffer.deinit();
 
-    try printHelp(buffer.writer(testing.allocator));
-    try testing.expect(buffer.items.len > 0);
-    try testing.expect(std.mem.indexOf(u8, buffer.items, "Usage:") != null);
+    try printHelp(&buffer.writer);
+    try testing.expect(buffer.written().len > 0);
+    try testing.expect(std.mem.indexOf(u8, buffer.written(), "Usage:") != null);
 }

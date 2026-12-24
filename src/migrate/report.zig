@@ -48,8 +48,8 @@ pub const MigrationReport = struct {
 
     /// Format the report as a human-readable string
     pub fn format(self: MigrationReport, allocator: std.mem.Allocator, use_color: bool) ![]const u8 {
-        var buf = std.ArrayList(u8).empty;
-        const writer = buf.writer(allocator);
+        var buf: std.Io.Writer.Allocating = .init(allocator);
+        const writer = &buf.writer;
 
         // Header
         if (use_color) {
@@ -101,7 +101,7 @@ pub const MigrationReport = struct {
             try writer.writeAll("\n");
         }
 
-        return try buf.toOwnedSlice(allocator);
+        return try buf.toOwnedSlice();
     }
 };
 

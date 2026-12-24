@@ -4,6 +4,7 @@
 /// from stdin alongside keyboard input. Integrates sailor.tui.mouse with existing
 /// TUI implementations.
 const std = @import("std");
+const win32 = @import("../util/win32.zig");
 const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const sailor = @import("sailor");
@@ -162,8 +163,7 @@ fn enterNonBlockingMode(stdin: std.Io.File, timeout_ms: u64) !TerminalState {
         var original_mode: DWORD = 0;
         const handle = stdin.handle;
 
-        const kernel32 = windows.kernel32;
-        if (kernel32.GetConsoleMode(handle, &original_mode) == 0) {
+        if (win32.GetConsoleMode(handle, &original_mode) == 0) {
             return error.GetConsoleModeFailure;
         }
 
@@ -172,7 +172,7 @@ fn enterNonBlockingMode(stdin: std.Io.File, timeout_ms: u64) !TerminalState {
         const ENABLE_EXTENDED_FLAGS: DWORD = 0x0080;
         const new_mode = original_mode | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS;
 
-        if (kernel32.SetConsoleMode(handle, new_mode) == 0) {
+        if (win32.SetConsoleMode(handle, new_mode) == 0) {
             return error.SetConsoleModeFailure;
         }
 
@@ -185,8 +185,7 @@ fn leaveNonBlockingMode(state: TerminalState) void {
     if (comptime IS_POSIX) {
         std.posix.tcsetattr(state.stdin.handle, .NOW, state.original) catch {};
     } else {
-        const kernel32 = windows.kernel32;
-        _ = kernel32.SetConsoleMode(state.stdin.handle, state.original_mode);
+        _ = win32.SetConsoleMode(state.stdin.handle, state.original_mode);
     }
 }
 
@@ -203,12 +202,11 @@ fn readBytePosix(io: std.Io, stdin: std.Io.File) ?u8 {
 /// Returns null on timeout, EOF, or error.
 fn readByteWindows(stdin: std.Io.File, timeout_ms: u64) ?u8 {
     const handle = stdin.handle;
-    const kernel32 = windows.kernel32;
 
     // Wait for input with timeout
     const WAIT_OBJECT_0: DWORD = 0;
     const WAIT_TIMEOUT: DWORD = 0x00000102;
-    const wait_result = kernel32.WaitForSingleObject(handle, @intCast(timeout_ms));
+    const wait_result = win32.WaitForSingleObject(handle, @intCast(timeout_ms));
 
     if (wait_result == WAIT_TIMEOUT) {
         return null; // Timeout
@@ -220,9 +218,9 @@ fn readByteWindows(stdin: std.Io.File, timeout_ms: u64) ?u8 {
 
     // Check if input is available
     var events_read: DWORD = 0;
-    var input_record: windows.INPUT_RECORD = undefined;
+    var input_record: win32.INPUT_RECORD = undefined;
 
-    if (kernel32.PeekConsoleInputW(handle, @ptrCast(&input_record), 1, &events_read) == 0) {
+    if (win32.PeekConsoleInputW(handle, @ptrCast(&input_record), 1, &events_read) == 0) {
         return null;
     }
 
@@ -231,7 +229,7 @@ fn readByteWindows(stdin: std.Io.File, timeout_ms: u64) ?u8 {
     }
 
     // Read the input record
-    if (kernel32.ReadConsoleInputW(handle, @ptrCast(&input_record), 1, &events_read) == 0) {
+    if (win32.ReadConsoleInputW(handle, @ptrCast(&input_record), 1, &events_read) == 0) {
         return null;
     }
 

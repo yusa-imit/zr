@@ -215,7 +215,7 @@ pub fn getExecutionLevels(allocator: std.mem.Allocator, dag: *const DAG) !Execut
                 }
             }
             current_level.deinit(allocator);
-            current_level = .{}; // reset so errdefer doesn't double-free
+            current_level = .empty; // reset so errdefer doesn't double-free
             if (has_unprocessed) {
                 return error.CycleDetected;
             }

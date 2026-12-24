@@ -1334,8 +1334,8 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
     var in_task_outputs: bool = false; // true when inside [tasks.X.outputs] section (v1.79.0)
     var pending_task_name: ?[]const u8 = null; // task name from subsection
     // Buffer for matrix TOML (will be content for task_matrix_raw when main task appears)
-    var pending_matrix_buffer = std.ArrayList(u8).empty;
-    defer pending_matrix_buffer.deinit(allocator);
+    var pending_matrix_buffer: std.Io.Writer.Allocating = .init(allocator);
+    defer pending_matrix_buffer.deinit();
     // Pending env/toolchain from subsections (non-owning slices for env, owned slices for toolchain)
     var pending_env = std.ArrayList([2][]const u8).empty;
     defer pending_env.deinit(allocator);
@@ -3527,11 +3527,11 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
             if (pending_task_name) |ptask| {
                 if (std.mem.eql(u8, current_task.?, ptask)) {
                     // Apply pending matrix data if any
-                    if (pending_matrix_buffer.items.len > 0) {
+                    if (pending_matrix_buffer.written().len > 0) {
                         // Close the inline table
-                        const writer = pending_matrix_buffer.writer(allocator);
+                        const writer = &pending_matrix_buffer.writer;
                         try writer.writeAll(" }");
-                        task_matrix_raw = pending_matrix_buffer.items;
+                        task_matrix_raw = pending_matrix_buffer.written();
                     }
                     // Apply pending env data
                     for (pending_env.items) |env_pair| {
@@ -4453,8 +4453,8 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
             } else if (in_task_matrix) {
                 // Inside [tasks.X.matrix] section (v1.19.0)
                 // Accumulate key=value pairs into pending_matrix_buffer as TOML inline table
-                const writer = pending_matrix_buffer.writer(allocator);
-                if (pending_matrix_buffer.items.len == 0) {
+                const writer = &pending_matrix_buffer.writer;
+                if (pending_matrix_buffer.written().len == 0) {
                     try writer.writeAll("{ ");
                 } else {
                     try writer.writeAll(", ");
