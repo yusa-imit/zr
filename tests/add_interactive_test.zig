@@ -1,19 +1,10 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
-const builtin = @import("builtin");
 
 /// Check if stdout is a TTY (for skipping interactive tests in CI)
 fn isTty() bool {
-    const stdout = std.fs.File.stdout();
-    return switch (builtin.os.tag) {
-        .linux, .macos => std.posix.isatty(stdout.handle),
-        .windows => blk: {
-            const windows = std.os.windows;
-            var mode: windows.DWORD = 0;
-            break :blk windows.kernel32.GetConsoleMode(stdout.handle, &mode) != 0;
-        },
-        else => false,
-    };
+    return std.Io.File.stdout().isTty(io) catch false;
 }
 
 // ---------------------------------------------------------------------------
@@ -57,10 +48,10 @@ test "1000: add task --interactive command is recognized" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Run zr add task --interactive (will fail in non-TTY, but should recognize command)
     var result = try helpers.runZr(allocator, &.{ "add", "task", "--interactive" }, tmp_path);
@@ -76,10 +67,10 @@ test "1001: add workflow --interactive command is recognized" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     var result = try helpers.runZr(allocator, &.{ "add", "workflow", "--interactive" }, tmp_path);
     defer result.deinit();
@@ -97,10 +88,10 @@ test "1002: interactive mode shows graceful fallback in non-TTY" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     var result = try helpers.runZr(allocator, &.{ "add", "task", "--interactive" }, tmp_path);
     defer result.deinit();
@@ -135,7 +126,7 @@ test "1035: form handles missing zr.toml gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // No zr.toml created
@@ -155,10 +146,10 @@ test "1036: form handles corrupted zr.toml gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = "[tasks.build\ncmd = invalid" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "[tasks.build\ncmd = invalid" });
 
     var result = try helpers.runZr(allocator, &.{ "add", "task", "--interactive" }, tmp_path);
     defer result.deinit();
@@ -178,10 +169,10 @@ test "1003: form validates task name is required" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Test that empty task name in input is rejected
     // (Simulate user entering blank name, then validation feedback)
@@ -202,11 +193,11 @@ test "1004: form validates task name uniqueness" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Config already has "build" task
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Try to add task with existing name "build"
     const stdin = "build\necho 'rebuild'\n"; // name=build already exists
@@ -226,10 +217,10 @@ test "1005: form validates command field when provided" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Try to add task with empty command
     const stdin = "mytask\n\n"; // empty command
@@ -248,10 +239,10 @@ test "1006: form validates expression syntax in condition field" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Try to add task with invalid expression in condition
     const stdin = "mytask\necho test\nbuild\ninvalid {{ syntax\n"; // malformed expression
@@ -271,10 +262,10 @@ test "1007: form validates dependency names exist in config" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Try to add task depending on non-existent task
     const stdin = "mytask\necho test\nnonexistent\n"; // nonexistent dependency
@@ -297,10 +288,10 @@ test "1008: form generates correct TOML preview for minimal task" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Input: minimal task (name + command)
     const stdin = "newtask\necho hello\n\n\n"; // name, cmd, no deps, no condition
@@ -323,10 +314,10 @@ test "1009: form generates correct TOML preview for task with all fields" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Input: full task with deps and condition
     const stdin = "fulltest\necho testing\nbuild\nenv.RUN == 'yes'\n";
@@ -349,10 +340,10 @@ test "1010: TOML preview escapes special characters correctly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Input: command with special chars
     const stdin = "escape_test\necho \"hello\\nworld\"\n\n\n";
@@ -375,10 +366,10 @@ test "1011: TOML preview shows before confirmation prompt" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     const stdin = "preview_test\necho preview\n\n\n";
     var result = try helpers.runZrWithStdin(allocator, tmp.dir, &.{ "add", "task", "--interactive" }, stdin);
@@ -394,11 +385,11 @@ test "1012: dependency picker suggests existing tasks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Config has tasks: build, test, deploy
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     const stdin = "mytask\necho mytask\n\n\n"; // no deps, just to load form
     var result = try helpers.runZrWithStdin(allocator, tmp.dir, &.{ "add", "task", "--interactive" }, stdin);
@@ -416,10 +407,10 @@ test "1013: dependency picker allows multiple dependencies" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Input multiple deps separated by comma or space
     const stdin = "mytask\necho mytask\nbuild,test\n\n"; // deps as comma-separated list
@@ -437,7 +428,7 @@ test "1014: dependency picker prevents circular dependencies" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a config that will be used for cycle detection
@@ -451,7 +442,7 @@ test "1014: dependency picker prevents circular dependencies" {
         \\deps = ["a"]
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = cyclic_config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = cyclic_config });
 
     // Try to add another task that would create a cycle
     // For now, test that cycle detection is attempted (validation)
@@ -470,10 +461,10 @@ test "1015: template picker offers common task patterns" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Query for template list (implementation detail may vary)
     // For now, test that --interactive mode at least starts without crashing
@@ -494,10 +485,10 @@ test "1016: template pre-fills form fields with template values" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Select "build" template, then provide task name
     const stdin = "build_task\nzig build\n\n\n"; // name + standard build command
@@ -517,10 +508,10 @@ test "1017: template uses variable substitution (name, language, etc.)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Provide task name; template should substitute {{name}}
     const stdin = "myservice\necho 'Starting {{name}}'\n\n\n";
@@ -540,10 +531,10 @@ test "1018: user can customize template fields after selection" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Apply template but then modify command
     const stdin = "custom_build\nzig build --release\n\n\n"; // override default command
@@ -560,10 +551,10 @@ test "1019: save appends task to zr.toml file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Add task and confirm save (y for save)
     const stdin = "saved_task\necho saved\n\n\ny\n"; // 'y' to confirm save
@@ -573,9 +564,9 @@ test "1019: save appends task to zr.toml file" {
     // After successful save, zr.toml should contain the new task
     // (read file and verify — implementation may differ)
     if (result.exit_code == 0) {
-        var config_file = try tmp.dir.openFile("zr.toml", .{});
-        defer config_file.close();
-        const content = try config_file.readToEndAlloc(allocator, 10 * 1024 * 1024);
+        var config_file = try tmp.dir.openFile(io, "zr.toml", .{});
+        defer config_file.close(io);
+        const content = try helpers.readToEndAlloc(config_file, allocator, 10 * 1024 * 1024);
         defer allocator.free(content);
 
         // New task should be in config
@@ -593,10 +584,10 @@ test "1020: save shows diff preview with additions marked" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     const stdin = "diff_test\necho diff\n\n\n"; // don't confirm save yet
     var result = try helpers.runZrWithStdin(allocator, tmp.dir, &.{ "add", "task", "--interactive" }, stdin);
@@ -615,10 +606,10 @@ test "1021: save validates config after write (re-parses)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Add task with confirm
     const stdin = "validated\necho test\n\n\ny\n";
@@ -636,10 +627,10 @@ test "1022: save handles write errors gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Try to add task
     const stdin = "error_test\necho test\n\n\ny\n";
@@ -659,10 +650,10 @@ test "1023: save creates backup before modifying config" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Add and save task
     const stdin = "backup_test\necho test\n\n\ny\n";
@@ -673,7 +664,12 @@ test "1023: save creates backup before modifying config" {
     try std.testing.expectEqual(@as(u32, 0), result.exit_code);
 
     // Verify the task was added to zr.toml
-    const updated_content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 1024 * 1024);
+    const updated_content = try tmp.dir.readFileAlloc(
+        io,
+        "zr.toml",
+        allocator,
+        .limited(1024 * 1024),
+    );
     defer allocator.free(updated_content);
     try std.testing.expect(std.mem.indexOf(u8, updated_content, "backup_test") != null);
     try std.testing.expect(std.mem.indexOf(u8, updated_content, "echo test") != null);
@@ -686,10 +682,10 @@ test "1024: form shows help or examples for fields" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Test --help option to show field reference
     var result = try helpers.runZr(allocator, &.{ "add", "task", "--interactive", "--help" }, tmp_path);
@@ -705,10 +701,10 @@ test "1025: help examples show expression syntax patterns" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // When form asks for condition, it should provide examples
     // (for text mode, may be in initial prompt or --help)
@@ -724,10 +720,10 @@ test "1026: help documents field types and requirements" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     var result = try helpers.runZr(allocator, &.{ "add", "task", "--help" }, tmp_path);
     defer result.deinit();
@@ -745,10 +741,10 @@ test "1027: form accepts multiline input for command field" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Command with shell operators
     const stdin = "piped\necho hello | wc -l\n\n\n";
@@ -765,10 +761,10 @@ test "1028: save with quick confirm (no diff) option" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Quick save with 'y' confirmation
     const stdin = "quick\necho quick\n\n\ny\n";
@@ -786,10 +782,10 @@ test "1029: cancel action preserves unsaved state or exits cleanly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Provide input, then cancel (via timeout or EOF)
     const stdin = "cancel_test\necho cancel\n\n\nn\n"; // 'n' to cancel save
@@ -807,10 +803,10 @@ test "1030: form preserves completed fields across validation errors" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // User enters name, then invalid deps, form should preserve name
     const stdin = "preserve\necho test\ninvalid_dep\n\n";
@@ -831,10 +827,10 @@ test "1031: form supports multiple dependencies as comma-separated or array synt
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Test array syntax
     const stdin = "multi\necho multi\nbuild,test\n\n";
@@ -854,10 +850,10 @@ test "1032: form allows environment variables as key=value pairs" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Input with env vars (format may vary)
     const stdin = "withenv\necho $MYVAR\n\n\n"; // env would be optional additional input
@@ -876,10 +872,10 @@ test "1033: form allows boolean fields (allow_failure, etc.)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Boolean field input (yes/no or true/false)
     const stdin = "bool_task\necho bool\n\nno\n"; // allow_failure = no
@@ -898,10 +894,10 @@ test "1034: form validates numeric fields (timeout_ms, retry_max)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Attempt numeric input validation
     const stdin = "numeric\necho test\n\n\n";
@@ -917,10 +913,10 @@ test "1037: form handles large input values gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Very long command string
     const stdin = "longcmd\necho 'This is a very long command that tests buffer handling and field size limits in the interactive form. It should not crash or truncate unexpectedly.'\n\n\n";
@@ -936,10 +932,10 @@ test "1038: form handles UTF-8 input correctly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // UTF-8 input
     const stdin = "task_καλημέρα\necho '你好世界'\n\n\n"; // Greek + Chinese characters
@@ -957,10 +953,10 @@ test "1039: workflow builder accepts stage list input" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Workflow with stages
     var result = try helpers.runZr(allocator, &.{ "add", "workflow", "--interactive" }, tmp_path);
@@ -978,10 +974,10 @@ test "1040: workflow builder validates stage task references" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = BASIC_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = BASIC_TOML });
 
     // Try to create workflow with nonexistent task
     const stdin = "mywf\nnonexistent\n";

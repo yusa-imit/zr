@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -40,7 +41,7 @@ test "33000: basic --add-tag TAG — run a task with --add-tag ci, check it succ
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "build", "--add-tag", "ci" }, tmp_path);
@@ -60,7 +61,7 @@ test "33001: multiple --add-tag flags — --add-tag ci --add-tag pr-123, both ta
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "build", "--add-tag", "ci", "--add-tag", "pr-123" }, tmp_path);
@@ -87,7 +88,7 @@ test "33002: --dry-run shows runtime tags — --dry-run --add-tag ci --add-tag e
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "--dry-run", "run", "build", "--add-tag", "ci", "--add-tag", "env-test" }, tmp_path);
@@ -115,7 +116,7 @@ test "33003: tags survive in history — run task with --add-tag mytag, then zr 
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task with --add-tag mytag
@@ -146,7 +147,7 @@ test "33004: multiple --add-tag in history — run with --add-tag a --add-tag b,
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task with two tags
@@ -177,7 +178,7 @@ test "33005: no tags = normal behavior — running without --add-tag produces no
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task without --add-tag
@@ -205,7 +206,7 @@ test "33006: --last-run-tags shows runtime tags in list — run build with --add
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task with --add-tag ci
@@ -234,7 +235,7 @@ test "33007: --last-run-tags without prior tagged runs shows no tags — clean r
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task without any tags
@@ -262,7 +263,7 @@ test "33008: zr history --tag ci filters to only tagged runs" {
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with --add-tag ci
@@ -292,7 +293,7 @@ test "33009: zr history --tag with no matching runs shows empty" {
     const config = try writeTmpConfig(allocator, tmp.dir, SIMPLE_TASK_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run without any tag

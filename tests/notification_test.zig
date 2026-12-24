@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -59,7 +60,7 @@ test "12000: task with notify = true parses without error" {
     const config = try writeTmpConfig(allocator, tmp.dir, BASIC_NOTIFICATION_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -77,7 +78,7 @@ test "12001: notify_on = 'failure' parses correctly" {
     const config = try writeTmpConfig(allocator, tmp.dir, NOTIFY_ON_FAILURE_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -95,7 +96,7 @@ test "12002: notify_on = 'success' parses correctly" {
     const config = try writeTmpConfig(allocator, tmp.dir, NOTIFY_ON_SUCCESS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -110,7 +111,7 @@ test "12003: --notify flag is accepted by CLI" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Test that --notify flag is recognized (it should be a valid flag, not "unknown flag")
@@ -133,7 +134,7 @@ test "12004: notify_title parses correctly" {
     const config = try writeTmpConfig(allocator, tmp.dir, NOTIFY_WITH_TITLE_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -151,7 +152,7 @@ test "12005: task with notify = true executes its command successfully" {
     const config = try writeTmpConfig(allocator, tmp.dir, BASIC_NOTIFICATION_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run the task (not just validate) — the notification flag should not prevent execution
@@ -178,7 +179,7 @@ test "12006: failing task with notify_on = 'failure' still propagates exit code"
     const config = try writeTmpConfig(allocator, tmp.dir, failing_notify_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // A failing task with notification enabled should still fail (exit code != 0)
@@ -197,7 +198,7 @@ test "12007: --notify flag does not change task exit code" {
     const config = try writeTmpConfig(allocator, tmp.dir, BASIC_NOTIFICATION_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // With --notify flag, successful task still succeeds

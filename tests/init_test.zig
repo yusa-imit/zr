@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 
@@ -7,7 +8,7 @@ test "3: init creates zr.toml" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{"init"}, tmp_path);
@@ -15,7 +16,7 @@ test "3: init creates zr.toml" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify zr.toml was created
-    tmp.dir.access("zr.toml", .{}) catch {
+    tmp.dir.access(io, "zr.toml", .{}) catch {
         return error.TestUnexpectedResult;
     };
 }
@@ -26,9 +27,9 @@ test "4: init refuses overwrite" {
     defer tmp.cleanup();
 
     // Create existing zr.toml
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = "existing" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "existing" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{"init"}, tmp_path);
@@ -41,13 +42,13 @@ test "163: init with existing config refuses overwrite" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create existing zr.toml
-    const existing = try tmp.dir.createFile("zr.toml", .{});
-    defer existing.close();
-    try existing.writeAll("[tasks.old]\ncmd = \"echo old\"\n");
+    const existing = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer existing.close(io);
+    try existing.writeStreamingAll(io, "[tasks.old]\ncmd = \"echo old\"\n");
 
     var result = try runZr(allocator, &.{ "init" }, tmp_path);
     defer result.deinit();
@@ -61,7 +62,7 @@ test "626: init with existing file shows helpful error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create existing zr.toml
@@ -70,7 +71,7 @@ test "626: init with existing file shows helpful error" {
         \\cmd = "echo existing"
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = existing_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = existing_toml });
 
     // Try init (without --force which isn't implemented)
     var result = try runZr(allocator, &.{ "init" }, tmp_path);
@@ -86,7 +87,7 @@ test "698: init with custom --config path creates file at specified location" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const custom_path = try std.fmt.allocPrint(allocator, "{s}/custom.toml", .{tmp_path});
@@ -105,7 +106,7 @@ test "736: init --detect with no languages detected uses default template" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "init", "--detect" }, tmp_path);
@@ -113,12 +114,12 @@ test "736: init --detect with no languages detected uses default template" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Should create zr.toml
-    tmp.dir.access("zr.toml", .{}) catch {
+    tmp.dir.access(io, "zr.toml", .{}) catch {
         return error.TestUnexpectedResult;
     };
 
     // Read content and verify it contains fallback tasks
-    const content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 16 * 1024);
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(16 * 1024));
     defer allocator.free(content);
     try std.testing.expect(std.mem.indexOf(u8, content, "auto-generated") != null or std.mem.indexOf(u8, content, "[tasks.build]") != null);
 }
@@ -128,7 +129,7 @@ test "737: init --detect with Node.js project auto-generates npm scripts" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a package.json with some scripts
@@ -143,7 +144,7 @@ test "737: init --detect with Node.js project auto-generates npm scripts" {
         \\}
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = package_json });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = package_json });
 
     var result = try runZr(allocator, &.{ "init", "--detect" }, tmp_path);
     defer result.deinit();
@@ -155,7 +156,7 @@ test "737: init --detect with Node.js project auto-generates npm scripts" {
         std.mem.indexOf(u8, result.stdout, "Detecting") != null);
 
     // Read generated config
-    const content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 16 * 1024);
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(16 * 1024));
     defer allocator.free(content);
 
     // Should contain npm scripts as tasks
@@ -168,12 +169,12 @@ test "738: init --detect with Python project auto-detects requirements.txt" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create Python project files
-    try tmp.dir.writeFile(.{ .sub_path = "requirements.txt", .data = "pytest\nflake8\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "setup.py", .data = "# setup\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "requirements.txt", .data = "pytest\nflake8\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "setup.py", .data = "# setup\n" });
 
     var result = try runZr(allocator, &.{ "init", "--detect" }, tmp_path);
     defer result.deinit();
@@ -186,7 +187,7 @@ test "738: init --detect with Python project auto-detects requirements.txt" {
         std.mem.indexOf(u8, output, "Detecting") != null);
 
     // Should create config
-    tmp.dir.access("zr.toml", .{}) catch {
+    tmp.dir.access(io, "zr.toml", .{}) catch {
         return error.TestUnexpectedResult;
     };
 }
@@ -196,12 +197,12 @@ test "739: init --detect with multiple languages shows all detected" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create both Node and Python files
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = "{\"name\":\"test\"}\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "requirements.txt", .data = "pytest\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = "{\"name\":\"test\"}\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "requirements.txt", .data = "pytest\n" });
 
     var result = try runZr(allocator, &.{ "init", "--detect" }, tmp_path);
     defer result.deinit();
@@ -212,7 +213,7 @@ test "739: init --detect with multiple languages shows all detected" {
     try std.testing.expect(output.len > 0);
 
     // Should create config
-    tmp.dir.access("zr.toml", .{}) catch {
+    tmp.dir.access(io, "zr.toml", .{}) catch {
         return error.TestUnexpectedResult;
     };
 }
@@ -222,11 +223,11 @@ test "740: init --detect refuses to overwrite existing config" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create existing config
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = "[tasks.old]\ncmd = \"old\"\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "[tasks.old]\ncmd = \"old\"\n" });
 
     var result = try runZr(allocator, &.{ "init", "--detect" }, tmp_path);
     defer result.deinit();
@@ -241,7 +242,7 @@ test "741: init --from-make converts Makefile to zr.toml" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a Makefile with common patterns
@@ -249,14 +250,14 @@ test "741: init --from-make converts Makefile to zr.toml" {
         "build:\n\tgo build -o app cmd/main.go\n\n" ++
         "test: build\n\tgo test ./...\n\n" ++
         "clean:\n\trm -rf app dist/\n";
-    try tmp.dir.writeFile(.{ .sub_path = "Makefile", .data = makefile_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Makefile", .data = makefile_content });
 
     var result = try runZr(allocator, &.{ "init", "--from-make" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify zr.toml was created
-    const content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 16 * 1024);
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(16 * 1024));
     defer allocator.free(content);
 
     // Check for migrated tasks
@@ -273,7 +274,7 @@ test "742: init --from-just converts justfile to zr.toml" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a justfile
@@ -291,14 +292,14 @@ test "742: init --from-just converts justfile to zr.toml" {
         \\    cargo clean
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "justfile", .data = justfile_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "justfile", .data = justfile_content });
 
     var result = try runZr(allocator, &.{ "init", "--from-just" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify zr.toml was created
-    const content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 16 * 1024);
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(16 * 1024));
     defer allocator.free(content);
 
     // Check for migrated tasks
@@ -315,7 +316,7 @@ test "743: init --from-task converts Taskfile.yml to zr.toml" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a Taskfile.yml
@@ -340,14 +341,14 @@ test "743: init --from-task converts Taskfile.yml to zr.toml" {
         \\    cmd: rm -rf dist/
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "Taskfile.yml", .data = taskfile_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Taskfile.yml", .data = taskfile_content });
 
     var result = try runZr(allocator, &.{ "init", "--from-task" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify zr.toml was created
-    const content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 16 * 1024);
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(16 * 1024));
     defer allocator.free(content);
 
     // Check for migrated tasks
@@ -365,7 +366,7 @@ test "744: init --from-make without Makefile shows error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "init", "--from-make" }, tmp_path);
@@ -381,7 +382,7 @@ test "745: init --from-just without justfile shows error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "init", "--from-just" }, tmp_path);
@@ -397,7 +398,7 @@ test "746: init --from-task without Taskfile.yml shows error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "init", "--from-task" }, tmp_path);
@@ -413,7 +414,7 @@ test "10100: init --from-npm converts package.json scripts to zr.toml" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a package.json with scripts
@@ -427,14 +428,14 @@ test "10100: init --from-npm converts package.json scripts to zr.toml" {
         \\  }
         \\}
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = package_json_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = package_json_content });
 
     var result = try runZr(allocator, &.{ "init", "--from-npm" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify zr.toml was created
-    const content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 16 * 1024);
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(16 * 1024));
     defer allocator.free(content);
 
     // Check for migrated tasks
@@ -451,7 +452,7 @@ test "10101: init --from-npm handles pre/post hooks as dependencies" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create package.json with pre/post hooks
@@ -464,14 +465,14 @@ test "10101: init --from-npm handles pre/post hooks as dependencies" {
         \\  }
         \\}
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = package_json_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = package_json_content });
 
     var result = try runZr(allocator, &.{ "init", "--from-npm" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify dependencies
-    const content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 16 * 1024);
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(16 * 1024));
     defer allocator.free(content);
 
     // Build should depend on prebuild
@@ -485,7 +486,7 @@ test "10102: init --from-npm detects npm run dependencies" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create package.json with npm run patterns
@@ -498,14 +499,14 @@ test "10102: init --from-npm detects npm run dependencies" {
         \\  }
         \\}
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = package_json_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = package_json_content });
 
     var result = try runZr(allocator, &.{ "init", "--from-npm" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify dependency detection
-    const content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 16 * 1024);
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(16 * 1024));
     defer allocator.free(content);
 
     // Build should have detected clean and compile as dependencies
@@ -518,7 +519,7 @@ test "10103: init --from-npm without package.json shows error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "init", "--from-npm" }, tmp_path);
@@ -534,7 +535,7 @@ test "10104: init --from-npm with empty package.json creates minimal config" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create empty package.json (no scripts)
@@ -543,14 +544,14 @@ test "10104: init --from-npm with empty package.json creates minimal config" {
         \\  "name": "my-app"
         \\}
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = package_json_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = package_json_content });
 
     var result = try runZr(allocator, &.{ "init", "--from-npm" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Should create minimal config
-    const content = try tmp.dir.readFileAlloc(allocator, "zr.toml", 16 * 1024);
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(16 * 1024));
     defer allocator.free(content);
 
     try std.testing.expect(std.mem.indexOf(u8, content, "# zr.toml") != null);
@@ -562,7 +563,7 @@ test "10105: init --from-npm --dry-run previews without creating file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create test package.json
@@ -575,7 +576,7 @@ test "10105: init --from-npm --dry-run previews without creating file" {
         \\  }
         \\}
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = package_json_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = package_json_content });
 
     var result = try runZr(allocator, &.{ "init", "--from-npm", "--dry-run" }, tmp_path);
     defer result.deinit();
@@ -588,7 +589,7 @@ test "10105: init --from-npm --dry-run previews without creating file" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "[tasks.test]") != null);
 
     // Should NOT create zr.toml
-    tmp.dir.access("zr.toml", .{}) catch |err| {
+    tmp.dir.access(io, "zr.toml", .{}) catch |err| {
         try std.testing.expectEqual(error.FileNotFound, err);
         return;
     };
@@ -600,7 +601,7 @@ test "10106: init --from-make displays migration report" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create test Makefile
@@ -619,7 +620,7 @@ test "10106: init --from-make displays migration report" {
         ++ "\t" ++
         \\rm -rf app
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "Makefile", .data = makefile_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "Makefile", .data = makefile_content });
 
     var result = try runZr(allocator, &.{ "init", "--from-make" }, tmp_path);
     defer result.deinit();
@@ -639,7 +640,7 @@ test "10107: init --from-just --dry-run shows preview with report" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create test justfile
@@ -650,7 +651,7 @@ test "10107: init --from-just --dry-run shows preview with report" {
         \\test: build
         \\    cargo test
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "justfile", .data = justfile_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "justfile", .data = justfile_content });
 
     var result = try runZr(allocator, &.{ "init", "--from-just", "--dry-run" }, tmp_path);
     defer result.deinit();
@@ -662,7 +663,7 @@ test "10107: init --from-just --dry-run shows preview with report" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "[tasks.build]") != null);
 
     // Should NOT create zr.toml
-    tmp.dir.access("zr.toml", .{}) catch |err| {
+    tmp.dir.access(io, "zr.toml", .{}) catch |err| {
         try std.testing.expectEqual(error.FileNotFound, err);
         return;
     };
@@ -674,7 +675,7 @@ test "init: --help shows usage without running init" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // No zr.toml exists — if --help incorrectly runs init, it would create one
@@ -690,7 +691,7 @@ test "init: --help shows usage without running init" {
     try std.testing.expect(std.mem.indexOf(u8, output, "init") != null);
 
     // Must NOT create zr.toml
-    tmp.dir.access("zr.toml", .{}) catch |err| {
+    tmp.dir.access(io, "zr.toml", .{}) catch |err| {
         try std.testing.expectEqual(error.FileNotFound, err);
         return;
     };

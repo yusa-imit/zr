@@ -5,6 +5,8 @@
 /// TUI implementations.
 
 const std = @import("std");
+const win32 = @import("../util/win32.zig");
+const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const sailor = @import("sailor");
 const mouse = sailor.tui.mouse;
@@ -137,23 +139,23 @@ pub const DoubleClickDetector = struct {
 /// Terminal state for non-blocking input
 const TerminalState = if (IS_POSIX) struct {
     original: std.posix.termios,
-    stdin: std.fs.File,
+    stdin: std.Io.File,
 } else struct {
-    stdin: std.fs.File,
+    stdin: std.Io.File,
     original_mode: DWORD,
     timeout_ms: u64,
 };
 
 /// Enter non-blocking mode with timeout.
 /// Returns state that must be restored with leaveNonBlockingMode().
-fn enterNonBlockingMode(stdin: std.fs.File, timeout_ms: u64) !TerminalState {
+fn enterNonBlockingMode(stdin: std.Io.File, timeout_ms: u64) !TerminalState {
     if (comptime IS_POSIX) {
         const original = try std.posix.tcgetattr(stdin.handle);
         var raw = original;
 
         // Non-blocking read with timeout
-        raw.cc[@intFromEnum(std.posix.V.MIN)] = 0; // Don't wait for any characters
-        raw.cc[@intFromEnum(std.posix.V.TIME)] = @intCast(@min(255, (timeout_ms + 99) / 100)); // Convert ms to deciseconds (tenths of a second)
+        raw.cc[@backingInt(std.posix.V.MIN)] = 0; // Don't wait for any characters
+        raw.cc[@backingInt(std.posix.V.TIME)] = @intCast(@min(255, (timeout_ms + 99) / 100)); // Convert ms to deciseconds (tenths of a second)
 
         try std.posix.tcsetattr(stdin.handle, .NOW, raw);
         return .{ .original = original, .stdin = stdin };
@@ -162,8 +164,7 @@ fn enterNonBlockingMode(stdin: std.fs.File, timeout_ms: u64) !TerminalState {
         var original_mode: DWORD = 0;
         const handle = stdin.handle;
 
-        const kernel32 = windows.kernel32;
-        if (kernel32.GetConsoleMode(handle, &original_mode) == 0) {
+        if (win32.GetConsoleMode(handle, &original_mode) == 0) {
             return error.GetConsoleModeFailure;
         }
 
@@ -172,7 +173,7 @@ fn enterNonBlockingMode(stdin: std.fs.File, timeout_ms: u64) !TerminalState {
         const ENABLE_EXTENDED_FLAGS: DWORD = 0x0080;
         const new_mode = original_mode | ENABLE_MOUSE_INPUT | ENABLE_EXTENDED_FLAGS;
 
-        if (kernel32.SetConsoleMode(handle, new_mode) == 0) {
+        if (win32.SetConsoleMode(handle, new_mode) == 0) {
             return error.SetConsoleModeFailure;
         }
 
@@ -185,30 +186,28 @@ fn leaveNonBlockingMode(state: TerminalState) void {
     if (comptime IS_POSIX) {
         std.posix.tcsetattr(state.stdin.handle, .NOW, state.original) catch {};
     } else {
-        const kernel32 = windows.kernel32;
-        _ = kernel32.SetConsoleMode(state.stdin.handle, state.original_mode);
+        _ = win32.SetConsoleMode(state.stdin.handle, state.original_mode);
     }
 }
 
 /// Read a single byte from stdin without blocking (POSIX version).
 /// Returns null on timeout, EOF, or error.
-fn readBytePosix(stdin: std.fs.File) ?u8 {
+fn readBytePosix(io: std.Io, stdin: std.Io.File) ?u8 {
     var buf: [1]u8 = undefined;
-    const n = stdin.read(&buf) catch return null;
+    const n = fs_util.read(io, stdin, &buf) catch return null;
     if (n == 0) return null;
     return buf[0];
 }
 
 /// Read a single byte from stdin with timeout (Windows version).
 /// Returns null on timeout, EOF, or error.
-fn readByteWindows(stdin: std.fs.File, timeout_ms: u64) ?u8 {
+fn readByteWindows(stdin: std.Io.File, timeout_ms: u64) ?u8 {
     const handle = stdin.handle;
-    const kernel32 = windows.kernel32;
 
     // Wait for input with timeout
     const WAIT_OBJECT_0: DWORD = 0;
     const WAIT_TIMEOUT: DWORD = 0x00000102;
-    const wait_result = kernel32.WaitForSingleObject(handle, @intCast(timeout_ms));
+    const wait_result = win32.WaitForSingleObject(handle, @intCast(timeout_ms));
 
     if (wait_result == WAIT_TIMEOUT) {
         return null; // Timeout
@@ -220,9 +219,9 @@ fn readByteWindows(stdin: std.fs.File, timeout_ms: u64) ?u8 {
 
     // Check if input is available
     var events_read: DWORD = 0;
-    var input_record: windows.INPUT_RECORD = undefined;
+    var input_record: win32.INPUT_RECORD = undefined;
 
-    if (kernel32.PeekConsoleInputW(handle, @ptrCast(&input_record), 1, &events_read) == 0) {
+    if (win32.PeekConsoleInputW(handle, @ptrCast(&input_record), 1, &events_read) == 0) {
         return null;
     }
 
@@ -231,7 +230,7 @@ fn readByteWindows(stdin: std.fs.File, timeout_ms: u64) ?u8 {
     }
 
     // Read the input record
-    if (kernel32.ReadConsoleInputW(handle, @ptrCast(&input_record), 1, &events_read) == 0) {
+    if (win32.ReadConsoleInputW(handle, @ptrCast(&input_record), 1, &events_read) == 0) {
         return null;
     }
 
@@ -250,9 +249,9 @@ fn readByteWindows(stdin: std.fs.File, timeout_ms: u64) ?u8 {
 
 /// Read a single byte from stdin without blocking.
 /// Returns null on timeout, EOF, or error.
-fn readByte(stdin: std.fs.File, timeout_ms: u64) ?u8 {
+fn readByte(io: std.Io, stdin: std.Io.File, timeout_ms: u64) ?u8 {
     if (comptime IS_POSIX) {
-        return readBytePosix(stdin);
+        return readBytePosix(io, stdin);
     } else {
         return readByteWindows(stdin, timeout_ms);
     }
@@ -267,21 +266,30 @@ fn tryParseMouse(seq: []const u8) ?mouse.MouseEvent {
 /// Read and parse the next input event from stdin.
 /// Handles both keyboard input and mouse events (SGR format).
 /// Blocks until an event is available or returns .none on timeout.
-pub fn pollInput(allocator: std.mem.Allocator, stdin: std.fs.File, timeout_ms: u64) !InputEvent {
+pub fn pollInput(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    stdin: std.Io.File,
+    timeout_ms: u64,
+) !InputEvent {
     _ = allocator;
 
     // Enter non-blocking mode with timeout
     const state = try enterNonBlockingMode(stdin, timeout_ms);
     defer leaveNonBlockingMode(state);
 
-    const byte = readByte(stdin, timeout_ms) orelse return .none;
+    const byte = readByte(io, stdin, timeout_ms) orelse return .none;
 
     // Check for escape sequence (both keyboard and mouse)
     if (byte == 0x1b) {
-        const b2 = readByte(stdin, timeout_ms) orelse return .{ .keyboard = .{ .code = 0x1b } };
+        const b2 = readByte(io, stdin, timeout_ms) orelse return .{ .keyboard = .{ .code = 0x1b } };
 
         if (b2 == '[') {
-            const b3 = readByte(stdin, timeout_ms) orelse return .{ .keyboard = .{ .code = 0x1b } };
+            const b3 = readByte(
+                io,
+                stdin,
+                timeout_ms,
+            ) orelse return .{ .keyboard = .{ .code = 0x1b } };
 
             // Check if this might be a mouse event (SGR format starts with '<')
             if (b3 == '<') {
@@ -291,7 +299,7 @@ pub fn pollInput(allocator: std.mem.Allocator, stdin: std.fs.File, timeout_ms: u
                 var seq_len: usize = 1;
 
                 while (seq_len < seq_buf.len) {
-                    const next_byte = readByte(stdin, timeout_ms) orelse break;
+                    const next_byte = readByte(io, stdin, timeout_ms) orelse break;
                     seq_buf[seq_len] = next_byte;
                     seq_len += 1;
 

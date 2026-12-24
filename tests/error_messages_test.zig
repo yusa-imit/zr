@@ -1,6 +1,7 @@
 /// Integration tests for error message quality and consistency.
 /// Verifies that error codes, hints, and suggestions appear in actual CLI output.
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 
 const expect = std.testing.expect;
@@ -85,7 +86,7 @@ test "task not found: lists available tasks" {
     );
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try helpers.runZr(allocator, &.{ "run", "unknown-task" }, tmp_path);
@@ -113,7 +114,7 @@ test "error messages: include actionable hints" {
     );
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try helpers.runZr(allocator, &.{ "run", "missing" }, tmp_path);

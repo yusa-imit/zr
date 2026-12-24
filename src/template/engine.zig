@@ -32,7 +32,7 @@ pub const Engine = struct {
     /// Render template content with variable substitution
     /// Returns allocated string that caller must free
     pub fn render(self: *Engine, template: []const u8) ![]const u8 {
-        var result = std.ArrayList(u8){};
+        var result = std.ArrayList(u8).empty;
         errdefer result.deinit(self.allocator);
 
         var i: usize = 0;

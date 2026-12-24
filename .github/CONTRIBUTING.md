@@ -8,7 +8,7 @@ Thank you for your interest in contributing to **zr**! This guide will help you 
 
 ### Prerequisites
 
-- **Zig 0.15.2**: Download from [ziglang.org/download](https://ziglang.org/download/)
+- **Zig 0.17.1**: Download from [ziglang.org/download](https://ziglang.org/download/)
 - **Git**: For version control
 - **GitHub Account**: For pull requests
 

@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const registry = @import("../lang/registry.zig");
@@ -65,14 +66,15 @@ fn generateMigrationReport(
 
 /// Generate zr.toml content from detected languages
 fn generateConfigFromDetected(
+    io: std.Io,
     allocator: std.mem.Allocator,
     detected: []const registry.DetectedLanguage,
     dir_path: []const u8,
 ) ![]const u8 {
-    var buf = std.ArrayList(u8){};
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    const writer = buf.writer(allocator);
+    const writer = &buf.writer;
 
     // Header
     try writer.writeAll(
@@ -88,14 +90,14 @@ fn generateConfigFromDetected(
     // Collect all tasks from all detected languages, deduplicating by name.
     // When multiple providers (e.g. node + bun) detect the same script name,
     // keep only the first occurrence so the generated TOML has no duplicate keys.
-    var all_tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var all_tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     defer all_tasks.deinit(allocator);
     var seen_names = std.StringHashMap(void).init(allocator);
     defer seen_names.deinit();
 
     for (detected) |lang| {
         if (lang.provider.extractTasks) |extract_fn| {
-            const tasks = try extract_fn(allocator, dir_path);
+            const tasks = try extract_fn(io, allocator, dir_path);
             defer allocator.free(tasks); // Free the slice wrapper only
             for (tasks) |task| {
                 if (seen_names.contains(task.name)) {
@@ -145,7 +147,7 @@ fn generateConfigFromDetected(
         );
     }
 
-    return try buf.toOwnedSlice(allocator);
+    return try buf.toOwnedSlice();
 }
 
 pub const INIT_TEMPLATE =
@@ -182,8 +184,9 @@ pub const MigrateMode = enum {
 };
 
 pub fn cmdInit(
+    io: std.Io,
     allocator: std.mem.Allocator,
-    dir: std.fs.Dir,
+    dir: std.Io.Dir,
     detect_mode: bool,
     migrate_mode: MigrateMode,
     dry_run: bool,
@@ -193,19 +196,26 @@ pub fn cmdInit(
 ) !u8 {
     // Check whether the config already exists.
     const exists: bool = blk: {
-        dir.access(common.CONFIG_FILE, .{}) catch |err| {
+        dir.access(io, common.CONFIG_FILE, .{}) catch |err| {
             if (err == error.FileNotFound) break :blk false;
-            try color.printError(err_writer, use_color,
-                "init: Cannot check for existing config: {s}\n", .{@errorName(err)});
+            try color.printError(
+                err_writer,
+                use_color,
+                "init: Cannot check for existing config: {s}\n",
+                .{@errorName(err)},
+            );
             return 1;
         };
         break :blk true;
     };
 
     if (exists) {
-        try color.printError(err_writer, use_color,
+        try color.printError(
+            err_writer,
+            use_color,
             "init: {s} already exists\n\n  Hint: Remove it first or edit it directly\n",
-            .{common.CONFIG_FILE});
+            .{common.CONFIG_FILE},
+        );
         return 1;
     }
 
@@ -222,21 +232,25 @@ pub fn cmdInit(
 
         // Check if source file exists
         var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const source_path = dir.realpath(source_file, &path_buf) catch |err| {
-            try color.printError(err_writer, use_color,
+        const source_path_len = dir.realPathFile(io, source_file, &path_buf) catch |err| {
+            try color.printError(
+                err_writer,
+                use_color,
                 "init: {s} not found: {s}\n\n  Hint: Run this command from a directory containing {s}\n",
-                .{ source_file, @errorName(err), source_file });
+                .{ source_file, @errorName(err), source_file },
+            );
             return 1;
         };
+        const source_path = path_buf[0..source_path_len];
 
         try color.printInfo(w, use_color, "Migrating from {s}...\n", .{source_file});
 
         const migrated = switch (migrate_mode) {
             .none => unreachable,
-            .npm => try npm_migrate.parseToZrToml(allocator, source_path),
-            .makefile => try makefile_migrate.parseToZrToml(allocator, source_path),
-            .justfile => try justfile_migrate.parseToZrToml(allocator, source_path),
-            .taskfile => try taskfile_migrate.parseToZrToml(allocator, source_path),
+            .npm => try npm_migrate.parseToZrToml(io, allocator, source_path),
+            .makefile => try makefile_migrate.parseToZrToml(io, allocator, source_path),
+            .justfile => try justfile_migrate.parseToZrToml(io, allocator, source_path),
+            .taskfile => try taskfile_migrate.parseToZrToml(io, allocator, source_path),
         };
 
         // Generate and display migration report
@@ -255,10 +269,10 @@ pub fn cmdInit(
 
         // Get current directory path
         var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const cwd_path = try dir.realpath(".", &path_buf);
+        const cwd_path = path_buf[0..try dir.realPathFile(io, ".", &path_buf)];
 
         // Detect languages
-        const detected = try registry.detectProjectLanguages(allocator, cwd_path);
+        const detected = try registry.detectProjectLanguages(io, allocator, cwd_path);
         defer {
             for (detected) |*lang| {
                 var lang_copy = lang.*;
@@ -270,7 +284,7 @@ pub fn cmdInit(
         if (detected.len == 0) {
             try color.printDim(w, use_color, "No languages detected. Using default template.\n\n", .{});
             // Need to allocate a copy since we'll free it later
-            const fallback = try generateConfigFromDetected(allocator, &.{}, cwd_path);
+            const fallback = try generateConfigFromDetected(io, allocator, &.{}, cwd_path);
             break :blk fallback;
         }
 
@@ -287,7 +301,7 @@ pub fn cmdInit(
         try w.print("\n", .{});
 
         // Generate config from detected languages
-        const generated = try generateConfigFromDetected(allocator, detected, cwd_path);
+        const generated = try generateConfigFromDetected(io, allocator, detected, cwd_path);
         break :blk generated;
     } else INIT_TEMPLATE;
 
@@ -303,21 +317,29 @@ pub fn cmdInit(
     }
 
     // Create the config file exclusively (won't overwrite).
-    const file = dir.createFile(common.CONFIG_FILE, .{ .exclusive = true }) catch |cerr| {
-        try color.printError(err_writer, use_color,
-            "init: Failed to create {s}: {s}\n", .{ common.CONFIG_FILE, @errorName(cerr) });
+    const file = dir.createFile(io, common.CONFIG_FILE, .{ .exclusive = true }) catch |cerr| {
+        try color.printError(
+            err_writer,
+            use_color,
+            "init: Failed to create {s}: {s}\n",
+            .{ common.CONFIG_FILE, @errorName(cerr) },
+        );
         return 1;
     };
 
     // Write template. On failure, delete the partial file so the user can retry.
-    file.writeAll(template) catch |werr| {
-        file.close();
-        dir.deleteFile(common.CONFIG_FILE) catch {};
-        try color.printError(err_writer, use_color,
-            "init: Failed to write {s}: {s}\n", .{ common.CONFIG_FILE, @errorName(werr) });
+    file.writeStreamingAll(io, template) catch |werr| {
+        file.close(io);
+        dir.deleteFile(io, common.CONFIG_FILE) catch {};
+        try color.printError(
+            err_writer,
+            use_color,
+            "init: Failed to write {s}: {s}\n",
+            .{ common.CONFIG_FILE, @errorName(werr) },
+        );
         return 1;
     };
-    file.close();
+    file.close(io);
 
     try color.printSuccess(w, use_color, "Created {s}\n", .{common.CONFIG_FILE});
     try color.printDim(w, use_color,
@@ -327,27 +349,34 @@ pub fn cmdInit(
 }
 
 test "cmdInit creates zr.toml in empty directory" {
+    const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     // First call: should create the file (no detect mode, no migrate mode).
-    const code1 = try cmdInit(std.testing.allocator, tmp.dir, false, .none, false, &out_w.interface, &err_w.interface, false);
+    const code1 = try cmdInit(io, std.testing.allocator, tmp.dir, false, .none, false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code1);
 
     // Verify file exists and contains expected content.
-    const content = try tmp.dir.readFileAlloc(std.testing.allocator, common.CONFIG_FILE, 4096);
+    const content = try fs_util.readFileAlloc(
+        io,
+        tmp.dir,
+        std.testing.allocator,
+        common.CONFIG_FILE,
+        4096,
+    );
     defer std.testing.allocator.free(content);
     try std.testing.expect(std.mem.indexOf(u8, content, "[tasks.") != null);
     try std.testing.expect(std.mem.indexOf(u8, content, "hello") != null);
 
     // Second call: should refuse to overwrite.
-    const code2 = try cmdInit(std.testing.allocator, tmp.dir, false, .none, false, &out_w.interface, &err_w.interface, false);
+    const code2 = try cmdInit(io, std.testing.allocator, tmp.dir, false, .none, false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code2);
 }

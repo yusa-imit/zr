@@ -20,7 +20,7 @@ const collector = @import("../analytics/collector.zig");
 const color = @import("../output/color.zig");
 
 /// Entry point for `zr analytics --tui` command
-pub fn cmdAnalyticsTui(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+pub fn cmdAnalyticsTui(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
     var limit: ?usize = null;
 
     // Parse flags
@@ -48,7 +48,7 @@ pub fn cmdAnalyticsTui(allocator: std.mem.Allocator, args: []const []const u8, w
     }
 
     // Collect analytics data
-    var report = collector.collectAnalytics(allocator, limit) catch |err| {
+    var report = collector.collectAnalytics(io, allocator, limit) catch |err| {
         try ew.print("✗ [Analytics]: failed to collect analytics: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -60,13 +60,13 @@ pub fn cmdAnalyticsTui(allocator: std.mem.Allocator, args: []const []const u8, w
     }
 
     // Render dashboard to stdout
-    try renderDashboard(allocator, &report);
+    try renderDashboard(io, allocator, &report);
 
     return 0;
 }
 
 /// Render the analytics dashboard to stdout
-fn renderDashboard(allocator: std.mem.Allocator, report: *types.AnalyticsReport) !void {
+fn renderDashboard(io: std.Io, allocator: std.mem.Allocator, report: *types.AnalyticsReport) !void {
     const screen_width: u16 = 120;
     const screen_height: u16 = 40;
 
@@ -99,7 +99,7 @@ fn renderDashboard(allocator: std.mem.Allocator, report: *types.AnalyticsReport)
     renderFooter(&buf, rects[2]);
 
     // Flush to stdout
-    const stdout = std.fs.File.stdout();
+    const stdout = std.Io.File.stdout();
 
     // Render buffer to stdout
     for (0..buf.height) |y| {
@@ -109,18 +109,18 @@ fn renderDashboard(allocator: std.mem.Allocator, report: *types.AnalyticsReport)
                     // Handle UTF-8 characters properly
                     var utf8_buf: [4]u8 = undefined;
                     const len = std.unicode.utf8Encode(@as(u21, @intCast(cell.char)), &utf8_buf) catch {
-                        _ = try stdout.write("?");
+                        _ = try stdout.writeStreamingAll(io, "?");
                         continue;
                     };
-                    _ = try stdout.write(utf8_buf[0..len]);
+                    _ = try stdout.writeStreamingAll(io, utf8_buf[0..len]);
                 } else {
-                    _ = try stdout.write(" ");
+                    _ = try stdout.writeStreamingAll(io, " ");
                 }
             } else {
-                _ = try stdout.write(" ");
+                _ = try stdout.writeStreamingAll(io, " ");
             }
         }
-        _ = try stdout.write("\n");
+        _ = try stdout.writeStreamingAll(io, "\n");
     }
 }
 
@@ -174,7 +174,7 @@ fn renderCharts(allocator: std.mem.Allocator, buffer: *stui.Buffer, area: stui.R
 /// Render task duration histogram
 fn renderHistogram(allocator: std.mem.Allocator, buffer: *stui.Buffer, area: stui.Rect, report: *types.AnalyticsReport) !void {
     // Create duration bins (0-100ms, 100-500ms, 500-1s, 1-5s, 5s+)
-    var bins = std.ArrayList(stui.widgets.Histogram.Bin){};
+    var bins = std.ArrayList(stui.widgets.Histogram.Bin).empty;
     defer bins.deinit(allocator);
 
     var counts = [_]u64{ 0, 0, 0, 0, 0 };
@@ -210,9 +210,9 @@ fn renderHistogram(allocator: std.mem.Allocator, buffer: *stui.Buffer, area: stu
 /// Render time series chart for build time trends
 fn renderTimeSeriesChart(allocator: std.mem.Allocator, buffer: *stui.Buffer, area: stui.Rect, report: *types.AnalyticsReport) !void {
     // Extract timestamps and durations from execution history
-    var timestamps = std.ArrayList(i64){};
+    var timestamps = std.ArrayList(i64).empty;
     defer timestamps.deinit(allocator);
-    var values = std.ArrayList(f64){};
+    var values = std.ArrayList(f64).empty;
     defer values.deinit(allocator);
 
     // Use the last 50 executions for the trend line
@@ -239,7 +239,7 @@ fn renderTimeSeriesChart(allocator: std.mem.Allocator, buffer: *stui.Buffer, are
 /// Render scatter plot for cache hit rate vs build time
 fn renderScatterPlot(allocator: std.mem.Allocator, buffer: *stui.Buffer, area: stui.Rect, report: *types.AnalyticsReport) !void {
     // Extract cache hit rate and build time for each task
-    var points = std.ArrayList(stui.widgets.ScatterPlot.Point){};
+    var points = std.ArrayList(stui.widgets.ScatterPlot.Point).empty;
     defer points.deinit(allocator);
 
     for (report.task_stats.items) |stat| {
@@ -300,14 +300,21 @@ fn printHelp(w: *std.Io.Writer) !void {
 }
 
 test "cmdAnalyticsTui help" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const result = try cmdAnalyticsTui(allocator, &.{"--help"}, &out_w.interface, &err_w.interface);
+    const result = try cmdAnalyticsTui(
+        io,
+        allocator,
+        &.{"--help"},
+        &out_w.interface,
+        &err_w.interface,
+    );
     try std.testing.expectEqual(@as(u8, 0), result);
 }

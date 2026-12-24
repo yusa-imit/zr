@@ -18,9 +18,9 @@ pub const MigrationReport = struct {
         return .{
             .source_file = try allocator.dupe(u8, source_file),
             .tasks_converted = 0,
-            .warnings = std.ArrayList([]const u8){},
-            .manual_steps = std.ArrayList([]const u8){},
-            .unsupported_features = std.ArrayList([]const u8){},
+            .warnings = std.ArrayList([]const u8).empty,
+            .manual_steps = std.ArrayList([]const u8).empty,
+            .unsupported_features = std.ArrayList([]const u8).empty,
         };
     }
 
@@ -48,8 +48,8 @@ pub const MigrationReport = struct {
 
     /// Format the report as a human-readable string
     pub fn format(self: MigrationReport, allocator: std.mem.Allocator, use_color: bool) ![]const u8 {
-        var buf = std.ArrayList(u8){};
-        const writer = buf.writer(allocator);
+        var buf: std.Io.Writer.Allocating = .init(allocator);
+        const writer = &buf.writer;
 
         // Header
         if (use_color) {
@@ -101,7 +101,7 @@ pub const MigrationReport = struct {
             try writer.writeAll("\n");
         }
 
-        return try buf.toOwnedSlice(allocator);
+        return try buf.toOwnedSlice();
     }
 };
 

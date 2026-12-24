@@ -1,4 +1,5 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
 const builtin = @import("builtin");
 const filter_mod = @import("../output/filter.zig");
 const FilterOptions = filter_mod.FilterOptions;
@@ -36,29 +37,36 @@ pub const OutputCapture = struct {
     allocator: std.mem.Allocator,
     config: OutputCaptureConfig,
     /// File handle for stream mode.
-    file: ?std.fs.File = null,
+    file: ?std.Io.File = null,
+    /// Cached because lines arrive through callbacks that carry only a context pointer.
+    io: std.Io,
     /// Temporary uncompressed file path (for post-compression via gzip command).
     temp_path: ?[]const u8 = null,
     /// In-memory buffer for stdout (ArrayList of lines).
-    stdout_buffer: std.ArrayList([]const u8) = .{},
+    stdout_buffer: std.ArrayList([]const u8) = .empty,
     /// In-memory buffer for stderr (ArrayList of lines).
-    stderr_buffer: std.ArrayList([]const u8) = .{},
+    stderr_buffer: std.ArrayList([]const u8) = .empty,
     /// Current stdout buffer size in bytes (for buffer mode).
     stdout_buffer_size_bytes: usize = 0,
     /// Current stderr buffer size in bytes (for buffer mode).
     stderr_buffer_size_bytes: usize = 0,
     /// Mutex for thread-safe writes.
-    mutex: std.Thread.Mutex = .{},
+    mutex: std.Io.Mutex = .init,
     /// Optional line filter for grep/highlight functionality.
     filter: ?LineFilter = null,
 
     /// Initialize OutputCapture with the given configuration.
-    pub fn init(allocator: std.mem.Allocator, config: OutputCaptureConfig) !OutputCapture {
+    pub fn init(
+        io: std.Io,
+        allocator: std.mem.Allocator,
+        config: OutputCaptureConfig,
+    ) !OutputCapture {
         var self: OutputCapture = .{
+            .io = io,
             .allocator = allocator,
             .config = config,
-            .stdout_buffer = std.ArrayList([]const u8){},
-            .stderr_buffer = std.ArrayList([]const u8){},
+            .stdout_buffer = std.ArrayList([]const u8).empty,
+            .stderr_buffer = std.ArrayList([]const u8).empty,
         };
 
         // Initialize line filter if filtering is enabled
@@ -79,7 +87,7 @@ pub const OutputCapture = struct {
                 break :blk temp;
             } else config.output_file.?;
 
-            const file = try std.fs.cwd().createFile(write_path, .{});
+            const file = try std.Io.Dir.cwd().createFile(io, write_path, .{});
             self.file = file;
         }
 
@@ -88,8 +96,8 @@ pub const OutputCapture = struct {
 
     /// Deinitialize and clean up resources.
     pub fn deinit(self: *OutputCapture) void {
-        self.mutex.lock();
-        defer self.mutex.unlock();
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
 
         // Clean up filter if present
         if (self.filter) |*f| {
@@ -98,7 +106,7 @@ pub const OutputCapture = struct {
 
         // Close file if open
         if (self.file) |file| {
-            file.close();
+            file.close(self.io);
         }
 
         // If compression enabled, compress temp file to .gz and remove temp
@@ -112,34 +120,33 @@ pub const OutputCapture = struct {
                 .{self.config.output_file.?},
             ) catch {
                 // Cleanup temp file on error
-                std.fs.cwd().deleteFile(temp_path) catch {};
+                std.Io.Dir.cwd().deleteFile(self.io, temp_path) catch {};
                 return;
             };
             defer self.allocator.free(final_path);
 
             // Compress using gzip command (same as remote cache implementation)
-            const result = std.process.Child.run(.{
-                .allocator = self.allocator,
+            const result = subprocess.run(self.io, self.allocator, .{
                 .argv = &[_][]const u8{ "gzip", "-f", "-9", "-c", temp_path },
             }) catch {
-                std.fs.cwd().deleteFile(temp_path) catch {};
+                std.Io.Dir.cwd().deleteFile(self.io, temp_path) catch {};
                 return;
             };
             defer self.allocator.free(result.stdout);
             defer self.allocator.free(result.stderr);
 
-            if (result.term.Exited == 0) {
+            if (result.term.exited == 0) {
                 // Write compressed data to final path
-                const out_file = std.fs.cwd().createFile(final_path, .{}) catch {
-                    std.fs.cwd().deleteFile(temp_path) catch {};
+                const out_file = std.Io.Dir.cwd().createFile(self.io, final_path, .{}) catch {
+                    std.Io.Dir.cwd().deleteFile(self.io, temp_path) catch {};
                     return;
                 };
-                defer out_file.close();
-                out_file.writeAll(result.stdout) catch {};
+                defer out_file.close(self.io);
+                out_file.writeStreamingAll(self.io, result.stdout) catch {};
             }
 
             // Remove temp file
-            std.fs.cwd().deleteFile(temp_path) catch {};
+            std.Io.Dir.cwd().deleteFile(self.io, temp_path) catch {};
         }
 
         // Free buffered lines
@@ -156,16 +163,16 @@ pub const OutputCapture = struct {
     /// Write a line of output (from stdout or stderr).
     /// Thread-safe. Returns error if write fails (e.g., disk full).
     pub fn writeLine(self: *OutputCapture, line: []const u8, is_stderr: bool) !void {
-        self.mutex.lock();
-        defer self.mutex.unlock();
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
 
         // Apply line filter if present
         if (self.filter) |*f| {
             // Use a temporary buffer to capture filtered output
-            var buf = std.ArrayList(u8){};
-            defer buf.deinit(self.allocator);
+            var buf: std.Io.Writer.Allocating = .init(self.allocator);
+            defer buf.deinit();
 
-            const should_show = try f.filterLine(line, buf.writer(self.allocator));
+            const should_show = try f.filterLine(line, &buf.writer);
             if (!should_show) {
                 // Line was filtered out
                 return;
@@ -173,7 +180,7 @@ pub const OutputCapture = struct {
 
             // Filter may have written multiple lines (context buffer flush + current line)
             // Process the filtered output
-            var it = std.mem.splitScalar(u8, buf.items, '\n');
+            var it = std.mem.splitScalar(u8, buf.written(), '\n');
             while (it.next()) |filtered_line| {
                 if (filtered_line.len == 0) continue; // Skip empty lines from split
 
@@ -208,15 +215,15 @@ pub const OutputCapture = struct {
     /// Retrieve buffered stdout as a single string. Buffer mode only.
     /// Caller owns the returned string and must free it.
     pub fn getBuffer(self: *OutputCapture) ![]const u8 {
-        self.mutex.lock();
-        defer self.mutex.unlock();
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
 
         if (self.config.mode != .buffer) {
             return error.NotBufferMode;
         }
 
         // Concatenate all lines with newlines
-        var result = std.ArrayList(u8){};
+        var result = std.ArrayList(u8).empty;
         for (self.stdout_buffer.items) |line| {
             try result.appendSlice(self.allocator, line);
             try result.append(self.allocator, '\n');
@@ -227,15 +234,15 @@ pub const OutputCapture = struct {
     /// Retrieve buffered stderr as a single string. Buffer mode only.
     /// Caller owns the returned string and must free it.
     pub fn getStderrBuffer(self: *OutputCapture) ![]const u8 {
-        self.mutex.lock();
-        defer self.mutex.unlock();
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
 
         if (self.config.mode != .buffer) {
             return error.NotBufferMode;
         }
 
         // Concatenate all lines with newlines
-        var result = std.ArrayList(u8){};
+        var result = std.ArrayList(u8).empty;
         for (self.stderr_buffer.items) |line| {
             try result.appendSlice(self.allocator, line);
             try result.append(self.allocator, '\n');
@@ -250,8 +257,8 @@ pub const OutputCapture = struct {
 
     /// Clear the buffer. Buffer mode only.
     pub fn clearBuffer(self: *OutputCapture) void {
-        self.mutex.lock();
-        defer self.mutex.unlock();
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
 
         for (self.stdout_buffer.items) |line| {
             self.allocator.free(line);
@@ -270,18 +277,18 @@ pub const OutputCapture = struct {
 
     fn writeToFile(self: *OutputCapture, line: []const u8, _: bool) !void {
         if (self.file) |file| {
-            try file.writeAll(line);
-            try file.writeAll("\n");
+            try file.writeStreamingAll(self.io, line);
+            try file.writeStreamingAll(self.io, "\n");
             // Flush to disk immediately to ensure data is persisted (v1.37.0 bugfix)
-            try file.sync();
+            try file.sync(self.io);
         }
     }
 
     /// Write raw line to file (assumes newline already included)
     fn writeToFileRaw(self: *OutputCapture, line: []const u8) !void {
         if (self.file) |file| {
-            try file.writeAll(line);
-            try file.sync();
+            try file.writeStreamingAll(self.io, line);
+            try file.sync(self.io);
         }
     }
 
@@ -311,12 +318,13 @@ pub const OutputCapture = struct {
 // --- Tests ---
 
 test "OutputCapture: init discard mode" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .discard,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try std.testing.expectEqual(OutputMode.discard, capture.config.mode);
@@ -324,12 +332,13 @@ test "OutputCapture: init discard mode" {
 }
 
 test "OutputCapture: init buffer mode" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try std.testing.expectEqual(OutputMode.buffer, capture.config.mode);
@@ -339,13 +348,14 @@ test "OutputCapture: init buffer mode" {
 }
 
 test "OutputCapture: init stream mode requires output_file" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .stream,
         .output_file = null,
     };
 
-    const result = OutputCapture.init(allocator, config);
+    const result = OutputCapture.init(io, allocator, config);
     try std.testing.expectError(error.MissingOutputFile, result);
 }
 
@@ -365,12 +375,13 @@ test "OutputCapture: init stream mode creates file" {
 }
 
 test "OutputCapture: discard mode writeLine is no-op" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .discard,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try capture.writeLine("test output", false);
@@ -380,12 +391,13 @@ test "OutputCapture: discard mode writeLine is no-op" {
 }
 
 test "OutputCapture: buffer mode captures single line" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try capture.writeLine("hello world", false);
@@ -397,12 +409,13 @@ test "OutputCapture: buffer mode captures single line" {
 }
 
 test "OutputCapture: buffer mode captures multiple lines" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try capture.writeLine("line 1", false);
@@ -419,12 +432,13 @@ test "OutputCapture: buffer mode captures multiple lines" {
 }
 
 test "OutputCapture: buffer mode preserves newlines" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try capture.writeLine("first", false);
@@ -438,13 +452,14 @@ test "OutputCapture: buffer mode preserves newlines" {
 }
 
 test "OutputCapture: buffer mode drops old lines when exceeding size limit" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
         .max_buffer_size = 50, // Small limit to trigger dropping
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     // Write lines that together exceed the limit
@@ -461,12 +476,13 @@ test "OutputCapture: buffer mode drops old lines when exceeding size limit" {
 }
 
 test "OutputCapture: buffer mode clearBuffer frees all lines" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try capture.writeLine("line 1", false);
@@ -480,12 +496,13 @@ test "OutputCapture: buffer mode clearBuffer frees all lines" {
 }
 
 test "OutputCapture: getBuffer on non-buffer mode returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .discard,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     const result = capture.getBuffer();
@@ -493,12 +510,13 @@ test "OutputCapture: getBuffer on non-buffer mode returns error" {
 }
 
 test "OutputCapture: buffer mode handles empty buffer" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), capture.getLineCount());
@@ -510,12 +528,13 @@ test "OutputCapture: buffer mode handles empty buffer" {
 }
 
 test "OutputCapture: buffer mode handles long lines" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     // Create a long line (1000 bytes)
@@ -533,13 +552,14 @@ test "OutputCapture: buffer mode handles long lines" {
 }
 
 test "OutputCapture: buffer mode respects unlimited size when max_buffer_size is 0" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
         .max_buffer_size = 0, // Unlimited
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     // Write many lines without limit
@@ -579,18 +599,23 @@ const ThreadWorkerContext = struct {
 fn threadWorkerFn(ctx: *ThreadWorkerContext) void {
     var buf: [32]u8 = undefined;
     for (0..10) |i| {
-        const line = std.fmt.bufPrint(&buf, "thread {} line {}", .{ctx.thread_id, i}) catch return;
+        const line = std.fmt.bufPrint(
+            &buf,
+            "thread {} line {}",
+            .{ ctx.thread_id, i },
+        ) catch return;
         ctx.capture.writeLine(line, false) catch {};
     }
 }
 
 test "OutputCapture: thread-safe concurrent writes to buffer" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     var ctx1 = ThreadWorkerContext{
@@ -614,12 +639,13 @@ test "OutputCapture: thread-safe concurrent writes to buffer" {
 }
 
 test "OutputCapture: distinguishes stdout from stderr" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try capture.writeLine("stdout line", false);
@@ -641,12 +667,13 @@ test "OutputCapture: distinguishes stdout from stderr" {
 }
 
 test "OutputCapture: handles special characters in lines" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try capture.writeLine("line with special chars: !@#$%^&*()", false);
@@ -660,12 +687,13 @@ test "OutputCapture: handles special characters in lines" {
 }
 
 test "OutputCapture: buffer_size_bytes tracks correctly" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = OutputCaptureConfig{
         .mode = .buffer,
     };
 
-    var capture = try OutputCapture.init(allocator, config);
+    var capture = try OutputCapture.init(io, allocator, config);
     defer capture.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), capture.stdout_buffer_size_bytes);
@@ -687,6 +715,7 @@ test "OutputCapture: buffer_size_bytes tracks correctly" {
 }
 
 test "OutputCapture: multiple init/deinit cycles" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     for (0..5) |i| {
@@ -694,7 +723,7 @@ test "OutputCapture: multiple init/deinit cycles" {
             .mode = .buffer,
         };
 
-        var capture = try OutputCapture.init(allocator, config);
+        var capture = try OutputCapture.init(io, allocator, config);
 
         // Verify init worked correctly
         try std.testing.expectEqual(OutputMode.buffer, capture.config.mode);

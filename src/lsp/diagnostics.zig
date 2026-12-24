@@ -49,7 +49,7 @@ pub const Diagnostic = struct {
             self.range.start.character,
             self.range.end.line,
             self.range.end.character,
-            @intFromEnum(self.severity),
+            @backingInt(self.severity),
             std.json.fmt(self.message, .{}),
         });
     }

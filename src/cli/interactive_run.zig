@@ -1,6 +1,7 @@
 /// Interactive task execution with cancel/retry controls.
 /// Shows live task status and allows keyboard control during execution.
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const common = @import("common.zig");
 const run_cmd = @import("run.zig");
@@ -16,7 +17,7 @@ const IS_POSIX = builtin.os.tag != .windows;
 fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
     if (comptime !IS_POSIX) return;
 
-    const stdin = std.fs.File.stdin();
+    const stdin = std.Io.File.stdin();
     const original = try std.posix.tcgetattr(stdin.handle);
     var raw = original;
 
@@ -26,8 +27,8 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
     raw.lflag.IEXTEN = false;
     raw.iflag.IXON = false;
     raw.iflag.ICRNL = false;
-    raw.cc[@intFromEnum(std.posix.V.MIN)] = 0; // Non-blocking read
-    raw.cc[@intFromEnum(std.posix.V.TIME)] = 1; // 100ms timeout
+    raw.cc[@backingInt(std.posix.V.MIN)] = 0; // Non-blocking read
+    raw.cc[@backingInt(std.posix.V.TIME)] = 1; // 100ms timeout
 
     try std.posix.tcsetattr(stdin.handle, .NOW, raw);
     return original;
@@ -35,13 +36,13 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
 
 fn leaveRawMode(original: if (IS_POSIX) std.posix.termios else void) void {
     if (comptime !IS_POSIX) return;
-    std.posix.tcsetattr(std.fs.File.stdin().handle, .NOW, original) catch {};
+    std.posix.tcsetattr(std.Io.File.stdin().handle, .NOW, original) catch {};
 }
 
-fn readByte() ?u8 {
-    const stdin = std.fs.File.stdin();
+fn readByte(io: std.Io) ?u8 {
+    const stdin = std.Io.File.stdin();
     var b: [1]u8 = undefined;
-    const n = stdin.read(&b) catch return null;
+    const n = fs_util.read(io, stdin, &b) catch return null;
     if (n == 0) return null;
     return b[0];
 }
@@ -118,10 +119,10 @@ const InputCtx = struct {
     running: *std.atomic.Value(bool),
 };
 
-fn inputHandler(ctx: InputCtx) void {
+fn inputHandler(io: std.Io, ctx: InputCtx) void {
     while (ctx.running.load(.acquire)) {
-        const byte = readByte() orelse {
-            std.Thread.sleep(50 * std.time.ns_per_ms);
+        const byte = readByte(io) orelse {
+            io.sleep(.fromNanoseconds(50 * std.time.ns_per_ms), .awake) catch return;
             continue;
         };
 
@@ -140,6 +141,7 @@ fn inputHandler(ctx: InputCtx) void {
 // ---------------------------------------------------------------------------
 
 pub fn cmdInteractiveRun(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
     config_path: []const u8,
@@ -155,6 +157,7 @@ pub fn cmdInteractiveRun(
     if (comptime !IS_POSIX) {
         // Fall back to normal run on Windows
         return run_cmd.cmdRun(
+            io,
             allocator,
             task_name,
             null,
@@ -189,10 +192,11 @@ pub fn cmdInteractiveRun(
         );
     }
 
-    const is_tty = std.fs.File.stdout().isTty();
+    const is_tty = fs_util.isTty(io, std.Io.File.stdout());
     if (!is_tty) {
         // Fall back to normal run in non-TTY environments
         return run_cmd.cmdRun(
+            io,
             allocator,
             task_name,
             null,
@@ -235,6 +239,7 @@ pub fn cmdInteractiveRun(
     const original_termios = enterRawMode() catch {
         // Fall back to normal run if raw mode fails
         return run_cmd.cmdRun(
+            io,
             allocator,
             task_name,
             null,
@@ -280,10 +285,11 @@ pub fn cmdInteractiveRun(
         .original_termios = original_termios,
         .running = &running,
     };
-    const input_thread = try std.Thread.spawn(.{}, inputHandler, .{input_ctx});
+    const input_thread = try std.Thread.spawn(.{}, inputHandler, .{ io, input_ctx });
 
     // Run task (this will block until task completes or is cancelled)
     const result = run_cmd.cmdRun(
+        io,
         allocator,
         task_name,
         null,
@@ -348,13 +354,14 @@ pub fn cmdInteractiveRun(
         try w.writeAll("\nRetry? [y/N]: ");
         // Re-enter raw mode for single key read
         _ = enterRawMode() catch return result;
-        const retry_byte = readByte();
+        const retry_byte = readByte(io);
         leaveRawMode(original_termios);
 
         if (retry_byte) |byte| {
             if (byte == 'y' or byte == 'Y') {
                 try w.writeAll("\n\nRetrying...\n\n");
                 return cmdInteractiveRun(
+                    io,
                     allocator,
                     task_name,
                     config_path,

@@ -45,7 +45,7 @@ pub fn topoSort(allocator: std.mem.Allocator, dag: *const DAG) !TopoSortResult {
     defer cycle_result.deinit(allocator);
 
     if (cycle_result.has_cycle) {
-        var error_msg = std.ArrayList(u8){};
+        var error_msg = std.ArrayList(u8).empty;
         defer error_msg.deinit(allocator);
 
         try error_msg.appendSlice(allocator, "Cycle detected in dependency graph: ");
@@ -58,7 +58,7 @@ pub fn topoSort(allocator: std.mem.Allocator, dag: *const DAG) !TopoSortResult {
         }
 
         return TopoSortResult{
-            .order = std.ArrayList([]const u8){},
+            .order = std.ArrayList([]const u8).empty,
             .success = false,
             .error_message = try allocator.dupe(u8, error_msg.items),
         };
@@ -77,7 +77,7 @@ pub fn topoSort(allocator: std.mem.Allocator, dag: *const DAG) !TopoSortResult {
     }
 
     // Queue for nodes with in-degree 0 (no dependencies)
-    var queue = std.ArrayList([]const u8){};
+    var queue = std.ArrayList([]const u8).empty;
     defer queue.deinit(allocator);
 
     var degree_it = in_degree.iterator();
@@ -88,7 +88,7 @@ pub fn topoSort(allocator: std.mem.Allocator, dag: *const DAG) !TopoSortResult {
     }
 
     // Result list
-    var result = std.ArrayList([]const u8){};
+    var result = std.ArrayList([]const u8).empty;
     errdefer {
         for (result.items) |node| {
             allocator.free(node);
@@ -146,7 +146,7 @@ pub const ExecutionLevels = struct {
 
 /// Get execution levels for parallel execution planning
 pub fn getExecutionLevels(allocator: std.mem.Allocator, dag: *const DAG) !ExecutionLevels {
-    var levels = std.ArrayList(std.ArrayList([]const u8)){};
+    var levels = std.ArrayList(std.ArrayList([]const u8)).empty;
     errdefer {
         for (levels.items) |*level| {
             for (level.items) |node| {
@@ -171,7 +171,7 @@ pub fn getExecutionLevels(allocator: std.mem.Allocator, dag: *const DAG) !Execut
 
     // Each productive pass processes >= 1 node, so node_count + 1 passes always suffice.
     for (0..processed.count() + 1) |_| {
-        var current_level = std.ArrayList([]const u8){};
+        var current_level = std.ArrayList([]const u8).empty;
         errdefer {
             for (current_level.items) |node| {
                 allocator.free(node);
@@ -215,7 +215,7 @@ pub fn getExecutionLevels(allocator: std.mem.Allocator, dag: *const DAG) !Execut
                 }
             }
             current_level.deinit(allocator);
-            current_level = .{}; // reset so errdefer doesn't double-free
+            current_level = .empty; // reset so errdefer doesn't double-free
             if (has_unprocessed) {
                 return error.CycleDetected;
             }

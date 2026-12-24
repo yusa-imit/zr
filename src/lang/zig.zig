@@ -50,9 +50,9 @@ fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platfo
     return .{ .url = url, .archive_type = archive_type };
 }
 
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     const url = "https://ziglang.org/download/index.json";
-    const json_data = try provider.fetchUrl(allocator, url);
+    const json_data = try provider.fetchUrl(io, allocator, url);
     defer allocator.free(json_data);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_data, .{});
@@ -82,24 +82,24 @@ fn getBinaryPath(allocator: std.mem.Allocator, platform: PlatformInfo) ![]const 
     }
 }
 
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch {
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch {
         return .{ .detected = false, .confidence = 0, .files_found = &.{} };
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var confidence: u8 = 0;
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     defer files.deinit(allocator);
 
-    if (dir.access("build.zig", .{})) |_| {
+    if (dir.access(io, "build.zig", .{})) |_| {
         confidence += 70;
         try files.append(allocator, "build.zig");
     } else |err| {
         if (err != error.FileNotFound) return err;
     }
 
-    if (dir.access("build.zig.zon", .{})) |_| {
+    if (dir.access(io, "build.zig.zon", .{})) |_| {
         confidence += 30;
         try files.append(allocator, "build.zig.zon");
     } else |err| {
@@ -113,10 +113,10 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     };
 }
 
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+fn extractTasks(_: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
     _ = dir_path;
     // Basic Zig tasks
-    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     errdefer tasks.deinit(allocator);
 
     try tasks.append(allocator, .{

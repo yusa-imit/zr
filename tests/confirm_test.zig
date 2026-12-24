@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -38,7 +39,7 @@ test "19000: confirm = true field is parsed without error" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Parse should succeed with no errors
@@ -64,7 +65,7 @@ test "19001: confirm = \"custom message\" string form is parsed" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Parse should succeed with custom message
@@ -89,7 +90,7 @@ test "19002: --yes flag causes task to run without prompting" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // With --yes, task should run without waiting for confirmation
@@ -114,7 +115,7 @@ test "19003: task with confirm = true in non-interactive mode (no --yes) is skip
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Without --yes and in non-interactive mode, task with confirm should be skipped
@@ -145,7 +146,7 @@ test "19004: --non-interactive + confirm = true + no --yes fails with clear erro
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // When running with --non-interactive but requiring confirmation and failing to proceed,
@@ -184,7 +185,7 @@ test "19005: confirm_if = \"false\" (condition evaluates false) runs task withou
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // When confirm_if evaluates to false, no confirmation is needed
@@ -210,7 +211,7 @@ test "19006: confirm_if = expression with param conditionally requires confirmat
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // When ENV != 'prod', confirmation should not be required — task runs normally
@@ -235,7 +236,7 @@ test "19007: --dry-run shows \"Confirmation required\" for task with confirm = t
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "deploy", "--dry-run" }, tmp_path);
@@ -264,7 +265,7 @@ test "19008: zr explain task shows confirmation field in text output" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "deploy" }, tmp_path);
@@ -291,7 +292,7 @@ test "19009: zr explain --json includes confirm field in JSON output" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "explain", "deploy", "--json" }, tmp_path);
@@ -317,7 +318,7 @@ test "19010: --no-confirm flag (alias for --yes) skips confirmation prompts" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // --no-confirm should act like --yes
@@ -347,7 +348,7 @@ test "19011: multiple tasks with --yes applies to all tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // With --yes, both tasks should run without confirmation
@@ -372,7 +373,7 @@ test "19012: task without confirm field runs normally without prompting" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Task without confirm should run normally in non-interactive mode

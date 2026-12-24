@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const testing = std.testing;
 const helpers = @import("helpers.zig");
 
@@ -22,7 +23,7 @@ test "7000: enhanced discovery: exclude-tags filter" {
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--exclude-tags=slow" }, tmp_path);
@@ -50,7 +51,7 @@ test "7001: enhanced discovery: --tags with ALL (AND) logic" {
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--tags=ci,prod" }, tmp_path);
@@ -76,7 +77,7 @@ test "7002: enhanced discovery: --search includes command text" {
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--search=docker" }, tmp_path);
@@ -104,7 +105,7 @@ test "7003: enhanced discovery: combined filters" {
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--tags=ci", "--exclude-tags=slow" }, tmp_path);
@@ -132,7 +133,7 @@ test "7004: enhanced discovery: JSON output with filters" {
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--format", "json", "--config", config, "list", "--tags=ci" }, tmp_path);
@@ -157,7 +158,7 @@ test "7005: enhanced discovery: empty results with strict filters" {
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--tags=ci,prod" }, tmp_path);

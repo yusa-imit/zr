@@ -1,4 +1,6 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
+const subprocess = @import("../util/subprocess.zig");
 const process = @import("process.zig");
 
 /// Hook execution point
@@ -81,10 +83,11 @@ pub const HookExecutor = struct {
     /// - Tests affected: 895-906 (excluding 899 which is skipped)
     pub fn execute(
         self: *HookExecutor,
+        io: std.Io,
         hook: *const Hook,
         context: HookContext,
     ) !HookResult {
-        const start_time = std.time.milliTimestamp();
+        const start_time = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
         // Expand environment variables in command
         const expanded_cmd = try self.expandCommand(hook.cmd, context);
@@ -95,7 +98,7 @@ pub const HookExecutor = struct {
         }
 
         // Build environment - get current environment
-        var env_map = try std.process.getEnvMap(self.allocator);
+        var env_map = try environ.createMap(self.allocator);
         defer env_map.deinit();
 
         // Add hook-specific variables
@@ -124,8 +127,7 @@ pub const HookExecutor = struct {
         }
 
         // Execute command
-        const result = std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = subprocess.run(io, self.allocator, .{
             .argv = &[_][]const u8{ "/bin/sh", "-c", expanded_cmd },
             .cwd = hook.working_dir,
             .env_map = &env_map,
@@ -137,20 +139,23 @@ pub const HookExecutor = struct {
                 .exit_code = 255,
                 .stdout = try self.allocator.dupe(u8, ""),
                 .stderr = stderr,
-                .duration_ms = @intCast(std.time.milliTimestamp() - start_time),
+                .duration_ms = @intCast(std.Io.Timestamp.now(
+                    io,
+                    .real,
+                ).toMilliseconds() - start_time),
             };
         };
 
-        const end_time = std.time.milliTimestamp();
+        const end_time = std.Io.Timestamp.now(io, .real).toMilliseconds();
         const duration_ms: u64 = @intCast(end_time - start_time);
 
         const success = switch (result.term) {
-            .Exited => |code| code == 0,
+            .exited => |code| code == 0,
             else => false,
         };
 
         const exit_code: u8 = switch (result.term) {
-            .Exited => |code| code,
+            .exited => |code| code,
             else => 255,
         };
 
@@ -165,7 +170,7 @@ pub const HookExecutor = struct {
 
     /// Expand environment variables in command string
     fn expandCommand(self: *HookExecutor, cmd: []const u8, context: HookContext) ![]u8 {
-        var result = std.ArrayList(u8){};
+        var result = std.ArrayList(u8).empty;
         errdefer result.deinit(self.allocator);
 
         var i: usize = 0;
@@ -259,6 +264,7 @@ test "HookExecutor.expandCommand with missing context" {
 }
 
 test "HookExecutor.execute simple command" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var executor = HookExecutor.init(allocator);
 
@@ -274,7 +280,7 @@ test "HookExecutor.execute simple command" {
         .error_message = null,
     };
 
-    const result = try executor.execute(&hook, ctx);
+    const result = try executor.execute(io, &hook, ctx);
     defer result.deinit(allocator);
 
     try std.testing.expect(result.success);
@@ -283,6 +289,7 @@ test "HookExecutor.execute simple command" {
 }
 
 test "HookExecutor.execute with environment variable expansion" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var executor = HookExecutor.init(allocator);
 
@@ -298,7 +305,7 @@ test "HookExecutor.execute with environment variable expansion" {
         .error_message = null,
     };
 
-    const result = try executor.execute(&hook, ctx);
+    const result = try executor.execute(io, &hook, ctx);
     defer result.deinit(allocator);
 
     try std.testing.expect(result.success);
@@ -306,6 +313,7 @@ test "HookExecutor.execute with environment variable expansion" {
 }
 
 test "HookExecutor.execute failing command" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var executor = HookExecutor.init(allocator);
 
@@ -321,7 +329,7 @@ test "HookExecutor.execute failing command" {
         .error_message = null,
     };
 
-    const result = try executor.execute(&hook, ctx);
+    const result = try executor.execute(io, &hook, ctx);
     defer result.deinit(allocator);
 
     try std.testing.expect(!result.success);

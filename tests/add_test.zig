@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 
 test "add: no arguments shows error" {
@@ -26,9 +27,9 @@ test "add: task without config file shows error" {
 
     // Create temporary directory in /tmp to avoid parent directory search finding project zr.toml
     const tmp_base = "/tmp/zr-test-add-task";
-    std.fs.deleteTreeAbsolute(tmp_base) catch {};
-    try std.fs.makeDirAbsolute(tmp_base);
-    defer std.fs.deleteTreeAbsolute(tmp_base) catch {};
+    std.Io.Dir.cwd().deleteTree(io, tmp_base) catch {};
+    try std.Io.Dir.createDirAbsolute(io, tmp_base, .default_dir);
+    defer std.Io.Dir.cwd().deleteTree(io, tmp_base) catch {};
 
     // Simulate EOF on stdin by closing stdin (this will cause the command to fail gracefully)
     var result = try helpers.runZr(allocator, &[_][]const u8{ "add", "task", "test-task" }, tmp_base);
@@ -46,9 +47,9 @@ test "add: workflow without config file shows error" {
 
     // Create temporary directory in /tmp to avoid parent directory search finding project zr.toml
     const tmp_base = "/tmp/zr-test-add-workflow";
-    std.fs.deleteTreeAbsolute(tmp_base) catch {};
-    try std.fs.makeDirAbsolute(tmp_base);
-    defer std.fs.deleteTreeAbsolute(tmp_base) catch {};
+    std.Io.Dir.cwd().deleteTree(io, tmp_base) catch {};
+    try std.Io.Dir.createDirAbsolute(io, tmp_base, .default_dir);
+    defer std.Io.Dir.cwd().deleteTree(io, tmp_base) catch {};
 
     var result = try helpers.runZr(allocator, &[_][]const u8{ "add", "workflow", "test-workflow" }, tmp_base);
     defer result.deinit();
@@ -64,9 +65,9 @@ test "add: profile without config file shows error" {
 
     // Create temporary directory in /tmp to avoid parent directory search finding project zr.toml
     const tmp_base = "/tmp/zr-test-add-profile";
-    std.fs.deleteTreeAbsolute(tmp_base) catch {};
-    try std.fs.makeDirAbsolute(tmp_base);
-    defer std.fs.deleteTreeAbsolute(tmp_base) catch {};
+    std.Io.Dir.cwd().deleteTree(io, tmp_base) catch {};
+    try std.Io.Dir.createDirAbsolute(io, tmp_base, .default_dir);
+    defer std.Io.Dir.cwd().deleteTree(io, tmp_base) catch {};
 
     var result = try helpers.runZr(allocator, &[_][]const u8{ "add", "profile", "test-profile" }, tmp_base);
     defer result.deinit();

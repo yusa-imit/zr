@@ -35,15 +35,7 @@ pub const TimelineEvent = struct {
     /// Additional context (e.g., "retry 2/3", "timeout after 30s").
     context: ?[]const u8 = null,
 
-    pub fn format(
-        self: TimelineEvent,
-        comptime fmt: []const u8,
-        options: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
-        _ = fmt;
-        _ = options;
-
+    pub fn format(self: TimelineEvent, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         const elapsed_ms = self.timestamp_ns / std.time.ns_per_ms;
         try writer.print("[{d}ms] {s}: {s}", .{
             elapsed_ms,
@@ -64,16 +56,19 @@ pub const Timeline = struct {
     /// List of events in chronological order.
     events: std.ArrayList(TimelineEvent),
     /// Mutex to protect concurrent access to events list.
-    mutex: std.Thread.Mutex,
+    mutex: std.Io.Mutex,
     /// Whether timeline tracking is enabled.
     enabled: bool = true,
 
-    pub fn init(allocator: std.mem.Allocator) Timeline {
+    pub fn init(io: std.Io, allocator: std.mem.Allocator) Timeline {
         return .{
             .allocator = allocator,
-            .start_time_ns = @as(u64, @intCast(@max(0, std.time.nanoTimestamp()))),
-            .events = std.ArrayList(TimelineEvent){},
-            .mutex = .{},
+            .start_time_ns = @as(u64, @intCast(@max(0, std.Io.Timestamp.now(
+                io,
+                .real,
+            ).toNanoseconds()))),
+            .events = std.ArrayList(TimelineEvent).empty,
+            .mutex = .init,
         };
     }
 
@@ -91,13 +86,14 @@ pub const Timeline = struct {
     /// Thread-safe: multiple worker threads can call this concurrently.
     pub fn recordEvent(
         self: *Timeline,
+        io: std.Io,
         event_type: EventType,
         task_name: []const u8,
         context: ?[]const u8,
     ) !void {
         if (!self.enabled) return;
 
-        const now = @as(u64, @intCast(@max(0, std.time.nanoTimestamp())));
+        const now = @as(u64, @intCast(@max(0, std.Io.Timestamp.now(io, .real).toNanoseconds())));
         const relative_ns = now - self.start_time_ns;
 
         const event = TimelineEvent{
@@ -107,8 +103,8 @@ pub const Timeline = struct {
             .context = if (context) |ctx| try self.allocator.dupe(u8, ctx) else null,
         };
 
-        self.mutex.lock();
-        defer self.mutex.unlock();
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
         try self.events.append(self.allocator, event);
     }
 
@@ -146,7 +142,7 @@ pub const Timeline = struct {
         allocator: std.mem.Allocator,
         task_name: []const u8,
     ) !std.ArrayList(TimelineEvent) {
-        var result = std.ArrayList(TimelineEvent){};
+        var result = std.ArrayList(TimelineEvent).empty;
         errdefer result.deinit(allocator);
 
         for (self.events.items) |event| {
@@ -167,7 +163,7 @@ pub const Timeline = struct {
 
         try writer.writeAll("Task Execution Timeline:\n");
         for (self.events.items) |event| {
-            try event.format("", .{}, writer);
+            try event.format(writer);
             try writer.writeByte('\n');
         }
     }
@@ -237,23 +233,25 @@ pub const Timeline = struct {
 };
 
 test "Timeline basic operations" {
-    var timeline = Timeline.init(std.testing.allocator);
+    const io = std.testing.io;
+    var timeline = Timeline.init(io, std.testing.allocator);
     defer timeline.deinit();
 
-    try timeline.recordEvent(.queued, "build", null);
-    try timeline.recordEvent(.started, "build", null);
-    try timeline.recordEvent(.completed, "build", "exit 0");
+    try timeline.recordEvent(io, .queued, "build", null);
+    try timeline.recordEvent(io, .started, "build", null);
+    try timeline.recordEvent(io, .completed, "build", "exit 0");
 
     try std.testing.expectEqual(@as(usize, 3), timeline.events.items.len);
 }
 
 test "Timeline getDuration" {
-    var timeline = Timeline.init(std.testing.allocator);
+    const io = std.testing.io;
+    var timeline = Timeline.init(io, std.testing.allocator);
     defer timeline.deinit();
 
-    try timeline.recordEvent(.started, "build", null);
-    std.Thread.sleep(10 * std.time.ns_per_ms); // Sleep 10ms
-    try timeline.recordEvent(.completed, "build", null);
+    try timeline.recordEvent(io, .started, "build", null);
+    try io.sleep(.fromNanoseconds(10 * std.time.ns_per_ms), .awake); // Sleep 10ms
+    try timeline.recordEvent(io, .completed, "build", null);
 
     const duration = timeline.getDuration("build", .started, .completed);
     try std.testing.expect(duration != null);
@@ -261,14 +259,15 @@ test "Timeline getDuration" {
 }
 
 test "Timeline getTaskEvents" {
-    var timeline = Timeline.init(std.testing.allocator);
+    const io = std.testing.io;
+    var timeline = Timeline.init(io, std.testing.allocator);
     defer timeline.deinit();
 
-    try timeline.recordEvent(.queued, "build", null);
-    try timeline.recordEvent(.queued, "test", null);
-    try timeline.recordEvent(.started, "build", null);
-    try timeline.recordEvent(.started, "test", null);
-    try timeline.recordEvent(.completed, "build", null);
+    try timeline.recordEvent(io, .queued, "build", null);
+    try timeline.recordEvent(io, .queued, "test", null);
+    try timeline.recordEvent(io, .started, "build", null);
+    try timeline.recordEvent(io, .started, "test", null);
+    try timeline.recordEvent(io, .completed, "build", null);
 
     var build_events = try timeline.getTaskEvents(std.testing.allocator, "build");
     defer build_events.deinit(std.testing.allocator);
@@ -278,14 +277,15 @@ test "Timeline getTaskEvents" {
 }
 
 test "Timeline analyze" {
-    var timeline = Timeline.init(std.testing.allocator);
+    const io = std.testing.io;
+    var timeline = Timeline.init(io, std.testing.allocator);
     defer timeline.deinit();
 
-    try timeline.recordEvent(.queued, "build", null);
-    try timeline.recordEvent(.started, "build", null);
-    try timeline.recordEvent(.completed, "build", null);
-    try timeline.recordEvent(.skipped, "test", "condition false");
-    try timeline.recordEvent(.retry_started, "deploy", "retry 1/3");
+    try timeline.recordEvent(io, .queued, "build", null);
+    try timeline.recordEvent(io, .started, "build", null);
+    try timeline.recordEvent(io, .completed, "build", null);
+    try timeline.recordEvent(io, .skipped, "test", "condition false");
+    try timeline.recordEvent(io, .retry_started, "deploy", "retry 1/3");
 
     const stats = try timeline.analyze(std.testing.allocator);
     try std.testing.expectEqual(@as(usize, 1), stats.task_count);

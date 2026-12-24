@@ -21,8 +21,12 @@ pub const SearchResult = struct {
 
 /// Search installed plugins by name or description substring (case-insensitive).
 /// Returns matching SearchResult entries (caller must deinit each and free the slice).
-pub fn searchInstalledPlugins(allocator: std.mem.Allocator, query: []const u8) ![]SearchResult {
-    const names = try install.listInstalledPlugins(allocator);
+pub fn searchInstalledPlugins(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    query: []const u8,
+) ![]SearchResult {
+    const names = try install.listInstalledPlugins(io, allocator);
     defer {
         for (names) |n| allocator.free(n);
         allocator.free(names);
@@ -41,7 +45,7 @@ pub fn searchInstalledPlugins(allocator: std.mem.Allocator, query: []const u8) !
         defer allocator.free(plugin_dir);
 
         // Read metadata (name, version, description, author).
-        const meta_opt = try install.readPluginMeta(allocator, plugin_dir);
+        const meta_opt = try install.readPluginMeta(io, allocator, plugin_dir);
         const display_name = if (meta_opt) |m| m.name else "";
         const version = if (meta_opt) |m| m.version else "";
         const description = if (meta_opt) |m| m.description else "";
@@ -109,8 +113,9 @@ pub fn searchInstalledPlugins(allocator: std.mem.Allocator, query: []const u8) !
 // ---------------------------------------------------------------------------
 
 test "searchInstalledPlugins: empty query returns all (or empty if none installed)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const results = try searchInstalledPlugins(allocator, "");
+    const results = try searchInstalledPlugins(io, allocator, "");
     defer {
         for (results) |*r| {
             var rc = r.*;
@@ -125,8 +130,9 @@ test "searchInstalledPlugins: empty query returns all (or empty if none installe
 }
 
 test "searchInstalledPlugins: unlikely query returns empty slice" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const results = try searchInstalledPlugins(allocator, "zr-test-no-match-zzz999xyzxyz");
+    const results = try searchInstalledPlugins(io, allocator, "zr-test-no-match-zzz999xyzxyz");
     defer {
         for (results) |*r| {
             var rc = r.*;
@@ -138,27 +144,28 @@ test "searchInstalledPlugins: unlikely query returns empty slice" {
 }
 
 test "searchInstalledPlugins: finds installed plugin by name" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const plugin_name = "zr-test-search-loader-88882";
 
     // Create and install a test plugin.
     var tmp_src = std.testing.tmpDir(.{});
     defer tmp_src.cleanup();
-    try tmp_src.dir.writeFile(.{
+    try tmp_src.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"findable\"\nversion = \"2.0.0\"\ndescription = \"Find me plugin\"\nauthor = \"test\"\n",
     });
-    try tmp_src.dir.writeFile(.{ .sub_path = "plugin.dylib", .data = "dummy" });
-    const src = try tmp_src.dir.realpathAlloc(allocator, ".");
+    try tmp_src.dir.writeFile(io, .{ .sub_path = "plugin.dylib", .data = "dummy" });
+    const src = try tmp_src.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(src);
 
-    install.removePlugin(allocator, plugin_name) catch {};
-    const dest = try install.installLocalPlugin(allocator, src, plugin_name);
+    install.removePlugin(io, allocator, plugin_name) catch {};
+    const dest = try install.installLocalPlugin(io, allocator, src, plugin_name);
     allocator.free(dest);
-    defer install.removePlugin(allocator, plugin_name) catch {};
+    defer install.removePlugin(io, allocator, plugin_name) catch {};
 
     // Search by dir name substring.
-    const results = try searchInstalledPlugins(allocator, "search-loader");
+    const results = try searchInstalledPlugins(io, allocator, "search-loader");
     defer {
         for (results) |*r| {
             var rc = r.*;
@@ -182,26 +189,27 @@ test "searchInstalledPlugins: finds installed plugin by name" {
 }
 
 test "searchInstalledPlugins: case-insensitive match on description" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const plugin_name = "zr-test-search-case-88883";
 
     var tmp_src = std.testing.tmpDir(.{});
     defer tmp_src.cleanup();
-    try tmp_src.dir.writeFile(.{
+    try tmp_src.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"cased\"\nversion = \"1.0.0\"\ndescription = \"Docker Integration Helper\"\nauthor = \"\"\n",
     });
-    try tmp_src.dir.writeFile(.{ .sub_path = "plugin.dylib", .data = "dummy" });
-    const src = try tmp_src.dir.realpathAlloc(allocator, ".");
+    try tmp_src.dir.writeFile(io, .{ .sub_path = "plugin.dylib", .data = "dummy" });
+    const src = try tmp_src.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(src);
 
-    install.removePlugin(allocator, plugin_name) catch {};
-    const dest = try install.installLocalPlugin(allocator, src, plugin_name);
+    install.removePlugin(io, allocator, plugin_name) catch {};
+    const dest = try install.installLocalPlugin(io, allocator, src, plugin_name);
     allocator.free(dest);
-    defer install.removePlugin(allocator, plugin_name) catch {};
+    defer install.removePlugin(io, allocator, plugin_name) catch {};
 
     // Search using lowercase query against uppercase description word.
-    const results = try searchInstalledPlugins(allocator, "docker");
+    const results = try searchInstalledPlugins(io, allocator, "docker");
     defer {
         for (results) |*r| {
             var rc = r.*;
@@ -250,6 +258,7 @@ pub const RemoteSearchResult = struct {
 /// Returns matching RemoteSearchResult entries (caller must deinit each and free the slice).
 /// Falls back to empty result if registry is unreachable.
 pub fn searchRemotePlugins(
+    io: std.Io,
     allocator: std.mem.Allocator,
     query: []const u8,
     registry_url: ?[]const u8,
@@ -261,7 +270,7 @@ pub fn searchRemotePlugins(
     var client = registry_client.Client.init(allocator, config);
 
     // Attempt to search the registry.
-    const search_result = client.search(query, 50, 0) catch |err| {
+    const search_result = client.search(io, query, 50, 0) catch |err| {
         // If the registry is unreachable, return an empty result.
         // This allows zr to continue working even if the registry is down.
         switch (err) {
@@ -309,9 +318,10 @@ pub fn searchRemotePlugins(
 }
 
 test "searchRemotePlugins: unreachable registry returns empty" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // Use an invalid URL to simulate network error.
-    const results = try searchRemotePlugins(allocator, "docker", "http://invalid.local:9999");
+    const results = try searchRemotePlugins(io, allocator, "docker", "http://invalid.local:9999");
     defer {
         for (results) |*r| {
             var rc = r.*;

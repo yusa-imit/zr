@@ -1,4 +1,6 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const fs_util = @import("../util/fs_util.zig");
 const glob_mod = @import("../util/glob.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
@@ -27,6 +29,7 @@ pub const ArtifactManifest = struct {
 /// Enforce retention policy for task artifacts
 /// Removes old artifacts based on the retention policy
 pub fn enforceRetentionPolicy(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task: loader.Task,
 ) !void {
@@ -38,17 +41,17 @@ pub fn enforceRetentionPolicy(
     const artifacts_base = try std.fmt.allocPrint(allocator, ".zr/artifacts/{s}", .{task.name});
     defer allocator.free(artifacts_base);
 
-    var dir = std.fs.cwd().openDir(artifacts_base, .{ .iterate = true }) catch |err| {
+    var dir = std.Io.Dir.cwd().openDir(io, artifacts_base, .{ .iterate = true }) catch |err| {
         if (err == error.FileNotFound) return; // No artifacts directory
         return err;
     };
-    defer dir.close();
+    defer dir.close(io);
 
     // Collect all artifact directories with their timestamps
     var artifact_dirs = std.ArrayList(struct {
         name: []const u8,
         timestamp: i64,
-    }){};
+    }).empty;
     defer {
         for (artifact_dirs.items) |item| {
             allocator.free(item.name);
@@ -57,7 +60,7 @@ pub fn enforceRetentionPolicy(
     }
 
     var iter = dir.iterate();
-    while (try iter.next()) |entry| {
+    while (try iter.next(io)) |entry| {
         if (entry.kind == .directory) {
             const timestamp = std.fmt.parseInt(i64, entry.name, 10) catch continue;
             const name = try allocator.dupe(u8, entry.name);
@@ -72,7 +75,7 @@ pub fn enforceRetentionPolicy(
         }
     }.lessThan);
 
-    const now = std.time.milliTimestamp();
+    const now = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Apply retention policy
     switch (retention) {
@@ -97,7 +100,7 @@ pub fn enforceRetentionPolicy(
                 if (item.timestamp < cutoff) {
                     const dir_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ artifacts_base, item.name });
                     defer allocator.free(dir_path);
-                    std.fs.cwd().deleteTree(dir_path) catch {}; // Ignore errors
+                    std.Io.Dir.cwd().deleteTree(io, dir_path) catch {}; // Ignore errors
                 }
             }
         },
@@ -108,7 +111,7 @@ pub fn enforceRetentionPolicy(
                 for (artifact_dirs.items[0..to_delete]) |item| {
                     const dir_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ artifacts_base, item.name });
                     defer allocator.free(dir_path);
-                    std.fs.cwd().deleteTree(dir_path) catch {}; // Ignore errors
+                    std.Io.Dir.cwd().deleteTree(io, dir_path) catch {}; // Ignore errors
                 }
             }
         },
@@ -119,6 +122,7 @@ pub fn enforceRetentionPolicy(
 /// Creates .zr/artifacts/<task>/<timestamp>/ directory structure
 /// Copies files matching artifact patterns and generates manifest.json
 pub fn collectArtifacts(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task: loader.Task,
     exit_code: u8,
@@ -132,20 +136,20 @@ pub fn collectArtifacts(
     const artifacts = task.artifacts.?;
 
     // Create timestamp for this collection
-    const timestamp = std.time.milliTimestamp();
+    const timestamp = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     // Create artifacts directory: .zr/artifacts/<task>/<timestamp>/
     const artifact_dir = try std.fmt.allocPrint(
         allocator,
         ".zr/artifacts/{s}/{d}",
-        .{ task.name, timestamp }
+        .{ task.name, timestamp },
     );
     defer allocator.free(artifact_dir);
 
     // Ensure parent directories exist
-    try std.fs.cwd().makePath(artifact_dir);
+    try std.Io.Dir.cwd().createDirPath(io, artifact_dir);
 
-    var collected_files = std.ArrayList([]const u8){};
+    var collected_files = std.ArrayList([]const u8).empty;
     defer {
         for (collected_files.items) |file| {
             allocator.free(file);
@@ -157,13 +161,13 @@ pub fn collectArtifacts(
     const cwd = if (task.cwd) |c| c else ".";
 
     // Open the working directory
-    var base_dir = try std.fs.cwd().openDir(cwd, .{ .iterate = true });
-    defer base_dir.close();
+    var base_dir = try std.Io.Dir.cwd().openDir(io, cwd, .{ .iterate = true });
+    defer base_dir.close(io);
 
     // Process each artifact pattern
     for (artifacts) |pattern| {
         // Use glob matcher to find files
-        const matches = try glob_mod.find(allocator, base_dir, pattern);
+        const matches = try glob_mod.find(io, allocator, base_dir, pattern);
         defer {
             for (matches) |match| {
                 allocator.free(match);
@@ -180,13 +184,13 @@ pub fn collectArtifacts(
             const dest_path = try std.fmt.allocPrint(
                 allocator,
                 "{s}/{s}",
-                .{ artifact_dir, dest_name }
+                .{ artifact_dir, dest_name },
             );
             defer allocator.free(dest_path);
 
             // Ensure parent directory exists for nested files
             if (std.fs.path.dirname(dest_path)) |parent| {
-                try std.fs.cwd().makePath(parent);
+                try std.Io.Dir.cwd().createDirPath(io, parent);
             }
 
             // Copy file
@@ -196,11 +200,11 @@ pub fn collectArtifacts(
                 try std.fmt.allocPrint(allocator, "{s}/{s}", .{ cwd, source_path });
             defer if (!std.mem.eql(u8, cwd, ".")) allocator.free(source_full);
 
-            try std.fs.cwd().copyFile(source_full, std.fs.cwd(), dest_path, .{});
+            try std.Io.Dir.cwd().copyFile(source_full, std.Io.Dir.cwd(), dest_path, io, .{});
 
             // Compress if enabled
             const final_name = if (task.compress_artifacts) blk: {
-                const compressed = try compressFile(allocator, dest_path);
+                const compressed = try compressFile(io, allocator, dest_path);
                 defer allocator.free(compressed);
 
                 // Extract just the filename from the compressed path
@@ -216,7 +220,7 @@ pub fn collectArtifacts(
     }
 
     // Get git commit if in a repo
-    const git_commit = getGitCommit(allocator) catch null;
+    const git_commit = getGitCommit(io, allocator) catch null;
     defer if (git_commit) |commit| allocator.free(commit);
 
     // Generate manifest
@@ -241,24 +245,24 @@ pub fn collectArtifacts(
     );
     defer allocator.free(manifest_path);
 
-    try writeManifest(allocator, &manifest, manifest_path);
+    try writeManifest(io, allocator, &manifest, manifest_path);
 
     manifest.deinit(allocator);
 }
 
 /// Compress a file using gzip CLI
 /// Returns the path to the compressed file (.gz extension)
-fn compressFile(allocator: std.mem.Allocator, source_path: []const u8) ![]const u8 {
+fn compressFile(io: std.Io, allocator: std.mem.Allocator, source_path: []const u8) ![]const u8 {
     // Run: gzip -f -9 <source_path>
     // This creates <source_path>.gz and deletes the original
     const argv = [_][]const u8{ "gzip", "-f", "-9", source_path };
 
-    var child = std.process.Child.init(&argv, allocator);
-    child.stdout_behavior = .Ignore;
-    child.stderr_behavior = .Ignore;
-
-    const term = try child.spawnAndWait();
-    if (term != .Exited or term.Exited != 0) {
+    const term = try subprocess.spawnAndWait(io, allocator, .{
+        .argv = &argv,
+        .stdout = .ignore,
+        .stderr = .ignore,
+    });
+    if (term != .exited or term.exited != 0) {
         return error.CompressionFailed;
     }
 
@@ -267,20 +271,20 @@ fn compressFile(allocator: std.mem.Allocator, source_path: []const u8) ![]const 
 }
 
 /// Get current git commit hash if in a repository
-fn getGitCommit(allocator: std.mem.Allocator) ![]const u8 {
+fn getGitCommit(io: std.Io, allocator: std.mem.Allocator) ![]const u8 {
     var argv = [_][]const u8{ "git", "rev-parse", "HEAD" };
 
-    var child = std.process.Child.init(&argv, allocator);
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Ignore;
+    var child = try subprocess.spawn(io, allocator, .{
+        .argv = &argv,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    });
 
-    try child.spawn();
-
-    const stdout = try child.stdout.?.readToEndAlloc(allocator, 1024);
+    const stdout = try fs_util.readToEndAlloc(io, child.stdout.?, allocator, 1024);
     defer allocator.free(stdout);
 
-    const term = try child.wait();
-    if (term != .Exited or term.Exited != 0) {
+    const term = try child.wait(io);
+    if (term != .exited or term.exited != 0) {
         return error.NotInGitRepo;
     }
 
@@ -291,15 +295,16 @@ fn getGitCommit(allocator: std.mem.Allocator) ![]const u8 {
 
 /// Write manifest to JSON file
 fn writeManifest(
+    io: std.Io,
     allocator: std.mem.Allocator,
     manifest: *const ArtifactManifest,
     path: []const u8,
 ) !void {
     // Build JSON content in memory
-    var buf = std.ArrayList(u8){};
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    const writer = buf.writer(allocator);
+    const writer = &buf.writer;
 
     // Write JSON manually (simple format)
     try writer.writeAll("{\n");
@@ -321,9 +326,9 @@ fn writeManifest(
     try writer.writeAll("}\n");
 
     // Write to file
-    try std.fs.cwd().writeFile(.{
+    try std.Io.Dir.cwd().writeFile(io, .{
         .sub_path = path,
-        .data = buf.items,
+        .data = buf.written(),
     });
 }
 
@@ -358,6 +363,7 @@ test "ArtifactManifest: fields initialized correctly and cleaned up by deinit" {
 }
 
 test "collectArtifacts: early return when no artifacts configured" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const task = loader.Task{
@@ -382,17 +388,17 @@ test "collectArtifacts: early return when no artifacts configured" {
     };
 
     // Should complete without error
-    try collectArtifacts(allocator, task, 0, 100);
+    try collectArtifacts(io, allocator, task, 0, 100);
 
     // Verify task-specific artifact directory was NOT created (early return in collectArtifacts).
     // Check for the task directory, not the base .zr/artifacts dir (which may exist from other tasks).
-    var cwd = std.fs.cwd();
-    var task_dir = cwd.openDir(".zr/artifacts/no-artifacts-unit-test-task", .{}) catch |err| {
+    var cwd = std.Io.Dir.cwd();
+    var task_dir = cwd.openDir(io, ".zr/artifacts/no-artifacts-unit-test-task", .{}) catch |err| {
         // Expected: task directory should not exist since no artifacts were configured
         try std.testing.expectEqual(error.FileNotFound, err);
         return;
     };
-    defer task_dir.close();
+    defer task_dir.close(io);
 
     // If we reach here, the task artifact directory exists unexpectedly
     return error.TestUnexpectedBehavior;

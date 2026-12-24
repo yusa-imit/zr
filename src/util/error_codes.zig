@@ -44,8 +44,8 @@ pub const ErrorCode = enum(u16) {
     system_permission_denied = 501,
     system_out_of_memory = 502,
 
-    pub fn format(code: ErrorCode, comptime _: []const u8, _: std.fmt.FormatOptions, writer: anytype) !void {
-        try writer.print("E{d:0>3}", .{@intFromEnum(code)});
+    pub fn format(code: ErrorCode, writer: *std.Io.Writer) std.Io.Writer.Error!void {
+        try writer.print("E{d:0>3}", .{@backingInt(code)});
     }
 };
 
@@ -77,7 +77,7 @@ pub const ErrorDetail = struct {
             try writer.writeAll("✗ ");
         }
         // Format error code manually to avoid Zig 0.15 format ambiguity
-        try writer.print("[E{d:0>3}]: {s}\n", .{ @intFromEnum(self.code), self.message });
+        try writer.print("[E{d:0>3}]: {s}\n", .{ @backingInt(self.code), self.message });
 
         // Location info if available
         if (self.file_path) |path| {
@@ -134,13 +134,13 @@ pub const errors = struct {
         var hint_buf: [512]u8 = undefined;
         const hint = if (suggestions) |sugg| blk: {
             if (sugg.len > 0) {
-                var stream = std.io.fixedBufferStream(&hint_buf);
-                const writer = stream.writer();
+                var stream: std.Io.Writer = .fixed(&hint_buf);
+                const writer = &stream;
                 writer.print("Did you mean one of these tasks?\n", .{}) catch break :blk null;
                 for (sugg) |s| {
                     writer.print("    - {s}\n", .{s}) catch break :blk null;
                 }
-                break :blk stream.getWritten();
+                break :blk stream.buffered();
             }
             break :blk "Run 'zr list' to see all available tasks";
         } else "Run 'zr list' to see all available tasks";
@@ -185,17 +185,17 @@ const testing = std.testing;
 test "ErrorCode format" {
     var buf: [256]u8 = undefined;
     // Format using the manual approach to match the actual usage
-    const result = try std.fmt.bufPrint(&buf, "E{d:0>3}", .{@intFromEnum(ErrorCode.task_not_found)});
+    const result = try std.fmt.bufPrint(&buf, "E{d:0>3}", .{@backingInt(ErrorCode.task_not_found)});
     try testing.expectEqualStrings("E100", result);
 
-    const result2 = try std.fmt.bufPrint(&buf, "E{d:0>3}", .{@intFromEnum(ErrorCode.config_parse_error)});
+    const result2 = try std.fmt.bufPrint(&buf, "E{d:0>3}", .{@backingInt(ErrorCode.config_parse_error)});
     try testing.expectEqualStrings("E001", result2);
 }
 
 test "ErrorDetail print without colors" {
     var buf: [1024]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    const writer = stream.writer();
+    var stream: std.Io.Writer = .fixed(&buf);
+    const writer = &stream;
 
     const err = ErrorDetail{
         .code = .task_not_found,
@@ -203,8 +203,8 @@ test "ErrorDetail print without colors" {
         .hint = "Run 'zr list' to see all tasks",
     };
 
-    try err.print(&writer, false);
-    const output = stream.getWritten();
+    try err.print(writer, false);
+    const output = stream.buffered();
 
     try testing.expect(std.mem.indexOf(u8, output, "E100") != null);
     try testing.expect(std.mem.indexOf(u8, output, "build") != null);
@@ -213,8 +213,8 @@ test "ErrorDetail print without colors" {
 
 test "ErrorDetail print with location" {
     var buf: [1024]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    const writer = stream.writer();
+    var stream: std.Io.Writer = .fixed(&buf);
+    const writer = &stream;
 
     const err = ErrorDetail{
         .code = .config_syntax_error,
@@ -226,8 +226,8 @@ test "ErrorDetail print with location" {
         .hint = "Add '=' between the key and value",
     };
 
-    try err.print(&writer, false);
-    const output = stream.getWritten();
+    try err.print(writer, false);
+    const output = stream.buffered();
 
     try testing.expect(std.mem.indexOf(u8, output, "zr.toml:42:10") != null);
     try testing.expect(std.mem.indexOf(u8, output, "tasks.build") != null);

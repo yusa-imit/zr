@@ -24,7 +24,7 @@ pub fn buildPathWithToolchains(
     }
 
     // Build list of bin directories for each toolchain
-    var bin_dirs = std.ArrayList([]const u8){};
+    var bin_dirs = std.ArrayList([]const u8).empty;
     defer {
         for (bin_dirs.items) |dir| allocator.free(dir);
         bin_dirs.deinit(allocator);
@@ -96,7 +96,7 @@ pub fn buildToolchainEnv(
     toolchains: []const ToolSpec,
     base_env: ?[]const [2][]const u8,
 ) ![][2][]u8 {
-    var result = std.ArrayList([2][]u8){};
+    var result = std.ArrayList([2][]u8).empty;
     errdefer {
         for (result.items) |pair| {
             allocator.free(pair[0]);

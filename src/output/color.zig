@@ -4,6 +4,8 @@
 /// Backend: sailor.color (https://github.com/yusa-imit/sailor)
 /// This module wraps sailor.color to maintain the existing public API.
 const std = @import("std");
+const win32 = @import("../util/win32.zig");
+const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const sailor = @import("sailor");
 const sailor_color = sailor.color;
@@ -65,7 +67,7 @@ const styles = struct {
 /// Enables Windows Virtual Terminal Processing for ANSI color support.
 /// On Windows, this must be called before using ANSI codes.
 /// Returns true if ANSI codes are supported (always true on non-Windows).
-fn enableWindowsAnsiSupport(file: std.fs.File) bool {
+fn enableWindowsAnsiSupport(file: std.Io.File) bool {
     if (comptime builtin.os.tag != .windows) {
         return true;
     }
@@ -77,18 +79,18 @@ fn enableWindowsAnsiSupport(file: std.fs.File) bool {
     // Set console output codepage to UTF-8 (CP_UTF8 = 65001)
     // This is required for proper ANSI escape sequence handling
     const CP_UTF8 = 65001;
-    _ = windows.kernel32.SetConsoleOutputCP(CP_UTF8);
+    _ = win32.SetConsoleOutputCP(CP_UTF8);
 
     // Get current console mode
     var mode: windows.DWORD = 0;
-    if (windows.kernel32.GetConsoleMode(handle, &mode) == 0) {
+    if (win32.GetConsoleMode(handle, &mode) == 0) {
         return false;
     }
 
     const ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004;
 
     mode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-    if (windows.kernel32.SetConsoleMode(handle, mode) == 0) {
+    if (win32.SetConsoleMode(handle, mode) == 0) {
         return false;
     }
 
@@ -98,28 +100,8 @@ fn enableWindowsAnsiSupport(file: std.fs.File) bool {
 /// Returns true if the given file descriptor appears to be a TTY
 /// and supports ANSI color codes.
 /// On Windows, this also enables Virtual Terminal Processing.
-pub fn isTty(file: std.fs.File) bool {
-    // Cross-platform TTY detection
-    // Note: sailor.term.isatty() exists but doesn't handle std.fs.File.handle correctly
-    // for cross-compilation (expects posix.fd_t not Windows HANDLE). Keep local impl.
-    const is_tty = switch (builtin.os.tag) {
-        .linux, .macos => blk: {
-            const posix = std.posix;
-            break :blk posix.isatty(file.handle);
-        },
-        .windows => blk: {
-            const windows = std.os.windows;
-            // On Windows, file.handle is HANDLE (*anyopaque)
-            // Check if it's a console by calling GetConsoleMode
-            var mode: windows.DWORD = 0;
-            break :blk windows.kernel32.GetConsoleMode(file.handle, &mode) != 0;
-        },
-        else => false,
-    };
-
-    if (!is_tty) {
-        return false;
-    }
+pub fn isTty(io: std.Io, file: std.Io.File) bool {
+    if (!fs_util.isTty(io, file)) return false;
 
     // On Windows, enable VT processing for ANSI support
     if (comptime builtin.os.tag == .windows) {

@@ -32,7 +32,7 @@ Adding a new language requires creating **one file** in `src/lang/<language>.zig
 
 ## Prerequisites
 
-- Zig 0.15.2 or later
+- Zig 0.17.1
 - Basic understanding of Zig structs and error handling
 - Knowledge of the target language's:
   - Download URLs and versioning scheme
@@ -121,16 +121,16 @@ Fetch the latest stable version from an official source.
 
 **Signature:**
 ```zig
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion
+fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion
 ```
 
 **Example (Ruby):**
 ```zig
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     // Ruby publishes versions at https://www.ruby-lang.org/en/downloads/releases/
     // For simplicity, use a known-good API or static list
     const url = "https://cache.ruby-lang.org/pub/ruby/index.txt";
-    const data = try provider.fetchUrl(allocator, url);
+    const data = try provider.fetchUrl(io, allocator, url);
     defer allocator.free(data);
 
     // Parse the index file to find latest stable version
@@ -158,7 +158,7 @@ fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
 ```
 
 **Helper:**
-- Use `provider.fetchUrl(allocator, url)` for HTTP GET
+- Use `provider.fetchUrl(io, allocator, url)` for HTTP GET
 - Returns owned slice (caller must free)
 
 ---
@@ -233,23 +233,23 @@ Detect if a project uses this language by checking for marker files.
 
 **Signature:**
 ```zig
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo
 ```
 
 **Example (Ruby — check for Gemfile):**
 ```zig
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch {
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch {
         return .{ .detected = false, .confidence = 0, .files_found = &.{} };
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var confidence: u8 = 0;
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     defer files.deinit(allocator);
 
     // Check for Gemfile
-    if (dir.access("Gemfile", .{})) |_| {
+    if (dir.access(io, "Gemfile", .{})) |_| {
         confidence += 60;
         try files.append(allocator, "Gemfile");
     } else |err| {
@@ -257,7 +257,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     }
 
     // Check for Rakefile
-    if (dir.access("Rakefile", .{})) |_| {
+    if (dir.access(io, "Rakefile", .{})) |_| {
         confidence += 20;
         try files.append(allocator, "Rakefile");
     } else |err| {
@@ -265,7 +265,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     }
 
     // Check for .ruby-version
-    if (dir.access(".ruby-version", .{})) |_| {
+    if (dir.access(io, ".ruby-version", .{})) |_| {
         confidence += 10;
         try files.append(allocator, ".ruby-version");
     } else |err| {
@@ -294,22 +294,22 @@ Parse build files to suggest tasks for `zr init --detect`.
 
 **Signature:**
 ```zig
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion
+fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion
 ```
 
 **Example (Ruby — extract Rake tasks):**
 ```zig
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch return &.{};
-    defer dir.close();
+fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return &.{};
+    defer dir.close(io);
 
     // Check for Rakefile
-    const file = dir.openFile("Rakefile", .{}) catch return &.{};
-    defer file.close();
+    const file = dir.openFile(io, "Rakefile", .{}) catch return &.{};
+    defer file.close(io);
 
     // Simple extraction: look for task definitions
     // More sophisticated parsing can be done with a full Rakefile parser
-    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     errdefer tasks.deinit(allocator);
 
     // Common Ruby/Rails tasks
@@ -398,11 +398,11 @@ Full interface definition from `src/lang/provider.zig`:
 pub const LanguageProvider = struct {
     name: []const u8,
     resolveDownloadUrl: *const fn (std.mem.Allocator, ToolVersion, PlatformInfo) anyerror!DownloadSpec,
-    fetchLatestVersion: *const fn (std.mem.Allocator) anyerror!ToolVersion,
+    fetchLatestVersion: *const fn (std.Io, std.mem.Allocator) anyerror!ToolVersion,
     getBinaryPath: *const fn (std.mem.Allocator, PlatformInfo) anyerror![]const u8,
     getEnvironmentVars: ?*const fn (std.mem.Allocator, []const u8, PlatformInfo) anyerror![][2][]const u8,
-    detectProject: *const fn (std.mem.Allocator, []const u8) anyerror!ProjectInfo,
-    extractTasks: *const fn (std.mem.Allocator, []const u8) anyerror![]TaskSuggestion,
+    detectProject: *const fn (std.Io, std.mem.Allocator, []const u8) anyerror!ProjectInfo,
+    extractTasks: *const fn (std.Io, std.mem.Allocator, []const u8) anyerror![]TaskSuggestion,
 };
 
 pub const DownloadSpec = struct {
@@ -474,9 +474,10 @@ fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platfo
     return .{ .url = url, .archive_type = .tar_gz };
 }
 
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     // Simplified: return known latest stable version
     // In production, fetch from https://www.ruby-lang.org/en/downloads/
+    _ = io;
     _ = allocator;
     return ToolVersion{ .major = 3, .minor = 2, .patch = 2 };
 }
@@ -497,17 +498,17 @@ fn getEnvironmentVars(allocator: std.mem.Allocator, toolchain_path: []const u8, 
     return env_vars;
 }
 
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch {
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch {
         return .{ .detected = false, .confidence = 0, .files_found = &.{} };
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var confidence: u8 = 0;
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     defer files.deinit(allocator);
 
-    if (dir.access("Gemfile", .{})) |_| {
+    if (dir.access(io, "Gemfile", .{})) |_| {
         confidence += 60;
         try files.append(allocator, "Gemfile");
     } else |err| {
@@ -521,9 +522,10 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     };
 }
 
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+    _ = io;
     _ = dir_path;
-    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     errdefer tasks.deinit(allocator);
 
     try tasks.append(allocator, .{

@@ -2,6 +2,7 @@
 /// Used by `zr run` (no args) and `zr interactive` commands.
 /// Features: real-time fuzzy search, keyboard navigation, metadata preview pane.
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const config_mod = @import("../config/types.zig");
 const levenshtein = @import("../util/levenshtein.zig");
@@ -49,7 +50,7 @@ pub const PickerResult = struct {
 fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
     if (comptime !IS_POSIX) return;
 
-    const stdin = std.fs.File.stdin();
+    const stdin = std.Io.File.stdin();
     const original = try std.posix.tcgetattr(stdin.handle);
     var raw = original;
 
@@ -59,8 +60,8 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
     raw.lflag.IEXTEN = false;
     raw.iflag.IXON = false;
     raw.iflag.ICRNL = false;
-    raw.cc[@intFromEnum(std.posix.V.MIN)] = 1;
-    raw.cc[@intFromEnum(std.posix.V.TIME)] = 0;
+    raw.cc[@backingInt(std.posix.V.MIN)] = 1;
+    raw.cc[@backingInt(std.posix.V.TIME)] = 0;
 
     try std.posix.tcsetattr(stdin.handle, .NOW, raw);
     return original;
@@ -68,13 +69,13 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
 
 fn leaveRawMode(original: if (IS_POSIX) std.posix.termios else void) void {
     if (comptime !IS_POSIX) return;
-    std.posix.tcsetattr(std.fs.File.stdin().handle, .NOW, original) catch {};
+    std.posix.tcsetattr(std.Io.File.stdin().handle, .NOW, original) catch {};
 }
 
-fn readByte() ?u8 {
-    const stdin = std.fs.File.stdin();
+fn readByte(io: std.Io) ?u8 {
+    const stdin = std.Io.File.stdin();
     var b: [1]u8 = undefined;
-    const n = stdin.read(&b) catch return null;
+    const n = fs_util.read(io, stdin, &b) catch return null;
     if (n == 0) return null;
     return b[0];
 }
@@ -85,7 +86,7 @@ fn fuzzyFilter(
     all_items: []const PickerItem,
     query: []const u8,
 ) !std.ArrayList(PickerItem) {
-    var filtered: std.ArrayList(PickerItem) = .{};
+    var filtered: std.ArrayList(PickerItem) = .empty;
     errdefer filtered.deinit(allocator);
 
     const max_distance: usize = 3;
@@ -98,7 +99,7 @@ fn fuzzyFilter(
         }
 
         // Case-insensitive substring match (score = 0 for exact substring)
-        if (std.ascii.indexOfIgnoreCase(item.name, query) != null) {
+        if (std.ascii.findIgnoreCase(item.name, query) != null) {
             try filtered.append(allocator, .{ .name = item.name, .kind = item.kind, .score = 0 });
             continue;
         }
@@ -145,8 +146,12 @@ fn renderPicker(
     buf.setString(0, 1, query_line, stui.Style{ .fg = .bright_cyan });
 
     // Keyboard shortcuts
-    buf.setString(0, 2, "[arrows/j/k] Move  [/] Search  [Enter] Run  [q] Quit",
-        stui.Style{ .fg = .bright_black });
+    buf.setString(
+        0,
+        2,
+        "[arrows/j/k] Move  [/] Search  [Enter] Run  [q] Quit",
+        stui.Style{ .fg = .bright_black },
+    );
 
     // Item list (left side or full width)
     const list_width = if (show_preview and screen_width > 60) screen_width / 2 else screen_width;
@@ -283,11 +288,11 @@ fn renderPreviewPane(
             if (line >= max_line) return;
 
             var tag_buf: [256]u8 = undefined;
-            var tag_stream = std.io.fixedBufferStream(&tag_buf);
+            var tag_stream: std.Io.Writer = .fixed(&tag_buf);
             for (task.tags, 0..) |tag, i| {
-                tag_stream.writer().print("{s}{s}", .{if (i > 0) ", " else "", tag}) catch break;
+                tag_stream.print("{s}{s}", .{ if (i > 0) ", " else "", tag }) catch break;
             }
-            const tag_line = tag_stream.getWritten();
+            const tag_line = tag_stream.buffered();
             buf.setString(x + 2, line, tag_line, stui.Style{ .fg = .bright_black });
         }
     }
@@ -360,13 +365,14 @@ fn renderBuffer(buf: *stui.Buffer, w: anytype) !void {
 
 /// Run interactive picker and return selected item
 pub fn runPicker(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config: *const Config,
     picker_config: PickerConfig,
     w: anytype,
 ) !PickerResult {
     // Collect all items
-    var all_items: std.ArrayList(PickerItem) = .{};
+    var all_items: std.ArrayList(PickerItem) = .empty;
     defer all_items.deinit(allocator);
 
     var task_it = config.tasks.iterator();
@@ -383,7 +389,7 @@ pub fn runPicker(
     std.mem.sort(PickerItem, all_items.items, {}, itemLessThan);
 
     // Initial fuzzy filter
-    var query: std.ArrayList(u8) = .{};
+    var query: std.ArrayList(u8) = .empty;
     defer query.deinit(allocator);
     try query.appendSlice(allocator, picker_config.initial_query);
 
@@ -411,7 +417,7 @@ pub fn runPicker(
         try renderBuffer(&buf, w);
 
         // Read input
-        const byte = readByte() orelse continue;
+        const byte = readByte(io) orelse continue;
 
         // Handle search mode
         if (search_mode) {

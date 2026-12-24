@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -18,7 +19,7 @@ test "task aliases: run task by exact alias match" {
     const config = try writeTmpConfig(allocator, tmp.dir, alias_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run via alias "b"
@@ -51,7 +52,7 @@ test "task aliases: list command shows aliases" {
     const config = try writeTmpConfig(allocator, tmp.dir, alias_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
@@ -80,7 +81,7 @@ test "task aliases: JSON output includes aliases field" {
     const config = try writeTmpConfig(allocator, tmp.dir, alias_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--json" }, tmp_path);
@@ -112,7 +113,7 @@ test "task aliases: conflict with task name" {
     const config = try writeTmpConfig(allocator, tmp.dir, conflict_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Any command should fail due to alias conflict
@@ -146,7 +147,7 @@ test "task aliases: duplicate alias across tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, duplicate_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Should fail due to duplicate alias
@@ -175,7 +176,7 @@ test "task aliases: prefix matching works with aliases" {
     const config = try writeTmpConfig(allocator, tmp.dir, prefix_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Use prefix "com" which should match alias "compile"
@@ -202,7 +203,7 @@ test "global --silent flag: suppresses successful task output" {
     const config = try writeTmpConfig(allocator, tmp.dir, normal_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--silent", "build" }, tmp_path);
@@ -229,7 +230,7 @@ test "global --silent flag: shows failed task output" {
     const config = try writeTmpConfig(allocator, tmp.dir, fail_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--silent", "fail" }, tmp_path);
@@ -257,7 +258,7 @@ test "global --silent flag: short form -s works" {
     const config = try writeTmpConfig(allocator, tmp.dir, normal_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "-s", "echo" }, tmp_path);
@@ -282,7 +283,7 @@ test "global --silent flag: overrides task-level silent=false" {
     const config = try writeTmpConfig(allocator, tmp.dir, explicit_verbose_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "--silent", "loud" }, tmp_path);
@@ -316,7 +317,7 @@ test "global --silent with workflow: suppresses all tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, workflow_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "--silent", "deploy" }, tmp_path);

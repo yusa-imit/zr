@@ -32,7 +32,7 @@ pub const LineFilter = struct {
     highlight_alternatives: ?[][]const u8 = null,
 
     // Context buffer for -C option
-    context_buffer: std.ArrayListUnmanaged([]const u8) = .{},
+    context_buffer: std.ArrayListUnmanaged([]const u8) = .empty,
     lines_since_match: u32 = std.math.maxInt(u32),
 
     pub fn init(allocator: std.mem.Allocator, options: FilterOptions, use_color: bool) !LineFilter {
@@ -177,7 +177,7 @@ pub const LineFilter = struct {
         }
 
         // Find all occurrences of any alternative and highlight them
-        var matches = std.ArrayList(Match){};
+        var matches = std.ArrayList(Match).empty;
         defer matches.deinit(self.allocator);
 
         for (alternatives) |alt| {
@@ -234,7 +234,7 @@ fn matchLessThan(_: void, a: Match, b: Match) bool {
 
 /// Parse pipe-separated alternatives (e.g., "error|warning|fatal")
 fn parseAlternatives(allocator: std.mem.Allocator, pattern: []const u8) ![][]const u8 {
-    var list = std.ArrayList([]const u8){};
+    var list = std.ArrayList([]const u8).empty;
     errdefer {
         for (list.items) |item| allocator.free(item);
         list.deinit(allocator);
@@ -280,17 +280,17 @@ test "LineFilter basic grep" {
     }, false);
     defer filter.deinit();
 
-    var buf = std.ArrayList(u8){};
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     // Matching line
-    try testing.expect(try filter.filterLine("fatal error occurred", buf.writer(allocator)));
-    try testing.expectEqualStrings("fatal error occurred\n", buf.items);
+    try testing.expect(try filter.filterLine("fatal error occurred", &buf.writer));
+    try testing.expectEqualStrings("fatal error occurred\n", buf.written());
 
     // Non-matching line
     buf.clearRetainingCapacity();
-    try testing.expect(!try filter.filterLine("everything is fine", buf.writer(allocator)));
-    try testing.expectEqualStrings("", buf.items);
+    try testing.expect(!try filter.filterLine("everything is fine", &buf.writer));
+    try testing.expectEqualStrings("", buf.written());
 }
 
 test "LineFilter inverted grep" {
@@ -302,17 +302,17 @@ test "LineFilter inverted grep" {
     }, false);
     defer filter.deinit();
 
-    var buf = std.ArrayList(u8){};
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     // Non-matching line (should be shown)
-    try testing.expect(try filter.filterLine("error occurred", buf.writer(allocator)));
-    try testing.expectEqualStrings("error occurred\n", buf.items);
+    try testing.expect(try filter.filterLine("error occurred", &buf.writer));
+    try testing.expectEqualStrings("error occurred\n", buf.written());
 
     // Matching line (should be hidden)
     buf.clearRetainingCapacity();
-    try testing.expect(!try filter.filterLine("debug: verbose output", buf.writer(allocator)));
-    try testing.expectEqualStrings("", buf.items);
+    try testing.expect(!try filter.filterLine("debug: verbose output", &buf.writer));
+    try testing.expectEqualStrings("", buf.written());
 }
 
 test "LineFilter pipe-separated alternatives" {
@@ -324,22 +324,22 @@ test "LineFilter pipe-separated alternatives" {
     }, false);
     defer filter.deinit();
 
-    var buf = std.ArrayList(u8){};
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     // Match "error"
-    try testing.expect(try filter.filterLine("fatal error occurred", buf.writer(allocator)));
-    try testing.expectEqualStrings("fatal error occurred\n", buf.items);
+    try testing.expect(try filter.filterLine("fatal error occurred", &buf.writer));
+    try testing.expectEqualStrings("fatal error occurred\n", buf.written());
 
     // Match "warning"
     buf.clearRetainingCapacity();
-    try testing.expect(try filter.filterLine("warning: deprecated", buf.writer(allocator)));
-    try testing.expectEqualStrings("warning: deprecated\n", buf.items);
+    try testing.expect(try filter.filterLine("warning: deprecated", &buf.writer));
+    try testing.expectEqualStrings("warning: deprecated\n", buf.written());
 
     // No match
     buf.clearRetainingCapacity();
-    try testing.expect(!try filter.filterLine("info: all good", buf.writer(allocator)));
-    try testing.expectEqualStrings("", buf.items);
+    try testing.expect(!try filter.filterLine("info: all good", &buf.writer));
+    try testing.expectEqualStrings("", buf.written());
 }
 
 test "LineFilter highlighting" {
@@ -351,12 +351,12 @@ test "LineFilter highlighting" {
     }, true);
     defer filter.deinit();
 
-    var buf = std.ArrayList(u8){};
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     // Line with TODO
-    try testing.expect(try filter.filterLine("// TODO: fix this", buf.writer(allocator)));
+    try testing.expect(try filter.filterLine("// TODO: fix this", &buf.writer));
     // Should contain ANSI codes and original text
-    try testing.expect(std.mem.indexOf(u8, buf.items, "TODO") != null);
-    try testing.expect(std.mem.indexOf(u8, buf.items, "\x1b[1;33m") != null);
+    try testing.expect(std.mem.indexOf(u8, buf.written(), "TODO") != null);
+    try testing.expect(std.mem.indexOf(u8, buf.written(), "\x1b[1;33m") != null);
 }

@@ -1,4 +1,6 @@
 const std = @import("std");
+const environ = @import("util/environ.zig");
+const fs_util = @import("util/fs_util.zig");
 const sailor = @import("sailor");
 const loader = @import("config/loader.zig");
 const parser = @import("config/parser.zig");
@@ -128,6 +130,11 @@ const codeowners_generator = @import("codeowners/generator.zig");
 const aliases = @import("config/aliases.zig");
 const levenshtein = @import("util/levenshtein.zig");
 const checker = @import("upgrade/checker.zig");
+
+/// Without a separate signal stack a stack overflow ends the process at once. With one, the
+/// crash handler of Zig 0.17.1 can fault again while it unwinds and then wait for its own lock
+/// forever (seen on macOS with an alias that expands to itself).
+pub const std_options: std.Options = .{ .signal_stack_size = null };
 
 // Public exports for fuzz tests and external tools
 // Use different names to avoid shadowing internal const declarations
@@ -270,29 +277,30 @@ comptime {
     _ = abbreviations;
 }
 
-pub fn main() !void {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+pub fn main(process_init: std.process.Init) !void {
+    platform.openStandardStreams();
+    const io = process_init.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     const allocator = gpa.allocator();
 
-    const args = try std.process.argsAlloc(allocator);
+    const args = try process_init.minimal.args.toSlice(process_init.arena.allocator());
 
     var out_buf: [8192]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_writer = stdout.writerStreaming(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_writer = stdout.writerStreaming(io, &out_buf);
 
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_writer = stderr_file.writerStreaming(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_writer = stderr_file.writerStreaming(io, &err_buf);
 
-    const use_color = color.isTty(stdout);
-    const result = run(allocator, args, &out_writer.interface, &err_writer.interface, use_color);
+    const use_color = color.isTty(io, stdout);
+    const result = run(io, allocator, args, &out_writer.interface, &err_writer.interface, use_color);
 
     // Always flush both writers before exiting
     out_writer.interface.flush() catch {};
     err_writer.interface.flush() catch {};
 
     // Manual cleanup to ensure it happens even on std.process.exit()
-    std.process.argsFree(allocator, args);
     _ = gpa.deinit();
 
     if (result) |exit_code| {
@@ -322,8 +330,8 @@ fn printUnknownCommandError(
 
     // Build hint with suggestions
     var hint_buf: [512]u8 = undefined;
-    var hint_stream = std.io.fixedBufferStream(&hint_buf);
-    const hint_writer = hint_stream.writer();
+    var hint_stream: std.Io.Writer = .fixed(&hint_buf);
+    const hint_writer = &hint_stream;
 
     // Detect joined-args pattern: if unknown_cmd contains spaces, argv may have been
     // concatenated. This can happen due to a macOS arm64 / Zig startup interaction
@@ -350,7 +358,7 @@ fn printUnknownCommandError(
     const err = error_codes.ErrorDetail{
         .code = .task_not_found, // Reusing task_not_found for now (command is similar to task)
         .message = msg,
-        .hint = hint_stream.getWritten(),
+        .hint = hint_stream.buffered(),
     };
 
     try err.print(ew, use_color);
@@ -462,6 +470,7 @@ fn globalFlagHint(long_name: []const u8) []const u8 {
 /// Inner run function that returns an exit code.
 /// Returns 0 for success, non-zero for failure.
 fn run(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -476,7 +485,7 @@ fn run(
         // 4. Otherwise → show help
 
         // Try to find config file
-        const config_path = (try common.findConfigPath(allocator)) orelse {
+        const config_path = (try common.findConfigPath(io, allocator)) orelse {
             // No config → show help
             try printHelp(w, use_color);
             return 0;
@@ -484,7 +493,7 @@ fn run(
         defer allocator.free(config_path);
 
         // Load config
-        var config = (try common.loadConfig(allocator, config_path, null, ew, use_color)) orelse {
+        var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse {
             // Load failed → error already printed
             return 1;
         };
@@ -497,7 +506,7 @@ fn run(
             defer empty_params.deinit();
             var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
             defer empty_cli_env.deinit();
-            return run_cmd.cmdRun(allocator, "default", null, false, false, 0, config_path, false, false, w, ew, use_color, null, .{}, false, false, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env, &.{}, &.{}, null, false, true, false);
+            return run_cmd.cmdRun(io, allocator, "default", null, false, false, 0, config_path, false, false, w, ew, use_color, null, .{}, false, false, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env, &.{}, &.{}, null, false, true, false);
         }
 
         // Count tasks
@@ -514,16 +523,17 @@ fn run(
             defer empty_params2.deinit();
             var empty_cli_env2 = std.StringHashMap([]const u8).init(allocator);
             defer empty_cli_env2.deinit();
-            return run_cmd.cmdRun(allocator, single_task.key_ptr.*, null, false, false, 0, config_path, false, false, w, ew, use_color, null, .{}, false, false, empty_params2, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env2, &.{}, &.{}, null, false, true, false);
+            return run_cmd.cmdRun(io, allocator, single_task.key_ptr.*, null, false, false, 0, config_path, false, false, w, ew, use_color, null, .{}, false, false, empty_params2, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env2, &.{}, &.{}, null, false, true, false);
         } else {
             // Multiple tasks → interactive picker
-            if (!std.fs.File.stdout().isTty()) {
+            if (!fs_util.isTty(io, std.Io.File.stdout())) {
                 // No TTY → show help
                 try printHelp(w, use_color);
                 return 0;
             }
 
             const picker_result = task_picker.runPicker(
+                io,
                 allocator,
                 &config,
                 .{
@@ -547,18 +557,18 @@ fn run(
                 defer empty_params.deinit();
                 var empty_cli_env3 = std.StringHashMap([]const u8).init(allocator);
                 defer empty_cli_env3.deinit();
-                return run_cmd.cmdRun(allocator, picker_result.name, null, false, false, 0, config_path, false, false, w, ew, use_color, null, .{}, false, false, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env3, &.{}, &.{}, null, false, true, false);
+                return run_cmd.cmdRun(io, allocator, picker_result.name, null, false, false, 0, config_path, false, false, w, ew, use_color, null, .{}, false, false, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env3, &.{}, &.{}, null, false, true, false);
             } else {
-                return run_cmd.cmdWorkflow(allocator, picker_result.name, null, false, 0, config_path, false, w, ew, use_color, .{}, false, &.{});
+                return run_cmd.cmdWorkflow(io, allocator, picker_result.name, null, false, 0, config_path, false, w, ew, use_color, .{}, false, &.{});
             }
         }
     }
 
     // Parse global flags using sailor.arg — extract known global flags from args,
     // passing through unknown flags (subcommand-specific) to remaining_args.
-    var remaining_args: std.ArrayListUnmanaged([]const u8) = .{};
+    var remaining_args: std.ArrayListUnmanaged([]const u8) = .empty;
     defer remaining_args.deinit(allocator);
-    var global_flag_tokens: std.ArrayListUnmanaged([]const u8) = .{};
+    var global_flag_tokens: std.ArrayListUnmanaged([]const u8) = .empty;
     defer global_flag_tokens.deinit(allocator);
 
     // `graph` has its own --affected parsing (a git ref, positioned after the
@@ -686,7 +696,7 @@ fn run(
         try config_val.asString()
     else blk: {
         // Search current directory and parents for zr.toml
-        if (try common.findConfigPath(allocator)) |found_path| {
+        if (try common.findConfigPath(io, allocator)) |found_path| {
             config_path_owned = found_path;
             break :blk found_path;
         } else {
@@ -742,17 +752,17 @@ fn run(
 
     // For --quiet: redirect stdout to /dev/null so non-error output is suppressed.
     // On non-Unix systems this silently falls back to normal output.
-    var quiet_file_opt: ?std.fs.File = null;
-    defer if (quiet_file_opt) |f| f.close();
+    var quiet_file_opt: ?std.Io.File = null;
+    defer if (quiet_file_opt) |f| f.close(io);
     var quiet_buf: [4096]u8 = undefined;
     // quiet_writer must be a plain (non-optional) var so that &quiet_writer.interface
     // is a stable pointer into this stack frame (not into an optional wrapper).
-    var quiet_writer: std.fs.File.Writer = undefined;
+    var quiet_writer: std.Io.File.Writer = undefined;
     const effective_w: *std.Io.Writer = blk: {
         if (quiet) {
-            if (std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only })) |qf| {
+            if (std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only })) |qf| {
                 quiet_file_opt = qf;
-                quiet_writer = qf.writer(&quiet_buf);
+                quiet_writer = qf.writer(io, &quiet_buf);
                 break :blk &quiet_writer.interface;
             } else |_| {}
         }
@@ -762,7 +772,7 @@ fn run(
     // Defensive normalization for joined-argv pattern (macOS arm64 / issue #100):
     // When argv[1] contains spaces and is not a flag, the process may have received
     // multiple arguments pre-joined as one string. Split transparently before dispatch.
-    var joined_argv_buf: std.ArrayListUnmanaged([]const u8) = .{};
+    var joined_argv_buf: std.ArrayListUnmanaged([]const u8) = .empty;
     defer joined_argv_buf.deinit(allocator);
     const effective_args: []const []const u8 = blk: {
         const raw = remaining_args.items;
@@ -811,7 +821,7 @@ fn run(
             try color.printError(ew, effective_color, "w/: missing workflow name\n\n  Hint: zr w/<workflow-name>\n", .{});
             return 1;
         }
-        return run_cmd.cmdWorkflow(allocator, workflow_name, profile_name, dry_run, max_jobs, config_path, false, effective_w, ew, effective_color, filter_options, silent, &.{});
+        return run_cmd.cmdWorkflow(io, allocator, workflow_name, profile_name, dry_run, max_jobs, config_path, false, effective_w, ew, effective_color, filter_options, silent, &.{});
     }
 
     // History-based shortcuts: !! (last task), !-N (Nth-to-last task)
@@ -843,7 +853,7 @@ fn run(
         }
 
         // Get history file path
-        const home = try std.process.getEnvVarOwned(allocator, "HOME");
+        const home = try environ.getOwned(allocator, "HOME");
         defer allocator.free(home);
         const history_path = try std.fs.path.join(allocator, &[_][]const u8{
             home,
@@ -854,7 +864,7 @@ fn run(
         const store = try history.Store.init(allocator, history_path);
         defer store.deinit();
 
-        var records = try store.loadLast(allocator, 100); // Load last 100 for indexing
+        var records = try store.loadLast(io, allocator, 100); // Load last 100 for indexing
         defer {
             for (records.items) |r| r.deinit(allocator);
             records.deinit(allocator);
@@ -881,7 +891,7 @@ fn run(
         defer empty_params.deinit();
         var empty_cli_env4 = std.StringHashMap([]const u8).init(allocator);
         defer empty_cli_env4.deinit();
-        return run_cmd.cmdRun(allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env4, &.{}, &.{}, null, false, true, false);
+        return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env4, &.{}, &.{}, null, false, true, false);
     }
 
     // Alias expansion: if cmd is not a known built-in, check if it's an alias
@@ -913,7 +923,7 @@ fn run(
         const abbrev_config_path = abbreviations.getConfigPath(allocator) catch null;
         if (abbrev_config_path) |path| {
             defer allocator.free(path);
-            var abbrev_map = abbreviations.parseAbbreviationConfig(allocator, path) catch |err| blk: {
+            var abbrev_map = abbreviations.parseAbbreviationConfig(io, allocator, path) catch |err| blk: {
                 if (err != error.FileNotFound) {
                     try color.printError(ew, effective_color, "Failed to load abbreviations: {}\n", .{err});
                 }
@@ -937,7 +947,7 @@ fn run(
                     }
 
                     // Build new args with abbreviation expansion
-                    var new_args: std.ArrayListUnmanaged([]const u8) = .{};
+                    var new_args: std.ArrayListUnmanaged([]const u8) = .empty;
                     defer new_args.deinit(allocator);
 
                     try new_args.append(allocator, effective_args[0]); // "zr"
@@ -950,13 +960,13 @@ fn run(
                     }
 
                     // Recursively call run with expanded args
-                    return try run(allocator, new_args.items, w, ew, use_color);
+                    return try run(io, allocator, new_args.items, w, ew, use_color);
                 }
             }
         }
 
         // Try to load aliases and expand
-        var alias_config = aliases.AliasConfig.load(allocator) catch |err| {
+        var alias_config = aliases.AliasConfig.load(io, allocator) catch |err| {
             // If alias loading fails, just continue with unknown command error
             if (err != error.FileNotFound) {
                 try color.printError(ew, effective_color, "Failed to load aliases: {}\n", .{err});
@@ -970,7 +980,7 @@ fn run(
             // Expand the alias: split alias_command by spaces and prepend "zr"
             // Example: alias_command = "run build && run test"
             // We need to tokenize this properly, handling quoted strings
-            var expanded_args: std.ArrayListUnmanaged([]const u8) = .{};
+            var expanded_args: std.ArrayListUnmanaged([]const u8) = .empty;
             defer expanded_args.deinit(allocator);
 
             try expanded_args.append(allocator, effective_args[0]); // preserve "zr" binary path
@@ -988,7 +998,7 @@ fn run(
             }
 
             // Recursively call run with expanded args
-            return try run(allocator, expanded_args.items, w, ew, use_color);
+            return try run(io, allocator, expanded_args.items, w, ew, use_color);
         } else {
             // Not a builtin and not an alias
             try printUnknownCommandError(allocator, cmd, &known_commands, ew, effective_color);
@@ -1070,17 +1080,18 @@ fn run(
                 try color.printError(ew, effective_color, "run: --explain requires a task name\n\n  Hint: zr run <task-name> --explain\n", .{});
                 return 1;
             }
-            if (!std.fs.File.stdout().isTty()) {
+            if (!fs_util.isTty(io, std.Io.File.stdout())) {
                 try color.printError(ew, effective_color, "run: missing task name (no TTY for interactive picker)\n\n  Hint: zr run <task-name>\n", .{});
                 return 1;
             }
 
             // Load config for picker
-            var config = (try common.loadConfig(allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
+            var config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
             defer config.deinit();
 
             // Run interactive picker
             const picker_result = task_picker.runPicker(
+                io,
                 allocator,
                 &config,
                 .{
@@ -1108,11 +1119,11 @@ fn run(
                 defer empty_params.deinit();
                 var empty_cli_env5 = std.StringHashMap([]const u8).init(allocator);
                 defer empty_cli_env5.deinit();
-                return run_cmd.cmdRun(allocator, picker_result.name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env5, &.{}, &.{}, null, false, true, false);
+                return run_cmd.cmdRun(io, allocator, picker_result.name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env5, &.{}, &.{}, null, false, true, false);
             } else {
                 // Workflow selected — delegate to workflow command
                 config.deinit();
-                return run_cmd.cmdWorkflow(allocator, picker_result.name, profile_name, dry_run, max_jobs, config_path, false, effective_w, ew, effective_color, filter_options, silent, &.{});
+                return run_cmd.cmdWorkflow(io, allocator, picker_result.name, profile_name, dry_run, max_jobs, config_path, false, effective_w, ew, effective_color, filter_options, silent, &.{});
             }
         }
         // Support `zr run --only <task>` and `zr run --explain <task>` in addition to `zr run <task> --only`
@@ -1153,7 +1164,7 @@ fn run(
             const failures_path = try std.fmt.allocPrint(allocator, "{s}/.zr/last-failures.txt", .{project_root});
             defer allocator.free(failures_path);
 
-            const content = std.fs.cwd().readFileAlloc(allocator, failures_path, 65536) catch |err| {
+            const content = fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, failures_path, 65536) catch |err| {
                 if (err == error.FileNotFound) {
                     try color.printInfo(effective_w, effective_color, "No previous failures to retry.\n", .{});
                     return 0;
@@ -1162,7 +1173,7 @@ fn run(
             };
             defer allocator.free(content);
 
-            var task_list = std.ArrayList([]const u8){};
+            var task_list = std.ArrayList([]const u8).empty;
             defer task_list.deinit(allocator);
             var line_it = std.mem.splitScalar(u8, content, '\n');
             while (line_it.next()) |line| {
@@ -1198,12 +1209,12 @@ fn run(
         };
 
         // Parse filtering flags (v1.77.0 — Enhanced Task Filtering)
-        var include_tags = std.ArrayList([]const u8){};
+        var include_tags = std.ArrayList([]const u8).empty;
         defer {
             for (include_tags.items) |tag| allocator.free(tag);
             include_tags.deinit(allocator);
         }
-        var exclude_tags_list = std.ArrayList([]const u8){};
+        var exclude_tags_list = std.ArrayList([]const u8).empty;
         defer {
             for (exclude_tags_list.items) |tag| allocator.free(tag);
             exclude_tags_list.deinit(allocator);
@@ -1213,7 +1224,7 @@ fn run(
         var notify_override = notify_override_pre;
 
         // Parse --skip flags (v1.83.0)
-        var skip_tasks_list = std.ArrayList([]const u8){};
+        var skip_tasks_list = std.ArrayList([]const u8).empty;
         defer {
             for (skip_tasks_list.items) |task| allocator.free(task);
             skip_tasks_list.deinit(allocator);
@@ -1258,13 +1269,13 @@ fn run(
             cli_env.deinit();
         }
         // v1.111.0: CLI env files (--env-file <path>)
-        var cli_env_files = std.ArrayList([]const u8){};
+        var cli_env_files = std.ArrayList([]const u8).empty;
         defer {
             for (cli_env_files.items) |f| allocator.free(f);
             cli_env_files.deinit(allocator);
         }
         // v1.102.0: Runtime tags (--add-tag TAG)
-        var runtime_tags = std.ArrayList([]const u8){};
+        var runtime_tags = std.ArrayList([]const u8).empty;
         defer {
             for (runtime_tags.items) |t| allocator.free(t);
             runtime_tags.deinit(allocator);
@@ -1283,7 +1294,7 @@ fn run(
             if (std.mem.eql(u8, arg, "--")) {
                 // Task argument passthrough: everything after `--` is shell-quoted
                 // and joined into ZR_ARGS for the task's command to consume.
-                var quoted = std.ArrayList(u8){};
+                var quoted = std.ArrayList(u8).empty;
                 defer quoted.deinit(allocator);
                 var j = i + 1;
                 while (j < effective_args.len) : (j += 1) {
@@ -1439,7 +1450,7 @@ fn run(
                 continue;
             } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
                 // `zr run <task> --help` — show the task's description and declared params.
-                var help_config = (try common.loadConfig(allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
+                var help_config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
                 defer help_config.deinit();
                 const task = help_config.tasks.get(task_name) orelse {
                     try color.printError(ew, effective_color, "run: Unknown task '{s}'\n", .{task_name});
@@ -1501,7 +1512,7 @@ fn run(
         // If --explain mode, dispatch to cmdExplain instead of cmdRun
         if (explain_mode) {
             const explain_args = [_][]const u8{task_name};
-            return explain_cmd.cmdExplain(allocator, &explain_args, config_path, effective_w, ew, effective_color);
+            return explain_cmd.cmdExplain(io, allocator, &explain_args, config_path, effective_w, ew, effective_color);
         }
 
         // Check if task filtering is requested (glob pattern, tags, or dir)
@@ -1512,14 +1523,14 @@ fn run(
         // Without this, the generic glob path expands it into individual cmdRun calls,
         // causing shared dependencies (e.g. build.compile) to run once per selected task.
         if (std.mem.endsWith(u8, task_name, ".*") and !has_filters) {
-            return run_cmd.cmdRun(allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
+            return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
         }
 
         // Comma-separated multi-task run: "zr run build,test,lint" (v1.101.0)
         // Runs each named task in left-to-right order; respects --fail-fast.
         const has_comma = std.mem.indexOf(u8, task_name, ",") != null;
         if (has_comma and !has_glob_pattern and !has_filters) {
-            var task_list = std.ArrayList([]const u8){};
+            var task_list = std.ArrayList([]const u8).empty;
             defer task_list.deinit(allocator);
 
             var split_it = std.mem.splitSequence(u8, task_name, ",");
@@ -1544,10 +1555,11 @@ fn run(
             }
 
             // Multi-task failure tracking: clear once, then append per-failure.
-            run_cmd.clearLastFailures(allocator, config_path);
+            run_cmd.clearLastFailures(io, allocator, config_path);
             var all_success = true;
             for (task_list.items) |selected_task_name| {
                 const exit_code = try run_cmd.cmdRun(
+                    io,
                     allocator,
                     selected_task_name,
                     profile_name,
@@ -1582,7 +1594,7 @@ fn run(
                 );
                 if (exit_code != 0) {
                     all_success = false;
-                    run_cmd.appendLastFailureName(allocator, config_path, selected_task_name);
+                    run_cmd.appendLastFailureName(io, allocator, config_path, selected_task_name);
                     if (fail_fast) {
                         try color.printError(ew, effective_color, "run: Task '{s}' failed — stopping (--fail-fast)\n", .{selected_task_name});
                         break;
@@ -1590,14 +1602,14 @@ fn run(
                 }
             }
             // All succeeded — ensure failures file is cleared.
-            if (all_success) run_cmd.clearLastFailures(allocator, config_path);
+            if (all_success) run_cmd.clearLastFailures(io, allocator, config_path);
 
             return if (all_success) @as(u8, 0) else @as(u8, 1);
         }
 
         if (has_glob_pattern or has_filters) {
             // Task filtering mode: load config and select matching tasks
-            var config = (try common.loadConfig(allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
+            var config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
             defer config.deinit();
 
             const filter = task_selector.TaskFilter{
@@ -1646,11 +1658,12 @@ fn run(
             }
 
             // Run each selected task; multi-task failure tracking handled externally.
-            run_cmd.clearLastFailures(allocator, config_path);
+            run_cmd.clearLastFailures(io, allocator, config_path);
             var all_success = true;
             for (selection.task_names) |selected_task_name| {
                 // Note: runtime_params apply to all selected tasks
                 const exit_code = try run_cmd.cmdRun(
+                    io,
                     allocator,
                     selected_task_name,
                     profile_name,
@@ -1685,20 +1698,20 @@ fn run(
                 );
                 if (exit_code != 0) {
                     all_success = false;
-                    run_cmd.appendLastFailureName(allocator, config_path, selected_task_name);
+                    run_cmd.appendLastFailureName(io, allocator, config_path, selected_task_name);
                     if (fail_fast) {
                         try color.printError(ew, effective_color, "run: Task '{s}' failed — stopping (--fail-fast)\n", .{selected_task_name});
                         break;
                     }
                 }
             }
-            if (all_success) run_cmd.clearLastFailures(allocator, config_path);
+            if (all_success) run_cmd.clearLastFailures(io, allocator, config_path);
 
             return if (all_success) @as(u8, 0) else @as(u8, 1);
         }
 
         // No filtering — run single task directly (existing behavior)
-        return run_cmd.cmdRun(allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
+        return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
     } else if (std.mem.eql(u8, cmd, "watch")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
             try color.printInfo(effective_w, effective_color,
@@ -1727,7 +1740,7 @@ fn run(
         }
         const task_name = effective_args[2];
         const watch_paths: []const []const u8 = if (effective_args.len > 3) effective_args[3..] else &[_][]const u8{"."};
-        return run_cmd.cmdWatch(allocator, task_name, watch_paths, profile_name, max_jobs, config_path, effective_w, ew, effective_color, filter_options, silent, &.{}, &.{});
+        return run_cmd.cmdWatch(io, allocator, task_name, watch_paths, profile_name, max_jobs, config_path, effective_w, ew, effective_color, filter_options, silent, &.{}, &.{});
     } else if (std.mem.eql(u8, cmd, "workflow")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
             try color.printInfo(effective_w, effective_color,
@@ -1767,7 +1780,7 @@ fn run(
             }
         }
 
-        return run_cmd.cmdWorkflow(allocator, wf_name, profile_name, dry_run, max_jobs, config_path, matrix_show, effective_w, ew, effective_color, filter_options, silent, &.{});
+        return run_cmd.cmdWorkflow(io, allocator, wf_name, profile_name, dry_run, max_jobs, config_path, matrix_show, effective_w, ew, effective_color, filter_options, silent, &.{});
     } else if (std.mem.eql(u8, cmd, "list")) {
         // Parse list options
         var tree_mode = false;
@@ -1935,14 +1948,14 @@ fn run(
                 filter_pattern = arg;
             }
         }
-        return list_cmd.cmdList(allocator, config_path, json_output, tree_mode, filter_pattern, filter_tags, exclude_tags, profiles_only, members_only, fuzzy_search, group_by_tags, recent_count, frequent_count, slow_threshold_ms, search_description, show_status, show_cache, show_env, list_verbose, sort_by, show_all, group_filter, show_source, show_last_run_tags, effective_w, ew, effective_color);
+        return list_cmd.cmdList(io, allocator, config_path, json_output, tree_mode, filter_pattern, filter_tags, exclude_tags, profiles_only, members_only, fuzzy_search, group_by_tags, recent_count, frequent_count, slow_threshold_ms, search_description, show_status, show_cache, show_env, list_verbose, sort_by, show_all, group_filter, show_source, show_last_run_tags, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "help")) {
         if (effective_args.len < 3) {
             try color.printError(ew, effective_color, "help: missing task name\n\n  Usage: zr help <task-name>\n", .{});
             return 1;
         }
         const task_name = effective_args[2];
-        var config = (try common.loadConfig(allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
+        var config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
         defer config.deinit();
         try help_cmd.cmdHelp(&config, task_name, effective_color, effective_w, ew);
         return 0;
@@ -1952,9 +1965,9 @@ fn run(
             return 1;
         }
         const task_name = effective_args[2];
-        var config = (try common.loadConfig(allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
+        var config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
         defer config.deinit();
-        try help_cmd.cmdMan(allocator, &config, task_name, effective_w, ew);
+        try help_cmd.cmdMan(io, allocator, &config, task_name, effective_w, ew);
         return 0;
     } else if (std.mem.eql(u8, cmd, "graph")) {
         // Check if using new graph command flags (--type, --format, --interactive, etc.)
@@ -1983,7 +1996,7 @@ fn run(
 
         if (use_new_graph) {
             const graph_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-            return graph_cmd.graphCommand(allocator, graph_args, effective_w, ew, effective_color);
+            return graph_cmd.graphCommand(io, allocator, graph_args, effective_w, ew, effective_color);
         }
 
         // Legacy graph command (only supports --ascii)
@@ -2000,10 +2013,10 @@ fn run(
                 return 1;
             }
         }
-        return list_cmd.cmdGraph(allocator, config_path, json_output, ascii_mode, effective_w, ew, effective_color);
+        return list_cmd.cmdGraph(io, allocator, config_path, json_output, ascii_mode, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "history")) {
         const history_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return run_cmd.cmdHistory(allocator, history_args, json_output, effective_w, ew, effective_color);
+        return run_cmd.cmdHistory(io, allocator, history_args, json_output, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "init")) {
         // Quick --help check before running init
         for (effective_args[2..]) |arg| {
@@ -2046,7 +2059,7 @@ fn run(
                 migrate_mode = .taskfile;
             }
         }
-        return init.cmdInit(allocator, std.fs.cwd(), detect_mode, migrate_mode, dry_run, effective_w, ew, effective_color);
+        return init.cmdInit(io, allocator, std.Io.Dir.cwd(), detect_mode, migrate_mode, dry_run, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "validate")) {
         // Parse validate options
         var strict = false;
@@ -2079,7 +2092,7 @@ fn run(
                 show_includes = true;
             }
         }
-        return validate_cmd.cmdValidate(allocator, config_path, .{
+        return validate_cmd.cmdValidate(io, allocator, config_path, .{
             .strict = strict,
             .show_schema = show_schema,
             .show_includes = show_includes,
@@ -2112,7 +2125,7 @@ fn run(
         }
 
         if (install_mode) {
-            return try completion.installCompletion(allocator, shell, effective_w, ew, effective_color);
+            return try completion.installCompletion(io, allocator, shell, effective_w, ew, effective_color);
         } else {
             return completion.cmdCompletion(shell, effective_w, ew, effective_color);
         }
@@ -2126,7 +2139,7 @@ fn run(
             try effective_w.writeAll("  zr workspace sync [path]       Build synthetic workspace from multi-repo\n");
             return if (std.mem.eql(u8, sub, "")) @as(u8, 1) else @as(u8, 0);
         } else if (std.mem.eql(u8, sub, "list")) {
-            return workspace.cmdWorkspaceList(allocator, config_path, json_output, effective_w, ew, effective_color);
+            return workspace.cmdWorkspaceList(io, allocator, config_path, json_output, effective_w, ew, effective_color);
         } else if (std.mem.eql(u8, sub, "run")) {
             if (effective_args.len < 4) {
                 try color.printError(ew, effective_color,
@@ -2134,31 +2147,31 @@ fn run(
                 return 1;
             }
             const task_name = effective_args[3];
-            return workspace.cmdWorkspaceRun(allocator, task_name, profile_name, dry_run, max_jobs, config_path, json_output, affected_base, effective_w, ew, effective_color);
+            return workspace.cmdWorkspaceRun(io, allocator, task_name, profile_name, dry_run, max_jobs, config_path, json_output, affected_base, effective_w, ew, effective_color);
         } else if (std.mem.eql(u8, sub, "sync")) {
             const repo_config_path: ?[]const u8 = if (effective_args.len >= 4) effective_args[3] else null;
-            return workspace.cmdWorkspaceSync(allocator, repo_config_path, effective_w, ew, effective_color);
+            return workspace.cmdWorkspaceSync(io, allocator, repo_config_path, effective_w, ew, effective_color);
         } else {
             try color.printError(ew, effective_color,
                 "workspace: unknown subcommand '{s}'\n\n  Hint: zr workspace list | zr workspace run <task> | zr workspace sync\n", .{sub});
             return 1;
         }
     } else if (std.mem.eql(u8, cmd, "cache")) {
-        return list_cmd.cmdCache(allocator, effective_args, config_path, effective_w, ew, effective_color);
+        return list_cmd.cmdCache(io, allocator, effective_args, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "deps")) {
-        deps_cmd.handle(allocator, effective_args, effective_w, ew) catch |err| switch (err) {
+        deps_cmd.handle(io, allocator, effective_args, effective_w, ew) catch |err| switch (err) {
             error.UnsatisfiedConstraints, error.TaskNotFound, error.UnknownSubcommand, error.ConfigNotFound => return 1,
             else => return err,
         };
         return 0;
     } else if (std.mem.eql(u8, cmd, "plugin")) {
         const sub = if (effective_args.len >= 3) effective_args[2] else "";
-        return plugin_cli.cmdPlugin(allocator, sub, effective_args, config_path, json_output, effective_w, ew, effective_color);
+        return plugin_cli.cmdPlugin(io, allocator, sub, effective_args, config_path, json_output, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "registry")) {
-        try registry_cmd.cmdRegistry(allocator, effective_args, effective_color, effective_w, ew);
+        try registry_cmd.cmdRegistry(io, allocator, effective_args, effective_color, effective_w, ew);
         return 0;
     } else if (std.mem.eql(u8, cmd, "interactive") or std.mem.eql(u8, cmd, "i")) {
-        return tui.cmdInteractive(allocator, config_path, effective_w, ew, effective_color);
+        return tui.cmdInteractive(io, allocator, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "live")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
             try color.printInfo(effective_w, effective_color,
@@ -2182,7 +2195,7 @@ fn run(
             return 1;
         }
         const task_names = effective_args[2..];
-        return live_cmd.cmdLive(allocator, task_names, profile_name, max_jobs, config_path, effective_w, ew, effective_color);
+        return live_cmd.cmdLive(io, allocator, task_names, profile_name, max_jobs, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "monitor")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
             try color.printInfo(effective_w, effective_color,
@@ -2206,7 +2219,7 @@ fn run(
             return 1;
         }
         const workflow_name = effective_args[2];
-        return monitor_dashboard.cmdMonitor(allocator, workflow_name, config_path, effective_w, ew, effective_color);
+        return monitor_dashboard.cmdMonitor(io, allocator, workflow_name, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "interactive-run") or std.mem.eql(u8, cmd, "irun")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
             try color.printInfo(effective_w, effective_color,
@@ -2231,39 +2244,39 @@ fn run(
             return 1;
         }
         const task_name = effective_args[2];
-        return interactive_run.cmdInteractiveRun(allocator, task_name, config_path, effective_w, ew, effective_color);
+        return interactive_run.cmdInteractiveRun(io, allocator, task_name, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "tools")) {
         const sub = if (effective_args.len >= 3) effective_args[2] else "";
-        return tools_cmd.cmdTools(allocator, sub, effective_args, effective_w, ew, effective_color);
+        return tools_cmd.cmdTools(io, allocator, sub, effective_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "graph")) {
         const graph_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return graph_cmd.graphCommand(allocator, graph_args, effective_w, ew, effective_color);
+        return graph_cmd.graphCommand(io, allocator, graph_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "lint")) {
         const lint_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return lint_cmd.run(allocator, lint_args, effective_w, ew);
+        return lint_cmd.run(io, allocator, lint_args, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "repo")) {
         const sub = if (effective_args.len >= 3) effective_args[2] else "";
-        return repo_cmd.cmdRepo(allocator, sub, effective_args, effective_w, ew, effective_color);
+        return repo_cmd.cmdRepo(io, allocator, sub, effective_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "codeowners")) {
         const codeowners_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return codeowners_cmd.cmdCodeowners(allocator, codeowners_args, effective_w, ew, effective_color);
+        return codeowners_cmd.cmdCodeowners(io, allocator, codeowners_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "version")) {
         const version_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        try version_cmd.cmdVersion(allocator, version_args);
+        try version_cmd.cmdVersion(io, allocator, version_args);
         return 0;
     } else if (std.mem.eql(u8, cmd, "publish")) {
         const publish_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return publish_cmd.cmdPublish(allocator, publish_args, effective_w, ew, effective_color);
+        return publish_cmd.cmdPublish(io, allocator, publish_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "analytics")) {
         const analytics_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return analytics_cmd.cmdAnalytics(allocator, analytics_args, json_output, effective_w, ew);
+        return analytics_cmd.cmdAnalytics(io, allocator, analytics_args, json_output, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "context")) {
         const context_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return context_cmd.cmdContext(allocator, context_args, effective_w, ew);
+        return context_cmd.cmdContext(io, allocator, context_args, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "secrets")) {
         // Secret management: zr secrets list|check (v1.98.0)
         const secrets_args = if (effective_args.len >= 2) effective_args[1..] else &[_][]const u8{};
-        return try secrets_cmd.secretsCommand(allocator, secrets_args, effective_w, ew, config_path, effective_color);
+        return try secrets_cmd.secretsCommand(io, allocator, secrets_args, effective_w, ew, config_path, effective_color);
     } else if (std.mem.eql(u8, cmd, "mcp")) {
         // MCP server: zr mcp serve
         if (effective_args.len < 3) {
@@ -2307,7 +2320,7 @@ fn run(
                     return 0;
                 }
             }
-            return mcp_server.serve(allocator);
+            return mcp_server.serve(io, allocator);
         } else {
             try color.printError(ew, effective_color, "mcp: unknown subcommand '{s}'\n\n  Hint: zr mcp serve\n", .{subcmd});
             return 1;
@@ -2339,13 +2352,13 @@ fn run(
                 return 0;
             }
         }
-        return lsp_server.serve(allocator);
+        return lsp_server.serve(io, allocator);
     } else if (std.mem.eql(u8, cmd, "conformance")) {
         const conformance_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return conformance_cmd.cmdConformance(allocator, conformance_args, effective_w, ew, effective_color);
+        return conformance_cmd.cmdConformance(io, allocator, conformance_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "bench")) {
         const bench_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return bench_cmd.cmdBench(allocator, bench_args, effective_w, ew, json_output);
+        return bench_cmd.cmdBench(io, allocator, bench_args, effective_w, ew, json_output);
     } else if (std.mem.eql(u8, cmd, "doctor")) {
         const doctor_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         var opts = doctor_cmd.DoctorOptions{ .config_path = if (flag_parser.get("config")) |v| (v.asString() catch null) else null };
@@ -2370,7 +2383,7 @@ fn run(
                 opts.verbose = true;
             }
         }
-        return doctor_cmd.cmdDoctor(allocator, opts, effective_w, ew);
+        return doctor_cmd.cmdDoctor(io, allocator, opts, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "cd")) {
         if (effective_args.len < 3 or std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h")) {
             if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
@@ -2388,31 +2401,31 @@ fn run(
             return 1;
         }
         const member_name = effective_args[2];
-        return cd_cmd.cmdCd(allocator, std.fs.cwd(), member_name, effective_w, ew, effective_color);
+        return cd_cmd.cmdCd(io, allocator, std.Io.Dir.cwd(), member_name, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "shell-hook")) {
         const shell_name = if (effective_args.len >= 3) effective_args[2] else "";
         return shell_hook_cmd.cmdShellHook(allocator, shell_name, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "setup")) {
         const setup_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return setup_cmd.cmdSetup(allocator, setup_args, effective_w, ew, effective_color);
+        return setup_cmd.cmdSetup(io, allocator, setup_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "env")) {
         const env_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return env_cmd.cmdEnv(allocator, env_args, config_path, effective_w, ew, effective_color);
+        return env_cmd.cmdEnv(io, allocator, env_args, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "export")) {
         const export_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return export_cmd.cmdExport(allocator, export_args, config_path, effective_w, ew, effective_color);
+        return export_cmd.cmdExport(io, allocator, export_args, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "affected")) {
         const affected_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return affected_cmd.cmdAffected(allocator, affected_args, profile_name, dry_run, max_jobs, config_path, json_output, effective_w, ew, effective_color);
+        return affected_cmd.cmdAffected(io, allocator, affected_args, profile_name, dry_run, max_jobs, config_path, json_output, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "clean")) {
         const clean_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return clean_cmd.cmdClean(allocator, clean_args, effective_w, ew, effective_color);
+        return clean_cmd.cmdClean(io, allocator, clean_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "upgrade")) {
         const upgrade_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return upgrade_cmd.cmdUpgrade(allocator, upgrade_args, effective_w, ew);
+        return upgrade_cmd.cmdUpgrade(io, allocator, upgrade_args, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "alias")) {
         const alias_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return alias_cmd.cmdAlias(allocator, alias_args, effective_w, ew, effective_color);
+        return alias_cmd.cmdAlias(io, allocator, alias_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "estimate")) {
         if (effective_args.len < 3) {
             try color.printError(ew, effective_color, "Usage: zr estimate <task|workflow> [--limit N] [--format json]\n", .{});
@@ -2490,7 +2503,7 @@ fn run(
         // Convert json_output to estimate's OutputFormat
         const estimate_format: estimate_cmd.OutputFormat = if (estimate_json) .json else .text;
 
-        return estimate_cmd.cmdEstimate(allocator, task_name, config_path, limit, effective_w, ew, effective_color, estimate_format);
+        return estimate_cmd.cmdEstimate(io, allocator, task_name, config_path, limit, effective_w, ew, effective_color, estimate_format);
     } else if (std.mem.eql(u8, cmd, "show")) {
         if (effective_args.len < 3) {
             try color.printError(ew, effective_color, "Usage: zr show <task> [--output]\n", .{});
@@ -2593,23 +2606,23 @@ fn run(
             return 1;
         };
 
-        return show_cmd.cmdShow(allocator, resolved_task_name, config_path, effective_w, ew, effective_color, output_flag, output_opts);
+        return show_cmd.cmdShow(io, allocator, resolved_task_name, config_path, effective_w, ew, effective_color, output_flag, output_opts);
     } else if (std.mem.eql(u8, cmd, "schedule")) {
         const schedule_args = if (effective_args.len > 2) effective_args[2..] else &[_][]const u8{};
-        return schedule_cmd.cmdSchedule(allocator, schedule_args, config_path, effective_w, ew, effective_color);
+        return schedule_cmd.cmdSchedule(io, allocator, schedule_args, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "mcp")) {
         const mcp_sub = if (effective_args.len >= 3) effective_args[2] else "";
         if (std.mem.eql(u8, mcp_sub, "serve")) {
-            return mcp_server.serve(allocator);
+            return mcp_server.serve(io, allocator);
         } else {
             try color.printError(ew, effective_color, "mcp: unknown subcommand '{s}'\n\n  Hint: zr mcp serve\n", .{mcp_sub});
             return 1;
         }
     } else if (std.mem.eql(u8, cmd, "lsp")) {
-        return lsp_server.serve(allocator);
+        return lsp_server.serve(io, allocator);
     } else if (std.mem.eql(u8, cmd, "add")) {
         const add_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return add_cmd.cmdAdd(allocator, add_args, config_path, effective_w, ew, effective_color);
+        return add_cmd.cmdAdd(io, allocator, add_args, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "edit")) {
         const edit_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         if (edit_args.len == 0) {
@@ -2635,13 +2648,13 @@ fn run(
             return 0;
         }
         const entity_type = edit_args[0];
-        return config_editor.cmdEdit(allocator, entity_type, edit_args[1..], effective_w, ew, effective_color);
+        return config_editor.cmdEdit(io, allocator, entity_type, edit_args[1..], effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "explain")) {
         const explain_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return explain_cmd.cmdExplain(allocator, explain_args, config_path, effective_w, ew, effective_color);
+        return explain_cmd.cmdExplain(io, allocator, explain_args, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "tags")) {
         const tags_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return tags_cmd.cmdTags(allocator, tags_args, config_path, effective_w, ew, effective_color);
+        return tags_cmd.cmdTags(io, allocator, tags_args, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "failures")) {
         const failures_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         var opts = failures_cmd.FailuresOptions{
@@ -2676,9 +2689,9 @@ fn run(
         }
 
         if (std.mem.eql(u8, subcommand, "clear")) {
-            return failures_cmd.cmdFailuresClear(allocator, opts, effective_w, ew);
+            return failures_cmd.cmdFailuresClear(io, allocator, opts, effective_w, ew);
         } else {
-            return failures_cmd.cmdFailures(allocator, opts, effective_w, ew);
+            return failures_cmd.cmdFailures(io, allocator, opts, effective_w, ew);
         }
     } else if (std.mem.eql(u8, cmd, "status")) {
         const status_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
@@ -2706,7 +2719,7 @@ fn run(
                 status_opts.config_path = arg["--config=".len..];
             }
         }
-        return status_cmd.cmdStatus(allocator, status_opts, effective_w, ew);
+        return status_cmd.cmdStatus(io, allocator, status_opts, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "template")) {
         const template_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         if (template_args.len == 0) {
@@ -2749,25 +2762,25 @@ fn run(
 
         if (std.mem.eql(u8, subcommand, "list")) {
             if (use_builtin) {
-                return template_cmd.listBuiltinTemplates(allocator, sub_args);
+                return template_cmd.listBuiltinTemplates(io, allocator, sub_args);
             } else {
-                return template_cmd.listTemplates(allocator, sub_args);
+                return template_cmd.listTemplates(io, allocator, sub_args);
             }
         } else if (std.mem.eql(u8, subcommand, "show")) {
             if (use_builtin) {
-                return template_cmd.showBuiltinTemplate(allocator, sub_args);
+                return template_cmd.showBuiltinTemplate(io, allocator, sub_args);
             } else {
-                return template_cmd.showTemplate(allocator, sub_args);
+                return template_cmd.showTemplate(io, allocator, sub_args);
             }
         } else if (std.mem.eql(u8, subcommand, "add")) {
             if (use_builtin) {
-                return template_cmd.addBuiltinTemplate(allocator, sub_args);
+                return template_cmd.addBuiltinTemplate(io, allocator, sub_args);
             } else {
-                return template_cmd.applyTemplate(allocator, sub_args);
+                return template_cmd.applyTemplate(io, allocator, sub_args);
             }
         } else if (std.mem.eql(u8, subcommand, "apply")) {
             // 'apply' is the old name for user-defined templates
-            return template_cmd.applyTemplate(allocator, sub_args);
+            return template_cmd.applyTemplate(io, allocator, sub_args);
         } else {
             try color.printError(ew, effective_color, "Unknown template subcommand: {s}\n", .{subcommand});
             try color.printError(ew, effective_color, "Usage: zr template <list|show|add> [--builtin] [args...]\n", .{});
@@ -2804,7 +2817,7 @@ fn run(
                 }
             }
 
-            return ci_cmd.cmdGenerate(allocator, ci_platform, ci_template_type, ci_output_path, effective_w, ew, effective_color) catch |err| {
+            return ci_cmd.cmdGenerate(io, allocator, ci_platform, ci_template_type, ci_output_path, effective_w, ew, effective_color) catch |err| {
                 if (err == error.InvalidPlatform or err == error.InvalidTemplateType or
                     err == error.PlatformNotDetected or err == error.TemplateNotFound)
                 {
@@ -2841,12 +2854,12 @@ fn run(
             return 1;
         }
         const task_name = effective_args[2];
-        return which_cmd.cmdWhich(allocator, task_name, config_path, effective_w, ew, effective_color);
+        return which_cmd.cmdWhich(io, allocator, task_name, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "artifacts")) {
         // Handle artifact management: zr artifacts get/clean
         // Pass effective_args[1..] so artifacts.handle sees args[0]="artifacts", args[1]=subcommand
         const artifacts_argv = if (effective_args.len >= 2) effective_args[1..] else effective_args;
-        artifacts_cmd.handle(allocator, artifacts_argv, effective_w, ew) catch |err| {
+        artifacts_cmd.handle(io, allocator, artifacts_argv, effective_w, ew) catch |err| {
             try color.printError(ew, effective_color, "artifacts error: {}\n", .{err});
             return 1;
         };
@@ -2977,317 +2990,334 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
 }
 
 test "basic functionality - program structure" {
+    const io = std.testing.io;
     // Verify main module compiles successfully and exports expected functions
     const allocator = std.testing.allocator;
 
     // Test that run function signature is correct
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var buf: [4096]u8 = undefined;
-    var writer = null_file.writer(&buf);
+    var writer = null_file.writer(io, &buf);
 
     // Verify help text can be printed (basic smoke test)
     try printHelp(&writer.interface, false);
 
     // Verify we can call run with minimal args (should show help)
     const args = [_][]const u8{"zr"};
-    const exit_code = try run(allocator, &args, &writer.interface, &writer.interface, true);
+    const exit_code = try run(io, allocator, &args, &writer.interface, &writer.interface, true);
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }
 
 test "--no-color and --jobs are consumed before command dispatch" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Open /dev/null for discard writer
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     // With only flags and no command after them, should print help (exit 0),
     // not "Unknown command: --no-color".
     const fake_args = [_][]const u8{ "zr", "--no-color", "--jobs", "4" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, true);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, true);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "--quiet flag is parsed and does not crash" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     // --quiet with no command prints help (exit 0).
     const fake_args = [_][]const u8{ "zr", "--quiet" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, true);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, true);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "--verbose flag is parsed and does not crash" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     // --verbose with no command prints help (exit 0).
     const fake_args = [_][]const u8{ "zr", "--verbose" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "--version flag prints version and exits successfully" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     // --version should print version info and exit 0.
     const fake_args = [_][]const u8{ "zr", "--version" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "--config flag missing value returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     // --config without a value should return exit code 1.
     const fake_args = [_][]const u8{ "zr", "--config" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "--jobs with invalid value returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     // --jobs with non-numeric value should return exit code 1.
     const fake_args = [_][]const u8{ "zr", "--jobs", "notanumber" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "--format json is parsed and does not crash" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     // --format json with no command prints help (exit 0).
     const fake_args = [_][]const u8{ "zr", "--format", "json" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "--format text is parsed and does not crash" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     const fake_args = [_][]const u8{ "zr", "--format", "text" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "--format unknown value returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     const fake_args = [_][]const u8{ "zr", "--format", "yaml" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "--format missing value returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     const fake_args = [_][]const u8{ "zr", "--format" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "writeJsonString escapes special characters" {
     var buf: [4096]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    const writer = stream.writer();
+    var stream: std.Io.Writer = .fixed(&buf);
+    const writer = &stream;
 
     // Test basic string
     try common.writeJsonString(writer, "hello world");
-    try std.testing.expectEqualStrings("\"hello world\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"hello world\"", stream.buffered());
 
     // Test quotes
-    stream.reset();
+    stream.end = 0;
     try common.writeJsonString(writer, "with \"quotes\"");
-    try std.testing.expectEqualStrings("\"with \\\"quotes\\\"\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with \\\"quotes\\\"\"", stream.buffered());
 
     // Test newline
-    stream.reset();
+    stream.end = 0;
     try common.writeJsonString(writer, "with\nnewline");
-    try std.testing.expectEqualStrings("\"with\\nnewline\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with\\nnewline\"", stream.buffered());
 
     // Test backslash
-    stream.reset();
+    stream.end = 0;
     try common.writeJsonString(writer, "with\\backslash");
-    try std.testing.expectEqualStrings("\"with\\\\backslash\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with\\\\backslash\"", stream.buffered());
 }
 
 test "cmdList --format json returns valid JSON with tasks field" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     // Without a real config file this succeeds with empty task list.
     // This test verifies flag parsing works and the command doesn't crash/panic.
     const fake_args = [_][]const u8{ "zr", "--format", "json", "list" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     // Exit 0 expected (command succeeds even without zr.toml, shows empty list)
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "workspace command: missing subcommand returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     // "workspace" with unknown subcommand returns 1
     const fake_args = [_][]const u8{ "zr", "workspace", "unknown" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "workspace command: run missing task name returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     // "workspace run" without task name returns 1
     const fake_args = [_][]const u8{ "zr", "workspace", "run" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 test "live --help shows help instead of treating flag as task name" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     const fake_args = [_][]const u8{ "zr", "live", "--help" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "monitor --help shows help instead of treating flag as workflow name" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     const fake_args = [_][]const u8{ "zr", "monitor", "--help" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "irun --help shows help instead of treating flag as task name" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var out_buf: [4096]u8 = undefined;
     var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(&out_buf);
-    var err_w = null_file.writer(&err_buf);
+    var out_w = null_file.writer(io, &out_buf);
+    var err_w = null_file.writer(io, &err_buf);
 
     const fake_args = [_][]const u8{ "zr", "irun", "--help" };
-    const code = try run(allocator, &fake_args, &out_w.interface, &err_w.interface, false);
+    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 

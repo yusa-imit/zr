@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const testing = std.testing;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
@@ -31,7 +32,7 @@ test "summary: shows Run Summary header for single task" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "build", "--summary" }, tmp_path);
@@ -65,7 +66,7 @@ test "summary: shows all tasks in summary table" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "link", "--summary" }, tmp_path);
@@ -95,7 +96,7 @@ test "summary: shows failed tasks with exit code" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "lint", "--summary" }, tmp_path);
@@ -129,7 +130,7 @@ test "summary: shows skipped tasks in table" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "deploy", "--summary" }, tmp_path);
@@ -161,7 +162,7 @@ test "summary: without flag, no summary table is printed" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "test" }, tmp_path);
@@ -189,7 +190,7 @@ test "summary: --summary with --json outputs JSON, no summary table" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "build", "--json", "--summary" }, tmp_path);
@@ -224,7 +225,7 @@ test "summary: --summary + --output-on-failure: both flags work together" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "fail", "--summary", "--output-on-failure" }, tmp_path);
@@ -256,7 +257,7 @@ test "summary: --summary + --retry-failed shows summary for retried tasks" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     // First run: create the failures file

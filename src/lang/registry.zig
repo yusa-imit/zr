@@ -60,13 +60,13 @@ pub fn getAllProviders() []const *const LanguageProvider {
 
 /// Detect which languages are used in a project directory
 /// Returns a list of detected languages sorted by confidence
-pub fn detectProjectLanguages(allocator: std.mem.Allocator, dir_path: []const u8) ![]DetectedLanguage {
-    var detected = std.ArrayList(DetectedLanguage){};
+pub fn detectProjectLanguages(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]DetectedLanguage {
+    var detected = std.ArrayList(DetectedLanguage).empty;
     errdefer detected.deinit(allocator);
 
     const all_providers = getAllProviders();
     for (all_providers) |lang_provider| {
-        const info = try lang_provider.detectProject(allocator, dir_path);
+        const info = try lang_provider.detectProject(io, allocator, dir_path);
         if (info.detected) {
             try detected.append(allocator, .{
                 .provider = lang_provider,

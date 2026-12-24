@@ -6,6 +6,8 @@
 //! results are owned by the caller; the temporary output buffer is freed before returning.
 
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
+const subprocess = @import("../util/subprocess.zig");
 
 /// Upper bound on the stdout of one git invocation. Far above any branch name or message and
 /// above a `git diff --name-only` of a very large monorepo.
@@ -19,24 +21,21 @@ pub const GitPlugin = struct {
     /// Get the current git branch name.
     /// Returns null if not in a git repo or git is unavailable.
     /// Caller frees the returned slice.
-    pub fn currentBranch(allocator: std.mem.Allocator) !?[]const u8 {
-        var child = std.process.Child.init(
-            &[_][]const u8{ "git", "rev-parse", "--abbrev-ref", "HEAD" },
-            allocator,
-        );
-        child.stdout_behavior = .Pipe;
-        child.stderr_behavior = .Ignore;
+    pub fn currentBranch(io: std.Io, allocator: std.mem.Allocator) !?[]const u8 {
+        var child = subprocess.spawn(io, allocator, .{
+            .argv = &[_][]const u8{ "git", "rev-parse", "--abbrev-ref", "HEAD" },
+            .stdout = .pipe,
+            .stderr = .ignore,
+        }) catch return null;
 
-        child.spawn() catch return null;
-
-        var output = std.ArrayList(u8){};
+        var output = std.ArrayList(u8).empty;
         defer output.deinit(allocator);
-        try collectStdout(allocator, &child, &output);
+        try collectStdout(io, allocator, &child, &output);
 
-        const result = try child.wait();
+        const result = try child.wait(io);
 
         switch (result) {
-            .Exited => |code| if (code != 0) return null,
+            .exited => |code| if (code != 0) return null,
             else => return null,
         }
 
@@ -48,24 +47,26 @@ pub const GitPlugin = struct {
     /// Get a list of files changed since the given git ref (default: HEAD).
     /// Caller frees the returned slice and each string.
     pub fn changedFiles(
+        io: std.Io,
         allocator: std.mem.Allocator,
         since_ref: []const u8,
     ) ![][]const u8 {
         const argv = [_][]const u8{ "git", "diff", "--name-only", since_ref };
-        var child = std.process.Child.init(&argv, allocator);
-        child.stdout_behavior = .Pipe;
-        child.stderr_behavior = .Ignore;
 
-        child.spawn() catch return &.{};
+        var child = subprocess.spawn(io, allocator, .{
+            .argv = &argv,
+            .stdout = .pipe,
+            .stderr = .ignore,
+        }) catch return &.{};
 
-        var output = std.ArrayList(u8){};
+        var output = std.ArrayList(u8).empty;
         defer output.deinit(allocator);
-        try collectStdout(allocator, &child, &output);
+        try collectStdout(io, allocator, &child, &output);
 
-        const result = try child.wait();
+        const result = try child.wait(io);
 
         switch (result) {
-            .Exited => |code| if (code != 0) return &.{},
+            .exited => |code| if (code != 0) return &.{},
             else => return &.{},
         }
 
@@ -88,22 +89,23 @@ pub const GitPlugin = struct {
     /// Get the last commit message on the current branch.
     /// Returns null if not in a git repo or on an empty repo.
     /// Caller frees the returned slice.
-    pub fn lastCommitMessage(allocator: std.mem.Allocator) !?[]const u8 {
+    pub fn lastCommitMessage(io: std.Io, allocator: std.mem.Allocator) !?[]const u8 {
         const argv = [_][]const u8{ "git", "log", "-1", "--pretty=%s" };
-        var child = std.process.Child.init(&argv, allocator);
-        child.stdout_behavior = .Pipe;
-        child.stderr_behavior = .Ignore;
 
-        child.spawn() catch return null;
+        var child = subprocess.spawn(io, allocator, .{
+            .argv = &argv,
+            .stdout = .pipe,
+            .stderr = .ignore,
+        }) catch return null;
 
-        var output = std.ArrayList(u8){};
+        var output = std.ArrayList(u8).empty;
         defer output.deinit(allocator);
-        try collectStdout(allocator, &child, &output);
+        try collectStdout(io, allocator, &child, &output);
 
-        const result = try child.wait();
+        const result = try child.wait(io);
 
         switch (result) {
-            .Exited => |code| if (code != 0) return null,
+            .exited => |code| if (code != 0) return null,
             else => return null,
         }
 
@@ -113,22 +115,23 @@ pub const GitPlugin = struct {
     }
 
     /// Check if a specific file has changes (staged or unstaged).
-    pub fn fileHasChanges(allocator: std.mem.Allocator, path: []const u8) !bool {
+    pub fn fileHasChanges(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !bool {
         const argv = [_][]const u8{ "git", "status", "--short", path };
-        var child = std.process.Child.init(&argv, allocator);
-        child.stdout_behavior = .Pipe;
-        child.stderr_behavior = .Ignore;
 
-        child.spawn() catch return false;
+        var child = subprocess.spawn(io, allocator, .{
+            .argv = &argv,
+            .stdout = .pipe,
+            .stderr = .ignore,
+        }) catch return false;
 
-        var output = std.ArrayList(u8){};
+        var output = std.ArrayList(u8).empty;
         defer output.deinit(allocator);
-        try collectStdout(allocator, &child, &output);
+        try collectStdout(io, allocator, &child, &output);
 
-        const result = try child.wait();
+        const result = try child.wait(io);
 
         switch (result) {
-            .Exited => |code| if (code != 0) return false,
+            .exited => |code| if (code != 0) return false,
             else => return false,
         }
 
@@ -140,15 +143,17 @@ pub const GitPlugin = struct {
 /// A child whose output exceeds `output_bytes_max` is killed and reaped here, so the caller
 /// must not `wait()` after an error. Precondition: the child was spawned with a stdout pipe.
 fn collectStdout(
+    io: std.Io,
     gpa: std.mem.Allocator,
     child: *std.process.Child,
     output: *std.ArrayList(u8),
 ) CollectError!void {
-    std.debug.assert(child.stdout_behavior == .Pipe);
+    std.debug.assert(child.stdout != null);
     std.debug.assert(output.items.len == 0);
     const pipe = child.stdout orelse return;
-    readBounded(pipe, gpa, output, output_bytes_max) catch |err| {
-        _ = child.kill() catch {};
+    const source: fs_util.Source = .{ .io = io, .file = pipe };
+    readBounded(source, gpa, output, output_bytes_max) catch |err| {
+        child.kill(io);
         return err;
     };
 }
@@ -180,8 +185,9 @@ fn readBounded(
     return error.OutputTooLarge;
 }
 test "GitPlugin.currentBranch: returns branch name in git repo" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const branch = try GitPlugin.currentBranch(allocator);
+    const branch = try GitPlugin.currentBranch(io, allocator);
     // This project is a git repo, so a branch name must come back.
     try std.testing.expect(branch != null);
     const name = branch.?;
@@ -190,8 +196,9 @@ test "GitPlugin.currentBranch: returns branch name in git repo" {
 }
 
 test "GitPlugin.lastCommitMessage: returns non-null in git repo" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const msg = try GitPlugin.lastCommitMessage(allocator);
+    const msg = try GitPlugin.lastCommitMessage(io, allocator);
     // The repo has commits, so a message must be returned.
     try std.testing.expect(msg != null);
     const m = msg.?;
@@ -200,8 +207,9 @@ test "GitPlugin.lastCommitMessage: returns non-null in git repo" {
 }
 
 test "GitPlugin.changedFiles: returns slice (possibly empty)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const files = try GitPlugin.changedFiles(allocator, "HEAD");
+    const files = try GitPlugin.changedFiles(io, allocator, "HEAD");
     defer {
         for (files) |f| allocator.free(f);
         allocator.free(files);
@@ -218,10 +226,11 @@ test "GitPlugin.changedFiles: returns slice (possibly empty)" {
 }
 
 test "GitPlugin.fileHasChanges: does not error on committed file" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // build.zig is tracked. The boolean result varies with working-tree state,
     // but the call must succeed without error and return a valid boolean.
-    const changed = try GitPlugin.fileHasChanges(allocator, "build.zig");
+    const changed = try GitPlugin.fileHasChanges(io, allocator, "build.zig");
 
     // Verify it's a valid boolean (true or false)
     const is_valid = changed == true or changed == false;
@@ -229,8 +238,9 @@ test "GitPlugin.fileHasChanges: does not error on committed file" {
 }
 
 test "GitPlugin.changedFiles: invalid ref returns empty slice" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const files = try GitPlugin.changedFiles(allocator, "nonexistent_ref_12345");
+    const files = try GitPlugin.changedFiles(io, allocator, "nonexistent_ref_12345");
     defer {
         for (files) |f| allocator.free(f);
         allocator.free(files);
@@ -264,7 +274,7 @@ const FakeSource = struct {
 
 test "readBounded collects the whole stream when under the limit" {
     var source: FakeSource = .{ .data = "feat/branch-name\n", .chunk_size = 5 };
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(std.testing.allocator);
     try readBounded(&source, std.testing.allocator, &output, 64);
     try std.testing.expectEqualStrings("feat/branch-name\n", output.items);
@@ -272,7 +282,7 @@ test "readBounded collects the whole stream when under the limit" {
 
 test "readBounded accepts an empty stream" {
     var source: FakeSource = .{ .data = "", .chunk_size = 5 };
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(std.testing.allocator);
     try readBounded(&source, std.testing.allocator, &output, 64);
     try std.testing.expectEqual(@as(usize, 0), output.items.len);
@@ -280,7 +290,7 @@ test "readBounded accepts an empty stream" {
 
 test "readBounded accepts a stream of exactly the limit" {
     var source: FakeSource = .{ .data = "0123456789", .chunk_size = 3 };
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(std.testing.allocator);
     try readBounded(&source, std.testing.allocator, &output, 10);
     try std.testing.expectEqualStrings("0123456789", output.items);
@@ -288,7 +298,7 @@ test "readBounded accepts a stream of exactly the limit" {
 
 test "readBounded rejects a stream one byte over the limit" {
     var source: FakeSource = .{ .data = "0123456789A", .chunk_size = 3 };
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(std.testing.allocator);
     try std.testing.expectError(
         error.OutputTooLarge,
@@ -300,7 +310,7 @@ test "readBounded rejects a stream one byte over the limit" {
 
 test "readBounded rejects a stream that never ends" {
     var source: FakeSource = .{ .data = "", .chunk_size = 4096, .endless = true };
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(std.testing.allocator);
     try std.testing.expectError(
         error.OutputTooLarge,
@@ -311,7 +321,7 @@ test "readBounded rejects a stream that never ends" {
 
 test "readBounded treats a failed read as end of stream" {
     var source: FakeSource = .{ .data = "partial", .chunk_size = 3, .fail_after_data = true };
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(std.testing.allocator);
     try readBounded(&source, std.testing.allocator, &output, 64);
     try std.testing.expectEqualStrings("partial", output.items);
@@ -320,7 +330,7 @@ test "readBounded treats a failed read as end of stream" {
 test "readBounded propagates allocation failure" {
     var source: FakeSource = .{ .data = "0123456789", .chunk_size = 3 };
     var failing = std.testing.FailingAllocator.init(std.testing.allocator, .{ .fail_index = 0 });
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(failing.allocator());
     try std.testing.expectError(
         error.OutOfMemory,
@@ -329,15 +339,17 @@ test "readBounded propagates allocation failure" {
 }
 
 test "collectStdout reads a real child's output" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    var child = std.process.Child.init(&[_][]const u8{ "echo", "hello" }, allocator);
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Ignore;
-    try child.spawn();
+    var child = try subprocess.spawn(io, allocator, .{
+        .argv = &[_][]const u8{ "echo", "hello" },
+        .stdout = .pipe,
+        .stderr = .ignore,
+    });
 
-    var output = std.ArrayList(u8){};
+    var output = std.ArrayList(u8).empty;
     defer output.deinit(allocator);
-    try collectStdout(allocator, &child, &output);
-    _ = try child.wait();
+    try collectStdout(io, allocator, &child, &output);
+    _ = try child.wait(io);
     try std.testing.expectEqualStrings("hello\n", output.items);
 }

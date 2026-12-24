@@ -1,6 +1,5 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const fs = std.fs;
 const mem = std.mem;
 
 const registry_mod = @import("../ci/templates/registry.zig");
@@ -16,28 +15,28 @@ const VariableMap = engine.VariableMap;
 const color = @import("../output/color.zig");
 
 /// Detect CI platform from existing files
-pub fn detectPlatform(allocator: Allocator) !?Platform {
+pub fn detectPlatform(io: std.Io, allocator: Allocator) !?Platform {
     _ = allocator;
 
     // Check for GitHub Actions
     const gh_exists = blk: {
-        var dir = fs.cwd().openDir(".github/workflows", .{}) catch break :blk false;
-        dir.close();
+        var dir = std.Io.Dir.cwd().openDir(io, ".github/workflows", .{}) catch break :blk false;
+        dir.close(io);
         break :blk true;
     };
     if (gh_exists) return .github_actions;
 
     // Check for GitLab CI
     const gitlab_exists = blk: {
-        _ = fs.cwd().access(".gitlab-ci.yml", .{}) catch break :blk false;
+        _ = std.Io.Dir.cwd().access(io, ".gitlab-ci.yml", .{}) catch break :blk false;
         break :blk true;
     };
     if (gitlab_exists) return .gitlab_ci;
 
     // Check for CircleCI
     const circle_exists = blk: {
-        var dir = fs.cwd().openDir(".circleci", .{}) catch break :blk false;
-        dir.close();
+        var dir = std.Io.Dir.cwd().openDir(io, ".circleci", .{}) catch break :blk false;
+        dir.close(io);
         break :blk true;
     };
     if (circle_exists) return .circleci;
@@ -47,6 +46,7 @@ pub fn detectPlatform(allocator: Allocator) !?Platform {
 
 /// Generate CI configuration file
 pub fn cmdGenerate(
+    io: std.Io,
     allocator: Allocator,
     platform_str: ?[]const u8,
     template_type_str: ?[]const u8,
@@ -73,7 +73,7 @@ pub fn cmdGenerate(
         }
 
         // Auto-detect
-        if (try detectPlatform(allocator)) |detected| {
+        if (try detectPlatform(io, allocator)) |detected| {
             try color.printInfo(stdout, use_color, "Detected platform: {s}\n", .{detected.toString()});
             break :blk detected;
         } else {
@@ -134,14 +134,14 @@ pub fn cmdGenerate(
     };
 
     // Ensure output directory exists
-    if (fs.path.dirname(out_path)) |dir_path| {
-        try fs.cwd().makePath(dir_path);
+    if (std.fs.path.dirname(out_path)) |dir_path| {
+        try std.Io.Dir.cwd().createDirPath(io, dir_path);
     }
 
     // Write to file
-    const file = try fs.cwd().createFile(out_path, .{});
-    defer file.close();
-    try file.writeAll(rendered);
+    const file = try std.Io.Dir.cwd().createFile(io, out_path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, rendered);
 
     try color.printSuccess(stdout, use_color, "Generated CI config: {s}\n", .{out_path});
     try color.printInfo(stdout, use_color, "Template: {s} ({s})\n", .{ template.name, template.description });
@@ -203,11 +203,12 @@ pub fn printHelp(writer: anytype) !void {
 }
 
 test "detectPlatform with no CI files" {
+    const io = std.testing.io;
     const testing = std.testing;
     const allocator = testing.allocator;
 
     // In test environment, likely no CI files exist
-    const platform = try detectPlatform(allocator);
+    const platform = try detectPlatform(io, allocator);
 
     // Verify result is either null or a valid Platform enum value
     if (platform) |p| {
@@ -220,10 +221,10 @@ test "detectPlatform with no CI files" {
 
 test "printHelp executes without error" {
     const testing = std.testing;
-    var buffer: std.ArrayList(u8) = .{};
-    defer buffer.deinit(testing.allocator);
+    var buffer: std.Io.Writer.Allocating = .init(testing.allocator);
+    defer buffer.deinit();
 
-    try printHelp(buffer.writer(testing.allocator));
-    try testing.expect(buffer.items.len > 0);
-    try testing.expect(std.mem.indexOf(u8, buffer.items, "Usage:") != null);
+    try printHelp(&buffer.writer);
+    try testing.expect(buffer.written().len > 0);
+    try testing.expect(std.mem.indexOf(u8, buffer.written(), "Usage:") != null);
 }

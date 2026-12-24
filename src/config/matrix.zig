@@ -46,7 +46,7 @@ fn parseMatrixTable(allocator: std.mem.Allocator, raw: []const u8, dims_out: *st
         i += 1; // skip ']'
 
         // Parse comma-separated quoted values inside the array
-        var values: std.ArrayListUnmanaged([]const u8) = .{};
+        var values: std.ArrayListUnmanaged([]const u8) = .empty;
         errdefer {
             for (values.items) |v| allocator.free(v);
             values.deinit(allocator);
@@ -115,7 +115,7 @@ pub fn addMatrixTask(
     matrix_raw: []const u8,
 ) !void {
     // Parse the matrix inline table into dims
-    var dims: std.ArrayListUnmanaged(MatrixDim) = .{};
+    var dims: std.ArrayListUnmanaged(MatrixDim) = .empty;
     defer {
         for (dims.items) |*d| d.deinit(allocator);
         dims.deinit(allocator);
@@ -151,7 +151,7 @@ pub fn addMatrixTask(
     @memset(combo, 0);
 
     // Collect variant names for the meta-task's deps
-    var variant_names: std.ArrayListUnmanaged([]const u8) = .{};
+    var variant_names: std.ArrayListUnmanaged([]const u8) = .empty;
     defer {
         for (variant_names.items) |vn| allocator.free(vn);
         variant_names.deinit(allocator);
@@ -160,7 +160,7 @@ pub fn addMatrixTask(
     var variant_idx: usize = 0;
     while (variant_idx < total) : (variant_idx += 1) {
         // Build variant name: basename:key1=val1:key2=val2 (keys sorted)
-        var vname_buf: std.ArrayListUnmanaged(u8) = .{};
+        var vname_buf: std.ArrayListUnmanaged(u8) = .empty;
         errdefer vname_buf.deinit(allocator);
         try vname_buf.appendSlice(allocator, name);
         for (dims.items, 0..) |dim, di| {
@@ -183,7 +183,7 @@ pub fn addMatrixTask(
         errdefer if (v_desc) |d| allocator.free(d);
 
         // Interpolate env values
-        var v_env_list: std.ArrayListUnmanaged([2][]const u8) = .{};
+        var v_env_list: std.ArrayListUnmanaged([2][]const u8) = .empty;
         defer {
             for (v_env_list.items) |pair| {
                 allocator.free(pair[0]);
@@ -235,6 +235,7 @@ pub fn addMatrixTask(
 }
 
 test "matrix: simple expansion single dimension" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const loader = @import("loader.zig");
     const toml_content =
@@ -242,7 +243,7 @@ test "matrix: simple expansion single dimension" {
         \\cmd = "cargo test --target ${matrix.arch}"
         \\matrix = { arch = ["x86_64", "aarch64"] }
     ;
-    var config = try loader.parseToml(allocator, toml_content);
+    var config = try loader.parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     // Should have: meta-task "test" + 2 variants
@@ -264,6 +265,7 @@ test "matrix: simple expansion single dimension" {
 }
 
 test "matrix: cartesian product 2x2" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const loader = @import("loader.zig");
     const toml_content =
@@ -271,7 +273,7 @@ test "matrix: cartesian product 2x2" {
         \\cmd = "test ${matrix.arch} ${matrix.os}"
         \\matrix = { arch = ["x86_64", "aarch64"], os = ["linux", "macos"] }
     ;
-    var config = try loader.parseToml(allocator, toml_content);
+    var config = try loader.parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     // 4 variants + 1 meta-task = 5 total
@@ -292,6 +294,7 @@ test "matrix: cartesian product 2x2" {
 }
 
 test "matrix: keys sorted alphabetically in variant name" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const loader = @import("loader.zig");
     // Define dimensions in reverse alphabetical order: os before arch
@@ -300,7 +303,7 @@ test "matrix: keys sorted alphabetically in variant name" {
         \\cmd = "build"
         \\matrix = { os = ["linux"], arch = ["x86_64"] }
     ;
-    var config = try loader.parseToml(allocator, toml_content);
+    var config = try loader.parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     // Keys sorted alphabetically: arch < os, so name is build:arch=x86_64:os=linux
@@ -308,6 +311,7 @@ test "matrix: keys sorted alphabetically in variant name" {
 }
 
 test "matrix: meta-task has no-op cmd" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const loader = @import("loader.zig");
     const toml_content =
@@ -315,7 +319,7 @@ test "matrix: meta-task has no-op cmd" {
         \\cmd = "lint ${matrix.target}"
         \\matrix = { target = ["js", "ts"] }
     ;
-    var config = try loader.parseToml(allocator, toml_content);
+    var config = try loader.parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const meta = config.tasks.get("lint").?;

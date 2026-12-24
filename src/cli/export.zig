@@ -1,4 +1,5 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
 const color = @import("../output/color.zig");
 const platform = @import("../util/platform.zig");
 const loader = @import("../config/loader.zig");
@@ -8,6 +9,7 @@ const toolchain_types = @import("../toolchain/types.zig");
 
 /// Export environment variables in shell-sourceable format
 pub fn cmdExport(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     config_path: []const u8,
@@ -59,12 +61,12 @@ pub fn cmdExport(
     }
 
     // Get system environment
-    var env_map = try std.process.getEnvMap(allocator);
+    var env_map = try environ.createMap(allocator);
     defer env_map.deinit();
 
     // If task specified, load config and merge task env
     if (task_name) |task| {
-        var cfg = loader.loadFromFile(allocator, config_path) catch |err| {
+        var cfg = loader.loadFromFile(io, allocator, config_path) catch |err| {
             try color.printError(ew, use_color, "✗ [export]: failed to load config: {}\n\n  Hint: Ensure a valid zr.toml exists or use --config <path>\n", .{err});
             return 1;
         };
@@ -84,7 +86,7 @@ pub fn cmdExport(
         // Add toolchain PATH and environment variables if task has toolchain requirements
         if (task_def.toolchain.len > 0) {
             // Parse each toolchain string into ToolSpec
-            var toolchain_specs = std.ArrayList(toolchain_types.ToolSpec){};
+            var toolchain_specs = std.ArrayList(toolchain_types.ToolSpec).empty;
             defer toolchain_specs.deinit(allocator);
 
             for (task_def.toolchain) |toolchain_str| {
@@ -139,12 +141,12 @@ const ShellFormat = enum {
 
 fn exportShellFormat(
     allocator: std.mem.Allocator,
-    env_map: *std.process.EnvMap,
+    env_map: *std.process.Environ.Map,
     format: ShellFormat,
     w: anytype,
 ) !void {
     // Collect and sort keys
-    var keys = std.ArrayList([]const u8){};
+    var keys = std.ArrayList([]const u8).empty;
     defer keys.deinit(allocator);
 
     var it = env_map.iterator();
@@ -246,23 +248,25 @@ fn printHelp(w: anytype, use_color: bool) !void {
 }
 
 test "cmdExport: help output" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Use ArrayList to capture stdout
-    var help_output = std.ArrayList(u8){};
-    defer help_output.deinit(allocator);
+    var help_output: std.Io.Writer.Allocating = .init(allocator);
+    defer help_output.deinit();
 
     // Use ArrayList writer (compatible with anytype in cmdExport)
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     // Call cmdExport with --help flag
     const result = try cmdExport(
+        io,
         allocator,
         &[_][]const u8{"--help"},
         "zr.toml",
-        help_output.writer(allocator),
+        &help_output.writer,
         &err_w.interface,
         false,
     );
@@ -271,7 +275,7 @@ test "cmdExport: help output" {
     try std.testing.expectEqual(@as(u8, 0), result);
 
     // Get the captured help text
-    const help_text = help_output.items;
+    const help_text = help_output.written();
 
     // Verify help output is not empty
     try std.testing.expect(help_text.len > 0);
@@ -298,41 +302,42 @@ test "cmdExport: help output" {
 
 test "cmdExport: bash format escaping" {
     const allocator = std.testing.allocator;
-    var buf = std.ArrayList(u8){};
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     const test_value = "hello $USER \"world\" `cmd`";
-    try writeEscaped(test_value, buf.writer(allocator), .bash);
+    try writeEscaped(test_value, &buf.writer, .bash);
 
     const expected = "hello \\$USER \\\"world\\\" \\`cmd\\`";
-    try std.testing.expectEqualStrings(expected, buf.items);
+    try std.testing.expectEqualStrings(expected, buf.written());
 }
 
 test "cmdExport: fish format escaping" {
     const allocator = std.testing.allocator;
-    var buf = std.ArrayList(u8){};
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     const test_value = "value with \"quotes\" and $var";
-    try writeEscaped(test_value, buf.writer(allocator), .fish);
+    try writeEscaped(test_value, &buf.writer, .fish);
 
     const expected = "value with \\\"quotes\\\" and \\$var";
-    try std.testing.expectEqualStrings(expected, buf.items);
+    try std.testing.expectEqualStrings(expected, buf.written());
 }
 
 test "cmdExport: powershell format escaping" {
     const allocator = std.testing.allocator;
-    var buf = std.ArrayList(u8){};
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
     const test_value = "value with \"quotes\" and `backticks`";
-    try writeEscaped(test_value, buf.writer(allocator), .powershell);
+    try writeEscaped(test_value, &buf.writer, .powershell);
 
     const expected = "value with `\"quotes`\" and ``backticks``";
-    try std.testing.expectEqualStrings(expected, buf.items);
+    try std.testing.expectEqualStrings(expected, buf.written());
 }
 
 test "cmdExport: toolchain PATH injection" {
+    const io = std.testing.io;
     // This test verifies that toolchain environment is correctly merged
     // when a task specifies a toolchain requirement
     const allocator = std.testing.allocator;
@@ -346,24 +351,25 @@ test "cmdExport: toolchain PATH injection" {
     ;
 
     // Write to temp file
-    const tmp_dir = std.fs.cwd();
+    const tmp_dir = std.Io.Dir.cwd();
     const tmp_file = "test_export_toolchain.toml";
-    try tmp_dir.writeFile(.{ .sub_path = tmp_file, .data = test_config });
-    defer tmp_dir.deleteFile(tmp_file) catch {};
+    try tmp_dir.writeFile(io, .{ .sub_path = tmp_file, .data = test_config });
+    defer tmp_dir.deleteFile(io, tmp_file) catch {};
 
     // Prepare output buffers
     var out_buf: [8192]u8 = undefined;
     var err_buf: [2048]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     // Note: This test only verifies the code path doesn't crash
     // Actual toolchain installation is not tested here (would require installer setup)
     // The test will fail if toolchain is not installed, which is expected in CI
     // For local testing, ensure node@20.11.1 is installed via `zr tools install node 20.11.1`
     _ = cmdExport(
+        io,
         allocator,
         &[_][]const u8{ "--task", "with-toolchain" },
         tmp_file,

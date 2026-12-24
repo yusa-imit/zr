@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 
 test "lint: show help" {
@@ -16,11 +17,11 @@ test "lint: no constraints in config shows info message" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create a minimal zr.toml without constraints
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = helpers.HELLO_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = helpers.HELLO_TOML });
 
     var result = try helpers.runZr(std.testing.allocator, &.{"lint"}, tmp_path);
     defer result.deinit();
@@ -34,7 +35,7 @@ test "lint: missing config file returns error" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{"lint"}, tmp_path);
@@ -57,7 +58,7 @@ test "lint: with constraints validates successfully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create a zr.toml with constraints
@@ -70,7 +71,7 @@ test "lint: with constraints validates successfully" {
         \\scope = "all"
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
     var result = try helpers.runZr(std.testing.allocator, &.{"lint"}, tmp_path);
     defer result.deinit();
@@ -86,7 +87,7 @@ test "lint: --verbose shows detailed output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create a zr.toml with constraints
@@ -99,7 +100,7 @@ test "lint: --verbose shows detailed output" {
         \\scope = "all"
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "lint", "--verbose" }, tmp_path);
     defer result.deinit();

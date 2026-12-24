@@ -39,13 +39,13 @@ pub const CompletionItem = struct {
     insertText: ?[]const u8 = null,
 
     pub fn toJson(self: *const CompletionItem, allocator: std.mem.Allocator) ![]const u8 {
-        var json = std.ArrayList(u8){};
+        var json = std.ArrayList(u8).empty;
         defer json.deinit(allocator);
 
         try json.appendSlice(allocator, "{\"label\":\"");
         try json.appendSlice(allocator, self.label);
         try json.appendSlice(allocator, "\",\"kind\":");
-        const kind_num = try std.fmt.allocPrint(allocator, "{d}", .{@intFromEnum(self.kind)});
+        const kind_num = try std.fmt.allocPrint(allocator, "{d}", .{@backingInt(self.kind)});
         defer allocator.free(kind_num);
         try json.appendSlice(allocator, kind_num);
 
@@ -84,6 +84,7 @@ const CompletionContext = enum {
 
 /// Handle textDocument/completion request
 pub fn handleCompletion(
+    io: std.Io,
     allocator: std.mem.Allocator,
     request: *const jsonrpc.Request,
     params: []const u8,
@@ -127,11 +128,11 @@ pub fn handleCompletion(
     const context = try determineContext(arena_alloc, doc.content, pos);
 
     // Generate completions based on context
-    var items = std.ArrayList(CompletionItem){};
+    var items = std.ArrayList(CompletionItem).empty;
     defer items.deinit(arena_alloc);
 
     switch (context) {
-        .TaskName => try addTaskNameCompletions(arena_alloc, doc.content, &items),
+        .TaskName => try addTaskNameCompletions(io, arena_alloc, doc.content, &items),
         .FieldName => try addFieldNameCompletions(arena_alloc, &items),
         .Expression => try addExpressionCompletions(arena_alloc, &items),
         .ToolName => try addToolNameCompletions(arena_alloc, &items),
@@ -253,9 +254,9 @@ fn isInMatrixSection(text: []const u8, offset: usize) bool {
 }
 
 /// Add task name completions by parsing existing tasks
-fn addTaskNameCompletions(allocator: std.mem.Allocator, text: []const u8, items: *std.ArrayList(CompletionItem)) !void {
+fn addTaskNameCompletions(io: std.Io, allocator: std.mem.Allocator, text: []const u8, items: *std.ArrayList(CompletionItem)) !void {
     // Parse TOML to find task names (using the arena allocator from caller)
-    const parse_result = config_parser.parseToml(allocator, text) catch {
+    const parse_result = config_parser.parseToml(io, allocator, text) catch {
         // If parsing fails, fall back to regex-like extraction
         return;
     };
@@ -375,7 +376,7 @@ fn addMatrixValueCompletions(allocator: std.mem.Allocator, items: *std.ArrayList
 
 /// Create completion response
 fn createCompletionResponse(allocator: std.mem.Allocator, request_id: jsonrpc.MessageId, items: []const CompletionItem) ![]const u8 {
-    var json = std.ArrayList(u8){};
+    var json = std.ArrayList(u8).empty;
     defer json.deinit(allocator);
 
     try json.appendSlice(allocator, "[");

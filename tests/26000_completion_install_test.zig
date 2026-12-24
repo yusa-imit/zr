@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const runZrEnv = helpers.runZrEnv;
@@ -18,11 +19,11 @@ test "26000: zr completion --install bash appends eval line to ~/.bashrc" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a mock HOME directory structure
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("HOME", tmp_path);
 
@@ -34,7 +35,12 @@ test "26000: zr completion --install bash appends eval line to ~/.bashrc" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Check that ~/.bashrc was created/modified
-    const bashrc_content = tmp.dir.readFileAlloc(allocator, ".bashrc", 4096) catch |err| {
+    const bashrc_content = tmp.dir.readFileAlloc(
+        io,
+        ".bashrc",
+        allocator,
+        .limited(4096),
+    ) catch |err| {
         if (err == error.FileNotFound) {
             return error.BashrcNotCreated;
         }
@@ -51,11 +57,11 @@ test "26001: zr completion --install zsh appends eval line to ~/.zshrc" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a mock HOME directory structure
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("HOME", tmp_path);
 
@@ -67,7 +73,12 @@ test "26001: zr completion --install zsh appends eval line to ~/.zshrc" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Check that ~/.zshrc was created/modified
-    const zshrc_content = tmp.dir.readFileAlloc(allocator, ".zshrc", 4096) catch |err| {
+    const zshrc_content = tmp.dir.readFileAlloc(
+        io,
+        ".zshrc",
+        allocator,
+        .limited(4096),
+    ) catch |err| {
         if (err == error.FileNotFound) {
             return error.ZshrcNotCreated;
         }
@@ -84,11 +95,11 @@ test "26002: zr completion --install fish creates ~/.config/fish/completions/zr.
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a mock HOME directory structure
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("HOME", tmp_path);
 
@@ -101,16 +112,21 @@ test "26002: zr completion --install fish creates ~/.config/fish/completions/zr.
 
     // Check that ~/.config/fish/completions/zr.fish was created
     // First check that .config/fish/completions exists
-    var fish_dir = tmp.dir.openDir(".config/fish/completions", .{}) catch |err| {
+    var fish_dir = tmp.dir.openDir(io, ".config/fish/completions", .{}) catch |err| {
         if (err == error.FileNotFound) {
             return error.FishCompletionDirNotCreated;
         }
         return err;
     };
-    defer fish_dir.close();
+    defer fish_dir.close(io);
 
     // Check that zr.fish was created
-    const zr_fish_content = fish_dir.readFileAlloc(allocator, "zr.fish", 8192) catch |err| {
+    const zr_fish_content = fish_dir.readFileAlloc(
+        io,
+        "zr.fish",
+        allocator,
+        .limited(8192),
+    ) catch |err| {
         if (err == error.FileNotFound) {
             return error.ZrFishNotCreated;
         }
@@ -128,11 +144,11 @@ test "26003: zr completion --install bash is idempotent (no duplicate entries)" 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a mock HOME directory structure
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("HOME", tmp_path);
 
@@ -147,7 +163,7 @@ test "26003: zr completion --install bash is idempotent (no duplicate entries)" 
     try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
 
     // Check bashrc content
-    const bashrc_content = try tmp.dir.readFileAlloc(allocator, ".bashrc", 4096);
+    const bashrc_content = try tmp.dir.readFileAlloc(io, ".bashrc", allocator, .limited(4096));
     defer allocator.free(bashrc_content);
 
     // Count occurrences of the eval line
@@ -167,11 +183,11 @@ test "26004: zr completion --install unknown fails with non-zero exit code" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a mock HOME directory structure
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("HOME", tmp_path);
 
@@ -187,11 +203,11 @@ test "26005: zr completion --install bash success output mentions install path" 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a mock HOME directory structure
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("HOME", tmp_path);
 

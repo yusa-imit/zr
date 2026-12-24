@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
 
@@ -286,7 +287,7 @@ pub const BinaryReader = struct {
     /// Read value type
     pub fn readValueType(self: *BinaryReader) !ValueType {
         const byte = try self.readByte();
-        return std.meta.intToEnum(ValueType, byte) catch error.InvalidModule;
+        return std.enums.fromInt(ValueType, byte) orelse error.InvalidModule;
     }
 };
 
@@ -355,7 +356,7 @@ pub const Stack = struct {
     values: std.ArrayList(Value),
 
     pub fn init(_: std.mem.Allocator) Stack {
-        return .{ .values = .{} };
+        return .{ .values = .empty };
     }
 
     pub fn deinit(self: *Stack, allocator: std.mem.Allocator) void {
@@ -434,10 +435,10 @@ pub const Instance = struct {
             .allocator = allocator,
             .memory = null,
             .functions = std.StringHashMap(FunctionSignature).init(allocator),
-            .function_codes = .{},
+            .function_codes = .empty,
             .exports = std.StringHashMap(u32).init(allocator),
             .host_functions = std.StringHashMap(HostFunction).init(allocator),
-            .types = .{},
+            .types = .empty,
         };
     }
 
@@ -542,7 +543,7 @@ pub const Instance = struct {
             const opcode_byte = bytecode[pc];
             pc += 1;
 
-            const opcode = std.meta.intToEnum(Opcode, opcode_byte) catch return error.UnsupportedInstruction;
+            const opcode = std.enums.fromInt(Opcode, opcode_byte) orelse return error.UnsupportedInstruction;
 
             switch (opcode) {
                 .nop => {}, // No operation
@@ -738,7 +739,7 @@ pub const Instance = struct {
             const section_size = try reader.readVarU32();
             const section_start = reader.pos;
 
-            const section_id = std.meta.intToEnum(SectionId, section_id_byte) catch {
+            const section_id = std.enums.fromInt(SectionId, section_id_byte) orelse {
                 // Unknown section, skip it
                 reader.pos = section_start + section_size;
                 continue;
@@ -874,7 +875,7 @@ pub const Instance = struct {
 
             // Parse locals
             const local_count = try reader.readVarU32();
-            var locals: std.ArrayList(ValueType) = .{};
+            var locals: std.ArrayList(ValueType) = .empty;
             errdefer locals.deinit(self.allocator);
 
             var j: u32 = 0;
@@ -915,11 +916,11 @@ pub const PluginInterface = struct {
     }
 
     /// Load a plugin from a WASM file
-    pub fn loadFromFile(self: *PluginInterface, path: []const u8) !void {
-        const file = try std.fs.cwd().openFile(path, .{});
-        defer file.close();
+    pub fn loadFromFile(self: *PluginInterface, io: std.Io, path: []const u8) !void {
+        const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+        defer file.close(io);
 
-        const wasm_bytes = try file.readToEndAlloc(self.instance.allocator, 10 * 1024 * 1024); // 10MB max
+        const wasm_bytes = try fs_util.readToEndAlloc(io, file, self.instance.allocator, 10 * 1024 * 1024); // 10MB max
         defer self.instance.allocator.free(wasm_bytes);
 
         try self.instance.loadModule(wasm_bytes);
@@ -1292,8 +1293,7 @@ test "Instance: loadModule - complete module" {
 
         // Type section
         0x01, 0x07, 0x01, 0x60,
-        0x01, 0x7F, 0x01,
-        0x7F,
+        0x01, 0x7F, 0x01, 0x7F,
 
         // Function section
         0x03, 0x02, 0x01, 0x00, // 1 function, type 0
@@ -1303,8 +1303,7 @@ test "Instance: loadModule - complete module" {
 
         // Export section
         0x07, 0x07, 0x01, 0x03, 'a',
-        'd',  'd',  0x00,
-        0x00,
+        'd',  'd',  0x00, 0x00,
 
         // Code section
         0x0A, 0x09, 0x01, // code section, 1 function
@@ -1438,8 +1437,7 @@ test "Interpreter: i32 arithmetic operations" {
         // Export section
         0x07, 0x08, 0x01,
         0x04, 'c',  'a',  'l',
-        'c',  0x00,
-        0x00,
+        'c',  0x00, 0x00,
 
         // Code section
         0x0A, 0x0C, 0x01, // 1 function
@@ -1484,8 +1482,7 @@ test "Interpreter: local variables" {
         // Export section
         0x07, 0x08, 0x01, 0x04,
         't',  'e',  's',  't',
-        0x00,
-        0x00,
+        0x00, 0x00,
 
         // Code section
         0x0A, 0x11, 0x01, // section size=17, 1 function
@@ -1580,8 +1577,7 @@ test "Interpreter: memory operations" {
         // Export section
         0x07, 0x08, 0x01, 0x04,
         't',  'e',  's',  't',
-        0x00,
-        0x00,
+        0x00, 0x00,
 
         // Code section
         0x0A, 0x10, 0x01, // 1 function

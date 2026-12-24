@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const builtin = @import("builtin");
 const helpers = @import("helpers.zig");
 
@@ -22,7 +23,7 @@ test "console: UTF-8 output from task command" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create a task that outputs Unicode characters
@@ -33,7 +34,7 @@ test "console: UTF-8 output from task command" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "unicode" }, tmp_path);
     defer result.deinit();
@@ -49,7 +50,7 @@ test "console: multi-byte characters in task description" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -59,7 +60,7 @@ test "console: multi-byte characters in task description" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     // Should be able to validate config with multi-byte task names
     var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
@@ -74,7 +75,7 @@ test "console: ANSI color codes preserved on Windows 10+" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Run 'zr list' which has colored output
@@ -94,7 +95,7 @@ test "process: spawn cmd.exe with arguments" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -104,7 +105,7 @@ test "process: spawn cmd.exe with arguments" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "cmd" }, tmp_path);
     defer result.deinit();
@@ -120,7 +121,7 @@ test "process: spawn PowerShell command" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -130,7 +131,7 @@ test "process: spawn PowerShell command" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "pwsh" }, tmp_path);
     defer result.deinit();
@@ -146,12 +147,12 @@ test "process: execute batch file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create a batch file
     const batch_content = "@echo off\r\necho batch output\r\n";
-    try tmp.dir.writeFile(.{ .sub_path = "test.bat", .data = batch_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "test.bat", .data = batch_content });
 
     const toml_content =
         \\[tasks.batch]
@@ -160,7 +161,7 @@ test "process: execute batch file" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "batch" }, tmp_path);
     defer result.deinit();
@@ -175,7 +176,7 @@ test "process: handle exit codes from cmd.exe" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -185,7 +186,7 @@ test "process: handle exit codes from cmd.exe" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "fail" }, tmp_path);
     defer result.deinit();
@@ -200,12 +201,12 @@ test "process: spawn with working directory" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create subdirectory
-    try tmp.dir.makeDir("subdir");
-    try tmp.dir.writeFile(.{ .sub_path = "subdir/marker.txt", .data = "test" });
+    try tmp.dir.createDir(io, "subdir", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "subdir/marker.txt", .data = "test" });
 
     const toml_content =
         \\[tasks.cwd]
@@ -215,7 +216,7 @@ test "process: spawn with working directory" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "cwd" }, tmp_path);
     defer result.deinit();
@@ -233,7 +234,7 @@ test "env: case-insensitive environment variables" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -244,7 +245,7 @@ test "env: case-insensitive environment variables" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "env" }, tmp_path);
     defer result.deinit();
@@ -260,7 +261,7 @@ test "env: special Windows environment variables" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -270,7 +271,7 @@ test "env: special Windows environment variables" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "winenv" }, tmp_path);
     defer result.deinit();
@@ -286,7 +287,7 @@ test "env: inherit PATH from parent process" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -296,7 +297,7 @@ test "env: inherit PATH from parent process" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "path" }, tmp_path);
     defer result.deinit();
@@ -314,13 +315,13 @@ test "fs: handle backslash in file paths" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create nested directory structure
-    try tmp.dir.makeDir("a");
-    try tmp.dir.makeDir("a\\b");
-    try tmp.dir.writeFile(.{ .sub_path = "a\\b\\file.txt", .data = "test" });
+    try tmp.dir.createDir(io, "a", .default_dir);
+    try tmp.dir.createDir(io, "a\\b", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "a\\b\\file.txt", .data = "test" });
 
     const toml_content =
         \\[tasks.backslash]
@@ -329,7 +330,7 @@ test "fs: handle backslash in file paths" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "backslash" }, tmp_path);
     defer result.deinit();
@@ -344,11 +345,11 @@ test "fs: case-insensitive file system" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Create file with lowercase name
-    try tmp.dir.writeFile(.{ .sub_path = "file.txt", .data = "test" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "file.txt", .data = "test" });
 
     const toml_content =
         \\[tasks.case]
@@ -357,7 +358,7 @@ test "fs: case-insensitive file system" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "case" }, tmp_path);
     defer result.deinit();
@@ -372,7 +373,7 @@ test "fs: reserved filenames (CON, NUL, PRN)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Writing to NUL should discard output
@@ -383,7 +384,7 @@ test "fs: reserved filenames (CON, NUL, PRN)" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "nul" }, tmp_path);
     defer result.deinit();
@@ -399,7 +400,7 @@ test "cli: handle quoted arguments with spaces" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -409,7 +410,7 @@ test "cli: handle quoted arguments with spaces" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "quotes" }, tmp_path);
     defer result.deinit();
@@ -424,7 +425,7 @@ test "cli: handle caret escape character" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -434,7 +435,7 @@ test "cli: handle caret escape character" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "caret" }, tmp_path);
     defer result.deinit();
@@ -452,7 +453,7 @@ test "tui: list command with color output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -462,7 +463,7 @@ test "tui: list command with color output" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     // Run list command which uses colored output
     var result = try helpers.runZr(std.testing.allocator, &.{ "list", "--no-color" }, tmp_path);
@@ -478,7 +479,7 @@ test "tui: validate command with syntax highlighting" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -488,7 +489,7 @@ test "tui: validate command with syntax highlighting" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "validate", "--no-color" }, tmp_path);
     defer result.deinit();
@@ -504,7 +505,7 @@ test "tools: execute with Git Bash if available" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
@@ -514,7 +515,7 @@ test "tools: execute with Git Bash if available" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "run", "bash" }, tmp_path);
     defer result.deinit();

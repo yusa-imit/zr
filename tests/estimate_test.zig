@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -12,7 +13,7 @@ test "52: estimate without history gracefully handles missing data" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "estimate", "hello" }, tmp_path);
@@ -32,7 +33,7 @@ test "61: estimate command with history data" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task first to create history
@@ -53,7 +54,7 @@ test "76: estimate with nonexistent task" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "estimate", "nonexistent" }, tmp_path);
@@ -70,7 +71,7 @@ test "80: estimate --format=json output" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task to create history
@@ -93,7 +94,7 @@ test "170: estimate with multiple tasks in history" {
     const config = try writeTmpConfig(allocator, tmp.dir, simple_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task multiple times to build history
@@ -121,11 +122,11 @@ test "201: estimate with nonexistent task returns error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Estimate nonexistent task
     var result = try runZr(allocator, &.{ "estimate", "nonexistent" }, tmp_path);
@@ -141,11 +142,11 @@ test "202: estimate with empty history shows no data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Run estimate with no history
     var result = try runZr(allocator, &.{ "estimate", "hello" }, tmp_path);
@@ -161,7 +162,7 @@ test "258: estimate with --format json outputs structured estimation data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.test]
@@ -169,9 +170,9 @@ test "258: estimate with --format json outputs structured estimation data" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     // Run task to create history
     var run_result = try runZr(allocator, &.{ "run", "test" }, tmp_path);
@@ -189,7 +190,7 @@ test "306: estimate with task that has never been run shows appropriate message"
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.never-run]
@@ -197,9 +198,9 @@ test "306: estimate with task that has never been run shows appropriate message"
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     var result = try runZr(allocator, &.{ "estimate", "never-run" }, tmp_path);
     defer result.deinit();
@@ -217,7 +218,7 @@ test "339: estimate with task that has no execution history" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const task_toml =
         \\[tasks.never-run]
@@ -225,9 +226,9 @@ test "339: estimate with task that has no execution history" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(task_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, task_toml);
 
     // Estimate without any history
     var result = try runZr(allocator, &.{ "estimate", "never-run" }, tmp_path);
@@ -245,11 +246,11 @@ test "371: estimate command with --help flag displays help message" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Test --help flag
     var result = try runZr(allocator, &.{ "estimate", "--help" }, tmp_path);
@@ -267,11 +268,11 @@ test "372: estimate command with -h flag displays help message" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Test -h flag
     var result = try runZr(allocator, &.{ "estimate", "-h" }, tmp_path);
@@ -288,7 +289,7 @@ test "459: estimate with --format=json outputs structured duration estimates" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const estimate_toml =
         \\[tasks.build]
@@ -296,9 +297,9 @@ test "459: estimate with --format=json outputs structured duration estimates" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(estimate_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, estimate_toml);
 
     // Run task once to create history
     var run_result = try runZr(allocator, &.{ "run", "build" }, tmp_path);
@@ -315,7 +316,7 @@ test "501: estimate with nonexistent task shows error message" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -324,9 +325,9 @@ test "501: estimate with nonexistent task shows error message" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "estimate", "nonexistent" }, tmp_path);
     defer result.deinit();
@@ -339,7 +340,7 @@ test "592: estimate with --format csv shows unsupported format error or fallback
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -361,7 +362,7 @@ test "597: estimate with --limit flag restricts history sample size" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -392,7 +393,7 @@ test "635: estimate with --format=json outputs structured duration prediction" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -424,7 +425,7 @@ test "3809: estimate workflow with sequential stages" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const workflow_toml =
@@ -485,7 +486,7 @@ test "3810: estimate workflow with parallel stage" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const parallel_workflow_toml =
@@ -545,7 +546,7 @@ test "3811: estimate workflow without history shows warning" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const workflow_toml =
@@ -580,7 +581,7 @@ test "3812: estimate nonexistent workflow shows error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const workflow_toml =
@@ -612,7 +613,7 @@ test "3813: estimate workflow with --format json outputs structured workflow est
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const workflow_toml =

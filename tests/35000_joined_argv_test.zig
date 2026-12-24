@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const testing = std.testing;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
@@ -29,7 +30,7 @@ test "joined-argv: cache status as single arg dispatches correctly" {
     const tmp_path = try helpers.writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(tmp_path);
 
-    const cwd_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const cwd_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(cwd_path);
 
     // Pass "cache status" as a single argv element — simulates the joined-argv bug
@@ -55,7 +56,7 @@ test "joined-argv: list --help as single arg dispatches correctly" {
     const tmp_path = try helpers.writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(tmp_path);
 
-    const cwd_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const cwd_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(cwd_path);
 
     // "list --help" as a single argv element
@@ -80,7 +81,7 @@ test "joined-argv: single-word command unaffected by normalization" {
     const tmp_path = try helpers.writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(tmp_path);
 
-    const cwd_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const cwd_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(cwd_path);
 
     var result = try runZr(testing.allocator, &.{"list"}, cwd_path);
@@ -103,7 +104,7 @@ test "joined-argv: unknown joined command reports first token as unknown" {
     const tmp_path = try helpers.writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(tmp_path);
 
-    const cwd_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const cwd_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(cwd_path);
 
     // "foobar baz" as one arg — neither is a known command; after split, "foobar" is unknown
@@ -129,7 +130,7 @@ test "joined-argv: cache clear as single arg dispatches correctly" {
     const tmp_path = try helpers.writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(tmp_path);
 
-    const cwd_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const cwd_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(cwd_path);
 
     // "cache clear" as a single argv element

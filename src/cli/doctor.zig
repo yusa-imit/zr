@@ -1,4 +1,5 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
 const types = @import("../config/types.zig");
 const common = @import("common.zig");
 const toolchain_installer = @import("../toolchain/installer.zig");
@@ -32,14 +33,14 @@ pub const CheckResult = struct {
 };
 
 /// Execute the doctor command to diagnose environment
-pub fn cmdDoctor(allocator: std.mem.Allocator, options: DoctorOptions, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+pub fn cmdDoctor(io: std.Io, allocator: std.mem.Allocator, options: DoctorOptions, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
     _ = w; // Doctor output goes to stderr (diagnostic tool)
 
     const config_path = options.config_path orelse "zr.toml";
 
     // Check if config exists
     const config_exists = blk: {
-        std.fs.cwd().access(config_path, .{}) catch {
+        std.Io.Dir.cwd().access(io, config_path, .{}) catch {
             break :blk false;
         };
         break :blk true;
@@ -48,18 +49,18 @@ pub fn cmdDoctor(allocator: std.mem.Allocator, options: DoctorOptions, w: *std.I
     if (!config_exists) {
         try ew.print("\n", .{});
         try ew.print(" ℹ No zr.toml found. Running basic system checks.\n\n", .{});
-        return try runBasicChecks(allocator, options, ew);
+        return try runBasicChecks(io, allocator, options, ew);
     }
 
     // Load config using the loader module directly
     const loader = @import("../config/loader.zig");
-    var config = try loader.loadFromFile(allocator, config_path);
+    var config = try loader.loadFromFile(io, allocator, config_path);
     defer config.deinit();
 
     try ew.print("\n", .{});
     try ew.print(" 🔍 zr doctor\n\n", .{});
 
-    var results = std.ArrayList(CheckResult){};
+    var results = std.ArrayList(CheckResult).empty;
     defer {
         for (results.items) |*r| r.deinit(allocator);
         results.deinit(allocator);
@@ -68,18 +69,18 @@ pub fn cmdDoctor(allocator: std.mem.Allocator, options: DoctorOptions, w: *std.I
     // Check toolchains if defined
     if (config.toolchains.tools.len > 0) {
         for (config.toolchains.tools) |tool_spec| {
-            const result = try checkTool(allocator, tool_spec);
+            const result = try checkTool(io, allocator, tool_spec);
             try results.append(allocator, result);
         }
     }
 
     // Check git
-    const git_result = try checkCommand(allocator, "git", "--version");
+    const git_result = try checkCommand(io, allocator, "git", "--version");
     try results.append(allocator, git_result);
 
     // Check docker if used in tasks
     if (hasDockerTasks(config)) {
-        const docker_result = try checkCommand(allocator, "docker", "--version");
+        const docker_result = try checkCommand(io, allocator, "docker", "--version");
         try results.append(allocator, docker_result);
     }
 
@@ -135,11 +136,15 @@ pub fn cmdDoctor(allocator: std.mem.Allocator, options: DoctorOptions, w: *std.I
     return if (error_count > 0) 1 else 0;
 }
 
-fn checkTool(allocator: std.mem.Allocator, tool_spec: toolchain_types.ToolSpec) !CheckResult {
+fn checkTool(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    tool_spec: toolchain_types.ToolSpec,
+) !CheckResult {
     const tool_kind = tool_spec.kind;
     const required_version = tool_spec.version;
 
-    const is_installed = try toolchain_installer.isInstalled(allocator, tool_kind, required_version);
+    const is_installed = try toolchain_installer.isInstalled(io, allocator, tool_kind, required_version);
 
     if (is_installed) {
         const version_str = try std.fmt.allocPrint(allocator, "{}", .{required_version});
@@ -164,9 +169,8 @@ fn checkTool(allocator: std.mem.Allocator, tool_spec: toolchain_types.ToolSpec) 
     }
 }
 
-fn checkCommand(allocator: std.mem.Allocator, name: []const u8, version_arg: []const u8) !CheckResult {
-    const result = std.process.Child.run(.{
-        .allocator = allocator,
+fn checkCommand(io: std.Io, allocator: std.mem.Allocator, name: []const u8, version_arg: []const u8) !CheckResult {
+    const result = subprocess.run(io, allocator, .{
         .argv = &[_][]const u8{ name, version_arg },
         .max_output_bytes = 1024 * 1024,
     }) catch |err| {
@@ -183,7 +187,7 @@ fn checkCommand(allocator: std.mem.Allocator, name: []const u8, version_arg: []c
     defer allocator.free(result.stdout);
     defer allocator.free(result.stderr);
 
-    if (result.term.Exited == 0) {
+    if (result.term.exited == 0) {
         // Extract version from output (first line, trimmed)
         var version: ?[]const u8 = null;
         if (result.stdout.len > 0) {
@@ -226,20 +230,25 @@ fn hasDockerTasks(config: types.Config) bool {
     return false;
 }
 
-fn runBasicChecks(allocator: std.mem.Allocator, options: DoctorOptions, ew: *std.Io.Writer) !u8 {
+fn runBasicChecks(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    options: DoctorOptions,
+    ew: *std.Io.Writer,
+) !u8 {
     _ = options;
 
-    var results = std.ArrayList(CheckResult){};
+    var results = std.ArrayList(CheckResult).empty;
     defer {
         for (results.items) |*r| r.deinit(allocator);
         results.deinit(allocator);
     }
 
     // Basic system checks
-    const git_result = try checkCommand(allocator, "git", "--version");
+    const git_result = try checkCommand(io, allocator, "git", "--version");
     try results.append(allocator, git_result);
 
-    const curl_result = try checkCommand(allocator, "curl", "--version");
+    const curl_result = try checkCommand(io, allocator, "curl", "--version");
     try results.append(allocator, curl_result);
 
     // Display results
@@ -313,13 +322,14 @@ test "CheckResult init and deinit" {
 }
 
 test "cmdDoctor writes header to writer when config exists" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const opts = DoctorOptions{
         .config_path = "zr.toml",
@@ -327,18 +337,19 @@ test "cmdDoctor writes header to writer when config exists" {
     };
 
     // This should FAIL until cmdDoctor is refactored to accept writers
-    const code = try cmdDoctor(allocator, opts, &out_w.interface, &err_w.interface);
+    const code = try cmdDoctor(io, allocator, opts, &out_w.interface, &err_w.interface);
     try std.testing.expect(code == 0 or code == 1);
 }
 
 test "cmdDoctor writes to writer with no config" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const opts = DoctorOptions{
         .config_path = "/nonexistent/path/zr.toml",
@@ -346,7 +357,7 @@ test "cmdDoctor writes to writer with no config" {
     };
 
     // This should FAIL until cmdDoctor is refactored to accept writers
-    const code = try cmdDoctor(allocator, opts, &out_w.interface, &err_w.interface);
+    const code = try cmdDoctor(io, allocator, opts, &out_w.interface, &err_w.interface);
 
     // Should run basic checks and return 0 or 1 (depending on system state)
     try std.testing.expect(code == 0 or code == 1);

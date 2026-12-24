@@ -53,10 +53,10 @@ fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platfo
     return .{ .url = url, .archive_type = archive_type };
 }
 
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     // Fetch latest LTS version from .NET release metadata
     const url = "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json";
-    const content = try provider.fetchUrl(allocator, url);
+    const content = try provider.fetchUrl(io, allocator, url);
     defer allocator.free(content);
 
     // Parse JSON to find latest-sdk version
@@ -73,14 +73,14 @@ fn getBinaryPath(allocator: std.mem.Allocator, platform: PlatformInfo) ![]const 
     }
 }
 
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
-    var dir = std.fs.openDirAbsolute(dir_path, .{ .iterate = true }) catch {
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{ .iterate = true }) catch {
         return .{ .detected = false, .confidence = 0, .files_found = &.{} };
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var confidence: u8 = 0;
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     defer files.deinit(allocator);
 
     const markers = [_]struct { file: []const u8, points: u8 }{
@@ -96,7 +96,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
         if (std.mem.indexOf(u8, marker.file, "*")) |_| {
             // Glob pattern - iterate to find matching files
             var iter = dir.iterate();
-            while (iter.next() catch null) |entry| {
+            while (iter.next(io) catch null) |entry| {
                 if (entry.kind != .file) continue;
 
                 const ext = std.fs.path.extension(entry.name);
@@ -112,7 +112,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
             }
         } else {
             // Exact file name
-            if (dir.access(marker.file, .{})) |_| {
+            if (dir.access(io, marker.file, .{})) |_| {
                 confidence += marker.points;
                 try files.append(allocator, marker.file);
             } else |err| {
@@ -129,11 +129,11 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
 }
 
 /// Extract common C# tasks (build, test, run, etc.)
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch return &.{};
-    defer dir.close();
+fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return &.{};
+    defer dir.close(io);
 
-    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     errdefer {
         for (tasks.items) |task| {
             allocator.free(task.name);
@@ -205,7 +205,7 @@ test "CSharpProvider extractTasks" {
     const allocator = std.testing.allocator;
 
     // Test with non-existent directory (should return empty array)
-    const tasks = try CSharpProvider.extractTasks.?(allocator, "/nonexistent");
+    const tasks = try CSharpProvider.extractTasks.?(std.testing.io, allocator, "/nonexistent");
     defer {
         for (tasks) |task| {
             allocator.free(task.name);

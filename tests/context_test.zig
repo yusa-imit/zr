@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -12,7 +13,7 @@ test "38: context shows current context" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "context" }, tmp_path);
@@ -28,7 +29,7 @@ test "73: context with --format json output" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "context", "--format", "json" }, tmp_path);
@@ -47,9 +48,9 @@ test "184: context command with --format yaml outputs YAML structure" {
         \\cmd = "echo build"
         \\tags = ["ci"]
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr.toml" });
@@ -69,7 +70,7 @@ test "216: context outputs project metadata in default format" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create simple config
     const context_toml =
@@ -78,9 +79,9 @@ test "216: context outputs project metadata in default format" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(context_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, context_toml);
 
     // Run context command
     var result = try runZr(allocator, &.{"context"}, tmp_path);
@@ -95,11 +96,11 @@ test "319: context with --format=toml outputs TOML formatted context" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     var result = try runZr(allocator, &.{ "context", "--format=toml" }, tmp_path);
     defer result.deinit();
@@ -116,11 +117,11 @@ test "360: context command with multiple output formats produces consistent data
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Test JSON format
     var json_result = try runZr(allocator, &.{ "context", "--format", "json" }, tmp_path);
@@ -141,7 +142,7 @@ test "463: context with --scope flag filters to specific package" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const context_toml =
         \\[tasks.build]
@@ -150,9 +151,9 @@ test "463: context with --scope flag filters to specific package" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(context_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, context_toml);
 
     var result = try runZr(allocator, &.{ "context", "--scope", "." }, tmp_path);
     defer result.deinit();
@@ -165,7 +166,7 @@ test "498: context with --format toml outputs TOML format" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -174,9 +175,9 @@ test "498: context with --format toml outputs TOML format" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "context", "--format", "toml" }, tmp_path);
     defer result.deinit();
@@ -188,7 +189,7 @@ test "532: context with --scope filter limits output to specific path" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -204,12 +205,12 @@ test "532: context with --scope filter limits output to specific path" {
     defer allocator.free(config);
 
     // Create workspace members
-    try tmp.dir.makeDir("pkg1");
-    try tmp.dir.makeDir("pkg2");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
+    try tmp.dir.createDir(io, "pkg2", .default_dir);
 
-    const pkg1_toml = try tmp.dir.createFile("pkg1/zr.toml", .{});
-    defer pkg1_toml.close();
-    try pkg1_toml.writeAll("[tasks.build]\ncmd = \"echo building\"");
+    const pkg1_toml = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
+    defer pkg1_toml.close(io);
+    try pkg1_toml.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo building\"");
 
     var result = try runZr(allocator, &.{ "--config", config, "context", "--scope", "pkg1" }, tmp_path);
     defer result.deinit();
@@ -223,7 +224,7 @@ test "556: context command generates structured project metadata" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -249,7 +250,7 @@ test "568: context with --scope flag filters metadata by path" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -272,7 +273,7 @@ test "615: context with --format yaml and --scope combined filters and formats c
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -302,7 +303,7 @@ test "643: context with --format toml outputs project context in TOML" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =

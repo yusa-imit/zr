@@ -56,7 +56,7 @@ pub fn renderInteractive(
     },
 ) !void {
     // Build visualization nodes
-    var nodes = std.ArrayList(VisNode){};
+    var nodes = std.ArrayList(VisNode).empty;
     defer {
         for (nodes.items) |node| {
             allocator.free(node.name);
@@ -179,7 +179,7 @@ fn markCriticalPath(allocator: std.mem.Allocator, nodes: []VisNode) !void {
         try depths.put(try allocator.dupe(u8, entry), 0);
     }
 
-    var queue = std.ArrayList([]const u8){};
+    var queue = std.ArrayList([]const u8).empty;
     defer queue.deinit(allocator);
     try queue.appendSlice(allocator, entry_nodes.items);
 

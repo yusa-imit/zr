@@ -53,7 +53,7 @@ pub fn parseConstraint(allocator: std.mem.Allocator, input: []const u8) !Version
 
     // Handle alternatives (OR logic)
     if (std.mem.indexOf(u8, trimmed, "||")) |_| {
-        var alts = std.ArrayList(VersionConstraint){};
+        var alts = std.ArrayList(VersionConstraint).empty;
         defer alts.deinit(allocator);
 
         var parts = std.mem.splitSequence(u8, trimmed, "||");

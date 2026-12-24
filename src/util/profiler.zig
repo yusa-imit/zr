@@ -15,7 +15,7 @@ pub const Profiler = struct {
     pub fn init(allocator: std.mem.Allocator) Profiler {
         return Profiler{
             .allocator = allocator,
-            .samples = .{},
+            .samples = .empty,
             .enabled = true,
         };
     }
@@ -28,7 +28,7 @@ pub const Profiler = struct {
     }
 
     /// Record a sample with the given name and duration
-    pub fn record(self: *Profiler, name: []const u8, duration_ns: u64) !void {
+    pub fn record(self: *Profiler, io: std.Io, name: []const u8, duration_ns: u64) !void {
         if (!self.enabled) return;
 
         const name_owned = try self.allocator.dupe(u8, name);
@@ -37,7 +37,7 @@ pub const Profiler = struct {
         const sample = Sample{
             .name = name_owned,
             .duration_ns = duration_ns,
-            .timestamp_ms = std.time.milliTimestamp(),
+            .timestamp_ms = std.Io.Timestamp.now(io, .real).toMilliseconds(),
         };
 
         try self.samples.append(self.allocator, sample);
@@ -116,12 +116,7 @@ pub const Stats = struct {
     max_ns: u64,
 
     /// Format stats as human-readable string
-    pub fn format(
-        self: Stats,
-        comptime _: []const u8,
-        _: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
+    pub fn format(self: Stats, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         const avg_us = self.avg_ns / 1000;
         const min_us = self.min_ns / 1000;
         const max_us = self.max_ns / 1000;
@@ -141,18 +136,18 @@ pub const Timer = struct {
     name: []const u8,
     start_ns: u64,
 
-    pub fn start(profiler: *Profiler, name: []const u8) Timer {
+    pub fn start(io: std.Io, profiler: *Profiler, name: []const u8) Timer {
         return Timer{
             .profiler = profiler,
             .name = name,
-            .start_ns = @intCast(std.time.nanoTimestamp()),
+            .start_ns = @intCast(std.Io.Timestamp.now(io, .real).toNanoseconds()),
         };
     }
 
-    pub fn stop(self: *Timer) !void {
-        const end_ns: u64 = @intCast(std.time.nanoTimestamp());
+    pub fn stop(self: *Timer, io: std.Io) !void {
+        const end_ns: u64 = @intCast(std.Io.Timestamp.now(io, .real).toNanoseconds());
         const duration_ns = end_ns - self.start_ns;
-        try self.profiler.record(self.name, duration_ns);
+        try self.profiler.record(io, self.name, duration_ns);
     }
 };
 
@@ -166,11 +161,12 @@ test "Profiler: init and deinit" {
 }
 
 test "Profiler: record sample" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var profiler = Profiler.init(allocator);
     defer profiler.deinit();
 
-    try profiler.record("test_op", 1000);
+    try profiler.record(io, "test_op", 1000);
 
     try std.testing.expectEqual(@as(usize, 1), profiler.samples.items.len);
     try std.testing.expectEqualStrings("test_op", profiler.samples.items[0].name);
@@ -178,13 +174,14 @@ test "Profiler: record sample" {
 }
 
 test "Profiler: getStats" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var profiler = Profiler.init(allocator);
     defer profiler.deinit();
 
-    try profiler.record("test_op", 1000);
-    try profiler.record("test_op", 2000);
-    try profiler.record("test_op", 3000);
+    try profiler.record(io, "test_op", 1000);
+    try profiler.record(io, "test_op", 2000);
+    try profiler.record(io, "test_op", 3000);
 
     const stats = profiler.getStats("test_op").?;
 
@@ -205,13 +202,14 @@ test "Profiler: getStats for non-existent operation" {
 }
 
 test "Profiler: multiple operations" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var profiler = Profiler.init(allocator);
     defer profiler.deinit();
 
-    try profiler.record("op1", 1000);
-    try profiler.record("op2", 2000);
-    try profiler.record("op1", 3000);
+    try profiler.record(io, "op1", 1000);
+    try profiler.record(io, "op2", 2000);
+    try profiler.record(io, "op1", 3000);
 
     const stats1 = profiler.getStats("op1").?;
     const stats2 = profiler.getStats("op2").?;
@@ -223,11 +221,12 @@ test "Profiler: multiple operations" {
 }
 
 test "Profiler: clear samples" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var profiler = Profiler.init(allocator);
     defer profiler.deinit();
 
-    try profiler.record("test_op", 1000);
+    try profiler.record(io, "test_op", 1000);
     try std.testing.expectEqual(@as(usize, 1), profiler.samples.items.len);
 
     profiler.clear();
@@ -235,32 +234,34 @@ test "Profiler: clear samples" {
 }
 
 test "Profiler: enable/disable" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var profiler = Profiler.init(allocator);
     defer profiler.deinit();
 
     profiler.disable();
-    try profiler.record("test_op", 1000);
+    try profiler.record(io, "test_op", 1000);
     try std.testing.expectEqual(@as(usize, 0), profiler.samples.items.len);
 
     profiler.enable();
-    try profiler.record("test_op", 1000);
+    try profiler.record(io, "test_op", 1000);
     try std.testing.expectEqual(@as(usize, 1), profiler.samples.items.len);
 }
 
 test "Timer: scoped timing" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var profiler = Profiler.init(allocator);
     defer profiler.deinit();
 
     {
-        var timer = Timer.start(&profiler, "test_op");
+        var timer = Timer.start(io, &profiler, "test_op");
         // Do some work (busy loop for a short time)
         var i: u64 = 0;
         while (i < 10000) : (i += 1) {
             std.mem.doNotOptimizeAway(&i);
         }
-        try timer.stop();
+        try timer.stop(io);
     }
 
     try std.testing.expectEqual(@as(usize, 1), profiler.samples.items.len);
@@ -271,13 +272,14 @@ test "Timer: scoped timing" {
 }
 
 test "Profiler: getOperationNames" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var profiler = Profiler.init(allocator);
     defer profiler.deinit();
 
-    try profiler.record("op1", 1000);
-    try profiler.record("op2", 2000);
-    try profiler.record("op1", 3000);
+    try profiler.record(io, "op1", 1000);
+    try profiler.record(io, "op2", 2000);
+    try profiler.record(io, "op1", 3000);
 
     const names = try profiler.getOperationNames(allocator);
     defer {
@@ -300,8 +302,8 @@ test "Profiler: getOperationNames" {
 
 test "Stats: format" {
     var buffer: [256]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&buffer);
-    const writer = fbs.writer();
+    var fbs: std.Io.Writer = .fixed(&buffer);
+    const writer = &fbs;
 
     const stats = Stats{
         .count = 5,
@@ -312,9 +314,9 @@ test "Stats: format" {
     };
 
     // Use custom formatter
-    try stats.format("", .{}, writer);
+    try stats.format(writer);
 
     const expected = "count=5, avg=2000µs, min=1000µs, max=3000µs";
-    const actual = fbs.getWritten();
+    const actual = fbs.buffered();
     try std.testing.expectEqualStrings(expected, actual);
 }

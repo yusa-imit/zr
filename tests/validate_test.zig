@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -23,7 +24,7 @@ test "20: validate accepts simple usage" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // validate command doesn't take a path argument — it validates the config in the current directory
@@ -49,7 +50,7 @@ test "49: config with unknown task field is accepted" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_with_unknown);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
@@ -73,7 +74,7 @@ test "89: validate with --strict flag surfaces missing-description as a notice, 
     const config = try writeTmpConfig(allocator, tmp.dir, config_no_desc);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Missing description / unreferenced-task are informational strict-mode
@@ -102,7 +103,7 @@ test "141: validate --strict enforces stricter validation rules" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_with_warnings);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Normal validation should succeed
@@ -126,7 +127,7 @@ test "142: validate --schema displays schema information" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "validate", "--schema" }, tmp_path);
@@ -142,12 +143,12 @@ test "195: validate with invalid task name containing spaces" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create config with invalid task name (spaces)
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks."my task"]
         \\cmd = "echo hello"
         \\
@@ -167,12 +168,12 @@ test "196: validate with task name exceeding 64 characters" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create config with very long task name (65 chars)
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.this_is_a_very_long_task_name_that_exceeds_the_maximum_allowed_length]
         \\cmd = "echo hello"
         \\
@@ -192,12 +193,12 @@ test "197: validate with whitespace-only command" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create config with whitespace-only cmd
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.empty]
         \\cmd = "   "
         \\
@@ -218,11 +219,11 @@ test "206: validate with --schema flag displays full config schema" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     var result = try runZr(allocator, &.{ "validate", "--schema" }, tmp_path);
     defer result.deinit();
@@ -239,7 +240,7 @@ test "220: validate accepts well-formed config in strict mode" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create valid config
     const valid_toml =
@@ -248,9 +249,9 @@ test "220: validate accepts well-formed config in strict mode" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(valid_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, valid_toml);
 
     // Validate in strict mode
     var result = try runZr(allocator, &.{ "validate", "--strict" }, tmp_path);
@@ -268,7 +269,7 @@ test "238: validate with --strict and additional warnings" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Config with potentially problematic but valid settings
     const strict_toml =
@@ -278,9 +279,9 @@ test "238: validate with --strict and additional warnings" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(strict_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, strict_toml);
 
     // Validate in strict mode
     var result = try runZr(allocator, &.{ "validate", "--strict" }, tmp_path);
@@ -294,7 +295,7 @@ test "264: validate with malformed TOML reports parse error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create definitively malformed TOML with invalid key-value syntax
     const bad_toml =
@@ -305,9 +306,9 @@ test "264: validate with malformed TOML reports parse error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(bad_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, bad_toml);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -321,10 +322,10 @@ test "280: validate with very large config file (100+ tasks)" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Generate large config with 100 tasks
-    var large_config = std.ArrayList(u8){};
+    var large_config = std.ArrayList(u8).empty;
     defer large_config.deinit(allocator);
 
     for (0..100) |i| {
@@ -333,9 +334,9 @@ test "280: validate with very large config file (100+ tasks)" {
         try large_config.appendSlice(allocator, task);
     }
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(large_config.items);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, large_config.items);
 
     var result = try runZr(allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
@@ -349,7 +350,7 @@ test "290: validate with task using expression syntax validates correctly" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const expr_toml =
         \\[tasks.conditional]
@@ -361,9 +362,9 @@ test "290: validate with task using expression syntax validates correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(expr_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, expr_toml);
 
     var result = try runZr(allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
@@ -377,7 +378,7 @@ test "299: validate with nested task dependencies forms valid DAG" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const dag_toml =
         \\[tasks.init]
@@ -401,9 +402,9 @@ test "299: validate with nested task dependencies forms valid DAG" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(dag_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, dag_toml);
 
     var result = try runZr(allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
@@ -417,7 +418,7 @@ test "303: validate with task using potentially invalid expression syntax" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const invalid_expr_toml =
         \\[tasks.conditional]
@@ -426,9 +427,9 @@ test "303: validate with task using potentially invalid expression syntax" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(invalid_expr_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, invalid_expr_toml);
 
     var result = try runZr(allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
@@ -444,7 +445,7 @@ test "323: validate with task that has empty deps array is valid" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const empty_deps_toml =
         \\[tasks.build]
@@ -453,9 +454,9 @@ test "323: validate with task that has empty deps array is valid" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(empty_deps_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, empty_deps_toml);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -472,7 +473,7 @@ test "343: validate with task containing all optional fields passes validation" 
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const full_task_toml =
         \\[tasks.comprehensive]
@@ -491,9 +492,9 @@ test "343: validate with task containing all optional fields passes validation" 
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(full_task_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, full_task_toml);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -506,7 +507,7 @@ test "357: validate with task using invalid field name reports schema error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const invalid_field_toml =
         \\[tasks.test]
@@ -515,9 +516,9 @@ test "357: validate with task using invalid field name reports schema error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(invalid_field_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, invalid_field_toml);
 
     var result = try runZr(allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
@@ -532,11 +533,11 @@ test "384: validate command with empty zr.toml file" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll("");
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, "");
 
     // Validate empty config
     var result = try runZr(allocator, &.{"validate"}, tmp_path);
@@ -552,11 +553,11 @@ test "397: validate with --schema flag shows schema help" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Validate --schema should show schema help and succeed
     var result = try runZr(allocator, &.{ "validate", "--schema" }, tmp_path);
@@ -573,7 +574,7 @@ test "408: validate with --strict flag on config with optional fields missing" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const minimal_toml =
         \\[tasks.simple]
@@ -581,9 +582,9 @@ test "408: validate with --strict flag on config with optional fields missing" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(minimal_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, minimal_toml);
 
     var result = try runZr(allocator, &.{ "validate", "--strict" }, tmp_path);
     defer result.deinit();
@@ -599,7 +600,7 @@ test "423: validate with workflow containing circular stage dependencies fails" 
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const circular_stages_toml =
         \\[[workflows.circular.stages]]
@@ -637,12 +638,12 @@ test "432: validate with task containing very deeply nested deps (30+ levels)" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Build a chain of 30 tasks
-    var toml_buf = std.ArrayList(u8){};
-    defer toml_buf.deinit(allocator);
-    const writer = toml_buf.writer(allocator);
+    var toml_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer toml_buf.deinit();
+    const writer = &toml_buf.writer;
 
     var i: u32 = 0;
     while (i < 30) : (i += 1) {
@@ -653,7 +654,7 @@ test "432: validate with task containing very deeply nested deps (30+ levels)" {
         }
     }
 
-    const config = try writeTmpConfig(allocator, tmp.dir, toml_buf.items);
+    const config = try writeTmpConfig(allocator, tmp.dir, toml_buf.written());
     defer allocator.free(config);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -669,7 +670,7 @@ test "438: validate with task containing matrix and template fields simultaneous
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const matrix_template_toml =
         \\[templates.node_test]
@@ -700,7 +701,7 @@ test "470: validate with missing required task field shows specific error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const invalid_toml =
         \\[tasks.broken]
@@ -709,9 +710,9 @@ test "470: validate with missing required task field shows specific error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(invalid_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, invalid_toml);
 
     var result = try runZr(allocator, &.{ "validate", "--strict" }, tmp_path);
     defer result.deinit();
@@ -725,7 +726,7 @@ test "480: validate with task having invalid timeout value" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const invalid_timeout_toml =
@@ -735,9 +736,9 @@ test "480: validate with task having invalid timeout value" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(invalid_timeout_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, invalid_timeout_toml);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -750,7 +751,7 @@ test "510: validate with circular dependency in workflow stages shows error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -769,9 +770,9 @@ test "510: validate with circular dependency in workflow stages shows error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -784,7 +785,7 @@ test "538: validate with both matrix and template shows proper expansion preview
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -813,7 +814,7 @@ test "575: validate with --verbose flag shows detailed validation diagnostics" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -842,7 +843,7 @@ test "600: validate with invalid task name characters shows clear error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -865,7 +866,7 @@ test "607: validate with --strict shows warnings for best practices violations" 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const incomplete_toml =
@@ -892,7 +893,7 @@ test "633: validate with --schema and --format json outputs machine-readable val
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -916,7 +917,7 @@ test "661: validate with --strict on minimal config shows no errors" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const minimal_toml =
@@ -940,7 +941,7 @@ test "667: validate with truly invalid TOML shows parse error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Completely invalid TOML that can't be parsed at all
@@ -966,7 +967,7 @@ test "678: validate with task referencing nonexistent dependency shows error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -992,7 +993,7 @@ test "691: validate with circular workflow dependencies shows detailed error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1023,7 +1024,7 @@ test "701: validate with --schema flag and deeply nested task dependencies" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1067,7 +1068,7 @@ test "707: validate with task referencing undefined dependency shows error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -1076,9 +1077,9 @@ test "707: validate with task referencing undefined dependency shows error" {
         \\deps = ["nonexistent"]
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -1094,7 +1095,7 @@ test "731: validate with typo in dependency suggests similar task names" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -1106,9 +1107,9 @@ test "731: validate with typo in dependency suggests similar task names" {
         \\deps = ["bulid"]
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -1124,7 +1125,7 @@ test "732: validate with multiple similar tasks shows up to 3 suggestions" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -1142,9 +1143,9 @@ test "732: validate with multiple similar tasks shows up to 3 suggestions" {
         \\deps = ["tets_unit"]
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -1159,7 +1160,7 @@ test "733: validate with close typo shows suggestion" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -1171,9 +1172,9 @@ test "733: validate with close typo shows suggestion" {
         \\deps = ["comple"]
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -1188,7 +1189,7 @@ test "734: validate with completely different dependency shows no suggestions" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -1200,9 +1201,9 @@ test "734: validate with completely different dependency shows no suggestions" {
         \\deps = ["xyz123"]
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -1217,7 +1218,7 @@ test "735: validate with exact match should not fail" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -1229,9 +1230,9 @@ test "735: validate with exact match should not fail" {
         \\deps = ["build"]
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -1244,7 +1245,7 @@ test "858: validate with malformed section header (missing closing bracket)" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const bad_config =
@@ -1252,9 +1253,9 @@ test "858: validate with malformed section header (missing closing bracket)" {
         \\cmd = "echo test"
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(bad_config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, bad_config);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -1270,7 +1271,7 @@ test "859: validate with malformed workflow section header" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const bad_config =
@@ -1280,9 +1281,9 @@ test "859: validate with malformed workflow section header" {
         \\tasks = ["test"]
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(bad_config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, bad_config);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -1311,7 +1312,7 @@ test "3900: validate detects invalid expression syntax in task condition" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_invalid_expr);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -1340,7 +1341,7 @@ test "3901: validate detects invalid expression in deps_if condition" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_invalid_deps_if);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -1357,12 +1358,12 @@ test "3902: validate warns about large task count (>100 tasks)" {
     defer tmp.cleanup();
 
     // Create config with 101 tasks
-    var config_buf = std.ArrayList(u8){};
-    defer config_buf.deinit(allocator);
+    var config_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer config_buf.deinit();
 
     var i: usize = 0;
     while (i < 101) : (i += 1) {
-        const writer = config_buf.writer(allocator);
+        const writer = &config_buf.writer;
         try writer.print(
             \\[tasks.task{d}]
             \\cmd = "echo task {d}"
@@ -1371,10 +1372,10 @@ test "3902: validate warns about large task count (>100 tasks)" {
         , .{ i, i });
     }
 
-    const config = try writeTmpConfig(allocator, tmp.dir, config_buf.items);
+    const config = try writeTmpConfig(allocator, tmp.dir, config_buf.written());
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -1392,10 +1393,10 @@ test "3903: validate warns about deep dependency chain (>10 levels)" {
     defer tmp.cleanup();
 
     // Create config with 12-level deep dependency chain
-    var config_buf = std.ArrayList(u8){};
-    defer config_buf.deinit(allocator);
+    var config_buf: std.Io.Writer.Allocating = .init(allocator);
+    defer config_buf.deinit();
 
-    const writer = config_buf.writer(allocator);
+    const writer = &config_buf.writer;
     try writer.writeAll(
         \\[tasks.task0]
         \\cmd = "echo task0"
@@ -1414,10 +1415,10 @@ test "3903: validate warns about deep dependency chain (>10 levels)" {
         , .{ i, i, i - 1 });
     }
 
-    const config = try writeTmpConfig(allocator, tmp.dir, config_buf.items);
+    const config = try writeTmpConfig(allocator, tmp.dir, config_buf.written());
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -1433,22 +1434,22 @@ test "3904: validate warns about multiple imports (namespace collision risk)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create first import file
-    const import1_file = try tmp.dir.createFile("import1.toml", .{});
-    defer import1_file.close();
-    try import1_file.writeAll(
+    const import1_file = try tmp.dir.createFile(io, "import1.toml", .{});
+    defer import1_file.close(io);
+    try import1_file.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo import1 build"
         \\
     );
 
     // Create second import file
-    const import2_file = try tmp.dir.createFile("import2.toml", .{});
-    defer import2_file.close();
-    try import2_file.writeAll(
+    const import2_file = try tmp.dir.createFile(io, "import2.toml", .{});
+    defer import2_file.close(io);
+    try import2_file.writeStreamingAll(io,
         \\[tasks.test]
         \\cmd = "echo import2 test"
         \\
@@ -1466,9 +1467,9 @@ test "3904: validate warns about multiple imports (namespace collision risk)" {
     , .{ tmp_path, tmp_path });
     defer allocator.free(main_content);
 
-    const main_file = try tmp.dir.createFile("zr.toml", .{});
-    defer main_file.close();
-    try main_file.writeAll(main_content);
+    const main_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer main_file.close(io);
+    try main_file.writeStreamingAll(io, main_content);
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
@@ -1497,7 +1498,7 @@ test "3905: validate checks plugin source field presence" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_no_source);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
@@ -1527,7 +1528,7 @@ test "3906: validate warns about malformed plugin source" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_bad_source);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);

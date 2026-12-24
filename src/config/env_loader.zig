@@ -1,9 +1,10 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 
 /// Load environment variables from a .env file.
 /// Format: KEY=value, KEY="quoted value", # comments, empty lines ignored.
 /// Returns a StringHashMap of loaded variables (caller owns).
-pub fn loadEnvFile(allocator: std.mem.Allocator, file_path: []const u8) !std.StringHashMap([]const u8) {
+pub fn loadEnvFile(io: std.Io, allocator: std.mem.Allocator, file_path: []const u8) !std.StringHashMap([]const u8) {
     var env_map = std.StringHashMap([]const u8).init(allocator);
     errdefer {
         var it = env_map.iterator();
@@ -15,13 +16,13 @@ pub fn loadEnvFile(allocator: std.mem.Allocator, file_path: []const u8) !std.Str
     }
 
     // Handle both absolute and relative paths
-    const file: std.fs.File = blk: {
+    const file: std.Io.File = blk: {
         // Check if path is absolute (starts with / on Unix, or has drive letter on Windows)
         const is_abs = std.fs.path.isAbsolute(file_path);
         const result = if (is_abs)
-            std.fs.openFileAbsolute(file_path, .{})
+            std.Io.Dir.openFileAbsolute(io, file_path, .{})
         else
-            std.fs.cwd().openFile(file_path, .{});
+            std.Io.Dir.cwd().openFile(io, file_path, .{});
 
         break :blk result catch |err| {
             // Missing .env file is not an error — return empty map
@@ -31,9 +32,9 @@ pub fn loadEnvFile(allocator: std.mem.Allocator, file_path: []const u8) !std.Str
             return err;
         };
     };
-    defer file.close();
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 1024 * 1024); // 1MB limit
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024); // 1MB limit
     defer allocator.free(content);
 
     var line_it = std.mem.splitScalar(u8, content, '\n');
@@ -79,7 +80,7 @@ pub fn loadEnvFile(allocator: std.mem.Allocator, file_path: []const u8) !std.Str
 
 /// Load multiple .env files with override semantics (later files override earlier).
 /// Returns a merged StringHashMap (caller owns).
-pub fn loadEnvFiles(allocator: std.mem.Allocator, file_paths: []const []const u8) !std.StringHashMap([]const u8) {
+pub fn loadEnvFiles(io: std.Io, allocator: std.mem.Allocator, file_paths: []const []const u8) !std.StringHashMap([]const u8) {
     var merged = std.StringHashMap([]const u8).init(allocator);
     errdefer {
         var it = merged.iterator();
@@ -91,7 +92,7 @@ pub fn loadEnvFiles(allocator: std.mem.Allocator, file_paths: []const []const u8
     }
 
     for (file_paths) |file_path| {
-        var file_map = try loadEnvFile(allocator, file_path);
+        var file_map = try loadEnvFile(io, allocator, file_path);
         defer {
             var it = file_map.iterator();
             while (it.next()) |entry| {
@@ -130,19 +131,20 @@ pub fn loadEnvFiles(allocator: std.mem.Allocator, file_paths: []const []const u8
 }
 
 test "loadEnvFile: basic KEY=value" {
+    const io = std.testing.io;
     const testing = std.testing;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
 
     // Create .env file
     const env_content = "KEY1=value1\nKEY2=value2\n";
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     const allocator = testing.allocator;
-    const path = try tmp.dir.realpathAlloc(allocator, ".env");
+    const path = try tmp.dir.realPathFileAlloc(io, ".env", allocator);
     defer allocator.free(path);
 
-    var env_map = try loadEnvFile(allocator, path);
+    var env_map = try loadEnvFile(io, allocator, path);
     defer {
         var it = env_map.iterator();
         while (it.next()) |entry| {
@@ -158,18 +160,19 @@ test "loadEnvFile: basic KEY=value" {
 }
 
 test "loadEnvFile: quoted values" {
+    const io = std.testing.io;
     const testing = std.testing;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
 
     const env_content = "KEY1=\"value with spaces\"\nKEY2='single quoted'\n";
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     const allocator = testing.allocator;
-    const path = try tmp.dir.realpathAlloc(allocator, ".env");
+    const path = try tmp.dir.realPathFileAlloc(io, ".env", allocator);
     defer allocator.free(path);
 
-    var env_map = try loadEnvFile(allocator, path);
+    var env_map = try loadEnvFile(io, allocator, path);
     defer {
         var it = env_map.iterator();
         while (it.next()) |entry| {
@@ -184,18 +187,19 @@ test "loadEnvFile: quoted values" {
 }
 
 test "loadEnvFile: comments and empty lines" {
+    const io = std.testing.io;
     const testing = std.testing;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
 
     const env_content = "# Comment line\nKEY1=value1\n\nKEY2=value2\n# Another comment\n";
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = env_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
     const allocator = testing.allocator;
-    const path = try tmp.dir.realpathAlloc(allocator, ".env");
+    const path = try tmp.dir.realPathFileAlloc(io, ".env", allocator);
     defer allocator.free(path);
 
-    var env_map = try loadEnvFile(allocator, path);
+    var env_map = try loadEnvFile(io, allocator, path);
     defer {
         var it = env_map.iterator();
         while (it.next()) |entry| {
@@ -209,31 +213,33 @@ test "loadEnvFile: comments and empty lines" {
 }
 
 test "loadEnvFile: missing file returns empty map" {
+    const io = std.testing.io;
     const testing = std.testing;
     const allocator = testing.allocator;
 
-    var env_map = try loadEnvFile(allocator, "/nonexistent/file.env");
+    var env_map = try loadEnvFile(io, allocator, "/nonexistent/file.env");
     defer env_map.deinit();
 
     try testing.expectEqual(@as(usize, 0), env_map.count());
 }
 
 test "loadEnvFiles: multiple files with override" {
+    const io = std.testing.io;
     const testing = std.testing;
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = "KEY1=base\nKEY2=base2\n" });
-    try tmp.dir.writeFile(.{ .sub_path = ".env.local", .data = "KEY1=override\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = "KEY1=base\nKEY2=base2\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env.local", .data = "KEY1=override\n" });
 
     const allocator = testing.allocator;
-    const path1 = try tmp.dir.realpathAlloc(allocator, ".env");
+    const path1 = try tmp.dir.realPathFileAlloc(io, ".env", allocator);
     defer allocator.free(path1);
-    const path2 = try tmp.dir.realpathAlloc(allocator, ".env.local");
+    const path2 = try tmp.dir.realPathFileAlloc(io, ".env.local", allocator);
     defer allocator.free(path2);
 
     const paths = [_][]const u8{ path1, path2 };
-    var env_map = try loadEnvFiles(allocator, &paths);
+    var env_map = try loadEnvFiles(io, allocator, &paths);
     defer {
         var it = env_map.iterator();
         while (it.next()) |entry| {

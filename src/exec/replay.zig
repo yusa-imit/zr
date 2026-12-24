@@ -80,7 +80,7 @@ pub const FailureContext = struct {
         if (self.timeline_events.len > 0) {
             try writer.writeAll("\nTimeline:\n");
             for (self.timeline_events) |event| {
-                try event.format("", .{}, writer);
+                try event.format(writer);
                 try writer.writeByte('\n');
             }
         }
@@ -117,6 +117,7 @@ pub const ReplayManager = struct {
     /// Capture a failure context for later replay.
     pub fn captureFailure(
         self: *ReplayManager,
+        io: std.Io,
         task_name: []const u8,
         cmd: []const u8,
         cwd: ?[]const u8,
@@ -196,7 +197,10 @@ pub const ReplayManager = struct {
             .exit_code = exit_code,
             .stdout = owned_stdout,
             .stderr = owned_stderr,
-            .timestamp_ns = @as(u64, @intCast(@max(0, std.time.nanoTimestamp()))),
+            .timestamp_ns = @as(u64, @intCast(@max(0, std.Io.Timestamp.now(
+                io,
+                .real,
+            ).toNanoseconds()))),
             .timeline_events = owned_timeline,
         };
 
@@ -211,13 +215,13 @@ pub const ReplayManager = struct {
         try self.failures.put(key, context);
 
         // Persist to disk
-        try self.saveToDisk(task_name, &context);
+        try self.saveToDisk(io, task_name, &context);
     }
 
     /// Save a single failure context to disk as JSON.
-    fn saveToDisk(self: *ReplayManager, task_name: []const u8, context: *const FailureContext) !void {
+    fn saveToDisk(self: *ReplayManager, io: std.Io, task_name: []const u8, context: *const FailureContext) !void {
         // Create storage directory if it doesn't exist
-        std.fs.cwd().makePath(self.storage_dir) catch |err| {
+        std.Io.Dir.cwd().createDirPath(io, self.storage_dir) catch |err| {
             if (err != error.PathAlreadyExists) return err;
         };
 
@@ -230,13 +234,13 @@ pub const ReplayManager = struct {
         defer self.allocator.free(filename);
 
         // Write JSON to file
-        const file = try std.fs.cwd().createFile(filename, .{});
-        defer file.close();
+        const file = try std.Io.Dir.cwd().createFile(io, filename, .{});
+        defer file.close(io);
 
         // Build JSON string in memory first
-        var buf = std.ArrayList(u8){};
-        defer buf.deinit(self.allocator);
-        const buf_writer = buf.writer(self.allocator);
+        var buf: std.Io.Writer.Allocating = .init(self.allocator);
+        defer buf.deinit();
+        const buf_writer = &buf.writer;
 
         try buf_writer.writeAll("{\n");
         try buf_writer.print("  \"task_name\": \"{s}\",\n", .{context.task_name});
@@ -253,20 +257,24 @@ pub const ReplayManager = struct {
         try buf_writer.writeAll("}\n");
 
         // Write to file
-        try file.writeAll(buf.items);
+        try file.writeStreamingAll(io, buf.written());
     }
 
     /// Load all failure contexts from disk.
-    pub fn loadFromDisk(self: *ReplayManager) !void {
-        const dir = std.fs.cwd().openDir(self.storage_dir, .{ .iterate = true }) catch |err| {
+    pub fn loadFromDisk(self: *ReplayManager, io: std.Io) !void {
+        const dir = std.Io.Dir.cwd().openDir(
+            io,
+            self.storage_dir,
+            .{ .iterate = true },
+        ) catch |err| {
             if (err == error.FileNotFound) return; // No failures yet
             return err;
         };
         var dir_copy = dir;
-        defer dir_copy.close();
+        defer dir_copy.close(io);
 
         var it = dir_copy.iterate();
-        while (try it.next()) |entry| {
+        while (try it.next(io)) |entry| {
             if (entry.kind != .file) continue;
             if (!std.mem.endsWith(u8, entry.name, ".json")) continue;
 
@@ -334,15 +342,16 @@ test "FailureContext basic" {
         .timeline_events = &[_]timeline.TimelineEvent{},
     };
 
-    var buf = std.ArrayList(u8){};
-    defer buf.deinit(std.testing.allocator);
+    var buf: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer buf.deinit();
 
-    try ctx.formatReport(buf.writer(std.testing.allocator));
-    try std.testing.expect(buf.items.len > 0);
-    try std.testing.expect(std.mem.indexOf(u8, buf.items, "Task: build") != null);
+    try ctx.formatReport(&buf.writer);
+    try std.testing.expect(buf.written().len > 0);
+    try std.testing.expect(std.mem.indexOf(u8, buf.written(), "Task: build") != null);
 }
 
 test "ReplayManager capture and retrieve" {
+    const io = std.testing.io;
     var mgr = try ReplayManager.init(std.testing.allocator, "/tmp/replay");
     defer mgr.deinit();
 
@@ -360,6 +369,7 @@ test "ReplayManager capture and retrieve" {
     };
 
     try mgr.captureFailure(
+        io,
         "build",
         "zig build",
         "/tmp",
@@ -377,11 +387,22 @@ test "ReplayManager capture and retrieve" {
 }
 
 test "ReplayManager list and clear" {
+    const io = std.testing.io;
     var mgr = try ReplayManager.init(std.testing.allocator, "/tmp/replay");
     defer mgr.deinit();
 
-    try mgr.captureFailure("build", "cmd1", null, null, 1, "", "", &[_]timeline.TimelineEvent{});
-    try mgr.captureFailure("test", "cmd2", null, null, 2, "", "", &[_]timeline.TimelineEvent{});
+    try mgr.captureFailure(
+        io,
+        "build",
+        "cmd1",
+        null,
+        null,
+        1,
+        "",
+        "",
+        &[_]timeline.TimelineEvent{},
+    );
+    try mgr.captureFailure(io, "test", "cmd2", null, null, 2, "", "", &[_]timeline.TimelineEvent{});
 
     const names = try mgr.listFailures(std.testing.allocator);
     defer std.testing.allocator.free(names);

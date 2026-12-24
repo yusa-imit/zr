@@ -27,23 +27,23 @@ pub const MonitorContext = struct {
 
 /// Display live resource usage for a running process.
 /// This function runs in a separate thread and updates the display every 500ms.
-pub fn monitorDisplay(ctx: *MonitorContext) void {
+pub fn monitorDisplay(io: std.Io, ctx: *MonitorContext) void {
     const update_interval_ms: u64 = 500;
     var last_cpu_time_ns: u64 = 0;
-    var last_update_ns = std.time.nanoTimestamp();
+    var last_update_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
 
     // Get stderr for live updates
-    const stderr = std.fs.File.stderr();
+    const stderr = std.Io.File.stderr();
     var buf: [4096]u8 = undefined;
-    var file_writer = stderr.writer(&buf);
+    var file_writer = stderr.writer(io, &buf);
     const writer = &file_writer.interface;
 
     while (!ctx.done.load(.acquire)) {
-        std.Thread.sleep(update_interval_ms * std.time.ns_per_ms);
+        io.sleep(.fromNanoseconds(update_interval_ms * std.time.ns_per_ms), .awake) catch return;
         if (ctx.done.load(.acquire)) break;
 
         // Get current resource usage
-        const usage = resource.getProcessUsage(ctx.pid) orelse continue;
+        const usage = resource.getProcessUsage(io, ctx.pid) orelse continue;
 
         // Update peak values
         const current_rss = ctx.peak_rss_bytes.load(.acquire);
@@ -52,7 +52,7 @@ pub fn monitorDisplay(ctx: *MonitorContext) void {
         }
 
         // Calculate instantaneous CPU usage
-        const now_ns = std.time.nanoTimestamp();
+        const now_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
         const elapsed_ns = @as(u64, @intCast(now_ns - last_update_ns));
         const cpu_delta_ns = if (usage.cpu_time_ns > last_cpu_time_ns)
             usage.cpu_time_ns - last_cpu_time_ns
@@ -143,23 +143,23 @@ fn formatBytes(writer: anytype, bytes: u64) !void {
 // Tests
 test "formatBytes" {
     var buf: [256]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    const writer = stream.writer();
+    var stream: std.Io.Writer = .fixed(&buf);
+    const writer = &stream;
 
     try formatBytes(writer, 512);
-    try std.testing.expectEqualStrings("512 B", stream.getWritten());
+    try std.testing.expectEqualStrings("512 B", stream.buffered());
 
-    stream.reset();
+    stream.end = 0;
     try formatBytes(writer, 1536);
-    try std.testing.expectEqualStrings("1.5 KB", stream.getWritten());
+    try std.testing.expectEqualStrings("1.5 KB", stream.buffered());
 
-    stream.reset();
+    stream.end = 0;
     try formatBytes(writer, 2 * 1024 * 1024);
-    try std.testing.expectEqualStrings("2.0 MB", stream.getWritten());
+    try std.testing.expectEqualStrings("2.0 MB", stream.buffered());
 
-    stream.reset();
+    stream.end = 0;
     try formatBytes(writer, 3 * 1024 * 1024 * 1024);
-    try std.testing.expectEqualStrings("3.00 GB", stream.getWritten());
+    try std.testing.expectEqualStrings("3.00 GB", stream.buffered());
 }
 
 test "MonitorContext initialization" {
@@ -242,7 +242,7 @@ test "renderSummary flushes the peak line and colors it" {
     const out = sink.drained[0..sink.drained_len];
     const tail = "\x1b[2m  [build] Peak RSS: 512 B | Peak CPU: 3.5%\n\x1b[0m";
     try std.testing.expect(std.mem.endsWith(u8, out, tail));
-    try std.testing.expect(std.mem.startsWith(u8, out, "\r" ++ " " ** 66 ++ "\r"));
+    try std.testing.expect(std.mem.startsWith(u8, out, "\r" ++ &@as([66]u8, @splat(' ')) ++ "\r"));
     try std.testing.expectEqual(@as(usize, 0), sink.interface.end);
 }
 
@@ -254,6 +254,6 @@ test "renderSummary with no samples only clears the line" {
 
     try renderSummary(&sink.interface, &ctx, 0, 0.0);
 
-    const cleared = "\r" ++ " " ** 66 ++ "\r";
+    const cleared = "\r" ++ &@as([66]u8, @splat(' ')) ++ "\r";
     try std.testing.expectEqualStrings(cleared, sink.drained[0..sink.drained_len]);
 }

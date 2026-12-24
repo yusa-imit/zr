@@ -1,4 +1,7 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const platform = @import("../util/platform.zig");
 const resource = @import("resource.zig");
@@ -116,7 +119,7 @@ const TimeoutCtx = struct {
     done: *std.atomic.Value(bool),
 };
 
-fn timeoutWatcher(ctx: TimeoutCtx) void {
+fn timeoutWatcher(io: std.Io, ctx: TimeoutCtx) void {
     // Poll against a wall-clock deadline rather than an accumulated counter
     // of assumed sleep durations. Under thread contention, std.Thread.sleep()
     // calls can run well past their requested duration; a naive
@@ -127,10 +130,13 @@ fn timeoutWatcher(ctx: TimeoutCtx) void {
     // exit naturally). Checking real elapsed time each iteration keeps the
     // watcher accurate regardless of scheduling jitter.
     const slice_ms: u64 = 50;
-    const deadline_ms = std.time.milliTimestamp() + @as(i64, @intCast(ctx.timeout_ms));
-    while (std.time.milliTimestamp() < deadline_ms) {
+    const deadline_ms = std.Io.Timestamp.now(
+        io,
+        .real,
+    ).toMilliseconds() + @as(i64, @intCast(ctx.timeout_ms));
+    while (std.Io.Timestamp.now(io, .real).toMilliseconds() < deadline_ms) {
         if (ctx.done.load(.acquire)) return; // child already exited normally
-        std.Thread.sleep(slice_ms * std.time.ns_per_ms);
+        io.sleep(.fromNanoseconds(slice_ms * std.time.ns_per_ms), .awake) catch return;
     }
     if (ctx.done.load(.acquire)) return; // child exited just before we fired
     // Kill the child process
@@ -149,15 +155,15 @@ const ResourceCtx = struct {
     done: *std.atomic.Value(bool),
 };
 
-fn resourceWatcher(ctx: ResourceCtx) void {
+fn resourceWatcher(io: std.Io, ctx: ResourceCtx) void {
     // Check resources every 100ms
     const check_interval_ms: u64 = 100;
     while (!ctx.done.load(.acquire)) {
-        std.Thread.sleep(check_interval_ms * std.time.ns_per_ms);
+        io.sleep(.fromNanoseconds(check_interval_ms * std.time.ns_per_ms), .awake) catch return;
         if (ctx.done.load(.acquire)) return;
 
         // Get current resource usage
-        const usage = resource.getProcessUsage(ctx.pid) orelse continue;
+        const usage = resource.getProcessUsage(io, ctx.pid) orelse continue;
 
         // Check memory limit
         if (ctx.max_memory_bytes) |limit| {
@@ -187,14 +193,14 @@ const ResourceTrackerCtx = struct {
     done: *std.atomic.Value(bool),
 };
 
-fn resourceTracker(ctx: ResourceTrackerCtx) void {
+fn resourceTracker(io: std.Io, ctx: ResourceTrackerCtx) void {
     // Sample every 100ms
     const sample_interval_ms: u64 = 100;
     while (!ctx.done.load(.acquire)) {
-        std.Thread.sleep(sample_interval_ms * std.time.ns_per_ms);
+        io.sleep(.fromNanoseconds(sample_interval_ms * std.time.ns_per_ms), .awake) catch return;
         if (ctx.done.load(.acquire)) return;
 
-        const usage = resource.getProcessUsage(ctx.pid) orelse continue;
+        const usage = resource.getProcessUsage(io, ctx.pid) orelse continue;
 
         // Update peak memory
         const current_peak = ctx.peak_memory.load(.monotonic);
@@ -224,13 +230,13 @@ const ControlWatcherCtx = struct {
     done: *std.atomic.Value(bool),
 };
 
-fn controlWatcher(ctx: ControlWatcherCtx) void {
+fn controlWatcher(io: std.Io, ctx: ControlWatcherCtx) void {
     // Check control signals every 50ms
     const check_interval_ms: u64 = 50;
     var paused = false;
 
     while (!ctx.done.load(.acquire)) {
-        std.Thread.sleep(check_interval_ms * std.time.ns_per_ms);
+        io.sleep(.fromNanoseconds(check_interval_ms * std.time.ns_per_ms), .awake) catch return;
         if (ctx.done.load(.acquire)) return;
 
         if (ctx.ctrl.isCancelRequested()) {
@@ -262,29 +268,21 @@ fn controlWatcher(ctx: ControlWatcherCtx) void {
 /// Run a shell command and wait for it to complete.
 /// Inherits stdin/stdout/stderr from parent (user sees output in real-time).
 /// Uses `sh -c <cmd>` to support pipes, redirects, and shell builtins.
-pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!ProcessResult {
+pub fn run(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: ProcessConfig,
+) ProcessError!ProcessResult {
     if (config.cmd.len == 0) return error.InvalidCommand;
 
-    const start_ms = std.time.milliTimestamp();
+    const start_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
 
     const argv = [_][]const u8{ "sh", "-c", config.cmd };
-    var child = std.process.Child.init(&argv, allocator);
-
-    if (config.inherit_stdio) {
-        child.stdin_behavior = .Inherit;
-        child.stdout_behavior = .Inherit;
-        child.stderr_behavior = .Inherit;
-    } else {
-        child.stdin_behavior = .Close;
-        child.stdout_behavior = .Pipe;
-        child.stderr_behavior = .Pipe;
-    }
-    child.cwd = config.cwd;
 
     // When env overrides are provided, build a merged EnvMap.
     // We use an ArenaAllocator so all temporary strings are freed together.
     var maybe_arena: ?std.heap.ArenaAllocator = null;
-    var maybe_env_map: ?std.process.EnvMap = null;
+    var maybe_env_map: ?std.process.Environ.Map = null;
     defer {
         if (maybe_env_map) |*m| m.deinit();
         if (maybe_arena) |*a| a.deinit();
@@ -292,17 +290,15 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
 
     if (config.env) |env_pairs| {
         // Build merged env: current environment + overrides
-        maybe_env_map = std.process.getEnvMap(allocator) catch return error.EnvSetupFailed;
+        maybe_env_map = environ.createMap(allocator) catch return error.EnvSetupFailed;
 
         for (env_pairs) |pair| {
             maybe_env_map.?.put(pair[0], pair[1]) catch return error.EnvSetupFailed;
         }
-
-        child.env_map = &maybe_env_map.?;
     }
 
     // Create hard resource limits BEFORE spawning (Linux: cgroup, Windows: job object)
-    var hard_limits = resource.createHardLimits(allocator, .{
+    var hard_limits = resource.createHardLimits(io, allocator, .{
         .max_memory_bytes = config.max_memory_bytes,
         .max_cpu_cores = config.max_cpu_cores,
     }) catch switch (comptime builtin.os.tag) {
@@ -310,17 +306,25 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
         .windows => resource.HardLimitHandle{ .job_handle = null },
         else => resource.HardLimitHandle{},
     };
-    defer hard_limits.deinit();
+    defer hard_limits.deinit(io);
 
-    child.spawn() catch return error.SpawnFailed;
+    var child = subprocess.spawn(io, allocator, .{
+        .argv = &argv,
+        .stdin = if (config.inherit_stdio) .inherit else .close,
+        .stdout = if (config.inherit_stdio) .inherit else .pipe,
+        .stderr = if (config.inherit_stdio) .inherit else .pipe,
+        .cwd = config.cwd,
+        .env_map = if (maybe_env_map) |*map| map else null,
+    }) catch return error.SpawnFailed;
+    const pid = child.id.?;
 
     // Register PID with task control (if provided)
     if (config.task_control) |ctrl| {
-        ctrl.setPid(child.id);
+        ctrl.setPid(pid);
     }
 
     // Apply hard limits to the spawned process
-    resource.applyHardLimits(&hard_limits, child.id) catch {
+    resource.applyHardLimits(io, &hard_limits, pid) catch {
         // If hard limit application fails, continue with soft limits
         // (The process is already running, so we don't fail the entire task)
     };
@@ -336,35 +340,35 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
 
     if (config.timeout_ms) |timeout_ms| {
         const ctx = TimeoutCtx{
-            .pid = child.id,
+            .pid = pid,
             .timeout_ms = timeout_ms,
             .timed_out = &timed_out,
             .done = &child_done,
         };
-        maybe_timeout_thread = std.Thread.spawn(.{}, timeoutWatcher, .{ctx}) catch null;
+        maybe_timeout_thread = std.Thread.spawn(.{}, timeoutWatcher, .{ io, ctx }) catch null;
     }
 
     // Optionally start resource monitoring thread
     if (config.max_memory_bytes != null or config.max_cpu_cores != null) {
         const ctx = ResourceCtx{
-            .pid = child.id,
+            .pid = pid,
             .max_memory_bytes = config.max_memory_bytes,
             .max_cpu_cores = config.max_cpu_cores,
             .limit_exceeded = &limit_exceeded,
             .done = &child_done,
         };
-        maybe_resource_thread = std.Thread.spawn(.{}, resourceWatcher, .{ctx}) catch null;
+        maybe_resource_thread = std.Thread.spawn(.{}, resourceWatcher, .{ io, ctx }) catch null;
     }
 
     // Optionally start task control monitoring thread
     if (config.task_control) |ctrl| {
         const ctx = ControlWatcherCtx{
-            .pid = child.id,
+            .pid = pid,
             .ctrl = ctrl,
             .cancelled = &cancelled,
             .done = &child_done,
         };
-        maybe_control_thread = std.Thread.spawn(.{}, controlWatcher, .{ctx}) catch null;
+        maybe_control_thread = std.Thread.spawn(.{}, controlWatcher, .{ io, ctx }) catch null;
     }
 
     // Start resource usage tracker for analytics
@@ -374,13 +378,13 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
     var maybe_tracker_thread: ?std.Thread = null;
     {
         const ctx = ResourceTrackerCtx{
-            .pid = child.id,
+            .pid = pid,
             .peak_memory = &peak_memory,
             .cpu_sum = &cpu_sum,
             .sample_count = &sample_count,
             .done = &child_done,
         };
-        maybe_tracker_thread = std.Thread.spawn(.{}, resourceTracker, .{ctx}) catch null;
+        maybe_tracker_thread = std.Thread.spawn(.{}, resourceTracker, .{ io, ctx }) catch null;
     }
 
     // Optionally start monitor display thread
@@ -388,19 +392,20 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
     var maybe_monitor_ctx: ?monitor_mod.MonitorContext = null;
     if (config.enable_monitor and config.monitor_task_name != null and config.monitor_allocator != null) {
         const ctx = monitor_mod.MonitorContext{
-            .pid = child.id,
+            .pid = pid,
             .task_name = config.monitor_task_name.?,
             .done = &child_done,
             .use_color = config.monitor_use_color,
             .allocator = config.monitor_allocator.?,
         };
         maybe_monitor_ctx = ctx;
-        maybe_monitor_thread = std.Thread.spawn(.{}, monitor_mod.monitorDisplay, .{&maybe_monitor_ctx.?}) catch null;
+        maybe_monitor_thread = std.Thread.spawn(.{}, monitor_mod.monitorDisplay, .{ io, &maybe_monitor_ctx.? }) catch null;
     }
 
     // If output callback is provided and stdio is piped, spawn reader threads
     const StreamReaderCtx = struct {
-        file: std.fs.File,
+        io: std.Io,
+        file: std.Io.File,
         is_stderr: bool,
         callback: OutputCallback,
         callback_ctx: ?*anyopaque,
@@ -414,7 +419,7 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
             defer line_buf.deinit(ctx.allocator);
 
             while (true) {
-                const n = ctx.file.read(&buf) catch break;
+                const n = fs_util.read(ctx.io, ctx.file, &buf) catch break;
                 if (n == 0) break; // EOF
 
                 emitLines(ctx.allocator, &line_buf, buf[0..n], .{
@@ -439,6 +444,7 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
         if (!config.inherit_stdio) {
             if (child.stdout) |stdout| {
                 const ctx = StreamReaderCtx{
+                    .io = io,
                     .file = stdout,
                     .is_stderr = false,
                     .callback = callback,
@@ -449,6 +455,7 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
             }
             if (child.stderr) |stderr| {
                 const ctx = StreamReaderCtx{
+                    .io = io,
                     .file = stderr,
                     .is_stderr = true,
                     .callback = callback,
@@ -467,7 +474,7 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
     if (maybe_stdout_thread) |t| t.join();
     if (maybe_stderr_thread) |t| t.join();
 
-    const term = child.wait() catch return error.WaitFailed;
+    const term = child.wait(io) catch return error.WaitFailed;
 
     // Signal watchers that child is done
     child_done.store(true, .release);
@@ -477,7 +484,7 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
     if (maybe_tracker_thread) |t| t.join();
     if (maybe_monitor_thread) |t| t.join();
 
-    const end_ms = std.time.milliTimestamp();
+    const end_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
     const duration_ms: u64 = @intCast(@max(0, end_ms - start_ms));
 
     // Calculate resource usage statistics from tracker
@@ -501,10 +508,10 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
     }
 
     const exit_code: u8 = switch (term) {
-        .Exited => |code| code,
-        .Signal => |_| 1,
-        .Stopped => |_| 1,
-        .Unknown => |_| 1,
+        .exited => |code| code,
+        .signal => 1,
+        .stopped => 1,
+        .unknown => 1,
     };
 
     return ProcessResult{
@@ -517,9 +524,10 @@ pub fn run(allocator: std.mem.Allocator, config: ProcessConfig) ProcessError!Pro
 }
 
 test "run: echo command exits successfully" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const result = try run(allocator, .{
+    const result = try run(io, allocator, .{
         .cmd = "echo hello",
         .cwd = null,
         .env = null,
@@ -531,9 +539,10 @@ test "run: echo command exits successfully" {
 }
 
 test "run: failing command returns non-zero exit code" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const result = try run(allocator, .{
+    const result = try run(io, allocator, .{
         .cmd = "exit 42",
         .cwd = null,
         .env = null,
@@ -545,9 +554,10 @@ test "run: failing command returns non-zero exit code" {
 }
 
 test "run: empty command returns InvalidCommand error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const result = run(allocator, .{
+    const result = run(io, allocator, .{
         .cmd = "",
         .cwd = null,
         .env = null,
@@ -558,10 +568,11 @@ test "run: empty command returns InvalidCommand error" {
 }
 
 test "run: timeout kills slow process" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Sleep for 5 seconds, but timeout after 200ms
-    const result = try run(allocator, .{
+    const result = try run(io, allocator, .{
         .cmd = "sleep 5",
         .cwd = null,
         .env = null,
@@ -575,6 +586,7 @@ test "run: timeout kills slow process" {
 }
 
 test "run: timeout reliably fires under repeated back-to-back invocations" {
+    const io = std.testing.io;
     // Regression test for a wall-clock drift bug in timeoutWatcher: a naive
     // `elapsed_ms += slice_ms` counter (instead of checking real time) let
     // scheduling delays push the effective timeout arbitrarily late, and
@@ -584,7 +596,7 @@ test "run: timeout reliably fires under repeated back-to-back invocations" {
     const allocator = std.testing.allocator;
     var i: u32 = 0;
     while (i < 5) : (i += 1) {
-        const result = try run(allocator, .{
+        const result = try run(io, allocator, .{
             .cmd = "sleep 5",
             .cwd = null,
             .env = null,
@@ -597,9 +609,10 @@ test "run: timeout reliably fires under repeated back-to-back invocations" {
 }
 
 test "run: no timeout for fast process" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const result = try run(allocator, .{
+    const result = try run(io, allocator, .{
         .cmd = "true",
         .cwd = null,
         .env = null,
@@ -611,9 +624,10 @@ test "run: no timeout for fast process" {
 }
 
 test "run: timing is non-negative" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    const result = try run(allocator, .{
+    const result = try run(io, allocator, .{
         .cmd = "true",
         .cwd = null,
         .env = null,
@@ -625,13 +639,14 @@ test "run: timing is non-negative" {
 }
 
 test "run: env vars are passed to child process" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const env_pairs = [_][2][]const u8{
         .{ "ZR_TEST_VAR", "hello_zr" },
     };
 
-    const result = try run(allocator, .{
+    const result = try run(io, allocator, .{
         .cmd = "test \"$ZR_TEST_VAR\" = \"hello_zr\"",
         .cwd = null,
         .env = &env_pairs,
@@ -642,6 +657,7 @@ test "run: env vars are passed to child process" {
 }
 
 test "run: memory limit enforcement (Linux only)" {
+    const io = std.testing.io;
     if (comptime builtin.os.tag != .linux) return error.SkipZigTest;
 
     const allocator = std.testing.allocator;
@@ -649,7 +665,7 @@ test "run: memory limit enforcement (Linux only)" {
     // Try to allocate 200MB gradually, but limit to 10MB
     // This should trigger resource limit kill
     // The loop ensures the process runs long enough for monitoring to catch it
-    const result = try run(allocator, .{
+    const result = try run(io, allocator, .{
         .cmd = "python3 -c 'import time; data = []; [data.append(bytearray(1024*1024)) for _ in range(200)]; time.sleep(10)'",
         .cwd = null,
         .env = null,
@@ -682,6 +698,7 @@ const TestOutputCtx = struct {
 };
 
 test "run: output callback receives all lines without dropping trailing output" {
+    const io = std.testing.io;
     // Regression test for race condition where child.wait() closes stdout/stderr
     // pipes before the reader threads finish draining output, causing dropped
     // lines (typically the last few lines on Linux under heavy scheduling contention).
@@ -699,7 +716,7 @@ test "run: output callback receives all lines without dropping trailing output" 
             ctx.lines.deinit(allocator);
         }
 
-        const result = try run(allocator, .{
+        const result = try run(io, allocator, .{
             .cmd = "echo line1; echo line2; echo line3; echo line4; echo line5",
             .cwd = null,
             .env = null,
@@ -804,7 +821,7 @@ test "emitLines: allocation failure delivers the pending tail instead of droppin
     var line_buf: std.ArrayListUnmanaged(u8) = .empty;
     defer line_buf.deinit(gpa);
 
-    const long_line = "x" ** 250;
+    const long_line = &@as([250]u8, @splat('x'));
     emitLines(gpa, &line_buf, long_line ++ "\nz\n", sink.options(1 << 10));
     try std.testing.expect(sink.lines.items.len >= 3);
     try std.testing.expect(sink.lines.items[0].len > 0);

@@ -37,15 +37,21 @@ pub fn printHelp(w: *std.Io.Writer) !void {
 }
 
 /// Execute the failures command to view captured failure reports.
-pub fn cmdFailures(allocator: std.mem.Allocator, options: FailuresOptions, _: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+pub fn cmdFailures(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    options: FailuresOptions,
+    _: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !u8 {
     var mgr = try replay.ReplayManager.init(allocator, options.storage_dir);
     defer mgr.deinit();
 
     // Load failures from disk
-    try mgr.loadFromDisk();
+    try mgr.loadFromDisk(io);
 
     // Get all failures (or filtered by task)
-    var failures_list = std.ArrayList(replay.FailureContext){};
+    var failures_list = std.ArrayList(replay.FailureContext).empty;
     defer failures_list.deinit(allocator);
 
     var it = mgr.failures.iterator();
@@ -78,34 +84,38 @@ pub fn cmdFailures(allocator: std.mem.Allocator, options: FailuresOptions, _: *s
             if (options.use_color) {
                 try ew.print("\x1b[2m", .{}); // dim
             }
-            try ew.print("{s}\n\n", .{"─" ** 80});
+            try ew.print("{s}\n\n", .{@as(*const [80 * "─".len]u8, @ptrCast(&@as([80]["─".len]u8, @splat("─".*))))});
             if (options.use_color) {
                 try ew.print("\x1b[0m", .{}); // reset
             }
         }
 
-        var buf = std.ArrayList(u8){};
-        defer buf.deinit(allocator);
-        const buf_writer = buf.writer(allocator);
+        var buf: std.Io.Writer.Allocating = .init(allocator);
+        defer buf.deinit();
+        const buf_writer = &buf.writer;
         try failure.formatReport(buf_writer);
-        try ew.print("{s}", .{buf.items});
+        try ew.print("{s}", .{buf.written()});
     }
 
     return 0;
 }
 
 /// Clear all captured failure reports.
-pub fn cmdFailuresClear(allocator: std.mem.Allocator, options: FailuresOptions, _: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+pub fn cmdFailuresClear(io: std.Io, allocator: std.mem.Allocator, options: FailuresOptions, _: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
     var mgr = try replay.ReplayManager.init(allocator, options.storage_dir);
     defer mgr.deinit();
 
     // Load failures from disk first
-    try mgr.loadFromDisk();
+    try mgr.loadFromDisk(io);
 
     const count = mgr.failures.count();
 
     // Delete all JSON files from disk
-    const dir = std.fs.cwd().openDir(options.storage_dir, .{ .iterate = true }) catch |err| {
+    const dir = std.Io.Dir.cwd().openDir(
+        io,
+        options.storage_dir,
+        .{ .iterate = true },
+    ) catch |err| {
         if (err == error.FileNotFound) {
             try ew.print("No failure reports to clear.\n", .{});
             return 0;
@@ -113,15 +123,15 @@ pub fn cmdFailuresClear(allocator: std.mem.Allocator, options: FailuresOptions, 
         return err;
     };
     var dir_copy = dir;
-    defer dir_copy.close();
+    defer dir_copy.close(io);
 
     var it = dir_copy.iterate();
-    while (try it.next()) |entry| {
+    while (try it.next(io)) |entry| {
         if (entry.kind != .file) continue;
         if (!std.mem.endsWith(u8, entry.name, ".json")) continue;
 
         // Delete the file
-        try dir_copy.deleteFile(entry.name);
+        try dir_copy.deleteFile(io, entry.name);
     }
 
     // Clear in-memory failures
@@ -174,37 +184,39 @@ test "FailuresOptions: all custom values" {
 }
 
 test "cmdFailures writes to writer when no failures found" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const opts = FailuresOptions{
         .storage_dir = "/nonexistent/failures",
     };
 
     // This should FAIL until cmdFailures is refactored to accept writers
-    const code = try cmdFailures(allocator, opts, &out_w.interface, &err_w.interface);
+    const code = try cmdFailures(io, allocator, opts, &out_w.interface, &err_w.interface);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "cmdFailuresClear writes to writer when clearing" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
     var err_buf: [1024]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
     const opts = FailuresOptions{
         .storage_dir = "/nonexistent/failures",
     };
 
     // This should FAIL until cmdFailuresClear is refactored to accept writers
-    const code = try cmdFailuresClear(allocator, opts, &out_w.interface, &err_w.interface);
+    const code = try cmdFailuresClear(io, allocator, opts, &out_w.interface, &err_w.interface);
     try std.testing.expectEqual(@as(u8, 0), code);
 }

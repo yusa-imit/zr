@@ -9,10 +9,10 @@ const types = @import("types.zig");
 
 /// Generate YAML output for project context
 pub fn generateYamlOutput(allocator: std.mem.Allocator, ctx: *const types.ProjectContext) ![]const u8 {
-    var output = std.ArrayList(u8){};
-    errdefer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    errdefer output.deinit();
 
-    const writer = output.writer(allocator);
+    const writer = &output.writer;
 
     // Project graph
     try writer.writeAll("project_graph:\n");
@@ -123,7 +123,7 @@ pub fn generateYamlOutput(allocator: std.mem.Allocator, ctx: *const types.Projec
         }
     }
 
-    return output.toOwnedSlice(allocator);
+    return output.toOwnedSlice();
 }
 
 test "generateYamlOutput basic" {

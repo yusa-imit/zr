@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -16,7 +17,7 @@ test "codeowners: no subcommand shows help" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "codeowners" }, tmp_path);
@@ -32,7 +33,7 @@ test "codeowners: --help shows usage" {
     const config = try writeTmpConfig(allocator, tmp.dir, helpers.HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "codeowners", "--help" }, tmp_path);
@@ -57,11 +58,11 @@ test "codeowners: generate with --dry-run" {
     const config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create member directory
-    try tmp.dir.makeDir("pkg1");
+    try tmp.dir.createDir(io, "pkg1", .default_dir);
 
     var result = try runZr(allocator, &.{ "--config", config, "codeowners", "generate", "--dry-run" }, tmp_path);
     defer result.deinit();
@@ -79,7 +80,7 @@ test "codeowners: generate without workspace section" {
     const config = try writeTmpConfig(allocator, tmp.dir, helpers.HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "codeowners", "generate", "--dry-run" }, tmp_path);
@@ -96,7 +97,7 @@ test "codeowners: unknown subcommand shows error" {
     const config = try writeTmpConfig(allocator, tmp.dir, helpers.HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "codeowners", "unknown" }, tmp_path);

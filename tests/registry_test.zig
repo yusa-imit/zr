@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 
 test "844: zr registry help" {
@@ -6,7 +7,7 @@ test "844: zr registry help" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const cwd = try tmp.dir.realpathAlloc(allocator, ".");
+    const cwd = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(cwd);
 
     var result = try helpers.runZr(allocator, &.{ "registry", "--help" }, cwd);
@@ -21,7 +22,7 @@ test "845: zr registry serve --help" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const cwd = try tmp.dir.realpathAlloc(allocator, ".");
+    const cwd = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(cwd);
 
     var result = try helpers.runZr(allocator, &.{ "registry", "serve", "--help" }, cwd);
@@ -38,7 +39,7 @@ test "846: zr registry serve rejects missing --host value" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const cwd = try tmp.dir.realpathAlloc(allocator, ".");
+    const cwd = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(cwd);
 
     var result = try helpers.runZr(allocator, &.{ "registry", "serve", "--host" }, cwd);
@@ -53,7 +54,7 @@ test "847: zr registry serve rejects missing --port value" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const cwd = try tmp.dir.realpathAlloc(allocator, ".");
+    const cwd = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(cwd);
 
     var result = try helpers.runZr(allocator, &.{ "registry", "serve", "--port" }, cwd);
@@ -68,7 +69,7 @@ test "848: zr registry serve rejects invalid port" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const cwd = try tmp.dir.realpathAlloc(allocator, ".");
+    const cwd = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(cwd);
 
     var result = try helpers.runZr(allocator, &.{ "registry", "serve", "--port", "invalid" }, cwd);
@@ -83,7 +84,7 @@ test "849: zr registry serve rejects missing --data-dir value" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const cwd = try tmp.dir.realpathAlloc(allocator, ".");
+    const cwd = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(cwd);
 
     var result = try helpers.runZr(allocator, &.{ "registry", "serve", "--data-dir" }, cwd);
@@ -98,7 +99,7 @@ test "850: zr registry serve rejects unknown option" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const cwd = try tmp.dir.realpathAlloc(allocator, ".");
+    const cwd = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(cwd);
 
     var result = try helpers.runZr(allocator, &.{ "registry", "serve", "--unknown" }, cwd);
@@ -113,7 +114,7 @@ test "851: zr registry unknown subcommand" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const cwd = try tmp.dir.realpathAlloc(allocator, ".");
+    const cwd = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(cwd);
 
     var result = try helpers.runZr(allocator, &.{ "registry", "invalid" }, cwd);

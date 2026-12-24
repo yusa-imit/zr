@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -49,10 +50,10 @@ test "watch: no config file shows error" {
     const allocator = std.testing.allocator;
 
     // Use /tmp to avoid zr's parent-dir config traversal finding the project's zr.toml
-    const tmp_path = try std.fmt.allocPrint(allocator, "/tmp/zr_watch_test_{d}", .{std.time.milliTimestamp()});
+    const tmp_path = try std.fmt.allocPrint(allocator, "/tmp/zr_watch_test_{d}", .{std.Io.Timestamp.now(io, .real).toMilliseconds()});
     defer allocator.free(tmp_path);
-    try std.fs.makeDirAbsolute(tmp_path);
-    defer std.fs.deleteTreeAbsolute(tmp_path) catch {};
+    try std.Io.Dir.createDirAbsolute(io, tmp_path, .default_dir);
+    defer std.Io.Dir.cwd().deleteTree(io, tmp_path) catch {};
 
     var result = try runZr(allocator, &.{ "watch", "build" }, tmp_path);
     defer result.deinit();
@@ -78,10 +79,10 @@ test "watch: valid task name with custom paths" {
     defer allocator.free(config);
 
     // Create a dummy file to watch
-    try tmp.dir.writeFile(.{ .sub_path = "test.txt", .data = "test" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "test.txt", .data = "test" });
 
     // Get the path to test.txt for passing as argument
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
     const test_file = try std.fmt.allocPrint(allocator, "{s}/test.txt", .{tmp_path});
     defer allocator.free(test_file);
@@ -351,7 +352,7 @@ test "watch --help: exits 0 and shows focused watch usage" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "watch", "--help" }, tmp_path);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 
 // ============================================================================
@@ -9,7 +10,7 @@ test "smart no-args: runs default task if it exists" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[tasks.default]
         \\cmd = "echo running default"
         \\
@@ -17,7 +18,7 @@ test "smart no-args: runs default task if it exists" {
         \\cmd = "echo building"
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{}, tmp_path);
@@ -31,12 +32,12 @@ test "smart no-args: runs single task if only one exists" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[tasks.build]
         \\cmd = "echo building only task"
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{}, tmp_path);
@@ -50,7 +51,7 @@ test "smart no-args: shows help if no config" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{}, tmp_path);
@@ -65,12 +66,12 @@ test "smart no-args: shows help if no tasks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["*"]
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{}, tmp_path);
@@ -92,12 +93,12 @@ test "history shortcut: !-N validates index format" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Invalid: !-0
@@ -117,12 +118,12 @@ test "history shortcut: unknown ! syntax fails gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[tasks.test]
         \\cmd = "echo test"
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{"!unknown"}, tmp_path);
@@ -140,7 +141,7 @@ test "workflow shorthand: w/<name> runs workflow" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[tasks.build]
         \\cmd = "echo building"
         \\
@@ -151,7 +152,7 @@ test "workflow shorthand: w/<name> runs workflow" {
         \\tasks = ["build", "test"]
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{"w/ci"}, tmp_path);
@@ -166,12 +167,12 @@ test "workflow shorthand: w/ without name fails" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workflows.ci]
         \\tasks = ["build"]
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{"w/"}, tmp_path);
@@ -185,12 +186,12 @@ test "workflow shorthand: w/<nonexistent> fails gracefully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workflows.ci]
         \\tasks = ["build"]
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{"w/nonexistent"}, tmp_path);
@@ -209,12 +210,12 @@ test "combined: smart no-args respects --dry-run flag" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[tasks.default]
         \\cmd = "echo running default"
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{"--dry-run"}, tmp_path);
@@ -229,7 +230,7 @@ test "combined: workflow shorthand respects --profile flag" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[tasks.build]
         \\cmd = "echo building"
         \\
@@ -240,7 +241,7 @@ test "combined: workflow shorthand respects --profile flag" {
         \\env = { NODE_ENV = "production" }
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "--profile", "prod", "w/ci" }, tmp_path);

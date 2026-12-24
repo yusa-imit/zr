@@ -38,7 +38,7 @@ pub const DAG = struct {
             assert(name.len > 0); // Task names are never empty.
             const node = Node{
                 .name = try allocator.dupe(u8, name),
-                .dependencies = std.ArrayList([]const u8){},
+                .dependencies = std.ArrayList([]const u8).empty,
             };
             assert(node.name.len == name.len); // dupe() preserves the exact byte length.
             assert(node.dependencies.items.len == 0); // A freshly built node has no deps yet.
@@ -111,7 +111,7 @@ pub const DAG = struct {
             return .{
                 .vertex_it = self.dag.graph.vertexIterator(),
                 .dag = self.dag,
-                .temp_deps = std.ArrayList([]const u8){},
+                .temp_deps = std.ArrayList([]const u8).empty,
             };
         }
 
@@ -222,7 +222,7 @@ pub const DAG = struct {
                 self.allocator.destroy(node);
                 return null;
             },
-            .dependencies = std.ArrayList([]const u8){},
+            .dependencies = std.ArrayList([]const u8).empty,
         };
         errdefer {
             self.allocator.free(node.name);
@@ -257,7 +257,7 @@ pub const DAG = struct {
 
     /// Get all nodes with no dependencies (entry points)
     pub fn getEntryNodes(self: *DAG, allocator: std.mem.Allocator) !std.ArrayList([]const u8) {
-        var result = std.ArrayList([]const u8){};
+        var result = std.ArrayList([]const u8).empty;
         errdefer result.deinit(allocator);
 
         var vertex_it = self.graph.vertexIterator();

@@ -1,4 +1,5 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
 const types = @import("types.zig");
 const matrix = @import("matrix.zig");
 const conformance_types = @import("../conformance/types.zig");
@@ -59,7 +60,7 @@ fn parseTaskParamsArray(
     if (!std.mem.startsWith(u8, params_trimmed, "[") or !std.mem.endsWith(u8, params_trimmed, "]")) return;
     const params_str = params_trimmed[1 .. params_trimmed.len - 1];
 
-    var param_tables = std.ArrayList([]const u8){};
+    var param_tables = std.ArrayList([]const u8).empty;
     defer param_tables.deinit(allocator);
     try splitTopLevelBraceTables(allocator, params_str, &param_tables);
 
@@ -560,10 +561,10 @@ fn parseInlineStages(
 
         // Parse fields from inline table
         var stage_name: ?[]const u8 = null;
-        var stage_tasks = std.ArrayList([]const u8){};
+        var stage_tasks = std.ArrayList([]const u8).empty;
         defer stage_tasks.deinit(allocator);
         // stage_task_params items are non-owning slices into content (duped when Stage constructed)
-        var stage_task_params = std.ArrayList([2][]const u8){};
+        var stage_task_params = std.ArrayList([2][]const u8).empty;
         defer stage_task_params.deinit(allocator);
         var stage_parallel: bool = true;
         var stage_fail_fast: bool = false;
@@ -802,7 +803,7 @@ fn parseSettingsTaskArray(allocator: std.mem.Allocator, value: []const u8, exist
     if (trimmed.len < 2 or trimmed[0] != '[' or trimmed[trimmed.len - 1] != ']') {
         return null;
     }
-    var arr = std.ArrayList([]const u8){};
+    var arr = std.ArrayList([]const u8).empty;
     errdefer {
         for (arr.items) |n| allocator.free(n);
         arr.deinit(allocator);
@@ -881,7 +882,7 @@ fn stripQuotes(s: []const u8) []const u8 {
 fn unescapeTomlString(allocator: std.mem.Allocator, s: []const u8) ![]u8 {
     stdx.maybe(s.len == 0); // Empty cmd/value strings are valid TOML user data.
 
-    var out: std.ArrayList(u8) = .{};
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
     var i: usize = 0;
     while (i < s.len) {
@@ -918,7 +919,7 @@ fn parseInlineWorkflowMatrix(allocator: std.mem.Allocator, raw: []const u8, matr
     if (!std.mem.startsWith(u8, inner_full, "{") or !std.mem.endsWith(u8, inner_full, "}")) return;
     const inner = inner_full[1 .. inner_full.len - 1];
 
-    var dims: std.ArrayListUnmanaged(MatrixDim) = .{};
+    var dims: std.ArrayListUnmanaged(MatrixDim) = .empty;
     errdefer {
         for (dims.items) |*d| d.deinit(allocator);
         dims.deinit(allocator);
@@ -958,7 +959,7 @@ fn parseInlineWorkflowMatrix(allocator: std.mem.Allocator, raw: []const u8, matr
         i += 1; // skip ']'
 
         // Parse comma-separated quoted values inside the array
-        var values: std.ArrayListUnmanaged([]const u8) = .{};
+        var values: std.ArrayListUnmanaged([]const u8) = .empty;
         errdefer {
             for (values.items) |v| allocator.free(v);
             values.deinit(allocator);
@@ -1092,7 +1093,7 @@ fn countTripleQuotes(s: []const u8) usize {
 fn joinMultilineValues(allocator: std.mem.Allocator, content: []const u8) ![]const u8 {
     stdx.maybe(content.len == 0); // Empty TOML file content is valid input.
 
-    var out: std.ArrayList(u8) = .{};
+    var out: std.ArrayList(u8) = .empty;
     errdefer out.deinit(allocator);
 
     var lines = std.mem.splitScalar(u8, content, '\n');
@@ -1120,7 +1121,7 @@ fn joinMultilineValues(allocator: std.mem.Allocator, content: []const u8) ![]con
             continue;
         }
 
-        var joined: std.ArrayList(u8) = .{};
+        var joined: std.ArrayList(u8) = .empty;
         defer joined.deinit(allocator);
         try joined.appendSlice(allocator, trimmed);
 
@@ -1147,7 +1148,7 @@ fn joinMultilineValues(allocator: std.mem.Allocator, content: []const u8) ![]con
     return result;
 }
 
-pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
+pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) !Config {
     stdx.maybe(content.len == 0); // Empty config file is valid — produces a Config with no tasks.
     var config = Config.init(allocator);
     errdefer config.deinit();
@@ -1159,7 +1160,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     // Buffers allocated for unescaping quoted string values (\n \t \" etc.).
     // Kept alive for the whole parse — like `joined_content`, these are referenced
     // by non-owning slices (e.g. task_cmd) until the relevant addTaskImpl/etc. dupes them.
-    var unescape_buffers: std.ArrayList([]u8) = .{};
+    var unescape_buffers: std.ArrayList([]u8) = .empty;
     defer {
         for (unescape_buffers.items) |b| allocator.free(b);
         unescape_buffers.deinit(allocator);
@@ -1181,9 +1182,9 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     var task_retry_backoff_multiplier: ?f64 = null;
     var task_retry_jitter: bool = false;
     var task_max_backoff_ms: ?u64 = null;
-    var task_retry_on_codes = std.ArrayList(u8){};
+    var task_retry_on_codes = std.ArrayList(u8).empty;
     defer task_retry_on_codes.deinit(allocator);
-    var task_retry_on_patterns = std.ArrayList([]const u8){};
+    var task_retry_on_patterns = std.ArrayList([]const u8).empty;
     defer task_retry_on_patterns.deinit(allocator);
     var task_condition: ?[]const u8 = null;
     var task_skip_if: ?[]const u8 = null;
@@ -1196,45 +1197,45 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     var task_matrix_raw: ?[]const u8 = null;
 
     // Non-owning slices into content — addTask dupes them
-    var task_deps = std.ArrayList([]const u8){};
+    var task_deps = std.ArrayList([]const u8).empty;
     defer task_deps.deinit(allocator);
-    var task_deps_serial = std.ArrayList([]const u8){};
+    var task_deps_serial = std.ArrayList([]const u8).empty;
     defer task_deps_serial.deinit(allocator);
     // Conditional dependencies (task + condition pairs) — non-owning slices
-    var task_deps_if = std.ArrayList(types.ConditionalDep){};
+    var task_deps_if = std.ArrayList(types.ConditionalDep).empty;
     defer task_deps_if.deinit(allocator);
     // Optional dependencies (non-owning slices into content)
-    var task_deps_optional = std.ArrayList([]const u8){};
+    var task_deps_optional = std.ArrayList([]const u8).empty;
     defer task_deps_optional.deinit(allocator);
     // Toolchain requirements (non-owning slices into content)
-    var task_toolchain = std.ArrayList([]const u8){};
+    var task_toolchain = std.ArrayList([]const u8).empty;
     defer task_toolchain.deinit(allocator);
     // Task tags (non-owning slices into content)
-    var task_tags = std.ArrayList([]const u8){};
+    var task_tags = std.ArrayList([]const u8).empty;
     defer task_tags.deinit(allocator);
     // CPU affinity (v1.13.0)
-    var task_cpu_affinity = std.ArrayList(u32){};
+    var task_cpu_affinity = std.ArrayList(u32).empty;
     defer task_cpu_affinity.deinit(allocator);
     // NUMA node hint (v1.13.0)
     var task_numa_node: ?u32 = null;
     // Watch configuration (v1.17.0) — non-owning slices into content
     var task_watch_debounce_ms: ?u64 = null;
-    var task_watch_patterns = std.ArrayList([]const u8){};
+    var task_watch_patterns = std.ArrayList([]const u8).empty;
     defer task_watch_patterns.deinit(allocator);
-    var task_watch_exclude_patterns = std.ArrayList([]const u8){};
+    var task_watch_exclude_patterns = std.ArrayList([]const u8).empty;
     defer task_watch_exclude_patterns.deinit(allocator);
     var task_watch_mode: ?[]const u8 = null;
     var in_task_watch: bool = false; // true when inside [tasks.X.watch] section
     // Non-owning slices into content for env pairs — addTask dupes them
-    var task_env = std.ArrayList([2][]const u8){};
+    var task_env = std.ArrayList([2][]const u8).empty;
     defer task_env.deinit(allocator);
     // Template usage (v1.29.0) — non-owning slice for template name
     var task_template: ?[]const u8 = null;
     // Template parameters (v1.29.0) — non-owning slices into content for param pairs
-    var task_params = std.ArrayList([2][]const u8){};
+    var task_params = std.ArrayList([2][]const u8).empty;
     defer task_params.deinit(allocator);
     // Tool version constraints (v1.83.0) — non-owning slices for requires pairs
-    var task_requires = std.ArrayList([2][]const u8){};
+    var task_requires = std.ArrayList([2][]const u8).empty;
     defer task_requires.deinit(allocator);
     // Output capture (v1.37.0) — non-owning slices for output file and mode
     var task_output_file: ?[]const u8 = null;
@@ -1242,15 +1243,15 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     // Remote execution (v1.45.0) — non-owning slices for remote target and cwd
     var task_remote: ?[]const u8 = null;
     var task_remote_cwd: ?[]const u8 = null;
-    var task_remote_env = std.ArrayList([2][]const u8){};
+    var task_remote_env = std.ArrayList([2][]const u8).empty;
     defer task_remote_env.deinit(allocator);
     // Concurrency group (v1.62.0) — non-owning slice for group name
     var task_concurrency_group: ?[]const u8 = null;
     // Task mixins (v1.67.0) — non-owning slices for mixin names
-    var task_mixins = std.ArrayList([]const u8){};
+    var task_mixins = std.ArrayList([]const u8).empty;
     defer task_mixins.deinit(allocator);
     // Task aliases (v1.73.0) — non-owning slices for alias names
-    var task_aliases = std.ArrayList([]const u8){};
+    var task_aliases = std.ArrayList([]const u8).empty;
     defer task_aliases.deinit(allocator);
     // Task silent mode (v1.73.0)
     var task_silent: bool = false;
@@ -1259,21 +1260,21 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     // Task scheduling priority (v1.105.0)
     var task_priority: i32 = 0;
     // Task sources and generates (v1.74.0) — non-owning slices for patterns
-    var task_sources = std.ArrayList([]const u8){};
+    var task_sources = std.ArrayList([]const u8).empty;
     defer task_sources.deinit(allocator);
-    var task_generates = std.ArrayList([]const u8){};
+    var task_generates = std.ArrayList([]const u8).empty;
     defer task_generates.deinit(allocator);
     // Task env_file (v1.78.0) — non-owning slices for file paths
-    var task_env_file = std.ArrayList([]const u8){};
+    var task_env_file = std.ArrayList([]const u8).empty;
     defer task_env_file.deinit(allocator);
     // Task required_env (v1.84.0) — non-owning slices for required var names
-    var task_required_env = std.ArrayList([]const u8){};
+    var task_required_env = std.ArrayList([]const u8).empty;
     defer task_required_env.deinit(allocator);
     // Task secrets (v1.98.0) — non-owning slices for secret var names
-    var task_secrets = std.ArrayList([]const u8){};
+    var task_secrets = std.ArrayList([]const u8).empty;
     defer task_secrets.deinit(allocator);
     // Task artifacts (v1.80.0) — non-owning slices for artifact patterns
-    var task_artifacts = std.ArrayList([]const u8){};
+    var task_artifacts = std.ArrayList([]const u8).empty;
     defer task_artifacts.deinit(allocator);
     // Task artifact retention policy (v1.80.0)
     var task_artifact_retention: ?types.ArtifactRetention = null;
@@ -1289,29 +1290,29 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     // Task documentation fields (v1.79.0)
     var task_desc_short: ?[]const u8 = null; // Short description for rich format
     var task_desc_long: ?[]const u8 = null; // Long description for rich format
-    var task_examples = std.ArrayList([]const u8){};
+    var task_examples = std.ArrayList([]const u8).empty;
     defer task_examples.deinit(allocator);
-    var task_outputs_keys = std.ArrayList([]const u8){};
+    var task_outputs_keys = std.ArrayList([]const u8).empty;
     defer task_outputs_keys.deinit(allocator);
-    var task_outputs_values = std.ArrayList([]const u8){};
+    var task_outputs_values = std.ArrayList([]const u8).empty;
     defer task_outputs_values.deinit(allocator);
-    var task_see_also = std.ArrayList([]const u8){};
+    var task_see_also = std.ArrayList([]const u8).empty;
     defer task_see_also.deinit(allocator);
-    var task_task_params = std.ArrayList(types.TaskParam){};
+    var task_task_params = std.ArrayList(types.TaskParam).empty;
     defer {
         for (task_task_params.items) |*param| param.deinit(allocator);
         task_task_params.deinit(allocator);
     }
 
     // v1.88.0 input_prompts
-    var task_input_prompts = std.ArrayList(types.InputPrompt){};
+    var task_input_prompts = std.ArrayList(types.InputPrompt).empty;
     defer {
         for (task_input_prompts.items) |*ip| ip.deinit(allocator);
         task_input_prompts.deinit(allocator);
     }
 
     // v1.89.0 redact
-    var task_redact = std.ArrayList([]const u8){};
+    var task_redact = std.ArrayList([]const u8).empty;
     defer {
         for (task_redact.items) |r| allocator.free(r);
         task_redact.deinit(allocator);
@@ -1333,24 +1334,24 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     var in_task_outputs: bool = false; // true when inside [tasks.X.outputs] section (v1.79.0)
     var pending_task_name: ?[]const u8 = null; // task name from subsection
     // Buffer for matrix TOML (will be content for task_matrix_raw when main task appears)
-    var pending_matrix_buffer = std.ArrayList(u8){};
-    defer pending_matrix_buffer.deinit(allocator);
+    var pending_matrix_buffer: std.Io.Writer.Allocating = .init(allocator);
+    defer pending_matrix_buffer.deinit();
     // Pending env/toolchain from subsections (non-owning slices for env, owned slices for toolchain)
-    var pending_env = std.ArrayList([2][]const u8){};
+    var pending_env = std.ArrayList([2][]const u8).empty;
     defer pending_env.deinit(allocator);
-    var pending_toolchain = std.ArrayList([]const u8){};
+    var pending_toolchain = std.ArrayList([]const u8).empty;
     defer {
         // Free owned toolchain strings
         for (pending_toolchain.items) |tc| allocator.free(tc);
         pending_toolchain.deinit(allocator);
     }
     // Hooks parsing (v1.24.0) — owned data for task hooks
-    var task_hooks = std.ArrayList(types.TaskHook){};
+    var task_hooks = std.ArrayList(types.TaskHook).empty;
     defer {
         for (task_hooks.items) |*h| h.deinit(allocator);
         task_hooks.deinit(allocator);
     }
-    var pending_hooks = std.ArrayList(types.TaskHook){};
+    var pending_hooks = std.ArrayList(types.TaskHook).empty;
     defer {
         for (pending_hooks.items) |*h| h.deinit(allocator);
         pending_hooks.deinit(allocator);
@@ -1360,7 +1361,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     var current_hook_point: ?[]const u8 = null;
     var current_hook_failure_strategy: ?[]const u8 = null;
     var current_hook_working_dir: ?[]const u8 = null;
-    var current_hook_env = std.ArrayList([2][]const u8){};
+    var current_hook_env = std.ArrayList([2][]const u8).empty;
     defer current_hook_env.deinit(allocator);
 
     // Template parsing state — non-owning slices into content
@@ -1377,42 +1378,42 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     var template_retry_backoff_multiplier: ?f64 = null;
     var template_retry_jitter: bool = false;
     var template_max_backoff_ms: ?u64 = null;
-    var template_retry_on_codes = std.ArrayList(u8){};
+    var template_retry_on_codes = std.ArrayList(u8).empty;
     defer template_retry_on_codes.deinit(allocator);
-    var template_retry_on_patterns = std.ArrayList([]const u8){};
+    var template_retry_on_patterns = std.ArrayList([]const u8).empty;
     defer template_retry_on_patterns.deinit(allocator);
     var template_condition: ?[]const u8 = null;
     var template_max_concurrent: u32 = 0;
     var template_cache: bool = false;
     var template_max_cpu: ?u32 = null;
     var template_max_memory: ?u64 = null;
-    var template_deps = std.ArrayList([]const u8){};
+    var template_deps = std.ArrayList([]const u8).empty;
     defer template_deps.deinit(allocator);
-    var template_deps_serial = std.ArrayList([]const u8){};
+    var template_deps_serial = std.ArrayList([]const u8).empty;
     defer template_deps_serial.deinit(allocator);
-    var template_env = std.ArrayList([2][]const u8){};
+    var template_env = std.ArrayList([2][]const u8).empty;
     defer template_env.deinit(allocator);
-    var template_toolchain = std.ArrayList([]const u8){};
+    var template_toolchain = std.ArrayList([]const u8).empty;
     defer template_toolchain.deinit(allocator);
-    var template_params = std.ArrayList([]const u8){};
+    var template_params = std.ArrayList([]const u8).empty;
     defer template_params.deinit(allocator);
 
     // Mixin parsing state (v1.67.0) — [mixins.NAME]
     var current_mixin: ?[]const u8 = null;
-    var mixin_env = std.ArrayList([2][]const u8){};
+    var mixin_env = std.ArrayList([2][]const u8).empty;
     defer mixin_env.deinit(allocator);
-    var mixin_deps = std.ArrayList([]const u8){};
+    var mixin_deps = std.ArrayList([]const u8).empty;
     defer mixin_deps.deinit(allocator);
-    var mixin_deps_serial = std.ArrayList([]const u8){};
+    var mixin_deps_serial = std.ArrayList([]const u8).empty;
     defer mixin_deps_serial.deinit(allocator);
-    var mixin_deps_optional = std.ArrayList([]const u8){};
+    var mixin_deps_optional = std.ArrayList([]const u8).empty;
     defer mixin_deps_optional.deinit(allocator);
-    var mixin_deps_if = std.ArrayList(types.ConditionalDep){};
+    var mixin_deps_if = std.ArrayList(types.ConditionalDep).empty;
     defer {
         for (mixin_deps_if.items) |*dep| dep.deinit(allocator);
         mixin_deps_if.deinit(allocator);
     }
-    var mixin_tags = std.ArrayList([]const u8){};
+    var mixin_tags = std.ArrayList([]const u8).empty;
     defer mixin_tags.deinit(allocator);
     var mixin_cmd: ?[]const u8 = null;
     var mixin_cwd: ?[]const u8 = null;
@@ -1423,13 +1424,13 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     var mixin_retry_backoff_multiplier: ?f64 = null;
     var mixin_retry_jitter: bool = false;
     var mixin_max_backoff_ms: ?u64 = null;
-    var mixin_hooks = std.ArrayList(types.TaskHook){};
+    var mixin_hooks = std.ArrayList(types.TaskHook).empty;
     defer {
         for (mixin_hooks.items) |*h| h.deinit(allocator);
         mixin_hooks.deinit(allocator);
     }
     var mixin_template: ?[]const u8 = null;
-    var mixin_mixins = std.ArrayList([]const u8){};
+    var mixin_mixins = std.ArrayList([]const u8).empty;
     defer mixin_mixins.deinit(allocator);
     var in_mixin_env: bool = false;
     var in_mixin_hooks: bool = false;
@@ -1441,7 +1442,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     var workflow_matrix: ?types.MatrixConfig = null;
     var in_workflow_matrix: bool = false; // true when inside [workflows.X.matrix] section
     var in_workflow_matrix_exclude: bool = false; // true when inside [[workflows.X.matrix.exclude]]
-    var pending_workflow_matrix_buffer = std.ArrayList(u8){}; // Buffer for [workflows.X.matrix] subsection
+    var pending_workflow_matrix_buffer = std.ArrayList(u8).empty; // Buffer for [workflows.X.matrix] subsection
     defer pending_workflow_matrix_buffer.deinit(allocator);
     var current_workflow_matrix_exclusion = std.StringHashMap([]const u8).init(allocator); // Current exclusion rule being built
     defer {
@@ -1452,13 +1453,13 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
         }
         current_workflow_matrix_exclusion.deinit();
     }
-    var pending_workflow_matrix_exclusions = std.ArrayList(types.MatrixExclusion){}; // Collected exclusion rules
+    var pending_workflow_matrix_exclusions = std.ArrayList(types.MatrixExclusion).empty; // Collected exclusion rules
     defer {
         for (pending_workflow_matrix_exclusions.items) |*excl| excl.deinit(allocator);
         pending_workflow_matrix_exclusions.deinit(allocator);
     }
     // Stages accumulate here; each Stage is owned (duped) when built
-    var workflow_stages = std.ArrayList(Stage){};
+    var workflow_stages = std.ArrayList(Stage).empty;
     defer {
         for (workflow_stages.items) |*s| s.deinit(allocator);
         workflow_stages.deinit(allocator);
@@ -1468,10 +1469,10 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     // stage_name is a non-owning slice into content
     var stage_name: ?[]const u8 = null;
     // stage_tasks items are non-owning slices into content
-    var stage_tasks = std.ArrayList([]const u8){};
+    var stage_tasks = std.ArrayList([]const u8).empty;
     defer stage_tasks.deinit(allocator);
     // stage_task_params items are non-owning slices into content (duped when Stage constructed)
-    var stage_task_params = std.ArrayList([2][]const u8){};
+    var stage_task_params = std.ArrayList([2][]const u8).empty;
     defer stage_task_params.deinit(allocator);
     var stage_parallel: bool = true;
     var stage_fail_fast: bool = false;
@@ -1483,10 +1484,10 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     // current_profile: non-owning slice into content (profile name)
     var current_profile: ?[]const u8 = null;
     // profile_env: accumulated non-owning env pairs for the current profile's global env
-    var profile_env = std.ArrayList([2][]const u8){};
+    var profile_env = std.ArrayList([2][]const u8).empty;
     defer profile_env.deinit(allocator);
     // profile_vars: accumulated vars pairs for the current profile's vars section (v1.86.0)
-    var profile_vars = std.ArrayList([2][]const u8){};
+    var profile_vars = std.ArrayList([2][]const u8).empty;
     defer profile_vars.deinit(allocator);
     // profile_description: description for the current profile (v1.86.0, non-owning)
     var profile_description: ?[]const u8 = null;
@@ -1495,7 +1496,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     // current_profile_task: if inside [profiles.X.tasks.Y], this is Y (non-owning)
     var current_profile_task: ?[]const u8 = null;
     // profile_task_env: env pairs for current profile task override (non-owning)
-    var profile_task_env = std.ArrayList([2][]const u8){};
+    var profile_task_env = std.ArrayList([2][]const u8).empty;
     defer profile_task_env.deinit(allocator);
     // profile_task_cmd / profile_task_cwd: non-owning slices into content
     var profile_task_cmd: ?[]const u8 = null;
@@ -1514,11 +1515,11 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     // Workspace parsing state
     var in_workspace: bool = false;
     // Accumulated non-owning slices for workspace fields; flushed at end
-    var ws_members = std.ArrayList([]const u8){};
+    var ws_members = std.ArrayList([]const u8).empty;
     defer ws_members.deinit(allocator);
-    var ws_ignore = std.ArrayList([]const u8){};
+    var ws_ignore = std.ArrayList([]const u8).empty;
     defer ws_ignore.deinit(allocator);
-    var ws_member_deps = std.ArrayList([]const u8){};
+    var ws_member_deps = std.ArrayList([]const u8).empty;
     defer ws_member_deps.deinit(allocator);
     // Workspace shared tasks (v1.63.0) — [workspace.shared_tasks.NAME]
     var ws_shared_tasks = std.StringHashMap(Task).init(allocator);
@@ -1539,10 +1540,10 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     var plugin_source: ?[]const u8 = null;
     var plugin_kind: PluginSourceKind = .local;
     // Accumulated config pairs for the current plugin (non-owning slices into content)
-    var plugin_cfg_pairs = std.ArrayList([2][]const u8){};
+    var plugin_cfg_pairs = std.ArrayList([2][]const u8).empty;
     defer plugin_cfg_pairs.deinit(allocator);
     // Collected PluginConfig list (owned) — transferred to config.plugins at end
-    var plugin_list = std.ArrayList(PluginConfig){};
+    var plugin_list = std.ArrayList(PluginConfig).empty;
     defer {
         for (plugin_list.items) |*pc| pc.deinit(allocator);
         plugin_list.deinit(allocator);
@@ -1554,7 +1555,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
 
     // Toolchain parsing state (Phase 5)
     var in_tools: bool = false;
-    var tools_specs = std.ArrayList(toolchain_types.ToolSpec){};
+    var tools_specs = std.ArrayList(toolchain_types.ToolSpec).empty;
     defer {
         for (tools_specs.items) |*ts| ts.deinit(allocator);
         tools_specs.deinit(allocator);
@@ -1575,7 +1576,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     var constraint_allow: bool = true;
     var constraint_message: ?[]const u8 = null;
     // Collected constraints (owned)
-    var constraint_list = std.ArrayList(types.Constraint){};
+    var constraint_list = std.ArrayList(types.Constraint).empty;
     defer {
         for (constraint_list.items) |*c| c.deinit(allocator);
         constraint_list.deinit(allocator);
@@ -1583,14 +1584,14 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
 
     // Metadata parsing state (Phase 6) — [metadata]
     var in_metadata: bool = false;
-    var metadata_tags = std.ArrayList([]const u8){};
+    var metadata_tags = std.ArrayList([]const u8).empty;
     defer metadata_tags.deinit(allocator);
-    var metadata_deps = std.ArrayList([]const u8){};
+    var metadata_deps = std.ArrayList([]const u8).empty;
     defer metadata_deps.deinit(allocator);
 
     // Imports parsing state (v1.55.0) — [imports]
     var in_imports: bool = false;
-    var import_files = std.ArrayList([]const u8){};
+    var import_files = std.ArrayList([]const u8).empty;
     defer import_files.deinit(allocator);
 
     // Cache parsing state (Phase 7) — [cache] and [cache.remote]
@@ -1622,14 +1623,14 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
     // copied-out config would be left with dangling pointers) — only the
     // temporary ArrayList backing storage itself.
     var conformance_data_transferred = false;
-    var conformance_ignore = std.ArrayList([]const u8){};
+    var conformance_ignore = std.ArrayList([]const u8).empty;
     defer {
         if (!conformance_data_transferred) {
             for (conformance_ignore.items) |item| allocator.free(item);
         }
         conformance_ignore.deinit(allocator);
     }
-    var conformance_rules = std.ArrayList(conformance_types.ConformanceRule){};
+    var conformance_rules = std.ArrayList(conformance_types.ConformanceRule).empty;
     defer {
         if (!conformance_data_transferred) {
             for (conformance_rules.items) |*rule| rule.deinit();
@@ -3526,11 +3527,11 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
             if (pending_task_name) |ptask| {
                 if (std.mem.eql(u8, current_task.?, ptask)) {
                     // Apply pending matrix data if any
-                    if (pending_matrix_buffer.items.len > 0) {
+                    if (pending_matrix_buffer.written().len > 0) {
                         // Close the inline table
-                        const writer = pending_matrix_buffer.writer(allocator);
+                        const writer = &pending_matrix_buffer.writer;
                         try writer.writeAll(" }");
-                        task_matrix_raw = pending_matrix_buffer.items;
+                        task_matrix_raw = pending_matrix_buffer.written();
                     }
                     // Apply pending env data
                     for (pending_env.items) |env_pair| {
@@ -3945,7 +3946,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
                         // Parse key=value pairs: os = ["linux", "macos"]
                         // Array of values for this dimension
                         const array_content = value[1 .. value.len - 1];
-                        var values = std.ArrayListUnmanaged([]const u8){};
+                        var values = std.ArrayListUnmanaged([]const u8).empty;
                         errdefer {
                             for (values.items) |v| allocator.free(v);
                             values.deinit(allocator);
@@ -3969,7 +3970,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
                             }
 
                             // Append to existing dimensions or create new one
-                            var dims_list: std.ArrayListUnmanaged(types.MatrixDim) = .{};
+                            var dims_list: std.ArrayListUnmanaged(types.MatrixDim) = .empty;
                             defer dims_list.deinit(allocator);
 
                             if (workflow_matrix.?.dimensions.len > 0) {
@@ -4017,8 +4018,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
                             false;
 
                         // Try to run the command via sh -c
-                        if (std.process.Child.run(.{
-                            .allocator = allocator,
+                        if (subprocess.run(io, allocator, .{
                             .argv = &[_][]const u8{ "sh", "-c", cmd_str },
                             .max_output_bytes = 64 * 1024,
                         })) |result| {
@@ -4026,9 +4026,9 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
                             defer allocator.free(result.stderr);
 
                             // Check exit code
-                            if (result.term != .Exited or result.term.Exited != 0) {
+                            if (result.term != .exited or result.term.exited != 0) {
                                 if (fail_on_error) {
-                                    const exit_code = if (result.term == .Exited) result.term.Exited else 1;
+                                    const exit_code = if (result.term == .exited) result.term.exited else 1;
                                     std.debug.print("✗ [Config]: Variable '{s}' command failed (exit {d}): '{s}'\n", .{ key, exit_code, cmd_str });
                                     if (result.stderr.len > 0) {
                                         std.debug.print("  Stderr: {s}\n", .{result.stderr});
@@ -4453,8 +4453,8 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
             } else if (in_task_matrix) {
                 // Inside [tasks.X.matrix] section (v1.19.0)
                 // Accumulate key=value pairs into pending_matrix_buffer as TOML inline table
-                const writer = pending_matrix_buffer.writer(allocator);
-                if (pending_matrix_buffer.items.len == 0) {
+                const writer = &pending_matrix_buffer.writer;
+                if (pending_matrix_buffer.written().len == 0) {
                     try writer.writeAll("{ ");
                 } else {
                     try writer.writeAll(", ");
@@ -5126,7 +5126,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
                     if (std.mem.startsWith(u8, ip_trimmed, "[") and std.mem.endsWith(u8, ip_trimmed, "]")) {
                         const ip_str = ip_trimmed[1 .. ip_trimmed.len - 1];
                         // Split by top-level },{ to get individual inline tables
-                        var ip_tables = std.ArrayList([]const u8){};
+                        var ip_tables = std.ArrayList([]const u8).empty;
                         defer ip_tables.deinit(allocator);
 
                         var depth: u32 = 0;
@@ -5152,7 +5152,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
                             var ip_prompt: []const u8 = "";
                             var ip_default: ?[]const u8 = null;
                             var ip_type: []const u8 = "string";
-                            var ip_choices = std.ArrayList([]const u8){};
+                            var ip_choices = std.ArrayList([]const u8).empty;
                             defer ip_choices.deinit(allocator);
                             var ip_description: ?[]const u8 = null;
                             var ip_secret: bool = false;
@@ -5248,7 +5248,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
                     if (std.mem.startsWith(u8, hooks_trimmed, "[") and std.mem.endsWith(u8, hooks_trimmed, "]")) {
                         const hooks_str = hooks_trimmed[1 .. hooks_trimmed.len - 1];
                         // Split by top-level },{ to get individual inline tables
-                        var hook_tables = std.ArrayList([]const u8){};
+                        var hook_tables = std.ArrayList([]const u8).empty;
                         defer hook_tables.deinit(allocator);
 
                         var depth: u32 = 0;
@@ -5273,7 +5273,7 @@ pub fn parseToml(allocator: std.mem.Allocator, content: []const u8) !Config {
                             var hook_point: ?[]const u8 = null;
                             var hook_failure_strategy: ?[]const u8 = null;
                             var hook_working_dir: ?[]const u8 = null;
-                            var hook_env = std.ArrayList([2][]const u8){};
+                            var hook_env = std.ArrayList([2][]const u8).empty;
                             defer hook_env.deinit(allocator);
 
                             var pair_it = std.mem.splitScalar(u8, inner, ',');
@@ -6540,6 +6540,7 @@ fn flushCurrentHook(
 }
 
 test "parse timeout and allow_failure from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6549,7 +6550,7 @@ test "parse timeout and allow_failure from toml" {
         \\allow_failure = true
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("build").?;
@@ -6558,6 +6559,7 @@ test "parse timeout and allow_failure from toml" {
 }
 
 test "parse toolchain from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6566,7 +6568,7 @@ test "parse toolchain from toml" {
         \\toolchain = ["node@20.11.1", "python@3.12"]
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("dev").?;
@@ -6576,6 +6578,7 @@ test "parse toolchain from toml" {
 }
 
 test "parse tags from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6588,7 +6591,7 @@ test "parse tags from toml" {
         \\tags = ["test", "ci"]
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const build_task = config.tasks.get("build").?;
@@ -6604,15 +6607,17 @@ test "parse tags from toml" {
 }
 
 test "parseToml on empty content produces an empty config" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var config = try parseToml(allocator, "");
+    var config = try parseToml(io, allocator, "");
     defer config.deinit();
 
     try std.testing.expect(config.tasks.count() == 0);
 }
 
 test "parseToml task map keys mirror each task's own name field" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6623,7 +6628,7 @@ test "parseToml task map keys mirror each task's own name field" {
         \\cmd = "zig build test"
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     var it = config.tasks.iterator();
@@ -6636,6 +6641,7 @@ test "parseToml task map keys mirror each task's own name field" {
 }
 
 test "parse simple toml config" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6648,7 +6654,7 @@ test "parse simple toml config" {
         \\deps = ["build"]
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expect(config.tasks.count() == 2);
@@ -6664,6 +6670,7 @@ test "parse simple toml config" {
 }
 
 test "parse deps_serial from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6681,7 +6688,7 @@ test "parse deps_serial from toml" {
         \\deps_serial = ["backup", "migrate", "verify"]
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const deploy = config.tasks.get("deploy").?;
@@ -6693,6 +6700,7 @@ test "parse deps_serial from toml" {
 }
 
 test "parse env from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6701,7 +6709,7 @@ test "parse env from toml" {
         \\env = { NODE_ENV = "production", DEBUG = "false" }
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("build").?;
@@ -6724,6 +6732,7 @@ test "parse env from toml" {
 }
 
 test "parse retry from toml inline table" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6732,7 +6741,7 @@ test "parse retry from toml inline table" {
         \\retry = { max = 3, delay = "5s", backoff = "exponential" }
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("deploy").?;
@@ -6742,6 +6751,7 @@ test "parse retry from toml inline table" {
 }
 
 test "parse retry with no backoff" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6750,7 +6760,7 @@ test "parse retry with no backoff" {
         \\retry = { max = 2, delay = "1s" }
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("fetch").?;
@@ -6760,6 +6770,7 @@ test "parse retry with no backoff" {
 }
 
 test "parse condition from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Use single-quoted style to avoid escape complexity: condition = "true"
@@ -6769,7 +6780,7 @@ test "parse condition from toml" {
         \\condition = "env.CI"
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("deploy").?;
@@ -6778,6 +6789,7 @@ test "parse condition from toml" {
 }
 
 test "parse workflow from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6802,7 +6814,7 @@ test "parse workflow from toml" {
         \\fail_fast = true
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(@as(usize, 2), config.tasks.count());
@@ -6826,6 +6838,7 @@ test "parse workflow from toml" {
 }
 
 test "parse profile with global env from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6836,7 +6849,7 @@ test "parse profile with global env from toml" {
         \\env = { NODE_ENV = "development", DEBUG = "true" }
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), config.profiles.count());
@@ -6861,6 +6874,7 @@ test "parse profile with global env from toml" {
 }
 
 test "parse profile with task override from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6875,7 +6889,7 @@ test "parse profile with task override from toml" {
         \\env = { RELEASE = "1" }
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const prof = config.profiles.get("ci").?;
@@ -6893,6 +6907,7 @@ test "parse profile with task override from toml" {
 }
 
 test "applyProfile: global env added to all tasks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6906,7 +6921,7 @@ test "applyProfile: global env added to all tasks" {
         \\env = { DEBUG = "1" }
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try config.applyProfile("dev");
@@ -6928,6 +6943,7 @@ test "applyProfile: global env added to all tasks" {
 }
 
 test "applyProfile: task-level cmd override" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6941,7 +6957,7 @@ test "applyProfile: task-level cmd override" {
         \\cmd = "zig build -Doptimize=ReleaseFast"
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try config.applyProfile("release");
@@ -6951,6 +6967,7 @@ test "applyProfile: task-level cmd override" {
 }
 
 test "applyProfile: error on unknown profile" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6958,7 +6975,7 @@ test "applyProfile: error on unknown profile" {
         \\cmd = "zig build"
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const result = config.applyProfile("nonexistent");
@@ -6966,6 +6983,7 @@ test "applyProfile: error on unknown profile" {
 }
 
 test "parse multiple profiles from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const toml_content =
@@ -6979,7 +6997,7 @@ test "parse multiple profiles from toml" {
         \\env = { OPTIMIZE = "true" }
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(@as(usize, 2), config.profiles.count());
@@ -6988,31 +7006,34 @@ test "parse multiple profiles from toml" {
 }
 
 test "parse max_concurrent from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
         \\cmd = "make"
         \\max_concurrent = 3
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     const task = config.tasks.get("build").?;
     try std.testing.expectEqual(@as(u32, 3), task.max_concurrent);
 }
 
 test "max_concurrent defaults to 0" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
         \\cmd = "make"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     const task = config.tasks.get("build").?;
     try std.testing.expectEqual(@as(u32, 0), task.max_concurrent);
 }
 
 test "parse workspace section from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
@@ -7022,7 +7043,7 @@ test "parse workspace section from toml" {
         \\members = ["packages/*", "apps/*"]
         \\ignore = ["**/node_modules"]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expect(config.workspace != null);
@@ -7035,17 +7056,19 @@ test "parse workspace section from toml" {
 }
 
 test "workspace null when no workspace section" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
         \\cmd = "make"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expect(config.workspace == null);
 }
 
 test "parse metadata section from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.test]
@@ -7055,7 +7078,7 @@ test "parse metadata section from toml" {
         \\tags = ["app", "frontend"]
         \\dependencies = ["packages/core", "packages/utils"]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expect(config.metadata != null);
@@ -7069,42 +7092,46 @@ test "parse metadata section from toml" {
 }
 
 test "metadata null when no metadata section" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
         \\cmd = "make"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expect(config.metadata == null);
 }
 
 test "parse cache = true from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
         \\cmd = "make"
         \\cache = true
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     const task = config.tasks.get("build").?;
     try std.testing.expect(task.cache);
 }
 
 test "cache defaults to false" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
         \\cmd = "make"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     const task = config.tasks.get("build").?;
     try std.testing.expect(!task.cache);
 }
 
 test "parse local plugin from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
@@ -7113,7 +7140,7 @@ test "parse local plugin from toml" {
         \\[plugins.myplugin]
         \\source = "local:./plugins/myplugin"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
     const p = config.plugins[0];
@@ -7124,12 +7151,13 @@ test "parse local plugin from toml" {
 }
 
 test "parse registry plugin from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[plugins.docker]
         \\source = "registry:zr/docker@1.2.0"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
     const p = config.plugins[0];
@@ -7139,12 +7167,13 @@ test "parse registry plugin from toml" {
 }
 
 test "parse git plugin from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[plugins.custom]
         \\source = "git:https://github.com/user/plugin"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
     const p = config.plugins[0];
@@ -7154,13 +7183,14 @@ test "parse git plugin from toml" {
 }
 
 test "parse plugin with config inline table" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[plugins.notify]
         \\source = "local:./plugins/notify"
         \\config = { webhook_url = "https://hooks.example.com/abc", channel = "#alerts" }
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
     const p = config.plugins[0];
@@ -7177,6 +7207,7 @@ test "parse plugin with config inline table" {
 }
 
 test "multiple plugins parsed correctly" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[plugins.docker]
@@ -7185,29 +7216,31 @@ test "multiple plugins parsed correctly" {
         \\[plugins.notify]
         \\source = "local:./notify"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expectEqual(@as(usize, 2), config.plugins.len);
 }
 
 test "no plugins section gives empty plugins slice" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
         \\cmd = "make"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expectEqual(@as(usize, 0), config.plugins.len);
 }
 
 test "plugin without source is kept with empty source for validate to flag" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[plugins.broken]
         \\config = { key = "value" }
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     // Source is required, but the plugin entry is preserved (with an empty
     // source) rather than silently dropped, so `zr validate` can report it.
@@ -7216,13 +7249,14 @@ test "plugin without source is kept with empty source for validate to flag" {
 }
 
 test "parse builtin plugin from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[plugins.env]
         \\source = "builtin:env"
         \\config = { env_file = ".env" }
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
     const p = config.plugins[0];
@@ -7235,13 +7269,14 @@ test "parse builtin plugin from toml" {
 }
 
 test "parse builtin notify plugin from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[plugins.notify]
         \\source = "builtin:notify"
         \\config = { webhook_url = "https://hooks.slack.com/abc", on_failure_only = "true" }
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
     const p = config.plugins[0];
@@ -7251,13 +7286,14 @@ test "parse builtin notify plugin from toml" {
 }
 
 test "parse cache config with local only" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[cache]
         \\enabled = true
         \\local_dir = ".cache"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expect(config.cache.enabled);
     try std.testing.expect(config.cache.local_dir != null);
@@ -7266,6 +7302,7 @@ test "parse cache config with local only" {
 }
 
 test "parse cache config with S3 remote" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[cache]
@@ -7278,7 +7315,7 @@ test "parse cache config with S3 remote" {
         \\region = "us-east-1"
         \\prefix = "zr/"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expect(config.cache.enabled);
     try std.testing.expect(config.cache.local_dir != null);
@@ -7295,6 +7332,7 @@ test "parse cache config with S3 remote" {
 }
 
 test "parse cache config with HTTP remote" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[cache]
@@ -7305,7 +7343,7 @@ test "parse cache config with HTTP remote" {
         \\url = "https://cache.example.com"
         \\auth = "bearer:SECRET"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expect(config.cache.enabled);
     try std.testing.expect(config.cache.remote != null);
@@ -7318,13 +7356,14 @@ test "parse cache config with HTTP remote" {
 }
 
 test "parse versioning config" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[versioning]
         \\mode = "independent"
         \\convention = "conventional"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expect(config.versioning != null);
     const versioning = config.versioning.?;
@@ -7333,13 +7372,14 @@ test "parse versioning config" {
 }
 
 test "parse versioning config with fixed mode" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[versioning]
         \\mode = "fixed"
         \\convention = "manual"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
     try std.testing.expect(config.versioning != null);
     const versioning = config.versioning.?;
@@ -7348,6 +7388,7 @@ test "parse versioning config with fixed mode" {
 }
 
 test "parse workflow with approval and on_failure" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
@@ -7373,7 +7414,7 @@ test "parse workflow with approval and on_failure" {
         \\approval = true
         \\on_failure = "notify"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const wf = config.workflows.get("release").?;
@@ -7395,6 +7436,7 @@ test "parse workflow with approval and on_failure" {
 }
 
 test "parse workflow with anonymous stages (auto-generated names)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.clean]
@@ -7416,7 +7458,7 @@ test "parse workflow with anonymous stages (auto-generated names)" {
         \\tasks = ["build", "test"]
         \\parallel = true
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const wf = config.workflows.get("pipeline").?;
@@ -7439,6 +7481,7 @@ test "parse workflow with anonymous stages (auto-generated names)" {
 }
 
 test "parse workflow with mixed named and anonymous stages" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.clean]
@@ -7463,7 +7506,7 @@ test "parse workflow with mixed named and anonymous stages" {
         \\name = "verify"
         \\tasks = ["test"]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const wf = config.workflows.get("mixed").?;
@@ -7483,6 +7526,7 @@ test "parse workflow with mixed named and anonymous stages" {
 }
 
 test "parse workflow with only anonymous stages preserves all stages" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.a]
@@ -7505,7 +7549,7 @@ test "parse workflow with only anonymous stages preserves all stages" {
         \\[[workflows.simple.stages]]
         \\tasks = ["c"]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const wf = config.workflows.get("simple").?;
@@ -7523,6 +7567,7 @@ test "parse workflow with only anonymous stages preserves all stages" {
 }
 
 test "parse deps_if from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.lint]
@@ -7535,7 +7580,7 @@ test "parse deps_if from toml" {
         \\cmd = "echo build"
         \\deps_if = [{ task = "lint", condition = "platform.is_linux" }, { task = "test", condition = "env.CI == 'true'" }]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(@as(usize, 3), config.tasks.count());
@@ -7554,6 +7599,7 @@ test "parse deps_if from toml" {
 }
 
 test "parse deps_optional from toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.format]
@@ -7566,7 +7612,7 @@ test "parse deps_optional from toml" {
         \\cmd = "echo build"
         \\deps_optional = ["format", "lint"]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(@as(usize, 3), config.tasks.count());
@@ -7580,6 +7626,7 @@ test "parse deps_optional from toml" {
 }
 
 test "parse combined deps, deps_serial, deps_if, deps_optional" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.install]
@@ -7604,7 +7651,7 @@ test "parse combined deps, deps_serial, deps_if, deps_optional" {
         \\deps_if = [{ task = "lint", condition = "platform.is_linux" }]
         \\deps_optional = ["format", "test"]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(@as(usize, 6), config.tasks.count());
@@ -7632,6 +7679,7 @@ test "parse combined deps, deps_serial, deps_if, deps_optional" {
 }
 
 test "parse deps_if with complex condition expressions" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.deploy_staging]
@@ -7644,7 +7692,7 @@ test "parse deps_if with complex condition expressions" {
         \\cmd = "echo release"
         \\deps_if = [{ task = "deploy_staging", condition = "env.BRANCH == 'staging' && platform.is_linux" }, { task = "deploy_prod", condition = "env.BRANCH == 'main' || env.FORCE_PROD == '1'" }]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("release").?;
@@ -7658,6 +7706,7 @@ test "parse deps_if with complex condition expressions" {
 }
 
 test "empty deps_if and deps_optional arrays" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
@@ -7665,7 +7714,7 @@ test "empty deps_if and deps_optional arrays" {
         \\deps_if = []
         \\deps_optional = []
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("build").?;
@@ -7676,6 +7725,7 @@ test "empty deps_if and deps_optional arrays" {
 // These should be appended to parser.zig
 
 test "parse inline workflow stages syntax" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
@@ -7691,7 +7741,7 @@ test "parse inline workflow stages syntax" {
         \\description = "Build pipeline with inline stages"
         \\stages = [{ name = "compile", tasks = ["build", "test"] }, { name = "package", tasks = ["docker"] }]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(@as(usize, 1), config.workflows.count());
@@ -7714,6 +7764,7 @@ test "parse inline workflow stages syntax" {
 }
 
 test "parse inline workflow stages with all stage options" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.lint]
@@ -7725,7 +7776,7 @@ test "parse inline workflow stages with all stage options" {
         \\[workflows.ci]
         \\stages = [{ name = "checks", tasks = ["lint", "test"], parallel = false, fail_fast = true, condition = "platform.is_linux", approval = true, on_failure = "continue" }]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const wf = config.workflows.get("ci").?;
@@ -7741,6 +7792,7 @@ test "parse inline workflow stages with all stage options" {
 }
 
 test "parse cmd-less dependency-only task" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.lint]
@@ -7756,7 +7808,7 @@ test "parse cmd-less dependency-only task" {
         \\description = "Run all checks"
         \\deps = ["lint", "test", "build"]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(@as(usize, 4), config.tasks.count());
@@ -7772,6 +7824,7 @@ test "parse cmd-less dependency-only task" {
 }
 
 test "parse cmd-less task with deps_serial" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.install]
@@ -7784,7 +7837,7 @@ test "parse cmd-less task with deps_serial" {
         \\description = "Setup and build"
         \\deps_serial = ["install", "build"]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("setup").?;
@@ -7795,6 +7848,7 @@ test "parse cmd-less task with deps_serial" {
 }
 
 test "parse task with before hook" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
@@ -7804,7 +7858,7 @@ test "parse task with before hook" {
         \\cmd = "echo 'Starting build...'"
         \\point = "before"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("build").?;
@@ -7817,6 +7871,7 @@ test "parse task with before hook" {
 }
 
 test "parse task with multiple hooks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.deploy]
@@ -7835,7 +7890,7 @@ test "parse task with multiple hooks" {
         \\point = "failure"
         \\failure_strategy = "abort_task"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("deploy").?;
@@ -7857,6 +7912,7 @@ test "parse task with multiple hooks" {
 }
 
 test "parse task hook with working directory and env" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.test]
@@ -7868,7 +7924,7 @@ test "parse task hook with working directory and env" {
         \\working_dir = "/tmp/test"
         \\env = { TEST_ENV = "production", DEBUG = "true" }
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("test").?;
@@ -7882,6 +7938,7 @@ test "parse task hook with working directory and env" {
 }
 
 test "parse task hook with timeout and after points" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.long_task]
@@ -7896,7 +7953,7 @@ test "parse task hook with timeout and after points" {
         \\cmd = "echo 'Task completed'"
         \\point = "after"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("long_task").?;
@@ -7914,13 +7971,14 @@ test "parse task hook with timeout and after points" {
 // Remote execution tests (Phase 1.1: Config Schema Extension)
 
 test "parse task with SSH remote target (short format: user@host:port)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.deploy]
         \\cmd = "npm run deploy"
         \\remote = "user@example.com:22"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("deploy").?;
@@ -7930,13 +7988,14 @@ test "parse task with SSH remote target (short format: user@host:port)" {
 }
 
 test "parse task with SSH remote target (URI format: ssh://user@host:port)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
         \\cmd = "cargo build --release"
         \\remote = "ssh://builder@10.0.1.5:2222"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("build").?;
@@ -7946,13 +8005,14 @@ test "parse task with SSH remote target (URI format: ssh://user@host:port)" {
 }
 
 test "parse task with HTTP remote target (http://host:port)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.run-job]
         \\cmd = "python train.py"
         \\remote = "http://gpu-cluster:8080"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("run-job").?;
@@ -7962,13 +8022,14 @@ test "parse task with HTTP remote target (http://host:port)" {
 }
 
 test "parse task with HTTPS remote target (https://host:port)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.sync]
         \\cmd = "rsync -av data/"
         \\remote = "https://secure-server:9443"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("sync").?;
@@ -7977,6 +8038,7 @@ test "parse task with HTTPS remote target (https://host:port)" {
 }
 
 test "parse task with remote_cwd field" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.test-remote]
@@ -7984,7 +8046,7 @@ test "parse task with remote_cwd field" {
         \\remote = "ssh://ci@test-vm:22"
         \\remote_cwd = "/home/ci/project"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("test-remote").?;
@@ -7995,6 +8057,7 @@ test "parse task with remote_cwd field" {
 }
 
 test "parse task with remote_env field" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.deploy-prod]
@@ -8002,7 +8065,7 @@ test "parse task with remote_env field" {
         \\remote = "user@prod-server:22"
         \\remote_env = { ENVIRONMENT = "production", LOG_LEVEL = "info" }
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("deploy-prod").?;
@@ -8028,6 +8091,7 @@ test "parse task with remote_env field" {
 }
 
 test "parse task with remote_cwd and remote_env together" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.full-remote]
@@ -8036,7 +8100,7 @@ test "parse task with remote_cwd and remote_env together" {
         \\remote_cwd = "/workspace/project"
         \\remote_env = { BUILD_TYPE = "debug", JOBS = "8" }
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("full-remote").?;
@@ -8049,12 +8113,13 @@ test "parse task with remote_cwd and remote_env together" {
 }
 
 test "remote field is optional (defaults to null for local execution)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.local-task]
         \\cmd = "echo 'Running locally'"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("local-task").?;
@@ -8064,6 +8129,7 @@ test "remote field is optional (defaults to null for local execution)" {
 }
 
 test "parse task with remote and local cwd (both defined)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.hybrid]
@@ -8072,7 +8138,7 @@ test "parse task with remote and local cwd (both defined)" {
         \\cwd = "/local/path"
         \\remote_cwd = "/remote/path"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("hybrid").?;
@@ -8085,13 +8151,14 @@ test "parse task with remote and local cwd (both defined)" {
 }
 
 test "parse task with SSH URI without port defaults to 22" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.ssh-default]
         \\cmd = "ls -la"
         \\remote = "ssh://user@example.com"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("ssh-default").?;
@@ -8100,6 +8167,7 @@ test "parse task with SSH URI without port defaults to 22" {
 }
 
 test "parse task with HTTP remote and env vars set" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.http-task]
@@ -8108,7 +8176,7 @@ test "parse task with HTTP remote and env vars set" {
         \\remote_env = { JVM_OPTS = "-Xmx2g" }
         \\env = { LOCAL_VAR = "local_value" }
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("http-task").?;
@@ -8128,13 +8196,14 @@ test "parse task with HTTP remote and env vars set" {
 }
 
 test "parse task with artifacts field" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.build]
         \\cmd = "echo build"
         \\artifacts = ["dist/*.wasm", "logs/*.log"]
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("build").?;
@@ -8145,6 +8214,7 @@ test "parse task with artifacts field" {
 }
 
 test "parse [settings] section with default_profile" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[settings]
@@ -8153,7 +8223,7 @@ test "parse [settings] section with default_profile" {
         \\[tasks.hello]
         \\cmd = "echo hi"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expect(config.settings.default_profile != null);
@@ -8161,18 +8231,20 @@ test "parse [settings] section with default_profile" {
 }
 
 test "parse [settings] section without default_profile leaves it null" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.hello]
         \\cmd = "echo hi"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expect(config.settings.default_profile == null);
 }
 
 test "parse [settings] section does not break adjacent sections" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[settings]
@@ -8184,7 +8256,7 @@ test "parse [settings] section does not break adjacent sections" {
         \\[tasks.build]
         \\cmd = "make"
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqualStrings("staging", config.settings.default_profile.?);
@@ -8194,6 +8266,7 @@ test "parse [settings] section does not break adjacent sections" {
 }
 
 test "parse [settings] jobs field is stored correctly" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[settings]
@@ -8203,7 +8276,7 @@ test "parse [settings] jobs field is stored correctly" {
         \\cmd = "zig build"
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expect(config.settings.jobs != null);
@@ -8211,6 +8284,7 @@ test "parse [settings] jobs field is stored correctly" {
 }
 
 test "parse [settings] default_timeout field is stored in seconds" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[settings]
@@ -8220,7 +8294,7 @@ test "parse [settings] default_timeout field is stored in seconds" {
         \\cmd = "zig build"
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expect(config.settings.default_timeout != null);
@@ -8228,6 +8302,7 @@ test "parse [settings] default_timeout field is stored in seconds" {
 }
 
 test "parse [settings] jobs and default_timeout together" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[settings]
@@ -8236,7 +8311,7 @@ test "parse [settings] jobs and default_timeout together" {
         \\default_profile = "dev"
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(@as(u32, 2), config.settings.jobs.?);
@@ -8245,6 +8320,7 @@ test "parse [settings] jobs and default_timeout together" {
 }
 
 test "parse [settings] before_all lifecycle hook" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[settings]
@@ -8257,7 +8333,7 @@ test "parse [settings] before_all lifecycle hook" {
         \\cmd = "echo check"
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const before = config.settings.before_all orelse return error.TestUnexpectedNull;
@@ -8267,6 +8343,7 @@ test "parse [settings] before_all lifecycle hook" {
 }
 
 test "parse [settings] all lifecycle hooks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[settings]
@@ -8285,7 +8362,7 @@ test "parse [settings] all lifecycle hooks" {
         \\cmd = "echo n"
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expect(config.settings.before_all != null);
@@ -8299,6 +8376,7 @@ test "parse [settings] all lifecycle hooks" {
 }
 
 test "parse task with priority field positive value" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.critical]
@@ -8309,7 +8387,7 @@ test "parse task with priority field positive value" {
         \\cmd = "echo normal"
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const critical = config.tasks.get("critical") orelse return error.TaskNotFound;
@@ -8319,6 +8397,7 @@ test "parse task with priority field positive value" {
 }
 
 test "parse task with priority field negative value" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.low]
@@ -8326,7 +8405,7 @@ test "parse task with priority field negative value" {
         \\priority = -5
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const low = config.tasks.get("low") orelse return error.TaskNotFound;
@@ -8334,13 +8413,14 @@ test "parse task with priority field negative value" {
 }
 
 test "parse task priority defaults to 0 when not specified" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.mytask]
         \\cmd = "echo hello"
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("mytask") orelse return error.TaskNotFound;
@@ -8348,6 +8428,7 @@ test "parse task priority defaults to 0 when not specified" {
 }
 
 test "parse load_dotenv = false at root level" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\load_dotenv = false
@@ -8356,13 +8437,14 @@ test "parse load_dotenv = false at root level" {
         \\cmd = "echo test"
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(false, config.load_dotenv);
 }
 
 test "parse load_dotenv = true at root level" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\load_dotenv = true
@@ -8371,20 +8453,21 @@ test "parse load_dotenv = true at root level" {
         \\cmd = "echo test"
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(true, config.load_dotenv);
 }
 
 test "parse missing load_dotenv defaults to true" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[tasks.test]
         \\cmd = "echo test"
         \\
     ;
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     try std.testing.expectEqual(true, config.load_dotenv);
@@ -8572,7 +8655,7 @@ test "parseInlineTableField: field name longer than the internal search buffer r
     // The lookup formats "<field> =" into a fixed 128-byte stack buffer; a
     // field name near/over that bound makes bufPrint fail, and the function
     // must fall back to null rather than panicking or reading garbage.
-    const overlong_field = "f" ** 200;
+    const overlong_field = &@as([200]u8, @splat('f'));
     const inner = "cmd = \"echo hi\"";
     try std.testing.expectEqual(@as(?[]const u8, null), parseInlineTableField(inner, overlong_field));
 }
@@ -8652,7 +8735,7 @@ test "finalizeWorkflowMatrix: pending exclusion is flushed into an existing matr
         .exclude = &.{},
     };
 
-    var pending_exclusions = std.ArrayList(types.MatrixExclusion){};
+    var pending_exclusions = std.ArrayList(types.MatrixExclusion).empty;
     var current_exclusion = std.StringHashMap([]const u8).init(allocator);
     // Not consumed by an error path in this test, so no errdefer is needed.
     try current_exclusion.put(try allocator.dupe(u8, "os"), try allocator.dupe(u8, "macos"));
@@ -8680,7 +8763,7 @@ test "finalizeWorkflowMatrix: pending exclusion is discarded (and freed) when no
 
     var workflow_matrix: ?types.MatrixConfig = null;
 
-    var pending_exclusions = std.ArrayList(types.MatrixExclusion){};
+    var pending_exclusions = std.ArrayList(types.MatrixExclusion).empty;
     defer pending_exclusions.deinit(allocator);
     var current_exclusion = std.StringHashMap([]const u8).init(allocator);
     try current_exclusion.put(try allocator.dupe(u8, "os"), try allocator.dupe(u8, "linux"));
@@ -8699,7 +8782,7 @@ test "finalizeWorkflowMatrix: nothing pending and no exclusions is a no-op" {
         .dimensions = &.{},
         .exclude = &.{},
     };
-    var pending_exclusions = std.ArrayList(types.MatrixExclusion){};
+    var pending_exclusions = std.ArrayList(types.MatrixExclusion).empty;
     var current_exclusion = std.StringHashMap([]const u8).init(allocator);
 
     try finalizeWorkflowMatrix(allocator, &workflow_matrix, &pending_exclusions, &current_exclusion);
@@ -8779,7 +8862,7 @@ test "flushProfile: adds a profile with duped env, vars, description, and transf
     var config = Config.init(allocator);
     defer config.deinit();
 
-    var profile_env = std.ArrayList([2][]const u8){};
+    var profile_env = std.ArrayList([2][]const u8).empty;
     defer profile_env.deinit(allocator);
     try profile_env.append(allocator, .{ "FOO", "bar" });
 
@@ -8788,7 +8871,7 @@ test "flushProfile: adds a profile with duped env, vars, description, and transf
     const override_key = try allocator.dupe(u8, "build");
     try profile_task_overrides.put(override_key, ProfileTaskOverride{ .env = &.{} });
 
-    var profile_vars = std.ArrayList([2][]const u8){};
+    var profile_vars = std.ArrayList([2][]const u8).empty;
     defer profile_vars.deinit(allocator);
     try profile_vars.append(allocator, .{ "STAGE", "prod" });
 
@@ -8820,11 +8903,11 @@ test "flushProfile: empty name, env, vars, and null description are valid degene
     var config = Config.init(allocator);
     defer config.deinit();
 
-    var profile_env = std.ArrayList([2][]const u8){};
+    var profile_env = std.ArrayList([2][]const u8).empty;
     defer profile_env.deinit(allocator);
     var profile_task_overrides = std.StringHashMap(ProfileTaskOverride).init(allocator);
     defer profile_task_overrides.deinit();
-    var profile_vars = std.ArrayList([2][]const u8){};
+    var profile_vars = std.ArrayList([2][]const u8).empty;
     defer profile_vars.deinit(allocator);
 
     try flushProfile(
@@ -8850,19 +8933,19 @@ test "flushCurrentTemplate: null cmd is skipped without adding a template" {
     var config = Config.init(allocator);
     defer config.deinit();
 
-    var deps = std.ArrayList([]const u8){};
+    var deps = std.ArrayList([]const u8).empty;
     defer deps.deinit(allocator);
-    var deps_serial = std.ArrayList([]const u8){};
+    var deps_serial = std.ArrayList([]const u8).empty;
     defer deps_serial.deinit(allocator);
-    var env = std.ArrayList([2][]const u8){};
+    var env = std.ArrayList([2][]const u8).empty;
     defer env.deinit(allocator);
-    var toolchain = std.ArrayList([]const u8){};
+    var toolchain = std.ArrayList([]const u8).empty;
     defer toolchain.deinit(allocator);
-    var params = std.ArrayList([]const u8){};
+    var params = std.ArrayList([]const u8).empty;
     defer params.deinit(allocator);
-    var retry_on_codes = std.ArrayList(u8){};
+    var retry_on_codes = std.ArrayList(u8).empty;
     defer retry_on_codes.deinit(allocator);
-    var retry_on_patterns = std.ArrayList([]const u8){};
+    var retry_on_patterns = std.ArrayList([]const u8).empty;
     defer retry_on_patterns.deinit(allocator);
 
     try flushCurrentTemplate(
@@ -8902,24 +8985,24 @@ test "flushCurrentTemplate: adds a template with every owned slice duped" {
     var config = Config.init(allocator);
     defer config.deinit();
 
-    var deps = std.ArrayList([]const u8){};
+    var deps = std.ArrayList([]const u8).empty;
     defer deps.deinit(allocator);
     try deps.append(allocator, "build");
-    var deps_serial = std.ArrayList([]const u8){};
+    var deps_serial = std.ArrayList([]const u8).empty;
     defer deps_serial.deinit(allocator);
     try deps_serial.append(allocator, "lint");
-    var env = std.ArrayList([2][]const u8){};
+    var env = std.ArrayList([2][]const u8).empty;
     defer env.deinit(allocator);
     try env.append(allocator, .{ "FOO", "bar" });
-    var toolchain = std.ArrayList([]const u8){};
+    var toolchain = std.ArrayList([]const u8).empty;
     defer toolchain.deinit(allocator);
     try toolchain.append(allocator, "zig");
-    var params = std.ArrayList([]const u8){};
+    var params = std.ArrayList([]const u8).empty;
     defer params.deinit(allocator);
     try params.append(allocator, "target");
-    var retry_on_codes = std.ArrayList(u8){};
+    var retry_on_codes = std.ArrayList(u8).empty;
     defer retry_on_codes.deinit(allocator);
-    var retry_on_patterns = std.ArrayList([]const u8){};
+    var retry_on_patterns = std.ArrayList([]const u8).empty;
     defer retry_on_patterns.deinit(allocator);
 
     try flushCurrentTemplate(
@@ -8965,6 +9048,7 @@ test "flushCurrentTemplate: adds a template with every owned slice duped" {
 }
 
 test "parseToml: task inherits advanced retry fields from its template" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const toml_content =
         \\[templates.retrying]
@@ -8975,7 +9059,7 @@ test "parseToml: task inherits advanced retry fields from its template" {
         \\template = "retrying"
     ;
 
-    var config = try parseToml(allocator, toml_content);
+    var config = try parseToml(io, allocator, toml_content);
     defer config.deinit();
 
     const task = config.tasks.get("build").?;
@@ -9004,9 +9088,9 @@ test "parseToml: task inherits advanced retry fields from its template" {
 
 test "flushCurrentHook: null cmd or null point is skipped without appending a hook" {
     const allocator = std.testing.allocator;
-    var hooks = std.ArrayList(types.TaskHook){};
+    var hooks = std.ArrayList(types.TaskHook).empty;
     defer hooks.deinit(allocator);
-    var env = std.ArrayList([2][]const u8){};
+    var env = std.ArrayList([2][]const u8).empty;
     defer env.deinit(allocator);
 
     try flushCurrentHook(allocator, &hooks, null, "before", null, null, &env);
@@ -9016,9 +9100,9 @@ test "flushCurrentHook: null cmd or null point is skipped without appending a ho
 
 test "flushCurrentHook: an unrecognized point string is skipped without appending a hook" {
     const allocator = std.testing.allocator;
-    var hooks = std.ArrayList(types.TaskHook){};
+    var hooks = std.ArrayList(types.TaskHook).empty;
     defer hooks.deinit(allocator);
-    var env = std.ArrayList([2][]const u8){};
+    var env = std.ArrayList([2][]const u8).empty;
     defer env.deinit(allocator);
 
     try flushCurrentHook(allocator, &hooks, "echo hi", "midway", null, null, &env);
@@ -9027,12 +9111,12 @@ test "flushCurrentHook: an unrecognized point string is skipped without appendin
 
 test "flushCurrentHook: appends a hook with duped cmd, env, and default failure strategy" {
     const allocator = std.testing.allocator;
-    var hooks = std.ArrayList(types.TaskHook){};
+    var hooks = std.ArrayList(types.TaskHook).empty;
     defer {
         for (hooks.items) |*h| h.deinit(allocator);
         hooks.deinit(allocator);
     }
-    var env = std.ArrayList([2][]const u8){};
+    var env = std.ArrayList([2][]const u8).empty;
     defer env.deinit(allocator);
     try env.append(allocator, .{ "FOO", "bar" });
 
@@ -9049,12 +9133,12 @@ test "flushCurrentHook: appends a hook with duped cmd, env, and default failure 
 
 test "flushCurrentHook: 'abort_task' failure strategy is parsed from a matching string" {
     const allocator = std.testing.allocator;
-    var hooks = std.ArrayList(types.TaskHook){};
+    var hooks = std.ArrayList(types.TaskHook).empty;
     defer {
         for (hooks.items) |*h| h.deinit(allocator);
         hooks.deinit(allocator);
     }
-    var env = std.ArrayList([2][]const u8){};
+    var env = std.ArrayList([2][]const u8).empty;
     defer env.deinit(allocator);
 
     try flushCurrentHook(allocator, &hooks, "echo hi", "failure", "abort_task", null, &env);

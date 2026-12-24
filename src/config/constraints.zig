@@ -47,7 +47,7 @@ pub fn validateConstraints(
     config: *const Config,
     projects: []const ProjectInfo,
 ) !ValidationResult {
-    var violations = std.ArrayList(Violation){};
+    var violations = std.ArrayList(Violation).empty;
     errdefer {
         for (violations.items) |*v| {
             allocator.free(v.from);
@@ -122,7 +122,7 @@ fn checkCircularDependencies(
     }
 
     for (projects) |proj| {
-        var deps = std.ArrayList([]const u8){};
+        var deps = std.ArrayList([]const u8).empty;
         for (proj.dependencies) |dep| {
             try deps.append(allocator, dep);
         }

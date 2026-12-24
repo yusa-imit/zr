@@ -131,9 +131,12 @@ pub fn cmdShellHook(
     use_color: bool,
 ) !u8 {
     if (shell_name.len == 0) {
-        try color.printError(err_writer, use_color,
+        try color.printError(
+            err_writer,
+            use_color,
             "shell-hook: shell type required\n\n  Usage: zr shell-hook <shell>\n  Supported shells: bash, zsh, fish\n",
-            .{});
+            .{},
+        );
         return 1;
     }
 
@@ -190,20 +193,20 @@ test "shell_hook: parseShellType is case-sensitive" {
 
 test "shell_hook: generateBashHook produces non-empty output" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateBashHook(allocator, output.writer(allocator));
-    try std.testing.expect(output.items.len > 0);
+    try generateBashHook(allocator, &output.writer);
+    try std.testing.expect(output.written().len > 0);
 }
 
 test "shell_hook: generateBashHook contains bash-specific syntax" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateBashHook(allocator, output.writer(allocator));
-    const code = output.items;
+    try generateBashHook(allocator, &output.writer);
+    const code = output.written();
 
     // Check for bash-specific keywords
     try std.testing.expect(std.mem.indexOf(u8, code, "PROMPT_COMMAND") != null);
@@ -213,20 +216,20 @@ test "shell_hook: generateBashHook contains bash-specific syntax" {
 
 test "shell_hook: generateZshHook produces non-empty output" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateZshHook(allocator, output.writer(allocator));
-    try std.testing.expect(output.items.len > 0);
+    try generateZshHook(allocator, &output.writer);
+    try std.testing.expect(output.written().len > 0);
 }
 
 test "shell_hook: generateZshHook contains zsh-specific syntax" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateZshHook(allocator, output.writer(allocator));
-    const code = output.items;
+    try generateZshHook(allocator, &output.writer);
+    const code = output.written();
 
     // Check for zsh-specific keywords
     try std.testing.expect(std.mem.indexOf(u8, code, "autoload") != null);
@@ -237,20 +240,20 @@ test "shell_hook: generateZshHook contains zsh-specific syntax" {
 
 test "shell_hook: generateFishHook produces non-empty output" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateFishHook(allocator, output.writer(allocator));
-    try std.testing.expect(output.items.len > 0);
+    try generateFishHook(allocator, &output.writer);
+    try std.testing.expect(output.written().len > 0);
 }
 
 test "shell_hook: generateFishHook contains fish-specific syntax" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateFishHook(allocator, output.writer(allocator));
-    const code = output.items;
+    try generateFishHook(allocator, &output.writer);
+    const code = output.written();
 
     // Check for fish-specific keywords
     try std.testing.expect(std.mem.indexOf(u8, code, "function") != null);
@@ -262,48 +265,48 @@ test "shell_hook: generateFishHook contains fish-specific syntax" {
 test "shell_hook: all shells reference ZR_HOOK_CACHE_DIR environment variable" {
     const allocator = std.testing.allocator;
 
-    var bash_output = std.ArrayList(u8){};
-    defer bash_output.deinit(allocator);
-    try generateBashHook(allocator, bash_output.writer(allocator));
-    try std.testing.expect(std.mem.indexOf(u8, bash_output.items, "ZR_HOOK_CACHE_DIR") != null);
+    var bash_output: std.Io.Writer.Allocating = .init(allocator);
+    defer bash_output.deinit();
+    try generateBashHook(allocator, &bash_output.writer);
+    try std.testing.expect(std.mem.indexOf(u8, bash_output.written(), "ZR_HOOK_CACHE_DIR") != null);
 
-    var zsh_output = std.ArrayList(u8){};
-    defer zsh_output.deinit(allocator);
-    try generateZshHook(allocator, zsh_output.writer(allocator));
-    try std.testing.expect(std.mem.indexOf(u8, zsh_output.items, "ZR_HOOK_CACHE_DIR") != null);
+    var zsh_output: std.Io.Writer.Allocating = .init(allocator);
+    defer zsh_output.deinit();
+    try generateZshHook(allocator, &zsh_output.writer);
+    try std.testing.expect(std.mem.indexOf(u8, zsh_output.written(), "ZR_HOOK_CACHE_DIR") != null);
 
-    var fish_output = std.ArrayList(u8){};
-    defer fish_output.deinit(allocator);
-    try generateFishHook(allocator, fish_output.writer(allocator));
-    try std.testing.expect(std.mem.indexOf(u8, fish_output.items, "ZR_HOOK_CACHE_DIR") != null);
+    var fish_output: std.Io.Writer.Allocating = .init(allocator);
+    defer fish_output.deinit();
+    try generateFishHook(allocator, &fish_output.writer);
+    try std.testing.expect(std.mem.indexOf(u8, fish_output.written(), "ZR_HOOK_CACHE_DIR") != null);
 }
 
 test "shell_hook: all shells look for zr.toml" {
     const allocator = std.testing.allocator;
 
-    var bash_output = std.ArrayList(u8){};
-    defer bash_output.deinit(allocator);
-    try generateBashHook(allocator, bash_output.writer(allocator));
-    try std.testing.expect(std.mem.indexOf(u8, bash_output.items, "zr.toml") != null);
+    var bash_output: std.Io.Writer.Allocating = .init(allocator);
+    defer bash_output.deinit();
+    try generateBashHook(allocator, &bash_output.writer);
+    try std.testing.expect(std.mem.indexOf(u8, bash_output.written(), "zr.toml") != null);
 
-    var zsh_output = std.ArrayList(u8){};
-    defer zsh_output.deinit(allocator);
-    try generateZshHook(allocator, zsh_output.writer(allocator));
-    try std.testing.expect(std.mem.indexOf(u8, zsh_output.items, "zr.toml") != null);
+    var zsh_output: std.Io.Writer.Allocating = .init(allocator);
+    defer zsh_output.deinit();
+    try generateZshHook(allocator, &zsh_output.writer);
+    try std.testing.expect(std.mem.indexOf(u8, zsh_output.written(), "zr.toml") != null);
 
-    var fish_output = std.ArrayList(u8){};
-    defer fish_output.deinit(allocator);
-    try generateFishHook(allocator, fish_output.writer(allocator));
-    try std.testing.expect(std.mem.indexOf(u8, fish_output.items, "zr.toml") != null);
+    var fish_output: std.Io.Writer.Allocating = .init(allocator);
+    defer fish_output.deinit();
+    try generateFishHook(allocator, &fish_output.writer);
+    try std.testing.expect(std.mem.indexOf(u8, fish_output.written(), "zr.toml") != null);
 }
 
 test "shell_hook: bash hook traverses parent directories" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateBashHook(allocator, output.writer(allocator));
-    const code = output.items;
+    try generateBashHook(allocator, &output.writer);
+    const code = output.written();
 
     // Check for loop that traverses directories
     try std.testing.expect(std.mem.indexOf(u8, code, "while") != null);
@@ -312,11 +315,11 @@ test "shell_hook: bash hook traverses parent directories" {
 
 test "shell_hook: zsh hook traverses parent directories" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateZshHook(allocator, output.writer(allocator));
-    const code = output.items;
+    try generateZshHook(allocator, &output.writer);
+    const code = output.written();
 
     // Check for loop that traverses directories
     try std.testing.expect(std.mem.indexOf(u8, code, "while") != null);
@@ -325,11 +328,11 @@ test "shell_hook: zsh hook traverses parent directories" {
 
 test "shell_hook: fish hook traverses parent directories" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateFishHook(allocator, output.writer(allocator));
-    const code = output.items;
+    try generateFishHook(allocator, &output.writer);
+    const code = output.written();
 
     // Check for loop that traverses directories
     try std.testing.expect(std.mem.indexOf(u8, code, "while") != null);
@@ -338,11 +341,11 @@ test "shell_hook: fish hook traverses parent directories" {
 
 test "shell_hook: bash hook installs via PROMPT_COMMAND" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateBashHook(allocator, output.writer(allocator));
-    const code = output.items;
+    try generateBashHook(allocator, &output.writer);
+    const code = output.written();
 
     // Verify bash installs the hook using PROMPT_COMMAND mechanism
     try std.testing.expect(std.mem.indexOf(u8, code, "PROMPT_COMMAND") != null);
@@ -351,11 +354,11 @@ test "shell_hook: bash hook installs via PROMPT_COMMAND" {
 
 test "shell_hook: zsh hook uses add-zsh-hook" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateZshHook(allocator, output.writer(allocator));
-    const code = output.items;
+    try generateZshHook(allocator, &output.writer);
+    const code = output.written();
 
     // Verify zsh uses add-zsh-hook for chpwd
     try std.testing.expect(std.mem.indexOf(u8, code, "add-zsh-hook") != null);
@@ -364,11 +367,11 @@ test "shell_hook: zsh hook uses add-zsh-hook" {
 
 test "shell_hook: fish hook uses fish_postexec" {
     const allocator = std.testing.allocator;
-    var output = std.ArrayList(u8){};
-    defer output.deinit(allocator);
+    var output: std.Io.Writer.Allocating = .init(allocator);
+    defer output.deinit();
 
-    try generateFishHook(allocator, output.writer(allocator));
-    const code = output.items;
+    try generateFishHook(allocator, &output.writer);
+    const code = output.written();
 
     // Verify fish uses fish_postexec for PWD changes
     try std.testing.expect(std.mem.indexOf(u8, code, "fish_postexec") != null);

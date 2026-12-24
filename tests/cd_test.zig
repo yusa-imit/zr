@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 
 test "cd: requires member argument" {
@@ -14,7 +15,7 @@ test "cd: fails without zr.toml" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "cd", "member1" }, tmp_path);
@@ -28,12 +29,12 @@ test "cd: fails without workspace config" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[task.build]
         \\script = "echo build"
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "cd", "member1" }, tmp_path);
@@ -47,18 +48,18 @@ test "cd: returns member path on success" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages/*"]
     });
 
-    try tmp.dir.makePath("packages/member1");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/member1/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/member1");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/member1/zr.toml", .data =
         \\[task.test]
         \\script = "echo test"
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "cd", "member1" }, tmp_path);
@@ -73,18 +74,18 @@ test "cd: fails for nonexistent member" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages/*"]
     });
 
-    try tmp.dir.makePath("packages/member1");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/member1/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/member1");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/member1/zr.toml", .data =
         \\[task.test]
         \\script = "echo test"
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "cd", "nonexistent" }, tmp_path);
@@ -97,18 +98,18 @@ test "cd: outputs path to stdout only" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages/*"]
     });
 
-    try tmp.dir.makePath("packages/member1");
-    try tmp.dir.writeFile(.{ .sub_path = "packages/member1/zr.toml", .data =
+    try tmp.dir.createDirPath(io, "packages/member1");
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/member1/zr.toml", .data =
         \\[task.test]
         \\script = "echo test"
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "cd", "member1" }, tmp_path);
@@ -123,12 +124,12 @@ test "cd: fails for empty workspace members" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages/*"]
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     var result = try helpers.runZr(std.testing.allocator, &.{ "cd", "member1" }, tmp_path);
@@ -141,20 +142,20 @@ test "cd: ignores directories without zr.toml" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workspace]
         \\members = ["packages/*"]
     });
 
-    try tmp.dir.makePath("packages/valid");
-    try tmp.dir.makePath("packages/invalid");
+    try tmp.dir.createDirPath(io, "packages/valid");
+    try tmp.dir.createDirPath(io, "packages/invalid");
 
-    try tmp.dir.writeFile(.{ .sub_path = "packages/valid/zr.toml", .data =
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/valid/zr.toml", .data =
         \\[task.test]
         \\script = "echo test"
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(std.testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
     defer std.testing.allocator.free(tmp_path);
 
     // Should find valid

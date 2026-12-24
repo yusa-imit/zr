@@ -22,17 +22,19 @@ pub const ExportOptions = struct {
 
 /// Export a single ResourceMetrics sample to a writer
 pub fn exportMetrics(
+    io: std.Io,
     allocator: Allocator,
     metrics: []const ResourceMetrics,
     options: ExportOptions,
 ) !void {
     const output_file = if (options.output_path) |path|
-        try std.fs.cwd().createFile(path, .{})
+        try std.Io.Dir.cwd().createFile(io, path, .{})
     else
-        std.fs.File.stdout();
-    defer if (options.output_path != null) output_file.close();
+        std.Io.File.stdout();
+    defer if (options.output_path != null) output_file.close(io);
 
-    const writer = output_file.deprecatedWriter();
+    var file_writer = output_file.writerStreaming(io, &.{});
+    const writer = &file_writer.interface;
 
     switch (options.format) {
         .json => try exportJson(allocator, metrics, writer, options.pretty_json),
@@ -42,6 +44,7 @@ pub fn exportMetrics(
 
 /// Export windowed metrics (5min/1hr/24hr) to a file
 pub fn exportWindowedMetrics(
+    io: std.Io,
     allocator: Allocator,
     five_min: ?WindowedMetrics,
     one_hour: ?WindowedMetrics,
@@ -49,12 +52,13 @@ pub fn exportWindowedMetrics(
     options: ExportOptions,
 ) !void {
     const output_file = if (options.output_path) |path|
-        try std.fs.cwd().createFile(path, .{})
+        try std.Io.Dir.cwd().createFile(io, path, .{})
     else
-        std.fs.File.stdout();
-    defer if (options.output_path != null) output_file.close();
+        std.Io.File.stdout();
+    defer if (options.output_path != null) output_file.close(io);
 
-    const writer = output_file.deprecatedWriter();
+    var file_writer = output_file.writerStreaming(io, &.{});
+    const writer = &file_writer.interface;
 
     switch (options.format) {
         .json => try exportWindowedJson(allocator, five_min, one_hour, twenty_four_hr, writer, options.pretty_json),
@@ -302,11 +306,11 @@ test "exportMetrics JSON pretty" {
     };
 
     var buf: [4096]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
+    var stream: std.Io.Writer = .fixed(&buf);
 
-    try exportJson(std.testing.allocator, &metrics, stream.writer(), true);
+    try exportJson(std.testing.allocator, &metrics, &stream, true);
 
-    const output = stream.getWritten();
+    const output = stream.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "\"timestamp_ms\": 1000") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "\"peak_memory_bytes\": 1048576") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "\"avg_cpu_percent\": 25.50") != null);
@@ -325,11 +329,11 @@ test "exportMetrics JSON compact" {
     };
 
     var buf: [4096]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
+    var stream: std.Io.Writer = .fixed(&buf);
 
-    try exportJson(std.testing.allocator, &metrics, stream.writer(), false);
+    try exportJson(std.testing.allocator, &metrics, &stream, false);
 
-    const output = stream.getWritten();
+    const output = stream.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "\"timestamp_ms\":1000") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "\n") != null); // Has final newline
     try std.testing.expect(std.mem.count(u8, output, "\n") == 1); // Only one newline at end
@@ -358,11 +362,11 @@ test "exportMetrics CSV" {
     };
 
     var buf: [4096]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
+    var stream: std.Io.Writer = .fixed(&buf);
 
-    try exportCsv(&metrics, stream.writer());
+    try exportCsv(&metrics, &stream);
 
-    const output = stream.getWritten();
+    const output = stream.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "timestamp_ms,peak_memory_bytes") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "1000,1048576,25.50,100,524288,262144,262144") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "2000,2097152,50.00,200,,,") != null);
@@ -381,11 +385,11 @@ test "exportWindowedMetrics JSON pretty" {
     };
 
     var buf: [4096]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
+    var stream: std.Io.Writer = .fixed(&buf);
 
-    try exportWindowedJson(std.testing.allocator, five_min, null, null, stream.writer(), true);
+    try exportWindowedJson(std.testing.allocator, five_min, null, null, &stream, true);
 
-    const output = stream.getWritten();
+    const output = stream.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "\"five_minutes\"") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "\"avg_memory_bytes\": 1048576") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "\"one_hour\": null") != null);
@@ -415,11 +419,11 @@ test "exportWindowedMetrics CSV" {
     };
 
     var buf: [4096]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
+    var stream: std.Io.Writer = .fixed(&buf);
 
-    try exportWindowedCsv(five_min, one_hour, null, stream.writer());
+    try exportWindowedCsv(five_min, one_hour, null, &stream);
 
-    const output = stream.getWritten();
+    const output = stream.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "window,avg_memory_bytes") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "five_minutes,1048576,2097152,30.00,60.00") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "one_hour,1572864,3145728,40.00,80.00") != null);

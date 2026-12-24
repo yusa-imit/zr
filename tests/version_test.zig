@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 
@@ -25,11 +26,11 @@ test "716: version shows current version" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = VERSION_TOML });
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = PACKAGE_JSON });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = VERSION_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = PACKAGE_JSON });
 
     var result = try runZr(allocator, &.{"version"}, tmp_path);
     defer result.deinit();
@@ -44,11 +45,11 @@ test "717: version bumps patch" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = VERSION_TOML });
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = PACKAGE_JSON });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = VERSION_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = PACKAGE_JSON });
 
     var result = try runZr(allocator, &.{ "version", "--bump", "patch" }, tmp_path);
     defer result.deinit();
@@ -57,7 +58,7 @@ test "717: version bumps patch" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "1.2.3 → 1.2.4") != null);
 
     // Verify package.json was updated
-    const content = try tmp.dir.readFileAlloc(allocator, "package.json", 1024);
+    const content = try tmp.dir.readFileAlloc(io, "package.json", allocator, .limited(1024));
     defer allocator.free(content);
     try std.testing.expect(std.mem.indexOf(u8, content, "\"version\": \"1.2.4\"") != null);
 }
@@ -67,11 +68,11 @@ test "718: version bumps minor" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = VERSION_TOML });
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = PACKAGE_JSON });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = VERSION_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = PACKAGE_JSON });
 
     var result = try runZr(allocator, &.{ "version", "--bump", "minor" }, tmp_path);
     defer result.deinit();
@@ -79,7 +80,7 @@ test "718: version bumps minor" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "1.2.3 → 1.3.0") != null);
 
-    const content = try tmp.dir.readFileAlloc(allocator, "package.json", 1024);
+    const content = try tmp.dir.readFileAlloc(io, "package.json", allocator, .limited(1024));
     defer allocator.free(content);
     try std.testing.expect(std.mem.indexOf(u8, content, "\"version\": \"1.3.0\"") != null);
 }
@@ -89,11 +90,11 @@ test "719: version bumps major" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = VERSION_TOML });
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = PACKAGE_JSON });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = VERSION_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = PACKAGE_JSON });
 
     var result = try runZr(allocator, &.{ "version", "--bump", "major" }, tmp_path);
     defer result.deinit();
@@ -101,7 +102,7 @@ test "719: version bumps major" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "1.2.3 → 2.0.0") != null);
 
-    const content = try tmp.dir.readFileAlloc(allocator, "package.json", 1024);
+    const content = try tmp.dir.readFileAlloc(io, "package.json", allocator, .limited(1024));
     defer allocator.free(content);
     try std.testing.expect(std.mem.indexOf(u8, content, "\"version\": \"2.0.0\"") != null);
 }
@@ -111,11 +112,11 @@ test "720: version fails without versioning section" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const no_version_toml = "[tasks.test]\ncmd = \"echo test\"\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = no_version_toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = no_version_toml });
 
     var result = try runZr(allocator, &.{"version"}, tmp_path);
     defer result.deinit();
@@ -129,10 +130,10 @@ test "721: version fails without package.json" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = VERSION_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = VERSION_TOML });
 
     var result = try runZr(allocator, &.{"version"}, tmp_path);
     defer result.deinit();
@@ -146,11 +147,11 @@ test "722: version uses custom package path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = VERSION_TOML });
-    try tmp.dir.writeFile(.{ .sub_path = "custom.json", .data = PACKAGE_JSON });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = VERSION_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "custom.json", .data = PACKAGE_JSON });
 
     var result = try runZr(allocator, &.{ "version", "--package", "custom.json" }, tmp_path);
     defer result.deinit();
@@ -164,11 +165,11 @@ test "723: version rejects invalid bump type" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = VERSION_TOML });
-    try tmp.dir.writeFile(.{ .sub_path = "package.json", .data = PACKAGE_JSON });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = VERSION_TOML });
+    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = PACKAGE_JSON });
 
     var result = try runZr(allocator, &.{ "version", "--bump", "invalid" }, tmp_path);
     defer result.deinit();

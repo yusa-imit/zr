@@ -6,6 +6,8 @@
 //! Allocation: output buffers grow on the caller's `allocator` and are freed by the caller.
 
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
+const subprocess = @import("../util/subprocess.zig");
 const types = @import("../config/types.zig");
 
 pub const RemoteExecutorError = error{
@@ -105,10 +107,11 @@ pub const SSHExecutor = struct {
     /// Returns owned RemoteTaskResult.
     pub fn execute(
         self: *SSHExecutor,
+        io: std.Io,
         target: RemoteTarget,
         task: types.Task,
     ) !RemoteTaskResult {
-        const start_time = std.time.nanoTimestamp();
+        const start_time = std.Io.Timestamp.now(io, .real).toNanoseconds();
 
         // Extract SSH target info
         const ssh_target = switch (target) {
@@ -118,7 +121,7 @@ pub const SSHExecutor = struct {
 
         // Build the remote command with environment variables and working directory
         // Build environment variable prefix: KEY1=VALUE1 KEY2=VALUE2 ...
-        var env_prefix: std.ArrayListUnmanaged(u8) = .{};
+        var env_prefix: std.ArrayListUnmanaged(u8) = .empty;
         defer env_prefix.deinit(self.allocator);
 
         for (task.env) |pair| {
@@ -129,10 +132,10 @@ pub const SSHExecutor = struct {
         }
 
         // Build final SSH command
-        var full_cmd: std.ArrayListUnmanaged(u8) = .{};
-        defer full_cmd.deinit(self.allocator);
+        var full_cmd: std.Io.Writer.Allocating = .init(self.allocator);
+        defer full_cmd.deinit();
 
-        var writer = full_cmd.writer(self.allocator);
+        const writer = &full_cmd.writer;
         // ssh -o ConnectTimeout=T -p PORT USER@HOST 'cd CWD && CMD'
         const timeout_sec = @max(1, self.config.ssh_timeout_ms / 1000);
         try writer.print("ssh -o ConnectTimeout={d} -o BatchMode=yes -p {d} {s}@{s} '", .{ timeout_sec, ssh_target.port, ssh_target.user, ssh_target.host });
@@ -152,34 +155,35 @@ pub const SSHExecutor = struct {
         try writer.writeAll("'");
 
         // Execute SSH command
-        const cmd_str = full_cmd.items;
+        const cmd_str = full_cmd.written();
 
         // Use shell to execute the ssh command
-        var child = std.process.Child.init(&.{ "/bin/sh", "-c", cmd_str }, self.allocator);
 
         // Set up pipes for stdout and stderr
-        child.stdout_behavior = .Pipe;
-        child.stderr_behavior = .Pipe;
 
-        try child.spawn();
+        var child = try subprocess.spawn(io, self.allocator, .{
+            .argv = &.{ "/bin/sh", "-c", cmd_str },
+            .stdout = .pipe,
+            .stderr = .pipe,
+        });
 
         // Read stdout and stderr
-        var stdout_list: std.ArrayListUnmanaged(u8) = .{};
+        var stdout_list: std.ArrayListUnmanaged(u8) = .empty;
         defer stdout_list.deinit(self.allocator);
-        var stderr_list: std.ArrayListUnmanaged(u8) = .{};
+        var stderr_list: std.ArrayListUnmanaged(u8) = .empty;
         defer stderr_list.deinit(self.allocator);
 
-        try collectPipes(self.allocator, &child, &stdout_list, &stderr_list);
+        try collectPipes(io, self.allocator, &child, &stdout_list, &stderr_list);
 
         // Wait for process to finish
-        const term = try child.wait();
+        const term = try child.wait(io);
 
-        const end_time = std.time.nanoTimestamp();
+        const end_time = std.Io.Timestamp.now(io, .real).toNanoseconds();
         const duration_ms: u64 = @intCast(@divTrunc(@max(end_time, start_time) - start_time, 1_000_000));
 
         // Extract exit code
         const exit_code: u8 = switch (term) {
-            .Exited => |code| code,
+            .exited => |code| code,
             else => 1,
         };
 
@@ -200,6 +204,7 @@ pub const SSHExecutor = struct {
     /// Capture stdout/stderr from remote SSH command.
     fn captureOutput(
         self: *SSHExecutor,
+        io: std.Io,
         target: RemoteTarget,
         cmd: []const u8,
     ) !struct { []const u8, []const u8 } {
@@ -209,32 +214,31 @@ pub const SSHExecutor = struct {
         };
 
         // Build SSH command: ssh -p PORT USER@HOST 'CMD'
-        var full_cmd: std.ArrayListUnmanaged(u8) = .{};
-        defer full_cmd.deinit(self.allocator);
+        var full_cmd: std.Io.Writer.Allocating = .init(self.allocator);
+        defer full_cmd.deinit();
 
-        var writer = full_cmd.writer(self.allocator);
+        const writer = &full_cmd.writer;
         const timeout_sec = @max(1, self.config.ssh_timeout_ms / 1000);
         try writer.print("ssh -o ConnectTimeout={d} -o BatchMode=yes -p {d} {s}@{s} '{s}'", .{ timeout_sec, ssh_target.port, ssh_target.user, ssh_target.host, cmd });
 
-        var child = std.process.Child.init(&.{ "/bin/sh", "-c", full_cmd.items }, self.allocator);
+        var child = try subprocess.spawn(io, self.allocator, .{
+            .argv = &.{ "/bin/sh", "-c", full_cmd.written() },
+            .stdout = .pipe,
+            .stderr = .pipe,
+        });
 
-        child.stdout_behavior = .Pipe;
-        child.stderr_behavior = .Pipe;
-
-        try child.spawn();
-
-        var stdout_list: std.ArrayListUnmanaged(u8) = .{};
+        var stdout_list: std.ArrayListUnmanaged(u8) = .empty;
         errdefer stdout_list.deinit(self.allocator);
-        var stderr_list: std.ArrayListUnmanaged(u8) = .{};
+        var stderr_list: std.ArrayListUnmanaged(u8) = .empty;
         errdefer stderr_list.deinit(self.allocator);
 
-        try collectPipes(self.allocator, &child, &stdout_list, &stderr_list);
+        try collectPipes(io, self.allocator, &child, &stdout_list, &stderr_list);
 
-        const term = try child.wait();
+        const term = try child.wait(io);
 
         // Check for SSH connection failure (exit code 255)
         const exit_code: u8 = switch (term) {
-            .Exited => |code| code,
+            .exited => |code| code,
             else => 1,
         };
 
@@ -440,10 +444,10 @@ pub const RemoteExecutor = struct {
         self: *RemoteExecutor,
         task: types.Task,
     ) !SerializedTask {
-        var json_list: std.ArrayListUnmanaged(u8) = .{};
-        defer json_list.deinit(self.allocator);
+        var json_list: std.Io.Writer.Allocating = .init(self.allocator);
+        defer json_list.deinit();
 
-        var writer = json_list.writer(self.allocator);
+        const writer = &json_list.writer;
 
         // Start JSON object
         try writer.writeAll("{");
@@ -482,7 +486,7 @@ pub const RemoteExecutor = struct {
         try writer.writeAll("}");
 
         return SerializedTask{
-            .json = try self.allocator.dupe(u8, json_list.items),
+            .json = try self.allocator.dupe(u8, json_list.written()),
         };
     }
 
@@ -523,7 +527,7 @@ pub const RemoteExecutor = struct {
         }
 
         // Extract environment variables
-        var env: std.ArrayListUnmanaged([2][]const u8) = .{};
+        var env: std.ArrayListUnmanaged([2][]const u8) = .empty;
         errdefer {
             for (env.items) |pair| {
                 self.allocator.free(pair[0]);
@@ -577,22 +581,25 @@ const read_chunk_size = 4096;
 /// `output_bytes_max`. On any error the child is killed and reaped here, so the caller must not
 /// `wait()` after an error. Precondition: the child was spawned with both streams piped.
 fn collectPipes(
+    io: std.Io,
     gpa: std.mem.Allocator,
     child: *std.process.Child,
     stdout_list: *std.ArrayListUnmanaged(u8),
     stderr_list: *std.ArrayListUnmanaged(u8),
 ) RemoteExecutorError!void {
-    std.debug.assert(child.stdout_behavior == .Pipe);
-    std.debug.assert(child.stderr_behavior == .Pipe);
+    std.debug.assert(child.stdout != null);
+    std.debug.assert(child.stderr != null);
     if (child.stdout) |pipe| {
-        readBounded(pipe, gpa, stdout_list, output_bytes_max) catch |err| {
-            _ = child.kill() catch {};
+        const source: fs_util.Source = .{ .io = io, .file = pipe };
+        readBounded(source, gpa, stdout_list, output_bytes_max) catch |err| {
+            child.kill(io);
             return err;
         };
     }
     if (child.stderr) |pipe| {
-        readBounded(pipe, gpa, stderr_list, output_bytes_max) catch |err| {
-            _ = child.kill() catch {};
+        const source: fs_util.Source = .{ .io = io, .file = pipe };
+        readBounded(source, gpa, stderr_list, output_bytes_max) catch |err| {
+            child.kill(io);
             return err;
         };
     }
@@ -655,7 +662,7 @@ const FakeSource = struct {
 
 test "readBounded collects the whole stream when under the limit" {
     var source: FakeSource = .{ .data = "remote says hi\n", .chunk_size = 5 };
-    var output: std.ArrayListUnmanaged(u8) = .{};
+    var output: std.ArrayListUnmanaged(u8) = .empty;
     defer output.deinit(std.testing.allocator);
     try readBounded(&source, std.testing.allocator, &output, 64);
     try std.testing.expectEqualStrings("remote says hi\n", output.items);
@@ -663,7 +670,7 @@ test "readBounded collects the whole stream when under the limit" {
 
 test "readBounded accepts an empty stream" {
     var source: FakeSource = .{ .data = "", .chunk_size = 5 };
-    var output: std.ArrayListUnmanaged(u8) = .{};
+    var output: std.ArrayListUnmanaged(u8) = .empty;
     defer output.deinit(std.testing.allocator);
     try readBounded(&source, std.testing.allocator, &output, 64);
     try std.testing.expectEqual(@as(usize, 0), output.items.len);
@@ -671,7 +678,7 @@ test "readBounded accepts an empty stream" {
 
 test "readBounded accepts a stream of exactly the limit" {
     var source: FakeSource = .{ .data = "0123456789", .chunk_size = 3 };
-    var output: std.ArrayListUnmanaged(u8) = .{};
+    var output: std.ArrayListUnmanaged(u8) = .empty;
     defer output.deinit(std.testing.allocator);
     try readBounded(&source, std.testing.allocator, &output, 10);
     try std.testing.expectEqualStrings("0123456789", output.items);
@@ -679,7 +686,7 @@ test "readBounded accepts a stream of exactly the limit" {
 
 test "readBounded rejects a stream one byte over the limit" {
     var source: FakeSource = .{ .data = "0123456789A", .chunk_size = 3 };
-    var output: std.ArrayListUnmanaged(u8) = .{};
+    var output: std.ArrayListUnmanaged(u8) = .empty;
     defer output.deinit(std.testing.allocator);
     try std.testing.expectError(
         error.OutputTooLarge,
@@ -691,7 +698,7 @@ test "readBounded rejects a stream one byte over the limit" {
 
 test "readBounded stops an endless peer at the limit" {
     var source: FakeSource = .{ .data = "", .chunk_size = 4096, .endless = true };
-    var output: std.ArrayListUnmanaged(u8) = .{};
+    var output: std.ArrayListUnmanaged(u8) = .empty;
     defer output.deinit(std.testing.allocator);
     try std.testing.expectError(
         error.OutputTooLarge,
@@ -702,7 +709,7 @@ test "readBounded stops an endless peer at the limit" {
 
 test "readBounded reports a read error as NetworkError" {
     var source: FakeSource = .{ .data = "partial", .chunk_size = 3, .fail_after_data = true };
-    var output: std.ArrayListUnmanaged(u8) = .{};
+    var output: std.ArrayListUnmanaged(u8) = .empty;
     defer output.deinit(std.testing.allocator);
     try std.testing.expectError(
         error.NetworkError,
@@ -712,26 +719,28 @@ test "readBounded reports a read error as NetworkError" {
 }
 
 test "collectPipes reads both streams of a real child" {
+    const io = std.testing.io;
     const gpa = std.testing.allocator;
-    var child = std.process.Child.init(&.{ "/bin/sh", "-c", "echo out; echo err >&2" }, gpa);
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Pipe;
-    try child.spawn();
+    var child = try subprocess.spawn(io, gpa, .{
+        .argv = &.{ "/bin/sh", "-c", "echo out; echo err >&2" },
+        .stdout = .pipe,
+        .stderr = .pipe,
+    });
 
-    var stdout_list: std.ArrayListUnmanaged(u8) = .{};
+    var stdout_list: std.ArrayListUnmanaged(u8) = .empty;
     defer stdout_list.deinit(gpa);
 
-    var stderr_list: std.ArrayListUnmanaged(u8) = .{};
+    var stderr_list: std.ArrayListUnmanaged(u8) = .empty;
     defer stderr_list.deinit(gpa);
 
-    try collectPipes(gpa, &child, &stdout_list, &stderr_list);
-    _ = try child.wait();
+    try collectPipes(io, gpa, &child, &stdout_list, &stderr_list);
+    _ = try child.wait(io);
     try std.testing.expectEqualStrings("out\n", stdout_list.items);
     try std.testing.expectEqualStrings("err\n", stderr_list.items);
 }
 
 test "parseTarget handles SSH short format user@host:port" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -758,7 +767,7 @@ test "parseTarget handles SSH short format user@host:port" {
 }
 
 test "parseTarget handles SSH URI format ssh://user@host:port" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -785,7 +794,7 @@ test "parseTarget handles SSH URI format ssh://user@host:port" {
 }
 
 test "parseTarget handles HTTP format http://host:port" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -812,7 +821,7 @@ test "parseTarget handles HTTP format http://host:port" {
 }
 
 test "parseTarget handles HTTPS format https://host:port" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -839,7 +848,7 @@ test "parseTarget handles HTTPS format https://host:port" {
 }
 
 test "parseTarget rejects invalid format" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -851,7 +860,8 @@ test "parseTarget rejects invalid format" {
 }
 
 test "SSH executor executes task successfully" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -882,12 +892,13 @@ test "SSH executor executes task successfully" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSH executor captures stdout from remote" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -918,12 +929,13 @@ test "SSH executor captures stdout from remote" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSH executor handles connection failure" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -954,12 +966,13 @@ test "SSH executor handles connection failure" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSH executor handles timeout" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -990,12 +1003,12 @@ test "SSH executor handles timeout" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "HTTP executor makes successful POST request" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1031,7 +1044,7 @@ test "HTTP executor makes successful POST request" {
 }
 
 test "HTTP executor parses JSON response" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1047,7 +1060,7 @@ test "HTTP executor parses JSON response" {
 }
 
 test "HTTP executor handles 500 server error" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1083,7 +1096,7 @@ test "HTTP executor handles 500 server error" {
 }
 
 test "HTTP executor handles network timeout" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1119,7 +1132,7 @@ test "HTTP executor handles network timeout" {
 }
 
 test "serializeTask converts Task to JSON" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1146,7 +1159,7 @@ test "serializeTask converts Task to JSON" {
 }
 
 test "deserializeTask parses JSON back to Task" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1163,7 +1176,7 @@ test "deserializeTask parses JSON back to Task" {
 }
 
 test "remote executor routes to SSH for ssh:// URI" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1186,7 +1199,7 @@ test "remote executor routes to SSH for ssh:// URI" {
 }
 
 test "remote executor routes to HTTP for http:// URI" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1209,7 +1222,7 @@ test "remote executor routes to HTTP for http:// URI" {
 }
 
 test "parseTarget defaults SSH port to 22 when not specified" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1232,7 +1245,7 @@ test "parseTarget defaults SSH port to 22 when not specified" {
 }
 
 test "parseTarget defaults HTTP port to 80 for http scheme" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1255,7 +1268,7 @@ test "parseTarget defaults HTTP port to 80 for http scheme" {
 }
 
 test "RemoteTaskResult deinit frees stdout and stderr" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1276,7 +1289,7 @@ test "RemoteTaskResult deinit frees stdout and stderr" {
 }
 
 test "SerializedTask deinit frees JSON" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1291,7 +1304,7 @@ test "SerializedTask deinit frees JSON" {
 }
 
 test "remote executor with custom timeout config" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1314,7 +1327,8 @@ test "remote executor with custom timeout config" {
 // ============================================================================
 
 test "SSHExecutor.execute returns RemoteTaskResult with non-zero exit code" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1345,12 +1359,13 @@ test "SSHExecutor.execute returns RemoteTaskResult with non-zero exit code" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSHExecutor.execute returns result with stdout capture" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1381,13 +1396,14 @@ test "SSHExecutor.execute returns result with stdout capture" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     // Should fail because SSH connection will fail, but test verifies the expected structure
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSHExecutor.execute captures both stdout and stderr" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1418,12 +1434,13 @@ test "SSHExecutor.execute captures both stdout and stderr" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSHExecutor.execute respects timeout configuration" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1457,12 +1474,13 @@ test "SSHExecutor.execute respects timeout configuration" {
     // Verify timeout is configured
     try std.testing.expectEqual(@as(u64, 500), executor.config.ssh_timeout_ms);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSHExecutor.execute returns duration_ms in result" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1493,12 +1511,13 @@ test "SSHExecutor.execute returns duration_ms in result" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSHExecutor.execute with invalid host returns error" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1529,12 +1548,13 @@ test "SSHExecutor.execute with invalid host returns error" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSHExecutor.execute with custom port" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1566,12 +1586,13 @@ test "SSHExecutor.execute with custom port" {
     defer task.deinit(allocator);
 
     try std.testing.expectEqual(@as(u16, 2222), target.ssh.port);
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSHExecutor.execute passes environment variables" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1605,12 +1626,13 @@ test "SSHExecutor.execute passes environment variables" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSHExecutor.execute with working directory" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1641,12 +1663,13 @@ test "SSHExecutor.execute with working directory" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSHExecutor result contains exit_code zero for success" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1677,12 +1700,13 @@ test "SSHExecutor result contains exit_code zero for success" {
     };
     defer task.deinit(allocator);
 
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }
 
 test "SSHExecutor.captureOutput calls SSH with appropriate command" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1703,12 +1727,12 @@ test "SSHExecutor.captureOutput calls SSH with appropriate command" {
     };
 
     const cmd = "echo test";
-    const output = executor.captureOutput(target, cmd);
+    const output = executor.captureOutput(io, target, cmd);
     try std.testing.expectError(error.SSHConnectionFailed, output);
 }
 
 test "SSHExecutor result memory is properly freed" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1733,7 +1757,7 @@ test "SSHExecutor result memory is properly freed" {
 // NOTE: Detailed serialization tests are covered in tests #898-#899 above
 
 test "SerializedTask deinit properly frees JSON memory" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1753,7 +1777,7 @@ test "SerializedTask deinit properly frees JSON memory" {
 // ============================================================================
 
 test "RemoteExecutor.execute returns error on null target" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1776,7 +1800,7 @@ test "RemoteExecutor.execute returns error on null target" {
 }
 
 test "RemoteTaskResult.timed_out flag works correctly" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1793,7 +1817,7 @@ test "RemoteTaskResult.timed_out flag works correctly" {
 }
 
 test "RemoteTaskResult.timed_out defaults to false" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1809,7 +1833,7 @@ test "RemoteTaskResult.timed_out defaults to false" {
 }
 
 test "SSHExecutor with retry configuration" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1827,7 +1851,7 @@ test "SSHExecutor with retry configuration" {
 }
 
 test "RemoteTarget.ssh deinit with owns_user=true" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1848,7 +1872,7 @@ test "RemoteTarget.ssh deinit with owns_user=true" {
 }
 
 test "RemoteTarget.http deinit with owns_scheme=true" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1869,7 +1893,8 @@ test "RemoteTarget.http deinit with owns_scheme=true" {
 }
 
 test "SSHExecutor with multiple environment variables" {
-    var gpa = std.heap.GeneralPurposeAllocator(.{}){};
+    const io = std.testing.io;
+    var gpa = std.heap.DebugAllocator(.{}).init;
     defer _ = gpa.deinit();
     const allocator = gpa.allocator();
 
@@ -1905,6 +1930,6 @@ test "SSHExecutor with multiple environment variables" {
     defer task.deinit(allocator);
 
     try std.testing.expectEqual(@as(usize, 2), task.env.len);
-    const result = executor.execute(target, task);
+    const result = executor.execute(io, target, task);
     try std.testing.expectError(error.SSHConnectionFailed, result);
 }

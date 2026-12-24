@@ -26,7 +26,7 @@ pub const DurationStats = struct {
 /// Returns null if no records found for the given task_name.
 pub fn calculateStats(records: []const Record, task_name: []const u8, allocator: std.mem.Allocator) !?DurationStats {
     // Filter records by task name and collect durations
-    var durations = std.ArrayList(u64){};
+    var durations = std.ArrayList(u64).empty;
     defer durations.deinit(allocator);
 
     for (records) |record| {

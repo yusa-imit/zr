@@ -1,4 +1,6 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const fs_util = @import("../util/fs_util.zig");
 const install = @import("install.zig");
 const platform = @import("../util/platform.zig");
 
@@ -53,6 +55,7 @@ pub const default_registry_base = "https://github.com/zr-runner";
 /// Version is used as a git tag (--branch flag); empty means default branch.
 /// Returns the destination path (caller frees).
 pub fn installRegistryPlugin(
+    io: std.Io,
     allocator: std.mem.Allocator,
     source: []const u8,
     plugin_name_override: ?[]const u8,
@@ -91,7 +94,7 @@ pub fn installRegistryPlugin(
 
     // Check if already installed.
     const already = blk: {
-        std.fs.accessAbsolute(dest_dir, .{}) catch {
+        std.Io.Dir.accessAbsolute(io, dest_dir, .{}) catch {
             break :blk false;
         };
         break :blk true;
@@ -101,7 +104,7 @@ pub fn installRegistryPlugin(
     // Ensure ~/.zr/plugins/ parent exists.
     const parent = try std.fmt.allocPrint(allocator, "{s}/.zr/plugins", .{home});
     defer allocator.free(parent);
-    std.fs.makeDirAbsolute(parent) catch |err| switch (err) {
+    std.Io.Dir.createDirAbsolute(io, parent, .default_dir) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return err,
     };
@@ -119,34 +122,34 @@ pub fn installRegistryPlugin(
     try argv.append(allocator, git_url);
     try argv.append(allocator, dest_dir);
 
-    var child = std.process.Child.init(argv.items, allocator);
-    child.stdout_behavior = .Ignore;
-    child.stderr_behavior = .Ignore;
-
-    child.spawn() catch return RegistryInstallError.GitNotFound;
-    const term = try child.wait();
+    var child = subprocess.spawn(io, allocator, .{
+        .argv = argv.items,
+        .stdout = .ignore,
+        .stderr = .ignore,
+    }) catch return RegistryInstallError.GitNotFound;
+    const term = try child.wait(io);
     switch (term) {
-        .Exited => |code| if (code != 0) return RegistryInstallError.CloneFailed,
+        .exited => |code| if (code != 0) return RegistryInstallError.CloneFailed,
         else => return RegistryInstallError.CloneFailed,
     }
 
     // Record registry metadata in plugin.toml.
-    writeRegistryRefToMeta(allocator, dest_dir, source) catch {};
+    writeRegistryRefToMeta(io, allocator, dest_dir, source) catch {};
 
     return dest_dir;
 }
 
 /// Write (or append) a registry_ref key to a plugin's plugin.toml.
 /// Idempotent — will not write if key already exists.
-fn writeRegistryRefToMeta(allocator: std.mem.Allocator, plugin_dir: []const u8, registry_ref: []const u8) !void {
+fn writeRegistryRefToMeta(io: std.Io, allocator: std.mem.Allocator, plugin_dir: []const u8, registry_ref: []const u8) !void {
     const meta_path = try std.fmt.allocPrint(allocator, "{s}/plugin.toml", .{plugin_dir});
     defer allocator.free(meta_path);
 
     var existing_buf: [8192]u8 = undefined;
     var existing: []const u8 = "";
-    if (std.fs.openFileAbsolute(meta_path, .{})) |f| {
-        defer f.close();
-        const n = try f.readAll(&existing_buf);
+    if (std.Io.Dir.openFileAbsolute(io, meta_path, .{})) |f| {
+        defer f.close(io);
+        const n = try fs_util.readAll(io, f, &existing_buf);
         existing = existing_buf[0..n];
     } else |_| {}
 
@@ -158,23 +161,27 @@ fn writeRegistryRefToMeta(allocator: std.mem.Allocator, plugin_dir: []const u8, 
     const new_content = try std.fmt.allocPrint(allocator, "{s}{s}", .{ existing, line });
     defer allocator.free(new_content);
 
-    const file = try std.fs.createFileAbsolute(meta_path, .{});
-    defer file.close();
-    try file.writeAll(new_content);
+    const file = try std.Io.Dir.createFileAbsolute(io, meta_path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, new_content);
 }
 
 /// Read the registry_ref field from a plugin's plugin.toml.
 /// Returns null if the field is missing or the file doesn't exist.
 /// Caller frees the returned slice.
-pub fn readRegistryRef(allocator: std.mem.Allocator, plugin_dir: []const u8) !?[]const u8 {
+pub fn readRegistryRef(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    plugin_dir: []const u8,
+) !?[]const u8 {
     const meta_path = try std.fmt.allocPrint(allocator, "{s}/plugin.toml", .{plugin_dir});
     defer allocator.free(meta_path);
 
-    const file = std.fs.openFileAbsolute(meta_path, .{}) catch return null;
-    defer file.close();
+    const file = std.Io.Dir.openFileAbsolute(io, meta_path, .{}) catch return null;
+    defer file.close(io);
 
     var buf: [8192]u8 = undefined;
-    const n = try file.readAll(&buf);
+    const n = try fs_util.readAll(io, file, &buf);
     const content = buf[0..n];
 
     var lines = std.mem.splitScalar(u8, content, '\n');
@@ -225,11 +232,12 @@ test "parseRegistryRef: name only (no org, no version)" {
 }
 
 test "installRegistryPlugin: already installed returns AlreadyInstalled" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const plugin_name = "zr-test-registry-dup-88888";
 
     // Clean up any leftover.
-    install.removePlugin(allocator, plugin_name) catch {};
+    install.removePlugin(io, allocator, plugin_name) catch {};
 
     // Create a fake installed dir to simulate "already installed".
     const home = platform.getHome();
@@ -238,43 +246,45 @@ test "installRegistryPlugin: already installed returns AlreadyInstalled" {
 
     const parent = try std.fmt.allocPrint(allocator, "{s}/.zr/plugins", .{home});
     defer allocator.free(parent);
-    std.fs.makeDirAbsolute(parent) catch |err| switch (err) {
+    std.Io.Dir.createDirAbsolute(io, parent, .default_dir) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return err,
     };
-    std.fs.makeDirAbsolute(fake_dir) catch |err| switch (err) {
+    std.Io.Dir.createDirAbsolute(io, fake_dir, .default_dir) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return err,
     };
-    defer install.removePlugin(allocator, plugin_name) catch {};
+    defer install.removePlugin(io, allocator, plugin_name) catch {};
 
-    const result = installRegistryPlugin(allocator, "zr/docker@1.0.0", plugin_name);
+    const result = installRegistryPlugin(io, allocator, "zr/docker@1.0.0", plugin_name);
     try std.testing.expectError(RegistryInstallError.AlreadyInstalled, result);
 }
 
 test "installRegistryPlugin: invalid empty ref returns InvalidRef" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // An empty string should give InvalidRef (empty name).
-    const result = installRegistryPlugin(allocator, "", null);
+    const result = installRegistryPlugin(io, allocator, "", null);
     try std.testing.expectError(RegistryInstallError.InvalidRef, result);
 }
 
 test "writeRegistryRefToMeta and readRegistryRef round-trip" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"docker\"\nversion = \"1.2.0\"\n",
     });
 
-    try writeRegistryRefToMeta(allocator, tmp_path, "zr/docker@1.2.0");
+    try writeRegistryRefToMeta(io, allocator, tmp_path, "zr/docker@1.2.0");
 
-    const ref = try readRegistryRef(allocator, tmp_path);
+    const ref = try readRegistryRef(io, allocator, tmp_path);
     defer if (ref) |r| allocator.free(r);
 
     try std.testing.expect(ref != null);
@@ -282,19 +292,20 @@ test "writeRegistryRefToMeta and readRegistryRef round-trip" {
 }
 
 test "writeRegistryRefToMeta: idempotent" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "plugin.toml", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugin.toml", .data = "" });
 
-    try writeRegistryRefToMeta(allocator, tmp_path, "zr/docker@1.0.0");
-    try writeRegistryRefToMeta(allocator, tmp_path, "zr/docker@1.0.0");
+    try writeRegistryRefToMeta(io, allocator, tmp_path, "zr/docker@1.0.0");
+    try writeRegistryRefToMeta(io, allocator, tmp_path, "zr/docker@1.0.0");
 
-    const content = try tmp.dir.readFileAlloc(allocator, "plugin.toml", 4096);
+    const content = try fs_util.readFileAlloc(io, tmp.dir, allocator, "plugin.toml", 4096);
     defer allocator.free(content);
 
     var count: usize = 0;
@@ -305,24 +316,26 @@ test "writeRegistryRefToMeta: idempotent" {
 }
 
 test "readRegistryRef: returns null when no plugin.toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const result = try readRegistryRef(allocator, "/nonexistent/plugin/path");
+    const result = try readRegistryRef(io, allocator, "/nonexistent/plugin/path");
     try std.testing.expectEqual(@as(?[]const u8, null), result);
 }
 
 test "readRegistryRef: returns null when registry_ref key missing" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"nope\"\nversion = \"0.1.0\"\n",
     });
 
-    const result = try readRegistryRef(allocator, tmp_path);
+    const result = try readRegistryRef(io, allocator, tmp_path);
     try std.testing.expectEqual(@as(?[]const u8, null), result);
 }

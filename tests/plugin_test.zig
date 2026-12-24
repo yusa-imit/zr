@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -12,7 +13,7 @@ test "31: plugin list shows installed plugins" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "plugin", "list" }, tmp_path);
@@ -29,7 +30,7 @@ test "91: plugin list command shows builtin plugins" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "plugin", "list" }, tmp_path);
@@ -46,7 +47,7 @@ test "92: plugin info command with nonexistent plugin fails" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "plugin", "info", "nonexistent-plugin" }, tmp_path);
@@ -60,14 +61,14 @@ test "125: plugin create generates plugin scaffold" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "plugin", "create", "test-plugin" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should create plugin directory
-    tmp.dir.access("test-plugin", .{}) catch |err| {
+    tmp.dir.access(io, "test-plugin", .{}) catch |err| {
         std.debug.print("Expected plugin directory not found: {}\n", .{err});
         return err;
     };
@@ -78,7 +79,7 @@ test "126: plugin search with query returns results" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "plugin", "search", "docker" }, tmp_path);
@@ -92,7 +93,7 @@ test "811: plugin search --remote queries registry" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "plugin", "search", "--remote", "docker" }, tmp_path);
@@ -106,7 +107,7 @@ test "812: plugin search --remote without query lists all" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "plugin", "search", "--remote" }, tmp_path);
@@ -120,7 +121,7 @@ test "813: plugin search --remote --format json returns JSON" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "plugin", "search", "--remote", "docker", "--format", "json" }, tmp_path);
@@ -139,7 +140,7 @@ test "145: plugin update updates installed plugin" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Try updating a nonexistent plugin (should fail gracefully)
@@ -155,7 +156,7 @@ test "146: plugin builtins lists available built-in plugins" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "plugin", "builtins" }, tmp_path);
@@ -172,7 +173,7 @@ test "185: plugin create generates scaffold with valid structure" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "plugin", "create", "test-plugin" }, tmp_path);
@@ -181,7 +182,7 @@ test "185: plugin create generates scaffold with valid structure" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Check that plugin directory was created
-    tmp.dir.access("test-plugin", .{}) catch |err| {
+    tmp.dir.access(io, "test-plugin", .{}) catch |err| {
         std.debug.print("plugin directory not found: {}\n", .{err});
         return err;
     };
@@ -193,7 +194,7 @@ test "228: plugin list shows builtin plugins even with no config" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create minimal config with no plugins section
     const no_plugins_toml =
@@ -202,9 +203,9 @@ test "228: plugin list shows builtin plugins even with no config" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(no_plugins_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, no_plugins_toml);
 
     // List builtins should work
     var result = try runZr(allocator, &.{ "plugin", "builtins" }, tmp_path);
@@ -220,7 +221,7 @@ test "244: plugin with custom environment variables affects task execution" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const plugin_toml =
         \\[plugins.env]
@@ -232,9 +233,9 @@ test "244: plugin with custom environment variables affects task execution" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(plugin_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, plugin_toml);
 
     var result = try runZr(allocator, &.{ "run", "show-env" }, tmp_path);
     defer result.deinit();
@@ -247,7 +248,7 @@ test "269: plugin with missing required fields reports validation error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const bad_plugin_toml =
         \\[plugins.broken]
@@ -259,9 +260,9 @@ test "269: plugin with missing required fields reports validation error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(bad_plugin_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, bad_plugin_toml);
 
     var result = try runZr(allocator, &.{ "plugin", "list" }, tmp_path);
     defer result.deinit();
@@ -275,7 +276,7 @@ test "298: plugin create with directory that already exists reports error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const basic_toml =
         \\[tasks.test]
@@ -283,12 +284,12 @@ test "298: plugin create with directory that already exists reports error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(basic_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, basic_toml);
 
     // Create existing directory
-    try tmp.dir.makeDir("existing-plugin");
+    try tmp.dir.createDir(io, "existing-plugin", .default_dir);
 
     var result = try runZr(allocator, &.{ "plugin", "create", "existing-plugin" }, tmp_path);
     defer result.deinit();
@@ -302,11 +303,11 @@ test "393: plugin list with no plugins shows empty list gracefully" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // List plugins when none are configured
     var result = try runZr(allocator, &.{ "plugin", "list" }, tmp_path);
@@ -321,7 +322,7 @@ test "419: plugin info for nonexistent plugin shows appropriate error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const minimal_toml =
         \\[tasks.hello]
@@ -329,9 +330,9 @@ test "419: plugin info for nonexistent plugin shows appropriate error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(minimal_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, minimal_toml);
 
     var result = try runZr(allocator, &.{ "plugin", "info", "nonexistent-plugin" }, tmp_path);
     defer result.deinit();
@@ -343,7 +344,7 @@ test "492: plugin info with builtin plugin shows detailed metadata" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const plugin_toml =
@@ -352,9 +353,9 @@ test "492: plugin info with builtin plugin shows detailed metadata" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(plugin_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, plugin_toml);
 
     var result = try runZr(allocator, &.{ "plugin", "info", "env" }, tmp_path);
     defer result.deinit();
@@ -369,7 +370,7 @@ test "525: plugin info with invalid plugin name shows error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -378,9 +379,9 @@ test "525: plugin info with invalid plugin name shows error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "plugin", "info", "nonexistent-plugin-xyz" }, tmp_path);
     defer result.deinit();
@@ -392,7 +393,7 @@ test "603: plugin list with --format json outputs structured plugin data" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Plugin list with JSON format
@@ -413,12 +414,12 @@ test "651: plugin with missing required metadata fields shows validation error" 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create plugin directory with incomplete plugin.toml
-    try tmp.dir.makeDir(".zr-plugins");
-    try tmp.dir.makeDir(".zr-plugins/incomplete");
+    try tmp.dir.createDir(io, ".zr-plugins", .default_dir);
+    try tmp.dir.createDir(io, ".zr-plugins/incomplete", .default_dir);
 
     const incomplete_plugin =
         \\# Missing required fields like 'name' or 'version'
@@ -426,9 +427,9 @@ test "651: plugin with missing required metadata fields shows validation error" 
         \\
     ;
 
-    const plugin_file = try tmp.dir.createFile(".zr-plugins/incomplete/plugin.toml", .{});
-    defer plugin_file.close();
-    try plugin_file.writeAll(incomplete_plugin);
+    const plugin_file = try tmp.dir.createFile(io, ".zr-plugins/incomplete/plugin.toml", .{});
+    defer plugin_file.close(io);
+    try plugin_file.writeStreamingAll(io, incomplete_plugin);
 
     const toml =
         \\[[plugins]]

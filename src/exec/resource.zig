@@ -1,4 +1,6 @@
 const std = @import("std");
+const win32 = @import("../util/win32.zig");
+const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 
 /// C getpid() function (POSIX only)
@@ -11,8 +13,7 @@ else
 /// Sends SIGKILL on POSIX; uses TerminateProcess on Windows.
 fn killProcess(pid: if (builtin.os.tag == .windows) std.os.windows.HANDLE else std.posix.pid_t) void {
     if (comptime builtin.os.tag == .windows) {
-        const windows = std.os.windows;
-        _ = windows.TerminateProcess(pid, 1);
+        _ = win32.TerminateProcess(pid, 1);
     } else {
         std.posix.kill(pid, std.posix.SIG.KILL) catch {};
     }
@@ -29,7 +30,6 @@ fn killProcess(pid: if (builtin.os.tag == .windows) std.os.windows.HANDLE else s
 /// - Hard limits on Linux (cgroups v2) and Windows (Job Objects)
 /// - Soft limits on macOS (polling + SIGKILL)
 /// - Cross-platform monitoring API
-
 pub const ResourceUsage = struct {
     /// Resident set size (physical memory) in bytes
     rss_bytes: u64 = 0,
@@ -38,14 +38,7 @@ pub const ResourceUsage = struct {
     /// CPU usage percent (0-100 per core, so >100 possible)
     cpu_percent: f64 = 0.0,
 
-    pub fn format(
-        self: ResourceUsage,
-        comptime fmt: []const u8,
-        options: std.fmt.FormatOptions,
-        writer: anytype,
-    ) !void {
-        _ = fmt;
-        _ = options;
+    pub fn format(self: ResourceUsage, writer: *std.Io.Writer) std.Io.Writer.Error!void {
         try writer.print("RSS: {} MB, CPU: {d:.1}%", .{
             self.rss_bytes / 1_048_576,
             self.cpu_percent,
@@ -55,9 +48,12 @@ pub const ResourceUsage = struct {
 
 /// Get current resource usage for a process.
 /// Returns null if monitoring is not supported on this platform or PID not found.
-pub fn getProcessUsage(pid: if (builtin.os.tag == .windows) std.os.windows.HANDLE else std.posix.pid_t) ?ResourceUsage {
+pub fn getProcessUsage(
+    io: std.Io,
+    pid: if (builtin.os.tag == .windows) std.os.windows.HANDLE else std.posix.pid_t,
+) ?ResourceUsage {
     switch (comptime builtin.os.tag) {
-        .linux => return getProcessUsageLinux(pid),
+        .linux => return getProcessUsageLinux(io, pid),
         .macos => return getProcessUsageMacOS(pid),
         .windows => return getProcessUsageWindows(pid),
         else => return null,
@@ -65,7 +61,7 @@ pub fn getProcessUsage(pid: if (builtin.os.tag == .windows) std.os.windows.HANDL
 }
 
 /// Linux-specific resource usage via /proc filesystem
-fn getProcessUsageLinux(pid: std.posix.pid_t) ?ResourceUsage {
+fn getProcessUsageLinux(io: std.Io, pid: std.posix.pid_t) ?ResourceUsage {
     var arena = std.heap.ArenaAllocator.init(std.heap.page_allocator);
     defer arena.deinit();
     const allocator = arena.allocator();
@@ -74,10 +70,10 @@ fn getProcessUsageLinux(pid: std.posix.pid_t) ?ResourceUsage {
 
     // Read /proc/[pid]/status for VmRSS (resident set size)
     const status_path = std.fmt.allocPrint(allocator, "/proc/{d}/status", .{pid}) catch return null;
-    const status_file = std.fs.openFileAbsolute(status_path, .{}) catch return null;
-    defer status_file.close();
+    const status_file = std.Io.Dir.openFileAbsolute(io, status_path, .{}) catch return null;
+    defer status_file.close(io);
 
-    const status_content = status_file.readToEndAlloc(allocator, 1024 * 1024) catch return null;
+    const status_content = fs_util.readToEndAlloc(io, status_file, allocator, 1024 * 1024) catch return null;
 
     // Parse VmRSS from status file (format: "VmRSS:     12345 kB")
     var lines = std.mem.splitScalar(u8, status_content, '\n');
@@ -95,10 +91,10 @@ fn getProcessUsageLinux(pid: std.posix.pid_t) ?ResourceUsage {
 
     // Read /proc/[pid]/stat for CPU time
     const stat_path = std.fmt.allocPrint(allocator, "/proc/{d}/stat", .{pid}) catch return null;
-    const stat_file = std.fs.openFileAbsolute(stat_path, .{}) catch return null;
-    defer stat_file.close();
+    const stat_file = std.Io.Dir.openFileAbsolute(io, stat_path, .{}) catch return null;
+    defer stat_file.close(io);
 
-    const stat_content = stat_file.readToEndAlloc(allocator, 4096) catch return null;
+    const stat_content = fs_util.readToEndAlloc(io, stat_file, allocator, 4096) catch return null;
 
     // Parse stat file: pid (comm) state ppid ... utime stime ...
     // We need fields 14 (utime) and 15 (stime) in clock ticks
@@ -208,8 +204,7 @@ fn getProcessUsageMacOS(pid: std.posix.pid_t) ?ResourceUsage {
 fn getProcessUsageWindows(handle: std.os.windows.HANDLE) ?ResourceUsage {
     const windows = std.os.windows;
 
-    // Get memory info using Zig's stdlib wrapper (uses NtQueryInformationProcess)
-    const vmc = windows.GetProcessMemoryInfo(handle) catch return null;
+    const rss_bytes = win32.working_set_bytes(handle) orelse return null;
 
     // Declare GetProcessTimes from kernel32.dll
     const GetProcessTimes = @extern(*const fn (
@@ -218,7 +213,7 @@ fn getProcessUsageWindows(handle: std.os.windows.HANDLE) ?ResourceUsage {
         *windows.FILETIME,
         *windows.FILETIME,
         *windows.FILETIME,
-    ) callconv(.c) windows.BOOL, .{ .name = "GetProcessTimes", .library_name = "kernel32" });
+    ) callconv(.c) win32.BOOL, .{ .name = "GetProcessTimes", .library_name = "kernel32" });
 
     var creation_time: windows.FILETIME = undefined;
     var exit_time: windows.FILETIME = undefined;
@@ -230,7 +225,7 @@ fn getProcessUsageWindows(handle: std.os.windows.HANDLE) ?ResourceUsage {
     }
 
     var usage = ResourceUsage{};
-    usage.rss_bytes = vmc.WorkingSetSize;
+    usage.rss_bytes = rss_bytes;
 
     // Convert FILETIME (100ns intervals since 1601) to nanoseconds
     const user_ns = (@as(u64, user_time.dwHighDateTime) << 32 | user_time.dwLowDateTime) * 100;
@@ -271,8 +266,8 @@ pub const ResourceMonitor = struct {
 
     /// Check current usage and enforce limits if exceeded.
     /// Returns true if process was killed due to limit violation.
-    pub fn checkLimits(self: *ResourceMonitor) bool {
-        const usage = getProcessUsage(self.pid) orelse return false;
+    pub fn checkLimits(self: *ResourceMonitor, io: std.Io) bool {
+        const usage = getProcessUsage(io, self.pid) orelse return false;
 
         // Memory limit enforcement
         if (self.max_memory_bytes) |limit| {
@@ -291,8 +286,8 @@ pub const ResourceMonitor = struct {
     }
 
     /// Get current resource usage snapshot
-    pub fn getUsage(self: *ResourceMonitor) ?ResourceUsage {
-        return getProcessUsage(self.pid);
+    pub fn getUsage(self: *ResourceMonitor, io: std.Io) ?ResourceUsage {
+        return getProcessUsage(io, self.pid);
     }
 };
 
@@ -312,10 +307,10 @@ pub const HardLimitHandle = switch (builtin.os.tag) {
         cgroup_path: ?[]const u8,
         allocator: std.mem.Allocator,
 
-        pub fn deinit(self: *@This()) void {
+        pub fn deinit(self: *@This(), io: std.Io) void {
             if (self.cgroup_path) |path| {
                 // Best-effort cleanup: remove cgroup directory
-                std.fs.deleteTreeAbsolute(path) catch {};
+                fs_util.deleteTreeAbsolute(io, path) catch {};
                 self.allocator.free(path);
             }
         }
@@ -323,26 +318,28 @@ pub const HardLimitHandle = switch (builtin.os.tag) {
     .windows => struct {
         job_handle: ?std.os.windows.HANDLE,
 
-        pub fn deinit(self: *@This()) void {
+        pub fn deinit(self: *@This(), _: std.Io) void {
             if (self.job_handle) |handle| {
                 const windows = std.os.windows;
-                const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) windows.BOOL, .{ .name = "CloseHandle" });
+                const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) win32.BOOL, .{ .name = "CloseHandle" });
                 _ = CloseHandle(handle);
             }
         }
     },
     else => struct {
-        pub fn deinit(self: *@This()) void {
-            _ = self;
-        }
+        pub fn deinit(_: *@This(), _: std.Io) void {}
     },
 };
 
 /// Create hard resource limits for a process (must be called BEFORE spawning).
 /// Returns a handle that must be cleaned up with deinit().
-pub fn createHardLimits(allocator: std.mem.Allocator, config: HardLimitConfig) !HardLimitHandle {
+pub fn createHardLimits(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: HardLimitConfig,
+) !HardLimitHandle {
     switch (comptime builtin.os.tag) {
-        .linux => return createCgroupV2(allocator, config),
+        .linux => return createCgroupV2(io, allocator, config),
         .windows => return createJobObject(config),
         else => return HardLimitHandle{}, // No-op for macOS and others
     }
@@ -350,9 +347,9 @@ pub fn createHardLimits(allocator: std.mem.Allocator, config: HardLimitConfig) !
 
 /// Apply hard limits to a spawned process.
 /// Must be called AFTER process spawn but BEFORE exec.
-pub fn applyHardLimits(handle: *HardLimitHandle, pid: anytype) !void {
+pub fn applyHardLimits(io: std.Io, handle: *HardLimitHandle, pid: anytype) !void {
     switch (comptime builtin.os.tag) {
-        .linux => try applyLinuxCgroup(handle, pid),
+        .linux => try applyLinuxCgroup(io, handle, pid),
         .windows => try applyWindowsJob(handle, pid),
         else => {}, // No-op for macOS
     }
@@ -362,7 +359,11 @@ pub fn applyHardLimits(handle: *HardLimitHandle, pid: anytype) !void {
 // Linux cgroups v2 implementation
 // ============================================================================
 
-fn createCgroupV2(allocator: std.mem.Allocator, config: HardLimitConfig) !HardLimitHandle {
+fn createCgroupV2(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: HardLimitConfig,
+) !HardLimitHandle {
     if (config.max_memory_bytes == null and config.max_cpu_cores == null) {
         return HardLimitHandle{ .cgroup_path = null, .allocator = allocator };
     }
@@ -371,7 +372,7 @@ fn createCgroupV2(allocator: std.mem.Allocator, config: HardLimitConfig) !HardLi
     const cgroup_base = "/sys/fs/cgroup/zr";
 
     // Try to create base directory (may already exist)
-    std.fs.makeDirAbsolute(cgroup_base) catch |err| {
+    std.Io.Dir.createDirAbsolute(io, cgroup_base, .default_dir) catch |err| {
         if (err != error.PathAlreadyExists) {
             // If we can't create the base cgroup, fall back to soft limits
             return HardLimitHandle{ .cgroup_path = null, .allocator = allocator };
@@ -379,7 +380,7 @@ fn createCgroupV2(allocator: std.mem.Allocator, config: HardLimitConfig) !HardLi
     };
 
     // Create unique subdirectory using timestamp + random
-    const timestamp = std.time.milliTimestamp();
+    const timestamp = std.Io.Timestamp.now(io, .real).toMilliseconds();
     var prng = std.Random.DefaultPrng.init(@intCast(timestamp));
     const random = prng.random();
     const rand_suffix = random.int(u32);
@@ -392,7 +393,7 @@ fn createCgroupV2(allocator: std.mem.Allocator, config: HardLimitConfig) !HardLi
     errdefer allocator.free(cgroup_path);
 
     // Create the cgroup directory
-    std.fs.makeDirAbsolute(cgroup_path) catch |err| {
+    std.Io.Dir.createDirAbsolute(io, cgroup_path, .default_dir) catch |err| {
         allocator.free(cgroup_path);
         // Fall back to soft limits if cgroup creation fails
         if (err == error.AccessDenied) {
@@ -409,19 +410,19 @@ fn createCgroupV2(allocator: std.mem.Allocator, config: HardLimitConfig) !HardLi
         const limit_str = try std.fmt.allocPrint(allocator, "{d}\n", .{limit});
         defer allocator.free(limit_str);
 
-        const file = std.fs.openFileAbsolute(memory_max_path, .{ .mode = .write_only }) catch |err| {
+        const file = std.Io.Dir.openFileAbsolute(io, memory_max_path, .{ .mode = .write_only }) catch |err| {
             // Clean up cgroup on failure
-            std.fs.deleteTreeAbsolute(cgroup_path) catch {};
+            fs_util.deleteTreeAbsolute(io, cgroup_path) catch {};
             allocator.free(cgroup_path);
             if (err == error.AccessDenied) {
                 return HardLimitHandle{ .cgroup_path = null, .allocator = allocator };
             }
             return err;
         };
-        defer file.close();
+        defer file.close(io);
 
-        file.writeAll(limit_str) catch |err| {
-            std.fs.deleteTreeAbsolute(cgroup_path) catch {};
+        file.writeStreamingAll(io, limit_str) catch |err| {
+            fs_util.deleteTreeAbsolute(io, cgroup_path) catch {};
             allocator.free(cgroup_path);
             return err;
         };
@@ -438,18 +439,22 @@ fn createCgroupV2(allocator: std.mem.Allocator, config: HardLimitConfig) !HardLi
         const limit_str = try std.fmt.allocPrint(allocator, "{d} {d}\n", .{ quota, period });
         defer allocator.free(limit_str);
 
-        const file = std.fs.openFileAbsolute(cpu_max_path, .{ .mode = .write_only }) catch |err| {
-            std.fs.deleteTreeAbsolute(cgroup_path) catch {};
+        const file = std.Io.Dir.openFileAbsolute(
+            io,
+            cpu_max_path,
+            .{ .mode = .write_only },
+        ) catch |err| {
+            fs_util.deleteTreeAbsolute(io, cgroup_path) catch {};
             allocator.free(cgroup_path);
             if (err == error.AccessDenied) {
                 return HardLimitHandle{ .cgroup_path = null, .allocator = allocator };
             }
             return err;
         };
-        defer file.close();
+        defer file.close(io);
 
-        file.writeAll(limit_str) catch |err| {
-            std.fs.deleteTreeAbsolute(cgroup_path) catch {};
+        file.writeStreamingAll(io, limit_str) catch |err| {
+            fs_util.deleteTreeAbsolute(io, cgroup_path) catch {};
             allocator.free(cgroup_path);
             return err;
         };
@@ -458,7 +463,7 @@ fn createCgroupV2(allocator: std.mem.Allocator, config: HardLimitConfig) !HardLi
     return HardLimitHandle{ .cgroup_path = cgroup_path, .allocator = allocator };
 }
 
-fn applyLinuxCgroup(handle: *HardLimitHandle, pid: std.posix.pid_t) !void {
+fn applyLinuxCgroup(io: std.Io, handle: *HardLimitHandle, pid: std.posix.pid_t) !void {
     if (handle.cgroup_path == null) return; // Soft limits fallback
 
     const cgroup_path = handle.cgroup_path.?;
@@ -472,10 +477,10 @@ fn applyLinuxCgroup(handle: *HardLimitHandle, pid: std.posix.pid_t) !void {
     const pid_str = try std.fmt.allocPrint(handle.allocator, "{d}\n", .{pid});
     defer handle.allocator.free(pid_str);
 
-    const file = try std.fs.openFileAbsolute(procs_path, .{ .mode = .write_only });
-    defer file.close();
+    const file = try std.Io.Dir.openFileAbsolute(io, procs_path, .{ .mode = .write_only });
+    defer file.close(io);
 
-    try file.writeAll(pid_str);
+    try file.writeStreamingAll(io, pid_str);
 }
 
 // ============================================================================
@@ -501,13 +506,13 @@ fn createJobObject(config: HardLimitConfig) !HardLimitHandle {
         windows.DWORD,
         ?*const anyopaque,
         windows.DWORD,
-    ) callconv(.c) windows.BOOL, .{ .name = "SetInformationJobObject" });
+    ) callconv(.c) win32.BOOL, .{ .name = "SetInformationJobObject" });
 
     const job_handle = CreateJobObjectW(null, null) orelse {
         return HardLimitHandle{ .job_handle = null }; // Fallback to soft limits
     };
     errdefer {
-        const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) windows.BOOL, .{ .name = "CloseHandle" });
+        const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) win32.BOOL, .{ .name = "CloseHandle" });
         _ = CloseHandle(job_handle);
     }
 
@@ -555,7 +560,7 @@ fn createJobObject(config: HardLimitConfig) !HardLimitHandle {
 
         if (result == 0) {
             // If setting limits fails, close handle and fall back to soft limits
-            const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) windows.BOOL, .{ .name = "CloseHandle" });
+            const CloseHandle = @extern(*const fn (windows.HANDLE) callconv(.c) win32.BOOL, .{ .name = "CloseHandle" });
             _ = CloseHandle(job_handle);
             return HardLimitHandle{ .job_handle = null };
         }
@@ -578,7 +583,7 @@ fn applyWindowsJob(handle: *HardLimitHandle, process_handle: std.os.windows.HAND
     const AssignProcessToJobObject = @extern(*const fn (
         windows.HANDLE,
         windows.HANDLE,
-    ) callconv(.c) windows.BOOL, .{ .name = "AssignProcessToJobObject" });
+    ) callconv(.c) win32.BOOL, .{ .name = "AssignProcessToJobObject" });
 
     const result = AssignProcessToJobObject(handle.job_handle.?, process_handle);
     if (result == 0) {
@@ -597,10 +602,11 @@ test "ResourceMonitor: basic init" {
 }
 
 test "getProcessUsage: self process (Linux)" {
+    const io = std.testing.io;
     if (comptime builtin.os.tag != .linux) return error.SkipZigTest;
 
     const self_pid: std.posix.pid_t = @intCast(getpid());
-    const usage = getProcessUsage(self_pid);
+    const usage = getProcessUsage(io, self_pid);
 
     // Should be able to read our own process stats
     try std.testing.expect(usage != null);
@@ -614,18 +620,20 @@ test "getProcessUsage: self process (Linux)" {
 }
 
 test "getProcessUsage: invalid PID returns null" {
+    const io = std.testing.io;
     if (comptime builtin.os.tag != .linux) return error.SkipZigTest;
 
     // PID 999999 is unlikely to exist
-    const usage = getProcessUsage(999999);
+    const usage = getProcessUsage(io, 999999);
     try std.testing.expectEqual(@as(?ResourceUsage, null), usage);
 }
 
 test "getProcessUsage: self process (macOS)" {
+    const io = std.testing.io;
     if (comptime builtin.os.tag != .macos) return error.SkipZigTest;
 
     const self_pid: std.posix.pid_t = @intCast(getpid());
-    const usage = getProcessUsage(self_pid);
+    const usage = getProcessUsage(io, self_pid);
 
     // Should be able to read our own process stats
     try std.testing.expect(usage != null);
@@ -639,21 +647,23 @@ test "getProcessUsage: self process (macOS)" {
 }
 
 test "getProcessUsage: invalid PID returns null (macOS)" {
+    const io = std.testing.io;
     if (comptime builtin.os.tag != .macos) return error.SkipZigTest;
 
     // PID 999999 is unlikely to exist
-    const usage = getProcessUsage(999999);
+    const usage = getProcessUsage(io, 999999);
     try std.testing.expectEqual(@as(?ResourceUsage, null), usage);
 }
 
 test "getProcessUsage: self process (Windows)" {
+    const io = std.testing.io;
     if (comptime builtin.os.tag != .windows) return error.SkipZigTest;
 
     const windows = std.os.windows;
     const GetCurrentProcess = @extern(*const fn () callconv(.c) windows.HANDLE, .{ .name = "GetCurrentProcess" });
 
     const self_handle = GetCurrentProcess();
-    const usage = getProcessUsage(self_handle);
+    const usage = getProcessUsage(io, self_handle);
 
     // Should be able to read our own process stats
     try std.testing.expect(usage != null);
@@ -667,50 +677,53 @@ test "getProcessUsage: self process (Windows)" {
 }
 
 test "getProcessUsage: invalid handle returns null (Windows)" {
+    const io = std.testing.io;
     if (comptime builtin.os.tag != .windows) return error.SkipZigTest;
 
     const windows = std.os.windows;
     // Invalid handle (NULL)
     const invalid_handle: windows.HANDLE = @ptrFromInt(0);
-    const usage = getProcessUsage(invalid_handle);
+    const usage = getProcessUsage(io, invalid_handle);
     try std.testing.expectEqual(@as(?ResourceUsage, null), usage);
 }
 
 test "HardLimitHandle: create and cleanup (Linux)" {
+    const io = std.testing.io;
     if (comptime builtin.os.tag != .linux) return error.SkipZigTest;
 
     const allocator = std.testing.allocator;
 
     // Test with memory limit only
-    var handle = createHardLimits(allocator, .{
+    var handle = createHardLimits(io, allocator, .{
         .max_memory_bytes = 100 * 1024 * 1024, // 100MB
         .max_cpu_cores = null,
     }) catch {
         // If we don't have permission to create cgroups, skip test
         return error.SkipZigTest;
     };
-    defer handle.deinit();
+    defer handle.deinit(io);
 
     // If cgroup creation succeeded, path should be non-null
     // (or null if we fell back to soft limits due to permissions)
     if (handle.cgroup_path) |path| {
         // Verify cgroup directory exists
-        var dir_obj = std.fs.openDirAbsolute(path, .{}) catch {
+        var dir_obj = std.Io.Dir.openDirAbsolute(io, path, .{}) catch {
             try std.testing.expect(false); // Should exist
             return;
         };
-        dir_obj.close();
+        dir_obj.close(io);
     }
 }
 
 test "HardLimitHandle: create with no limits returns no-op handle" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var handle = try createHardLimits(allocator, .{
+    var handle = try createHardLimits(io, allocator, .{
         .max_memory_bytes = null,
         .max_cpu_cores = null,
     });
-    defer handle.deinit();
+    defer handle.deinit(io);
 
     // Should return a no-op handle (null cgroup_path on Linux, null job_handle on Windows)
     if (comptime builtin.os.tag == .linux) {
@@ -721,22 +734,24 @@ test "HardLimitHandle: create with no limits returns no-op handle" {
 }
 
 test "HardLimitHandle: create and cleanup (Windows)" {
+    const io = std.testing.io;
     if (comptime builtin.os.tag != .windows) return error.SkipZigTest;
 
     const allocator = std.testing.allocator;
 
     // Test with memory limit only
-    var handle = try createHardLimits(allocator, .{
+    var handle = try createHardLimits(io, allocator, .{
         .max_memory_bytes = 100 * 1024 * 1024, // 100MB
         .max_cpu_cores = null,
     });
-    defer handle.deinit();
+    defer handle.deinit(io);
 
     // Job handle should be created
     try std.testing.expect(handle.job_handle != null);
 }
 
 test "ResourceMonitor: checkLimits returns false when within limits" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Get current process PID for testing
@@ -757,11 +772,12 @@ test "ResourceMonitor: checkLimits returns false when within limits" {
     defer monitor.deinit();
 
     // Check limits - should not exceed
-    const should_kill = monitor.checkLimits();
+    const should_kill = monitor.checkLimits(io);
     try std.testing.expectEqual(false, should_kill);
 }
 
 test "ResourceMonitor: getUsage returns current process stats" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const pid = if (comptime builtin.os.tag == .windows) blk: {
@@ -774,7 +790,7 @@ test "ResourceMonitor: getUsage returns current process stats" {
     var monitor = ResourceMonitor.init(allocator, pid, null, null);
     defer monitor.deinit();
 
-    const usage = monitor.getUsage();
+    const usage = monitor.getUsage(io);
     // Usage should be available for current process
     if (usage) |u| {
         try std.testing.expect(u.rss_bytes > 0);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const Allocator = std.mem.Allocator;
 
 /// Checkpoint state for a task execution
@@ -53,17 +54,20 @@ pub const CheckpointStorage = struct {
 
 /// File system storage backend
 pub const FileSystemStorage = struct {
+    /// Cached because the storage vtable passes only an opaque pointer.
+    io: std.Io,
     checkpoint_dir: []const u8,
     allocator: Allocator,
 
-    pub fn init(checkpoint_dir: []const u8, allocator: Allocator) !FileSystemStorage {
+    pub fn init(io: std.Io, checkpoint_dir: []const u8, allocator: Allocator) !FileSystemStorage {
         // Create directory if it doesn't exist
-        std.fs.cwd().makePath(checkpoint_dir) catch |err| switch (err) {
+        std.Io.Dir.cwd().createDirPath(io, checkpoint_dir) catch |err| switch (err) {
             error.PathAlreadyExists => {},
             else => return err,
         };
 
         return FileSystemStorage{
+            .io = io,
             .checkpoint_dir = try allocator.dupe(u8, checkpoint_dir),
             .allocator = allocator,
         };
@@ -98,10 +102,10 @@ pub const FileSystemStorage = struct {
         });
         defer allocator.free(json_str);
 
-        const file = try std.fs.cwd().createFile(filename, .{});
-        defer file.close();
+        const file = try std.Io.Dir.cwd().createFile(self.io, filename, .{});
+        defer file.close(self.io);
 
-        try file.writeAll(json_str);
+        try file.writeStreamingAll(self.io, json_str);
     }
 
     fn loadImpl(ptr: *anyopaque, task_name: []const u8, allocator: Allocator) anyerror!?CheckpointState {
@@ -110,13 +114,18 @@ pub const FileSystemStorage = struct {
         const filename = try std.fmt.allocPrint(allocator, "{s}/{s}.json", .{ self.checkpoint_dir, task_name });
         defer allocator.free(filename);
 
-        const file = std.fs.cwd().openFile(filename, .{}) catch |err| switch (err) {
+        const file = std.Io.Dir.cwd().openFile(self.io, filename, .{}) catch |err| switch (err) {
             error.FileNotFound => return null,
             else => return err,
         };
-        defer file.close();
+        defer file.close(self.io);
 
-        const content = try file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+        const content = try fs_util.readToEndAlloc(
+            self.io,
+            file,
+            allocator,
+            1024 * 1024,
+        ); // 1MB max
         defer allocator.free(content);
 
         // Parse JSON manually (simple field extraction)
@@ -228,7 +237,7 @@ pub const FileSystemStorage = struct {
         const filename = try std.fmt.allocPrint(allocator, "{s}/{s}.json", .{ self.checkpoint_dir, task_name });
         defer allocator.free(filename);
 
-        std.fs.cwd().deleteFile(filename) catch |err| switch (err) {
+        std.Io.Dir.cwd().deleteFile(self.io, filename) catch |err| switch (err) {
             error.FileNotFound => {},
             else => return err,
         };
@@ -237,10 +246,10 @@ pub const FileSystemStorage = struct {
     fn listImpl(ptr: *anyopaque, allocator: Allocator) anyerror![][]const u8 {
         const self: *FileSystemStorage = @ptrCast(@alignCast(ptr));
 
-        var dir = try std.fs.cwd().openDir(self.checkpoint_dir, .{ .iterate = true });
-        defer dir.close();
+        var dir = try std.Io.Dir.cwd().openDir(self.io, self.checkpoint_dir, .{ .iterate = true });
+        defer dir.close(self.io);
 
-        var names = std.ArrayList([]const u8){};
+        var names = std.ArrayList([]const u8).empty;
         errdefer {
             for (names.items) |name| {
                 allocator.free(name);
@@ -249,7 +258,7 @@ pub const FileSystemStorage = struct {
         }
 
         var iter = dir.iterate();
-        while (try iter.next()) |entry| {
+        while (try iter.next(self.io)) |entry| {
             if (entry.kind == .file and std.mem.endsWith(u8, entry.name, ".json")) {
                 const name_without_ext = entry.name[0 .. entry.name.len - 5]; // Remove ".json"
                 try names.append(allocator, try allocator.dupe(u8, name_without_ext));
@@ -267,14 +276,15 @@ pub const FileSystemStorage = struct {
 
 // Tests
 test "FileSystemStorage: basic lifecycle" {
+    const io = std.testing.io;
     const testing = std.testing;
     const allocator = testing.allocator;
 
     const temp_dir = "zig-cache/test-checkpoints";
-    std.fs.cwd().deleteTree(temp_dir) catch {};
-    defer std.fs.cwd().deleteTree(temp_dir) catch {};
+    std.Io.Dir.cwd().deleteTree(io, temp_dir) catch {};
+    defer std.Io.Dir.cwd().deleteTree(io, temp_dir) catch {};
 
-    var fs_storage = try FileSystemStorage.init(temp_dir, allocator);
+    var fs_storage = try FileSystemStorage.init(io, temp_dir, allocator);
     defer fs_storage.storage().deinit(allocator);
 
     const storage = fs_storage.storage();
@@ -317,14 +327,15 @@ test "FileSystemStorage: basic lifecycle" {
 }
 
 test "FileSystemStorage: delete nonexistent checkpoint" {
+    const io = std.testing.io;
     const testing = std.testing;
     const allocator = testing.allocator;
 
     const temp_dir = "zig-cache/test-checkpoints-2";
-    std.fs.cwd().deleteTree(temp_dir) catch {};
-    defer std.fs.cwd().deleteTree(temp_dir) catch {};
+    std.Io.Dir.cwd().deleteTree(io, temp_dir) catch {};
+    defer std.Io.Dir.cwd().deleteTree(io, temp_dir) catch {};
 
-    var fs_storage = try FileSystemStorage.init(temp_dir, allocator);
+    var fs_storage = try FileSystemStorage.init(io, temp_dir, allocator);
     defer fs_storage.storage().deinit(allocator);
 
     const storage = fs_storage.storage();
@@ -334,14 +345,15 @@ test "FileSystemStorage: delete nonexistent checkpoint" {
 }
 
 test "FileSystemStorage: save and load checkpoint" {
+    const io = std.testing.io;
     const testing = std.testing;
     const allocator = testing.allocator;
 
     const temp_dir = "zig-cache/test-checkpoints-3";
-    std.fs.cwd().deleteTree(temp_dir) catch {};
-    defer std.fs.cwd().deleteTree(temp_dir) catch {};
+    std.Io.Dir.cwd().deleteTree(io, temp_dir) catch {};
+    defer std.Io.Dir.cwd().deleteTree(io, temp_dir) catch {};
 
-    var fs_storage = try FileSystemStorage.init(temp_dir, allocator);
+    var fs_storage = try FileSystemStorage.init(io, temp_dir, allocator);
     defer fs_storage.storage().deinit(allocator);
 
     const storage = fs_storage.storage();

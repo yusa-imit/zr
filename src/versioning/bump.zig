@@ -6,6 +6,7 @@
 //! from the caller's allocator and freed by the caller.
 
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const types = @import("types.zig");
 const semver_mod = @import("../util/semver.zig");
 
@@ -26,11 +27,15 @@ pub fn bumpVersion(allocator: std.mem.Allocator, version: []const u8, bump_type:
 }
 
 /// Read version from package.json file
-pub fn readPackageJsonVersion(allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
-    const file = try std.fs.cwd().openFile(path, .{});
-    defer file.close();
+pub fn readPackageJsonVersion(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    path: []const u8,
+) ![]const u8 {
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024); // 1MB max
     defer allocator.free(content);
 
     // Simple JSON parsing - find "version": "X.Y.Z"
@@ -50,11 +55,11 @@ pub fn readPackageJsonVersion(allocator: std.mem.Allocator, path: []const u8) ![
 }
 
 /// Write version to package.json file
-pub fn writePackageJsonVersion(allocator: std.mem.Allocator, path: []const u8, new_version: []const u8) !void {
-    const file = try std.fs.cwd().openFile(path, .{});
-    defer file.close();
+pub fn writePackageJsonVersion(io: std.Io, allocator: std.mem.Allocator, path: []const u8, new_version: []const u8) !void {
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 1024 * 1024);
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024);
     defer allocator.free(content);
 
     // Find and replace version
@@ -78,7 +83,7 @@ pub fn writePackageJsonVersion(allocator: std.mem.Allocator, path: []const u8, n
     defer allocator.free(new_content);
 
     // Write back
-    try std.fs.cwd().writeFile(.{ .sub_path = path, .data = new_content });
+    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = new_content });
 }
 
 test "bumpVersion patch" {

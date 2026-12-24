@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const provider = @import("provider.zig");
 const types = @import("../toolchain/types.zig");
 const ToolVersion = types.ToolVersion;
@@ -42,9 +43,9 @@ fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platfo
 }
 
 /// Fetch latest Node.js LTS version from nodejs.org/dist/index.json
-fn fetchLatestVersion(allocator: std.mem.Allocator) !ToolVersion {
+fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
     const url = "https://nodejs.org/dist/index.json";
-    const json_data = try provider.fetchUrl(allocator, url);
+    const json_data = try provider.fetchUrl(io, allocator, url);
     defer allocator.free(json_data);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_data, .{});
@@ -98,18 +99,18 @@ fn getBinaryPath(allocator: std.mem.Allocator, platform: PlatformInfo) ![]const 
 }
 
 /// Detect if Node.js is used in the project
-fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch {
+fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch {
         return .{ .detected = false, .confidence = 0, .files_found = &.{} };
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var confidence: u8 = 0;
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     defer files.deinit(allocator);
 
     // Check for package.json
-    if (dir.access("package.json", .{})) |_| {
+    if (dir.access(io, "package.json", .{})) |_| {
         confidence += 50;
         try files.append(allocator, "package.json");
     } else |err| {
@@ -117,7 +118,7 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     }
 
     // Check for node_modules
-    if (dir.access("node_modules", .{})) |_| {
+    if (dir.access(io, "node_modules", .{})) |_| {
         confidence += 30;
         try files.append(allocator, "node_modules/");
     } else |err| {
@@ -125,14 +126,14 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
     }
 
     // Check for .nvmrc or .node-version
-    if (dir.access(".nvmrc", .{})) |_| {
+    if (dir.access(io, ".nvmrc", .{})) |_| {
         confidence += 10;
         try files.append(allocator, ".nvmrc");
     } else |err| {
         if (err != error.FileNotFound) return err;
     }
 
-    if (dir.access(".node-version", .{})) |_| {
+    if (dir.access(io, ".node-version", .{})) |_| {
         confidence += 10;
         try files.append(allocator, ".node-version");
     } else |err| {
@@ -147,14 +148,14 @@ fn detectProject(allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInf
 }
 
 /// Extract npm scripts from package.json
-fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
-    var dir = std.fs.openDirAbsolute(dir_path, .{}) catch return &.{};
-    defer dir.close();
+fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageProvider.TaskSuggestion {
+    var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch return &.{};
+    defer dir.close(io);
 
-    const file = dir.openFile("package.json", .{}) catch return &.{};
-    defer file.close();
+    const file = dir.openFile(io, "package.json", .{}) catch return &.{};
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 1024 * 1024); // 1MB max
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024); // 1MB max
     defer allocator.free(content);
 
     const parsed = try std.json.parseFromSlice(std.json.Value, allocator, content, .{});
@@ -166,7 +167,7 @@ fn extractTasks(allocator: std.mem.Allocator, dir_path: []const u8) ![]LanguageP
     const scripts_obj = root.object.get("scripts") orelse return &.{};
     if (scripts_obj != .object) return &.{};
 
-    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion){};
+    var tasks = std.ArrayList(LanguageProvider.TaskSuggestion).empty;
     errdefer tasks.deinit(allocator);
 
     var iter = scripts_obj.object.iterator();

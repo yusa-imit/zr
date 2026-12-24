@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -67,7 +68,7 @@ test "32000: basic --env KEY=VALUE — set an env var and verify task can use it
     const config = try writeTmpConfig(allocator, tmp.dir, BASIC_ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "show_env", "--env", "X=hello" }, tmp_path);
@@ -87,7 +88,7 @@ test "32001: multiple --env flags — --env A=foo --env B=bar, both available in
     const config = try writeTmpConfig(allocator, tmp.dir, MULTI_ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "show_multi", "--env", "A=foo", "--env", "B=bar" }, tmp_path);
@@ -108,7 +109,7 @@ test "32002: --env overrides task-level env field — task has env={X=original},
     const config = try writeTmpConfig(allocator, tmp.dir, OVERRIDE_ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "override_test", "--env", "X=override" }, tmp_path);
@@ -130,7 +131,7 @@ test "32003: --env satisfies required_env — task has required_env=[REQUIRED_KE
     const config = try writeTmpConfig(allocator, tmp.dir, REQUIRED_ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "requires_env", "--env", "REQUIRED_KEY=yes" }, tmp_path);
@@ -150,7 +151,7 @@ test "32004: --dry-run shows CLI env overrides — with --env KEY=value, dry-run
     const config = try writeTmpConfig(allocator, tmp.dir, DRY_RUN_ENV_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "--dry-run", "run", "simple", "--env", "MYKEY=myvalue" }, tmp_path);
@@ -176,7 +177,7 @@ test "32005: --env value available in task cmd template substitution — [vars] 
     const config = try writeTmpConfig(allocator, tmp.dir, VAR_OVERRIDE_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "show_var", "--env", "X=cli_val" }, tmp_path);

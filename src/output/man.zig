@@ -7,6 +7,7 @@ const TaskDescription = config_types.TaskDescription;
 /// Generate man page format for a task
 /// Format follows man(7) groff/troff markup conventions
 pub fn formatManPage(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task: Task,
     w: anytype,
@@ -19,7 +20,7 @@ pub fn formatManPage(
     try w.print("{s} 1 ", .{upper_name});
 
     // Get current date in YYYY-MM-DD format
-    const timestamp = std.time.timestamp();
+    const timestamp = std.Io.Timestamp.now(io, .real).toSeconds();
     const epoch_day = @divFloor(timestamp, 86400);
     const year_day = @mod(epoch_day, 146097); // 400-year cycle
     const year_offset = @divFloor(year_day * 400, 146097);
@@ -189,6 +190,7 @@ pub fn formatManPage(
 }
 
 test "formatManPage: basic task" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const task = Task{
@@ -247,15 +249,13 @@ test "formatManPage: basic task" {
         .generates = &[_][]const u8{},
     };
 
-    // std.testing.allocator only fails on genuine OOM or a deliberately wrapped failing
-    // allocator, neither of which applies to this fixed-size test allocation.
-    var buf = std.ArrayList(u8).initCapacity(allocator, 1024) catch unreachable;
-    defer buf.deinit(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    defer buf.deinit();
 
-    const writer = buf.writer(allocator);
-    try formatManPage(allocator, task, writer);
+    const writer = &buf.writer;
+    try formatManPage(io, allocator, task, writer);
 
-    const output = buf.items;
+    const output = buf.written();
 
     // Check for key man page sections
     try std.testing.expect(std.mem.indexOf(u8, output, ".TH ZR-BUILD") != null);

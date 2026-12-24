@@ -42,7 +42,7 @@ curl -fsSL https://raw.githubusercontent.com/yusa-imit/zr/main/install.sh | sh
 irm https://raw.githubusercontent.com/yusa-imit/zr/main/install.ps1 | iex
 ```
 
-**From source** (requires Zig 0.15.2):
+**From source** (requires Zig 0.17.1):
 ```bash
 git clone https://github.com/yusa-imit/zr.git
 cd zr

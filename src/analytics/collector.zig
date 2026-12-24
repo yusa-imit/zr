@@ -3,11 +3,15 @@ const types = @import("types.zig");
 const history = @import("../history/store.zig");
 
 /// Collects analytics data from execution history
-pub fn collectAnalytics(allocator: std.mem.Allocator, limit: ?usize) !types.AnalyticsReport {
-    return collectAnalyticsWithPath(allocator, limit, null);
+pub fn collectAnalytics(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    limit: ?usize,
+) !types.AnalyticsReport {
+    return collectAnalyticsWithPath(io, allocator, limit, null);
 }
 
-fn collectAnalyticsWithPath(allocator: std.mem.Allocator, limit: ?usize, history_path: ?[]const u8) !types.AnalyticsReport {
+fn collectAnalyticsWithPath(io: std.Io, allocator: std.mem.Allocator, limit: ?usize, history_path: ?[]const u8) !types.AnalyticsReport {
     var report = types.AnalyticsReport.init(allocator);
     errdefer report.deinit();
 
@@ -24,7 +28,7 @@ fn collectAnalyticsWithPath(allocator: std.mem.Allocator, limit: ?usize, history
 
     // Load records
     const effective_limit = limit orelse 1000; // Default to last 1000 executions
-    var records = store.loadLast(allocator, effective_limit) catch |err| {
+    var records = store.loadLast(io, allocator, effective_limit) catch |err| {
         if (err == error.FileNotFound) {
             return report; // Empty report
         }
@@ -107,7 +111,7 @@ fn collectAnalyticsWithPath(allocator: std.mem.Allocator, limit: ?usize, history
         const owned_key = try allocator.dupe(u8, entry.key_ptr.*);
         try report.time_series.put(owned_key, entry.value_ptr.time_series);
         // Transfer ownership - create empty list to prevent double-free
-        entry.value_ptr.time_series = std.ArrayList(types.TimeSeriesPoint){};
+        entry.value_ptr.time_series = std.ArrayList(types.TimeSeriesPoint).empty;
     }
 
     // Cache hit rate is 0 (we don't track cache in current history format)
@@ -163,7 +167,7 @@ const TaskStatsBuilder = struct {
             .total_memory_bytes = 0,
             .total_cpu_percent = 0.0,
             .resource_samples = 0,
-            .time_series = std.ArrayList(types.TimeSeriesPoint){},
+            .time_series = std.ArrayList(types.TimeSeriesPoint).empty,
         };
     }
 
@@ -272,8 +276,9 @@ fn buildCriticalPath(allocator: std.mem.Allocator, report: *types.AnalyticsRepor
 }
 
 test "collectAnalytics with empty history" {
+    const io = std.testing.io;
     // Use a nonexistent path to ensure empty history
-    var report = try collectAnalyticsWithPath(std.testing.allocator, null, "/tmp/nonexistent-zr-history-test.jsonl");
+    var report = try collectAnalyticsWithPath(io, std.testing.allocator, null, "/tmp/nonexistent-zr-history-test.jsonl");
     defer report.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), report.total_executions);

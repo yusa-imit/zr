@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const cache_key_mod = @import("cache_key.zig");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
@@ -33,6 +34,7 @@ pub const CacheStore = struct {
     /// - stderr (stderr output)
     pub fn store(
         self: *CacheStore,
+        io: std.Io,
         cache_key: []const u8,
         task_name: []const u8,
         exit_code: u8,
@@ -49,10 +51,10 @@ pub const CacheStore = struct {
         defer self.allocator.free(cache_dir);
 
         // Ensure parent directories exist
-        try std.fs.cwd().makePath(cache_dir);
+        try std.Io.Dir.cwd().createDirPath(io, cache_dir);
 
         // Generate ISO 8601 timestamp
-        const timestamp = try self.generateTimestamp();
+        const timestamp = try self.generateTimestamp(io);
         defer self.allocator.free(timestamp);
 
         // Create manifest
@@ -72,7 +74,7 @@ pub const CacheStore = struct {
         );
         defer self.allocator.free(manifest_path);
 
-        try self.writeManifest(manifest, manifest_path);
+        try self.writeManifest(io, manifest, manifest_path);
 
         // Write stdout file
         const stdout_path = try std.fmt.allocPrint(
@@ -82,7 +84,7 @@ pub const CacheStore = struct {
         );
         defer self.allocator.free(stdout_path);
 
-        try std.fs.cwd().writeFile(.{
+        try std.Io.Dir.cwd().writeFile(io, .{
             .sub_path = stdout_path,
             .data = stdout,
         });
@@ -95,7 +97,7 @@ pub const CacheStore = struct {
         );
         defer self.allocator.free(stderr_path);
 
-        try std.fs.cwd().writeFile(.{
+        try std.Io.Dir.cwd().writeFile(io, .{
             .sub_path = stderr_path,
             .data = stderr,
         });
@@ -103,7 +105,7 @@ pub const CacheStore = struct {
 
     /// Retrieve cached entry by cache_key.
     /// Returns null if cache entry doesn't exist.
-    pub fn retrieve(self: *CacheStore, cache_key: []const u8) !?CachedEntry {
+    pub fn retrieve(self: *CacheStore, io: std.Io, cache_key: []const u8) !?CachedEntry {
         const cache_dir = try std.fmt.allocPrint(
             self.allocator,
             ".zr/cache/{s}",
@@ -112,18 +114,24 @@ pub const CacheStore = struct {
         defer self.allocator.free(cache_dir);
 
         // Try to open cache directory
-        var dir = std.fs.cwd().openDir(cache_dir, .{}) catch {
+        var dir = std.Io.Dir.cwd().openDir(io, cache_dir, .{}) catch {
             return null; // Cache entry doesn't exist
         };
-        defer dir.close();
+        defer dir.close(io);
 
         // Try to read manifest.json
-        const manifest = self.readManifest(dir) catch {
+        const manifest = self.readManifest(io, dir) catch {
             return null; // Corrupted or missing manifest
         };
 
         // Try to read stdout
-        const stdout = dir.readFileAlloc(self.allocator, "stdout", 1024 * 1024) catch |err| {
+        const stdout = fs_util.readFileAlloc(
+            io,
+            dir,
+            self.allocator,
+            "stdout",
+            1024 * 1024,
+        ) catch |err| {
             self.allocator.free(manifest.task_name);
             self.allocator.free(manifest.cache_key);
             self.allocator.free(manifest.timestamp);
@@ -131,7 +139,13 @@ pub const CacheStore = struct {
         };
 
         // Try to read stderr
-        const stderr = dir.readFileAlloc(self.allocator, "stderr", 1024 * 1024) catch |err| {
+        const stderr = fs_util.readFileAlloc(
+            io,
+            dir,
+            self.allocator,
+            "stderr",
+            1024 * 1024,
+        ) catch |err| {
             self.allocator.free(stdout);
             self.allocator.free(manifest.task_name);
             self.allocator.free(manifest.cache_key);
@@ -147,7 +161,7 @@ pub const CacheStore = struct {
     }
 
     /// Invalidate (clear) cache entry for a specific cache_key.
-    pub fn invalidate(self: *CacheStore, cache_key: []const u8) !void {
+    pub fn invalidate(self: *CacheStore, io: std.Io, cache_key: []const u8) !void {
         const cache_dir = try std.fmt.allocPrint(
             self.allocator,
             ".zr/cache/{s}",
@@ -155,7 +169,7 @@ pub const CacheStore = struct {
         );
         defer self.allocator.free(cache_dir);
 
-        std.fs.cwd().deleteTree(cache_dir) catch |err| {
+        std.Io.Dir.cwd().deleteTree(io, cache_dir) catch |err| {
             if (err != error.FileNotFound) {
                 return err;
             }
@@ -164,24 +178,24 @@ pub const CacheStore = struct {
 
     /// Clear all cache entries (removes entire .zr/cache directory).
     /// Returns number of entries cleared.
-    pub fn clearAll(self: *CacheStore) !usize {
+    pub fn clearAll(self: *CacheStore, io: std.Io) !usize {
         var count: usize = 0;
-        var dir = std.fs.cwd().openDir(".zr/cache", .{ .iterate = true }) catch |err| {
+        var dir = std.Io.Dir.cwd().openDir(io, ".zr/cache", .{ .iterate = true }) catch |err| {
             if (err == error.FileNotFound) return 0;
             return err;
         };
-        defer dir.close();
+        defer dir.close(io);
         var it = dir.iterate();
-        var names = std.ArrayList([]u8){};
+        var names = std.ArrayList([]u8).empty;
         defer names.deinit(self.allocator);
-        while (try it.next()) |entry| {
+        while (try it.next(io)) |entry| {
             if (entry.kind != .directory) continue;
             const name_copy = try self.allocator.dupe(u8, entry.name);
             try names.append(self.allocator, name_copy);
         }
         for (names.items) |name| {
             defer self.allocator.free(name);
-            dir.deleteTree(name) catch continue;
+            dir.deleteTree(io, name) catch continue;
             count += 1;
         }
         return count;
@@ -199,15 +213,15 @@ pub const CacheStore = struct {
     };
 
     /// Collect statistics about the local .zr/cache directory.
-    pub fn getLocalStats(self: *const CacheStore) !LocalStats {
-        const cwd_path = try std.fs.cwd().realpathAlloc(self.allocator, ".");
+    pub fn getLocalStats(self: *const CacheStore, io: std.Io) !LocalStats {
+        const cwd_path = try fs_util.realpathAlloc(io, std.Io.Dir.cwd(), self.allocator, ".");
         defer self.allocator.free(cwd_path);
         const cache_dir_path = try std.fs.path.join(self.allocator, &[_][]const u8{ cwd_path, ".zr", "cache" });
 
         var total_entries: usize = 0;
         var total_size: u64 = 0;
 
-        var cache_dir = std.fs.cwd().openDir(".zr/cache", .{ .iterate = true }) catch {
+        var cache_dir = std.Io.Dir.cwd().openDir(io, ".zr/cache", .{ .iterate = true }) catch {
             return LocalStats{
                 .cache_dir = cache_dir_path,
                 .total_entries = 0,
@@ -215,19 +229,19 @@ pub const CacheStore = struct {
                 .allocator = self.allocator,
             };
         };
-        defer cache_dir.close();
+        defer cache_dir.close(io);
 
         var it = cache_dir.iterate();
-        while (try it.next()) |entry| {
+        while (try it.next(io)) |entry| {
             if (entry.kind != .directory) continue;
             total_entries += 1;
             // Walk the entry subdirectory to sum file sizes
-            var sub_dir = cache_dir.openDir(entry.name, .{ .iterate = true }) catch continue;
-            defer sub_dir.close();
+            var sub_dir = cache_dir.openDir(io, entry.name, .{ .iterate = true }) catch continue;
+            defer sub_dir.close(io);
             var sub_it = sub_dir.iterate();
-            while (try sub_it.next()) |sub_entry| {
+            while (try sub_it.next(io)) |sub_entry| {
                 if (sub_entry.kind != .file) continue;
-                const stat = sub_dir.statFile(sub_entry.name) catch continue;
+                const stat = sub_dir.statFile(io, sub_entry.name, .{}) catch continue;
                 total_size += stat.size;
             }
         }
@@ -243,8 +257,8 @@ pub const CacheStore = struct {
     // ─── Private helper functions ───
 
     /// Generate ISO 8601 timestamp (caller owns memory).
-    fn generateTimestamp(self: *CacheStore) ![]const u8 {
-        const now = std.time.nanoTimestamp();
+    fn generateTimestamp(self: *CacheStore, io: std.Io) ![]const u8 {
+        const now = std.Io.Timestamp.now(io, .real).toNanoseconds();
         const seconds = @divTrunc(now, 1_000_000_000);
         const nanos = @mod(now, 1_000_000_000);
 
@@ -329,11 +343,11 @@ pub const CacheStore = struct {
     }
 
     /// Write manifest as JSON to manifest.json file.
-    fn writeManifest(self: *CacheStore, manifest: Manifest, path: []const u8) !void {
-        var json_buf = std.ArrayList(u8){};
-        defer json_buf.deinit(self.allocator);
+    fn writeManifest(self: *CacheStore, io: std.Io, manifest: Manifest, path: []const u8) !void {
+        var json_buf: std.Io.Writer.Allocating = .init(self.allocator);
+        defer json_buf.deinit();
 
-        const writer = json_buf.writer(self.allocator);
+        const writer = &json_buf.writer;
         try writer.print("{{", .{});
         try writer.print("\"timestamp\":\"{s}\",", .{manifest.timestamp});
         try writer.print("\"task_name\":\"{s}\",", .{manifest.task_name});
@@ -342,16 +356,22 @@ pub const CacheStore = struct {
         try writer.print("\"duration_ms\":{}", .{manifest.duration_ms});
         try writer.print("}}", .{});
 
-        try std.fs.cwd().writeFile(.{
+        try std.Io.Dir.cwd().writeFile(io, .{
             .sub_path = path,
-            .data = json_buf.items,
+            .data = json_buf.written(),
         });
     }
 
     /// Read and parse manifest.json from cache directory.
     /// Caller owns returned Manifest fields.
-    fn readManifest(self: *CacheStore, dir: std.fs.Dir) !Manifest {
-        const manifest_data = try dir.readFileAlloc(self.allocator, "manifest.json", 8192);
+    fn readManifest(self: *CacheStore, io: std.Io, dir: std.Io.Dir) !Manifest {
+        const manifest_data = try fs_util.readFileAlloc(
+            io,
+            dir,
+            self.allocator,
+            "manifest.json",
+            8192,
+        );
         defer self.allocator.free(manifest_data);
 
         // Simple JSON parsing (not using std.json due to complexity)
@@ -479,13 +499,14 @@ test "CacheStore: init creates store with correct allocator" {
 }
 
 test "CacheStore: store creates cache directory with manifest and output files" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const orig_cwd = std.fs.cwd();
-    var tmp_dir = try orig_cwd.makeOpenPath(".zr/cache/test", .{});
-    defer tmp_dir.close();
+    const orig_cwd = std.Io.Dir.cwd();
+    var tmp_dir = try orig_cwd.createDirPathOpen(io, ".zr/cache/test", .{ .open_options = .{} });
+    defer tmp_dir.close(io);
 
     var store = CacheStore.init(allocator);
     defer store.deinit();
@@ -493,17 +514,17 @@ test "CacheStore: store creates cache directory with manifest and output files" 
     const cache_key = "test_cache_key_12345";
     const expected_stdout = "stdout data";
     const expected_stderr = "stderr data";
-    try store.store(cache_key, "test_task", 0, 100, expected_stdout, expected_stderr);
+    try store.store(io, cache_key, "test_task", 0, 100, expected_stdout, expected_stderr);
 
     // Verify cache directory was created
     const cache_dir = try std.fmt.allocPrint(allocator, ".zr/cache/{s}", .{cache_key});
     defer allocator.free(cache_dir);
 
-    var dir = try std.fs.cwd().openDir(cache_dir, .{});
-    defer dir.close();
+    var dir = try std.Io.Dir.cwd().openDir(io, cache_dir, .{});
+    defer dir.close(io);
 
     // Verify manifest.json exists and contains expected metadata
-    const manifest_content = try dir.readFileAlloc(allocator, "manifest.json", 1024);
+    const manifest_content = try fs_util.readFileAlloc(io, dir, allocator, "manifest.json", 1024);
     defer allocator.free(manifest_content);
     try std.testing.expect(std.mem.indexOf(u8, manifest_content, "test_task") != null);
     try std.testing.expect(std.mem.indexOf(u8, manifest_content, cache_key) != null);
@@ -511,15 +532,15 @@ test "CacheStore: store creates cache directory with manifest and output files" 
         std.mem.indexOf(u8, manifest_content, "\"exit_code\": 0") != null);
 
     // Verify stdout file contains expected output
-    const stdout_content = try dir.readFileAlloc(allocator, "stdout", 1024);
+    const stdout_content = try fs_util.readFileAlloc(io, dir, allocator, "stdout", 1024);
     defer allocator.free(stdout_content);
     try std.testing.expectEqualStrings(expected_stdout, stdout_content);
 
     // Verify stderr file contains expected output
-    const stderr_content = try dir.readFileAlloc(allocator, "stderr", 1024);
+    const stderr_content = try fs_util.readFileAlloc(io, dir, allocator, "stderr", 1024);
     defer allocator.free(stderr_content);
     try std.testing.expectEqualStrings(expected_stderr, stderr_content);
 
     // Cleanup
-    try store.invalidate(cache_key);
+    try store.invalidate(io, cache_key);
 }

@@ -1,4 +1,7 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
+const subprocess = @import("../util/subprocess.zig");
 const builtin = @import("builtin");
 const semver_util = @import("../util/semver.zig");
 const expr_diagnostics = @import("expr_diagnostics.zig");
@@ -57,26 +60,29 @@ const ExprContext = struct {
 /// Returns true if the condition passes (task should run), false if skipped.
 /// On parse error or unknown expression, returns true (fail-open: run the task).
 pub fn evalCondition(
+    io: std.Io,
     allocator: std.mem.Allocator,
     expr: []const u8,
     task_env: ?[]const [2][]const u8,
 ) EvalError!bool {
-    return evalConditionWithDiag(allocator, expr, task_env, null, null);
+    return evalConditionWithDiag(io, allocator, expr, task_env, null, null);
 }
 
 /// Evaluate a condition with optional runtime state (legacy, no diagnostics).
 pub fn evalConditionWithState(
+    io: std.Io,
     allocator: std.mem.Allocator,
     expr: []const u8,
     task_env: ?[]const [2][]const u8,
     runtime_state: ?*const RuntimeState,
 ) EvalError!bool {
-    return evalConditionWithDiag(allocator, expr, task_env, runtime_state, null);
+    return evalConditionWithDiag(io, allocator, expr, task_env, runtime_state, null);
 }
 
 /// Evaluate a condition with optional diagnostic context.
 /// If `diag` is provided, stack traces will be collected for error reporting.
 pub fn evalConditionWithDiag(
+    io: std.Io,
     allocator: std.mem.Allocator,
     expr: []const u8,
     task_env: ?[]const [2][]const u8,
@@ -91,7 +97,7 @@ pub fn evalConditionWithDiag(
         .task_params = null,
         .task_tags = null,
     };
-    return evalOr(&ctx, expr) catch |err| switch (err) {
+    return evalOr(io, &ctx, expr) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidExpression => return true, // fail-open
     };
@@ -104,6 +110,7 @@ pub fn evalConditionWithDiag(
 /// can be reported. This function calls the same parser but propagates the error instead
 /// of swallowing it.
 pub fn checkExpressionSyntax(
+    io: std.Io,
     allocator: std.mem.Allocator,
     expr: []const u8,
     diag: ?*DiagContext,
@@ -117,13 +124,14 @@ pub fn checkExpressionSyntax(
         .task_tags = null,
         .strict = true,
     };
-    _ = try evalOr(&ctx, expr);
+    _ = try evalOr(io, &ctx, expr);
 }
 
 /// Evaluate a conditional dependency expression with full context.
 /// This is the primary entry point for evaluating deps_if conditions in the scheduler.
 /// Supports params.param_name, has_tag('tag'), and all other expression features.
 pub fn evalConditionalDep(
+    io: std.Io,
     allocator: std.mem.Allocator,
     expr: []const u8,
     task_env: ?[]const [2][]const u8,
@@ -149,14 +157,14 @@ pub fn evalConditionalDep(
         .task_params = if (params_map) |*map| map else null,
         .task_tags = task_tags,
     };
-    return evalOr(&ctx, expr) catch |err| switch (err) {
+    return evalOr(io, &ctx, expr) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidExpression => return true, // fail-open
     };
 }
 
 /// Parse OR expression (lowest precedence)
-fn evalOr(ctx: *const ExprContext, expr: []const u8) !bool {
+fn evalOr(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     const trimmed = std.mem.trim(u8, expr, " \t\r\n");
 
     if (ctx.diag) |diag| {
@@ -168,16 +176,16 @@ fn evalOr(ctx: *const ExprContext, expr: []const u8) !bool {
     if (std.mem.indexOf(u8, trimmed, "||")) |pos| {
         const left = trimmed[0..pos];
         const right = trimmed[pos + 2 ..];
-        const left_val = try evalAnd(ctx, left);
+        const left_val = try evalAnd(io, ctx, left);
         if (left_val) return true; // Short-circuit
-        return evalAnd(ctx, right);
+        return evalAnd(io, ctx, right);
     }
 
-    return evalAnd(ctx, trimmed);
+    return evalAnd(io, ctx, trimmed);
 }
 
 /// Parse AND expression
-fn evalAnd(ctx: *const ExprContext, expr: []const u8) !bool {
+fn evalAnd(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     const trimmed = std.mem.trim(u8, expr, " \t\r\n");
 
     if (ctx.diag) |diag| {
@@ -189,16 +197,16 @@ fn evalAnd(ctx: *const ExprContext, expr: []const u8) !bool {
     if (std.mem.indexOf(u8, trimmed, "&&")) |pos| {
         const left = trimmed[0..pos];
         const right = trimmed[pos + 2 ..];
-        const left_val = try evalPrimary(ctx, left);
+        const left_val = try evalPrimary(io, ctx, left);
         if (!left_val) return false; // Short-circuit
-        return evalPrimary(ctx, right);
+        return evalPrimary(io, ctx, right);
     }
 
-    return evalPrimary(ctx, trimmed);
+    return evalPrimary(io, ctx, trimmed);
 }
 
 /// Parse primary expression (literals, function calls, env vars, platform checks)
-fn evalPrimary(ctx: *const ExprContext, expr: []const u8) !bool {
+fn evalPrimary(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     const trimmed = std.mem.trim(u8, expr, " \t\r\n");
 
     // Negation operator: !(expr)
@@ -206,10 +214,10 @@ fn evalPrimary(ctx: *const ExprContext, expr: []const u8) !bool {
         const rest = std.mem.trim(u8, trimmed[1..], " \t");
         // Handle parentheses: !(expr) should strip outer parens
         if (rest.len >= 2 and rest[0] == '(' and rest[rest.len - 1] == ')') {
-            const negated = try evalPrimary(ctx, rest[1 .. rest.len - 1]);
+            const negated = try evalPrimary(io, ctx, rest[1 .. rest.len - 1]);
             return !negated;
         } else {
-            const negated = try evalPrimary(ctx, rest);
+            const negated = try evalPrimary(io, ctx, rest);
             return !negated;
         }
     }
@@ -230,21 +238,21 @@ fn evalPrimary(ctx: *const ExprContext, expr: []const u8) !bool {
 
     // File functions
     if (std.mem.startsWith(u8, trimmed, "file.exists(")) {
-        return evalFileExists(ctx, trimmed);
+        return evalFileExists(io, ctx, trimmed);
     }
     if (std.mem.startsWith(u8, trimmed, "file.changed(")) {
-        return evalFileChanged(ctx, trimmed);
+        return evalFileChanged(io, ctx, trimmed);
     }
     if (std.mem.startsWith(u8, trimmed, "file.newer(")) {
-        return evalFileNewer(ctx, trimmed);
+        return evalFileNewer(io, ctx, trimmed);
     }
     if (std.mem.startsWith(u8, trimmed, "file.hash(")) {
-        return evalFileHash(ctx, trimmed);
+        return evalFileHash(io, ctx, trimmed);
     }
 
     // Shell command execution
     if (std.mem.startsWith(u8, trimmed, "shell(")) {
-        return evalShell(ctx, trimmed);
+        return evalShell(io, ctx, trimmed);
     }
 
     // Semver comparison
@@ -254,13 +262,13 @@ fn evalPrimary(ctx: *const ExprContext, expr: []const u8) !bool {
 
     // Git predicates
     if (std.mem.startsWith(u8, trimmed, "git.branch")) {
-        return evalGitBranch(ctx, trimmed);
+        return evalGitBranch(io, ctx, trimmed);
     }
     if (std.mem.startsWith(u8, trimmed, "git.tag")) {
-        return evalGitTag(ctx, trimmed);
+        return evalGitTag(io, ctx, trimmed);
     }
     if (std.mem.eql(u8, trimmed, "git.dirty")) {
-        return evalGitDirty(ctx);
+        return evalGitDirty(io, ctx);
     }
 
     // Environment variable check
@@ -355,7 +363,7 @@ fn evalArchCheck(ctx: *const ExprContext, expr: []const u8) !bool {
 }
 
 /// Evaluate file.exists("path")
-fn evalFileExists(ctx: *const ExprContext, expr: []const u8) !bool {
+fn evalFileExists(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     if (ctx.diag) |diag| {
         try diag.push(.{ .expr = expr, .expr_type = "file.exists" });
         defer diag.pop();
@@ -368,12 +376,12 @@ fn evalFileExists(ctx: *const ExprContext, expr: []const u8) !bool {
     const arg = stripQuotes(std.mem.trim(u8, arg_raw, " \t"));
 
     // Check if file exists
-    std.fs.cwd().access(arg, .{}) catch return false;
+    std.Io.Dir.cwd().access(io, arg, .{}) catch return false;
     return true;
 }
 
 /// Evaluate file.changed("glob") - checks git diff
-fn evalFileChanged(ctx: *const ExprContext, expr: []const u8) !bool {
+fn evalFileChanged(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     if (ctx.diag) |diag| {
         try diag.push(.{ .expr = expr, .expr_type = "file.changed" });
         defer diag.pop();
@@ -386,8 +394,7 @@ fn evalFileChanged(ctx: *const ExprContext, expr: []const u8) !bool {
     const glob = stripQuotes(std.mem.trim(u8, glob_raw, " \t"));
 
     // Execute git diff to check for changes using Child.run
-    const result = std.process.Child.run(.{
-        .allocator = ctx.allocator,
+    const result = subprocess.run(io, ctx.allocator, .{
         .argv = &[_][]const u8{
             "git",
             "diff",
@@ -534,7 +541,7 @@ fn evalHasTag(ctx: *const ExprContext, expr: []const u8) !bool {
 /// Evaluate file.newer("target", "source")
 /// Returns true if target file is newer than source file (or directory).
 /// For directories, compares against the newest file in the directory tree.
-fn evalFileNewer(ctx: *const ExprContext, expr: []const u8) !bool {
+fn evalFileNewer(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     if (ctx.diag) |diag| {
         try diag.push(.{ .expr = expr, .expr_type = "file.newer" });
         defer diag.pop();
@@ -555,36 +562,36 @@ fn evalFileNewer(ctx: *const ExprContext, expr: []const u8) !bool {
     const source = stripQuotes(source_raw);
 
     // Get modification time for target
-    const target_stat = std.fs.cwd().statFile(target) catch return false;
-    const target_mtime = target_stat.mtime;
+    const target_stat = std.Io.Dir.cwd().statFile(io, target, .{}) catch return false;
+    const target_mtime = target_stat.mtime.nanoseconds;
 
     // Get modification time for source (could be file or directory)
-    const source_stat = std.fs.cwd().statFile(source) catch |err| {
+    const source_stat = std.Io.Dir.cwd().statFile(io, source, .{}) catch |err| {
         // If source is a directory, we need to find the newest file in it
         if (err == error.IsDir) {
-            const newest_mtime = try findNewestFileInDir(ctx.allocator, source);
+            const newest_mtime = try findNewestFileInDir(io, ctx.allocator, source);
             return target_mtime > newest_mtime;
         }
         return false;
     };
 
-    return target_mtime > source_stat.mtime;
+    return target_mtime > source_stat.mtime.nanoseconds;
 }
 
 /// Find the newest file modification time in a directory tree
-fn findNewestFileInDir(allocator: std.mem.Allocator, dir_path: []const u8) !i128 {
-    var dir = std.fs.cwd().openDir(dir_path, .{ .iterate = true }) catch return 0;
-    defer dir.close();
+fn findNewestFileInDir(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !i128 {
+    var dir = std.Io.Dir.cwd().openDir(io, dir_path, .{ .iterate = true }) catch return 0;
+    defer dir.close(io);
 
     var newest: i128 = 0;
     var walker = dir.walk(allocator) catch return 0;
     defer walker.deinit();
 
-    while (walker.next() catch null) |entry| {
+    while (walker.next(io) catch null) |entry| {
         if (entry.kind == .file) {
-            const stat = entry.dir.statFile(entry.basename) catch continue;
-            if (stat.mtime > newest) {
-                newest = stat.mtime;
+            const stat = entry.dir.statFile(io, entry.basename, .{}) catch continue;
+            if (stat.mtime.nanoseconds > newest) {
+                newest = stat.mtime.nanoseconds;
             }
         }
     }
@@ -595,7 +602,7 @@ fn findNewestFileInDir(allocator: std.mem.Allocator, dir_path: []const u8) !i128
 /// Evaluate file.hash("path")
 /// Returns the hash of the file content as a hex string.
 /// Currently uses Wyhash for speed. Always returns true (used for change detection).
-fn evalFileHash(ctx: *const ExprContext, expr: []const u8) !bool {
+fn evalFileHash(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     if (ctx.diag) |diag| {
         try diag.push(.{ .expr = expr, .expr_type = "file.hash" });
         defer diag.pop();
@@ -608,10 +615,10 @@ fn evalFileHash(ctx: *const ExprContext, expr: []const u8) !bool {
     const arg = stripQuotes(std.mem.trim(u8, arg_raw, " \t"));
 
     // Read file content
-    const file = std.fs.cwd().openFile(arg, .{}) catch return false;
-    defer file.close();
+    const file = std.Io.Dir.cwd().openFile(io, arg, .{}) catch return false;
+    defer file.close(io);
 
-    const content = file.readToEndAlloc(ctx.allocator, 100 * 1024 * 1024) catch return false; // 100MB max
+    const content = fs_util.readToEndAlloc(io, file, ctx.allocator, 100 * 1024 * 1024) catch return false; // 100MB max
     defer ctx.allocator.free(content);
 
     // Compute hash (we return true since this is typically used in comparisons)
@@ -625,7 +632,7 @@ fn evalFileHash(ctx: *const ExprContext, expr: []const u8) !bool {
 /// Evaluate shell("command")
 /// Executes a shell command and checks if it succeeds (exit code 0).
 /// Security: This is intentionally limited to checking success/failure only.
-fn evalShell(ctx: *const ExprContext, expr: []const u8) !bool {
+fn evalShell(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     if (ctx.diag) |diag| {
         try diag.push(.{ .expr = expr, .expr_type = "shell" });
         defer diag.pop();
@@ -641,8 +648,7 @@ fn evalShell(ctx: *const ExprContext, expr: []const u8) !bool {
     const shell_cmd = if (builtin.os.tag == .windows) "cmd.exe" else "sh";
     const shell_flag = if (builtin.os.tag == .windows) "/C" else "-c";
 
-    const result = std.process.Child.run(.{
-        .allocator = ctx.allocator,
+    const result = subprocess.run(io, ctx.allocator, .{
         .argv = &[_][]const u8{ shell_cmd, shell_flag, cmd },
     }) catch return false;
 
@@ -651,7 +657,7 @@ fn evalShell(ctx: *const ExprContext, expr: []const u8) !bool {
 
     // Return true if command succeeded
     return switch (result.term) {
-        .Exited => |code| code == 0,
+        .exited => |code| code == 0,
         else => false,
     };
 }
@@ -687,7 +693,7 @@ fn evalSemverGte(ctx: *const ExprContext, expr: []const u8) !bool {
 /// Evaluate git.branch == "main" | "develop" | "feature/*" | != "main"
 /// Returns true if the current git branch matches the specified pattern (or doesn't match for !=).
 /// Supports exact match or glob patterns (e.g., "feature/*").
-fn evalGitBranch(ctx: *const ExprContext, expr: []const u8) !bool {
+fn evalGitBranch(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     if (ctx.diag) |diag| {
         try diag.push(.{ .expr = expr, .expr_type = "git.branch" });
         defer diag.pop();
@@ -708,8 +714,7 @@ fn evalGitBranch(ctx: *const ExprContext, expr: []const u8) !bool {
     const rhs = stripQuotes(rhs_raw);
 
     // Get current branch using git
-    const result = std.process.Child.run(.{
-        .allocator = ctx.allocator,
+    const result = subprocess.run(io, ctx.allocator, .{
         .argv = &[_][]const u8{ "git", "rev-parse", "--abbrev-ref", "HEAD" },
     }) catch return false; // Not a git repo or git not available
 
@@ -718,7 +723,7 @@ fn evalGitBranch(ctx: *const ExprContext, expr: []const u8) !bool {
 
     // Check if command succeeded
     const success = switch (result.term) {
-        .Exited => |code| code == 0,
+        .exited => |code| code == 0,
         else => false,
     };
     if (!success) return false;
@@ -738,7 +743,7 @@ fn evalGitBranch(ctx: *const ExprContext, expr: []const u8) !bool {
 
 /// Evaluate git.tag == "v1.0.0" | "v*" | != "v*"
 /// Returns true if the current commit has a tag matching the specified pattern (or doesn't match for !=).
-fn evalGitTag(ctx: *const ExprContext, expr: []const u8) !bool {
+fn evalGitTag(io: std.Io, ctx: *const ExprContext, expr: []const u8) !bool {
     if (ctx.diag) |diag| {
         try diag.push(.{ .expr = expr, .expr_type = "git.tag" });
         defer diag.pop();
@@ -759,8 +764,7 @@ fn evalGitTag(ctx: *const ExprContext, expr: []const u8) !bool {
     const rhs = stripQuotes(rhs_raw);
 
     // Get tags for current commit using git
-    const result = std.process.Child.run(.{
-        .allocator = ctx.allocator,
+    const result = subprocess.run(io, ctx.allocator, .{
         .argv = &[_][]const u8{ "git", "tag", "--points-at", "HEAD" },
     }) catch return false; // Not a git repo or git not available
 
@@ -769,7 +773,7 @@ fn evalGitTag(ctx: *const ExprContext, expr: []const u8) !bool {
 
     // Check if command succeeded
     const success = switch (result.term) {
-        .Exited => |code| code == 0,
+        .exited => |code| code == 0,
         else => false,
     };
     if (!success) return false;
@@ -798,15 +802,14 @@ fn evalGitTag(ctx: *const ExprContext, expr: []const u8) !bool {
 
 /// Evaluate git.dirty
 /// Returns true if the working directory has uncommitted changes.
-fn evalGitDirty(ctx: *const ExprContext) !bool {
+fn evalGitDirty(io: std.Io, ctx: *const ExprContext) !bool {
     if (ctx.diag) |diag| {
         try diag.push(.{ .expr = "git.dirty", .expr_type = "git.dirty" });
         defer diag.pop();
     }
 
     // Use git status --porcelain to check for changes
-    const result = std.process.Child.run(.{
-        .allocator = ctx.allocator,
+    const result = subprocess.run(io, ctx.allocator, .{
         .argv = &[_][]const u8{ "git", "status", "--porcelain" },
     }) catch return false; // Not a git repo or git not available
 
@@ -815,7 +818,7 @@ fn evalGitDirty(ctx: *const ExprContext) !bool {
 
     // Check if command succeeded
     const success = switch (result.term) {
-        .Exited => |code| code == 0,
+        .exited => |code| code == 0,
         else => false,
     };
     if (!success) return false;
@@ -978,7 +981,7 @@ fn lookupEnv(
     }
 
     // Fall back to process environment
-    const val = std.process.getEnvVarOwned(allocator, key) catch |err| switch (err) {
+    const val = environ.getOwned(allocator, key) catch |err| switch (err) {
         error.EnvironmentVariableNotFound => return null,
         error.OutOfMemory => return error.OutOfMemory,
         // InvalidWtf8 can occur on Windows; treat as not found
@@ -1003,38 +1006,42 @@ fn stripQuotes(s: []const u8) []const u8 {
 // --- Tests ---
 
 test "evalCondition: literals" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    try std.testing.expect(try evalCondition(allocator, "true", null));
-    try std.testing.expect(!try evalCondition(allocator, "false", null));
+    try std.testing.expect(try evalCondition(io, allocator, "true", null));
+    try std.testing.expect(!try evalCondition(io, allocator, "false", null));
 
     // Whitespace trimming
-    try std.testing.expect(try evalCondition(allocator, "  true  ", null));
-    try std.testing.expect(!try evalCondition(allocator, "  false  ", null));
+    try std.testing.expect(try evalCondition(io, allocator, "  true  ", null));
+    try std.testing.expect(!try evalCondition(io, allocator, "  false  ", null));
 }
 
 test "evalCondition: unknown expression returns true" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    try std.testing.expect(try evalCondition(allocator, "some_unknown_expr", null));
-    try std.testing.expect(try evalCondition(allocator, "", null));
-    try std.testing.expect(try evalCondition(allocator, "env.", null));
-    try std.testing.expect(try evalCondition(allocator, "env.VAR >=< 42", null));
+    try std.testing.expect(try evalCondition(io, allocator, "some_unknown_expr", null));
+    try std.testing.expect(try evalCondition(io, allocator, "", null));
+    try std.testing.expect(try evalCondition(io, allocator, "env.", null));
+    try std.testing.expect(try evalCondition(io, allocator, "env.VAR >=< 42", null));
 }
 
 test "evalCondition: env truthy check" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Set value via task_env — non-empty is truthy
     const env_set = [_][2][]const u8{.{ "MY_FLAG", "1" }};
-    try std.testing.expect(try evalCondition(allocator, "env.MY_FLAG", &env_set));
+    try std.testing.expect(try evalCondition(io, allocator, "env.MY_FLAG", &env_set));
 
     // Empty value is falsy
     const env_empty = [_][2][]const u8{.{ "MY_FLAG", "" }};
-    try std.testing.expect(!try evalCondition(allocator, "env.MY_FLAG", &env_empty));
+    try std.testing.expect(!try evalCondition(io, allocator, "env.MY_FLAG", &env_empty));
 
     // Variable not present in task_env and not in process env (very unlikely name)
     try std.testing.expect(!try evalCondition(
+        io,
         allocator,
         "env.ZR_NONEXISTENT_VAR_9f3a2b",
         null,
@@ -1042,6 +1049,7 @@ test "evalCondition: env truthy check" {
 }
 
 test "evalCondition: env equality" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const pairs = [_][2][]const u8{
@@ -1050,15 +1058,26 @@ test "evalCondition: env equality" {
     };
 
     // Double-quoted rhs
-    try std.testing.expect(try evalCondition(allocator, "env.NODE_ENV == \"production\"", &pairs));
-    try std.testing.expect(!try evalCondition(allocator, "env.NODE_ENV == \"staging\"", &pairs));
+    try std.testing.expect(try evalCondition(
+        io,
+        allocator,
+        "env.NODE_ENV == \"production\"",
+        &pairs,
+    ));
+    try std.testing.expect(!try evalCondition(
+        io,
+        allocator,
+        "env.NODE_ENV == \"staging\"",
+        &pairs,
+    ));
 
     // Single-quoted rhs
-    try std.testing.expect(try evalCondition(allocator, "env.DEBUG == 'false'", &pairs));
-    try std.testing.expect(!try evalCondition(allocator, "env.DEBUG == 'true'", &pairs));
+    try std.testing.expect(try evalCondition(io, allocator, "env.DEBUG == 'false'", &pairs));
+    try std.testing.expect(!try evalCondition(io, allocator, "env.DEBUG == 'true'", &pairs));
 
     // Missing variable: value is "" — equality with empty string
     try std.testing.expect(try evalCondition(
+        io,
         allocator,
         "env.ZR_MISSING_ABC == \"\"",
         &pairs,
@@ -1066,19 +1085,21 @@ test "evalCondition: env equality" {
 }
 
 test "evalCondition: env inequality" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const pairs = [_][2][]const u8{.{ "STAGE", "dev" }};
 
-    try std.testing.expect(try evalCondition(allocator, "env.STAGE != \"production\"", &pairs));
-    try std.testing.expect(!try evalCondition(allocator, "env.STAGE != \"dev\"", &pairs));
+    try std.testing.expect(try evalCondition(io, allocator, "env.STAGE != \"production\"", &pairs));
+    try std.testing.expect(!try evalCondition(io, allocator, "env.STAGE != \"dev\"", &pairs));
 
     // Single-quoted
-    try std.testing.expect(try evalCondition(allocator, "env.STAGE != 'prod'", &pairs));
-    try std.testing.expect(!try evalCondition(allocator, "env.STAGE != 'dev'", &pairs));
+    try std.testing.expect(try evalCondition(io, allocator, "env.STAGE != 'prod'", &pairs));
+    try std.testing.expect(!try evalCondition(io, allocator, "env.STAGE != 'dev'", &pairs));
 }
 
 test "evalCondition: task_env overrides process env" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Use PATH which is virtually always set in process env
@@ -1086,6 +1107,7 @@ test "evalCondition: task_env overrides process env" {
     const override = [_][2][]const u8{.{ "PATH", "my_custom_path" }};
 
     try std.testing.expect(try evalCondition(
+        io,
         allocator,
         "env.PATH == \"my_custom_path\"",
         &override,
@@ -1093,6 +1115,7 @@ test "evalCondition: task_env overrides process env" {
 
     // Without override, PATH almost certainly != "my_custom_path"
     try std.testing.expect(!try evalCondition(
+        io,
         allocator,
         "env.PATH == \"my_custom_path\"",
         null,
@@ -1100,23 +1123,25 @@ test "evalCondition: task_env overrides process env" {
 }
 
 test "evalCondition: logical OR operator" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // true || false -> true
-    try std.testing.expect(try evalCondition(allocator, "true || false", null));
+    try std.testing.expect(try evalCondition(io, allocator, "true || false", null));
 
     // false || true -> true
-    try std.testing.expect(try evalCondition(allocator, "false || true", null));
+    try std.testing.expect(try evalCondition(io, allocator, "false || true", null));
 
     // false || false -> false
-    try std.testing.expect(!try evalCondition(allocator, "false || false", null));
+    try std.testing.expect(!try evalCondition(io, allocator, "false || false", null));
 
     // true || true -> true
-    try std.testing.expect(try evalCondition(allocator, "true || true", null));
+    try std.testing.expect(try evalCondition(io, allocator, "true || true", null));
 
     // With env vars
     const env = [_][2][]const u8{.{ "CI", "true" }};
     try std.testing.expect(try evalCondition(
+        io,
         allocator,
         "env.CI == \"true\" || env.LOCAL == \"true\"",
         &env,
@@ -1124,19 +1149,20 @@ test "evalCondition: logical OR operator" {
 }
 
 test "evalCondition: logical AND operator" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // true && true -> true
-    try std.testing.expect(try evalCondition(allocator, "true && true", null));
+    try std.testing.expect(try evalCondition(io, allocator, "true && true", null));
 
     // true && false -> false
-    try std.testing.expect(!try evalCondition(allocator, "true && false", null));
+    try std.testing.expect(!try evalCondition(io, allocator, "true && false", null));
 
     // false && true -> false
-    try std.testing.expect(!try evalCondition(allocator, "false && true", null));
+    try std.testing.expect(!try evalCondition(io, allocator, "false && true", null));
 
     // false && false -> false
-    try std.testing.expect(!try evalCondition(allocator, "false && false", null));
+    try std.testing.expect(!try evalCondition(io, allocator, "false && false", null));
 
     // With env vars
     const env = [_][2][]const u8{
@@ -1144,6 +1170,7 @@ test "evalCondition: logical AND operator" {
         .{ "DEPLOY", "yes" },
     };
     try std.testing.expect(try evalCondition(
+        io,
         allocator,
         "env.CI == \"true\" && env.DEPLOY == \"yes\"",
         &env,
@@ -1151,6 +1178,7 @@ test "evalCondition: logical AND operator" {
 
     // One fails
     try std.testing.expect(!try evalCondition(
+        io,
         allocator,
         "env.CI == \"true\" && env.DEPLOY == \"no\"",
         &env,
@@ -1158,6 +1186,7 @@ test "evalCondition: logical AND operator" {
 }
 
 test "evalCondition: platform check" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Check current platform
@@ -1175,7 +1204,7 @@ test "evalCondition: platform check" {
         .{current_os},
     );
     defer allocator.free(expr);
-    try std.testing.expect(try evalCondition(allocator, expr, null));
+    try std.testing.expect(try evalCondition(io, allocator, expr, null));
 
     // Should not match a different platform
     const wrong_platform = if (builtin.os.tag == .linux) "darwin" else "linux";
@@ -1185,10 +1214,11 @@ test "evalCondition: platform check" {
         .{wrong_platform},
     );
     defer allocator.free(wrong_expr);
-    try std.testing.expect(!try evalCondition(allocator, wrong_expr, null));
+    try std.testing.expect(!try evalCondition(io, allocator, wrong_expr, null));
 }
 
 test "evalCondition: arch check" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Check current architecture
@@ -1205,7 +1235,7 @@ test "evalCondition: arch check" {
         .{current_arch},
     );
     defer allocator.free(expr);
-    try std.testing.expect(try evalCondition(allocator, expr, null));
+    try std.testing.expect(try evalCondition(io, allocator, expr, null));
 
     // Should not match a different architecture
     const wrong_arch = if (builtin.cpu.arch == .x86_64) "aarch64" else "x86_64";
@@ -1215,22 +1245,24 @@ test "evalCondition: arch check" {
         .{wrong_arch},
     );
     defer allocator.free(wrong_expr);
-    try std.testing.expect(!try evalCondition(allocator, wrong_expr, null));
+    try std.testing.expect(!try evalCondition(io, allocator, wrong_expr, null));
 }
 
 test "evalCondition: platform.is_linux/is_macos/is_windows boolean properties" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const expect_linux = builtin.os.tag == .linux;
     const expect_macos = builtin.os.tag == .macos;
     const expect_windows = builtin.os.tag == .windows;
 
-    try std.testing.expectEqual(expect_linux, try evalCondition(allocator, "platform.is_linux", null));
-    try std.testing.expectEqual(expect_macos, try evalCondition(allocator, "platform.is_macos", null));
-    try std.testing.expectEqual(expect_windows, try evalCondition(allocator, "platform.is_windows", null));
+    try std.testing.expectEqual(expect_linux, try evalCondition(io, allocator, "platform.is_linux", null));
+    try std.testing.expectEqual(expect_macos, try evalCondition(io, allocator, "platform.is_macos", null));
+    try std.testing.expectEqual(expect_windows, try evalCondition(io, allocator, "platform.is_windows", null));
 }
 
 test "evalCondition: checkExpressionSyntax accepts platform.is_linux without fail-open" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var diag_ctx = DiagContext.init(allocator);
     defer diag_ctx.deinit();
@@ -1239,31 +1271,34 @@ test "evalCondition: checkExpressionSyntax accepts platform.is_linux without fai
     // only appeared valid because evalConditionWithDiag fails open (returns true
     // on error.InvalidExpression). checkExpressionSyntax must not swallow errors,
     // so a real parse failure here would surface instead of being masked.
-    try checkExpressionSyntax(allocator, "platform.is_linux && arch.is_x86_64 || arch.is_aarch64", &diag_ctx);
+    try checkExpressionSyntax(io, allocator, "platform.is_linux && arch.is_x86_64 || arch.is_aarch64", &diag_ctx);
 }
 
 test "evalCondition: arch.is_x86_64/is_aarch64 boolean properties" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const expect_x86_64 = builtin.cpu.arch == .x86_64;
     const expect_aarch64 = builtin.cpu.arch == .aarch64;
 
-    try std.testing.expectEqual(expect_x86_64, try evalCondition(allocator, "arch.is_x86_64", null));
-    try std.testing.expectEqual(expect_aarch64, try evalCondition(allocator, "arch.is_aarch64", null));
+    try std.testing.expectEqual(expect_x86_64, try evalCondition(io, allocator, "arch.is_x86_64", null));
+    try std.testing.expectEqual(expect_aarch64, try evalCondition(io, allocator, "arch.is_aarch64", null));
 }
 
 test "evalCondition: platform.is_unknown_property is still a syntax error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var diag_ctx = DiagContext.init(allocator);
     defer diag_ctx.deinit();
 
     try std.testing.expectError(
         error.InvalidExpression,
-        checkExpressionSyntax(allocator, "platform.is_bogus", &diag_ctx),
+        checkExpressionSyntax(io, allocator, "platform.is_bogus", &diag_ctx),
     );
 }
 
 test "evalCondition: file.exists" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create a temporary file
@@ -1271,12 +1306,12 @@ test "evalCondition: file.exists" {
     defer temp_dir.cleanup();
 
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const temp_path = try temp_dir.dir.realpath(".", &buf);
+    const temp_path = buf[0..try temp_dir.dir.realPathFile(io, ".", &buf)];
 
     // Create a test file
     const test_file_name = "test_exists.txt";
-    const test_file = try temp_dir.dir.createFile(test_file_name, .{});
-    test_file.close();
+    const test_file = try temp_dir.dir.createFile(io, test_file_name, .{});
+    test_file.close(io);
 
     const full_path = try std.fs.path.join(allocator, &[_][]const u8{ temp_path, test_file_name });
     defer allocator.free(full_path);
@@ -1288,7 +1323,7 @@ test "evalCondition: file.exists" {
         .{full_path},
     );
     defer allocator.free(expr_exists);
-    try std.testing.expect(try evalCondition(allocator, expr_exists, null));
+    try std.testing.expect(try evalCondition(io, allocator, expr_exists, null));
 
     // Non-existent file should return false
     const expr_missing = try std.fmt.allocPrint(
@@ -1297,10 +1332,11 @@ test "evalCondition: file.exists" {
         .{temp_path},
     );
     defer allocator.free(expr_missing);
-    try std.testing.expect(!try evalCondition(allocator, expr_missing, null));
+    try std.testing.expect(!try evalCondition(io, allocator, expr_missing, null));
 }
 
 test "evalCondition: complex expressions" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const env = [_][2][]const u8{
@@ -1310,6 +1346,7 @@ test "evalCondition: complex expressions" {
 
     // Complex AND + OR
     try std.testing.expect(try evalCondition(
+        io,
         allocator,
         "env.CI == \"true\" && env.NODE_ENV == \"production\"",
         &env,
@@ -1328,10 +1365,11 @@ test "evalCondition: complex expressions" {
         .{current_os},
     );
     defer allocator.free(complex_expr);
-    try std.testing.expect(try evalCondition(allocator, complex_expr, &env));
+    try std.testing.expect(try evalCondition(io, allocator, complex_expr, &env));
 }
 
 test "evalCondition: file.newer" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create temporary directory with two files
@@ -1339,18 +1377,18 @@ test "evalCondition: file.newer" {
     defer temp_dir.cleanup();
 
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const temp_path = try temp_dir.dir.realpath(".", &buf);
+    const temp_path = buf[0..try temp_dir.dir.realPathFile(io, ".", &buf)];
 
     // Create old file
-    const old_file = try temp_dir.dir.createFile("old.txt", .{});
-    old_file.close();
+    const old_file = try temp_dir.dir.createFile(io, "old.txt", .{});
+    old_file.close(io);
 
     // Sleep briefly to ensure different timestamps
-    std.Thread.sleep(10 * std.time.ns_per_ms);
+    try io.sleep(.fromNanoseconds(10 * std.time.ns_per_ms), .awake);
 
     // Create new file
-    const new_file = try temp_dir.dir.createFile("new.txt", .{});
-    new_file.close();
+    const new_file = try temp_dir.dir.createFile(io, "new.txt", .{});
+    new_file.close(io);
 
     const old_path = try std.fs.path.join(allocator, &[_][]const u8{ temp_path, "old.txt" });
     defer allocator.free(old_path);
@@ -1364,7 +1402,7 @@ test "evalCondition: file.newer" {
         .{ new_path, old_path },
     );
     defer allocator.free(expr_newer);
-    try std.testing.expect(try evalCondition(allocator, expr_newer, null));
+    try std.testing.expect(try evalCondition(io, allocator, expr_newer, null));
 
     // old.txt should NOT be newer than new.txt
     const expr_older = try std.fmt.allocPrint(
@@ -1373,10 +1411,11 @@ test "evalCondition: file.newer" {
         .{ old_path, new_path },
     );
     defer allocator.free(expr_older);
-    try std.testing.expect(!try evalCondition(allocator, expr_older, null));
+    try std.testing.expect(!try evalCondition(io, allocator, expr_older, null));
 }
 
 test "evalCondition: file.hash" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create a temporary file with content
@@ -1384,11 +1423,11 @@ test "evalCondition: file.hash" {
     defer temp_dir.cleanup();
 
     var buf: [std.fs.max_path_bytes]u8 = undefined;
-    const temp_path = try temp_dir.dir.realpath(".", &buf);
+    const temp_path = buf[0..try temp_dir.dir.realPathFile(io, ".", &buf)];
 
-    const test_file = try temp_dir.dir.createFile("test.txt", .{});
-    try test_file.writeAll("test content");
-    test_file.close();
+    const test_file = try temp_dir.dir.createFile(io, "test.txt", .{});
+    try test_file.writeStreamingAll(io, "test content");
+    test_file.close(io);
 
     const full_path = try std.fs.path.join(allocator, &[_][]const u8{ temp_path, "test.txt" });
     defer allocator.free(full_path);
@@ -1400,7 +1439,7 @@ test "evalCondition: file.hash" {
         .{full_path},
     );
     defer allocator.free(expr);
-    try std.testing.expect(try evalCondition(allocator, expr, null));
+    try std.testing.expect(try evalCondition(io, allocator, expr, null));
 
     // Non-existent file should return false
     const expr_missing = try std.fmt.allocPrint(
@@ -1409,45 +1448,82 @@ test "evalCondition: file.hash" {
         .{temp_path},
     );
     defer allocator.free(expr_missing);
-    try std.testing.expect(!try evalCondition(allocator, expr_missing, null));
+    try std.testing.expect(!try evalCondition(io, allocator, expr_missing, null));
 }
 
 test "evalCondition: shell command" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Simple command that should succeed
-    try std.testing.expect(try evalCondition(allocator, "shell(\"echo hello\")", null));
+    try std.testing.expect(try evalCondition(io, allocator, "shell(\"echo hello\")", null));
 
     // Command that should fail
-    try std.testing.expect(!try evalCondition(allocator, "shell(\"exit 1\")", null));
+    try std.testing.expect(!try evalCondition(io, allocator, "shell(\"exit 1\")", null));
 
     // Cross-platform test: check if a directory exists
     if (builtin.os.tag != .windows) {
-        try std.testing.expect(try evalCondition(allocator, "shell(\"test -d /tmp\")", null));
-        try std.testing.expect(!try evalCondition(allocator, "shell(\"test -d /nonexistent_dir_xyz\")", null));
+        try std.testing.expect(try evalCondition(io, allocator, "shell(\"test -d /tmp\")", null));
+        try std.testing.expect(!try evalCondition(io, allocator, "shell(\"test -d /nonexistent_dir_xyz\")", null));
     }
 }
 
 test "evalCondition: semver.gte" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Equal versions
-    try std.testing.expect(try evalCondition(allocator, "semver.gte(\"1.2.3\", \"1.2.3\")", null));
+    try std.testing.expect(try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.2.3\", \"1.2.3\")",
+        null,
+    ));
 
     // Greater major version
-    try std.testing.expect(try evalCondition(allocator, "semver.gte(\"2.0.0\", \"1.9.9\")", null));
-    try std.testing.expect(!try evalCondition(allocator, "semver.gte(\"1.0.0\", \"2.0.0\")", null));
+    try std.testing.expect(try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"2.0.0\", \"1.9.9\")",
+        null,
+    ));
+    try std.testing.expect(!try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.0.0\", \"2.0.0\")",
+        null,
+    ));
 
     // Greater minor version
-    try std.testing.expect(try evalCondition(allocator, "semver.gte(\"1.5.0\", \"1.2.3\")", null));
-    try std.testing.expect(!try evalCondition(allocator, "semver.gte(\"1.2.0\", \"1.5.0\")", null));
+    try std.testing.expect(try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.5.0\", \"1.2.3\")",
+        null,
+    ));
+    try std.testing.expect(!try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.2.0\", \"1.5.0\")",
+        null,
+    ));
 
     // Greater patch version
-    try std.testing.expect(try evalCondition(allocator, "semver.gte(\"1.2.5\", \"1.2.3\")", null));
-    try std.testing.expect(!try evalCondition(allocator, "semver.gte(\"1.2.1\", \"1.2.3\")", null));
+    try std.testing.expect(try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.2.5\", \"1.2.3\")",
+        null,
+    ));
+    try std.testing.expect(!try evalCondition(
+        io,
+        allocator,
+        "semver.gte(\"1.2.1\", \"1.2.3\")",
+        null,
+    ));
 
     // With single quotes
-    try std.testing.expect(try evalCondition(allocator, "semver.gte('2.0.0', '1.0.0')", null));
+    try std.testing.expect(try evalCondition(io, allocator, "semver.gte('2.0.0', '1.0.0')", null));
 }
 
 test "RuntimeState: basic usage" {
@@ -1474,6 +1550,7 @@ test "RuntimeState: basic usage" {
 }
 
 test "evalConditionWithState: stages['name'].success" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var state = RuntimeState.init(allocator);
@@ -1484,6 +1561,7 @@ test "evalConditionWithState: stages['name'].success" {
 
     // Successful stage
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "stages['build'].success",
         null,
@@ -1492,6 +1570,7 @@ test "evalConditionWithState: stages['name'].success" {
 
     // Failed stage
     try std.testing.expect(!try evalConditionWithState(
+        io,
         allocator,
         "stages['test'].success",
         null,
@@ -1500,6 +1579,7 @@ test "evalConditionWithState: stages['name'].success" {
 
     // Double quotes
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "stages[\"build\"].success",
         null,
@@ -1508,6 +1588,7 @@ test "evalConditionWithState: stages['name'].success" {
 
     // Stage not found: fail-open returns true
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "stages['nonexistent'].success",
         null,
@@ -1516,6 +1597,7 @@ test "evalConditionWithState: stages['name'].success" {
 
     // No runtime state: fail-open returns true
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "stages['build'].success",
         null,
@@ -1524,6 +1606,7 @@ test "evalConditionWithState: stages['name'].success" {
 }
 
 test "evalConditionWithState: tasks['name'].duration comparisons" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var state = RuntimeState.init(allocator);
@@ -1538,12 +1621,14 @@ test "evalConditionWithState: tasks['name'].duration comparisons" {
 
     // Less than
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['fast'].duration < 10",
         null,
         &state,
     ));
     try std.testing.expect(!try evalConditionWithState(
+        io,
         allocator,
         "tasks['slow'].duration < 10",
         null,
@@ -1552,12 +1637,14 @@ test "evalConditionWithState: tasks['name'].duration comparisons" {
 
     // Greater than
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['slow'].duration > 60",
         null,
         &state,
     ));
     try std.testing.expect(!try evalConditionWithState(
+        io,
         allocator,
         "tasks['fast'].duration > 60",
         null,
@@ -1566,12 +1653,14 @@ test "evalConditionWithState: tasks['name'].duration comparisons" {
 
     // Less than or equal
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['fast'].duration <= 5",
         null,
         &state,
     ));
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['fast'].duration <= 10",
         null,
@@ -1580,12 +1669,14 @@ test "evalConditionWithState: tasks['name'].duration comparisons" {
 
     // Greater than or equal
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['slow'].duration >= 120",
         null,
         &state,
     ));
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['slow'].duration >= 100",
         null,
@@ -1594,12 +1685,14 @@ test "evalConditionWithState: tasks['name'].duration comparisons" {
 
     // Equality
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['fast'].duration == 5",
         null,
         &state,
     ));
     try std.testing.expect(!try evalConditionWithState(
+        io,
         allocator,
         "tasks['fast'].duration == 10",
         null,
@@ -1608,12 +1701,14 @@ test "evalConditionWithState: tasks['name'].duration comparisons" {
 
     // Inequality
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['fast'].duration != 10",
         null,
         &state,
     ));
     try std.testing.expect(!try evalConditionWithState(
+        io,
         allocator,
         "tasks['fast'].duration != 5",
         null,
@@ -1622,12 +1717,14 @@ test "evalConditionWithState: tasks['name'].duration comparisons" {
 
     // Truthy check (duration > 0)
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['fast'].duration",
         null,
         &state,
     ));
     try std.testing.expect(!try evalConditionWithState(
+        io,
         allocator,
         "tasks['instant'].duration",
         null,
@@ -1636,6 +1733,7 @@ test "evalConditionWithState: tasks['name'].duration comparisons" {
 
     // Task not found: fail-open returns true
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['nonexistent'].duration < 10",
         null,
@@ -1644,6 +1742,7 @@ test "evalConditionWithState: tasks['name'].duration comparisons" {
 
     // No runtime state: fail-open returns true
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "tasks['fast'].duration < 10",
         null,
@@ -1652,6 +1751,7 @@ test "evalConditionWithState: tasks['name'].duration comparisons" {
 }
 
 test "evalConditionWithState: combined with logical operators" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var state = RuntimeState.init(allocator);
@@ -1664,6 +1764,7 @@ test "evalConditionWithState: combined with logical operators" {
 
     // AND: stage success AND task duration
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "stages['build'].success && tasks['test'].duration < 60",
         &env,
@@ -1672,6 +1773,7 @@ test "evalConditionWithState: combined with logical operators" {
 
     // OR: stage success OR env check
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         "stages['build'].success || env.CI == \"false\"",
         &env,
@@ -1692,6 +1794,7 @@ test "evalConditionWithState: combined with logical operators" {
     );
     defer allocator.free(complex);
     try std.testing.expect(try evalConditionWithState(
+        io,
         allocator,
         complex,
         null,
@@ -1704,6 +1807,7 @@ test "evalConditionWithState: combined with logical operators" {
 // ============================================================================
 
 test "evalCondition: params.param_name equality check" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create task parameters with their runtime values
@@ -1723,6 +1827,7 @@ test "evalCondition: params.param_name equality check" {
 
     // Test: params.env == "production" should be true
     const result1 = try evalConditionWithParams(
+        io,
         allocator,
         "params.env == \"production\"",
         null,
@@ -1732,6 +1837,7 @@ test "evalCondition: params.param_name equality check" {
 
     // Test: params.env == "staging" should be false
     const result2 = try evalConditionWithParams(
+        io,
         allocator,
         "params.env == \"staging\"",
         null,
@@ -1741,6 +1847,7 @@ test "evalCondition: params.param_name equality check" {
 
     // Test: params.region == "us-east-1" should be true
     const result3 = try evalConditionWithParams(
+        io,
         allocator,
         "params.region == \"us-east-1\"",
         null,
@@ -1750,6 +1857,7 @@ test "evalCondition: params.param_name equality check" {
 }
 
 test "evalCondition: params.param_name inequality check" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var params = std.StringHashMap([]const u8).init(allocator);
@@ -1766,6 +1874,7 @@ test "evalCondition: params.param_name inequality check" {
 
     // Test: params.skip_tests != "false" should be true
     const result1 = try evalConditionWithParams(
+        io,
         allocator,
         "params.skip_tests != \"false\"",
         null,
@@ -1775,6 +1884,7 @@ test "evalCondition: params.param_name inequality check" {
 
     // Test: params.skip_tests != "true" should be false
     const result2 = try evalConditionWithParams(
+        io,
         allocator,
         "params.skip_tests != \"true\"",
         null,
@@ -1784,6 +1894,7 @@ test "evalCondition: params.param_name inequality check" {
 }
 
 test "evalCondition: params.param_name truthy check" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var params = std.StringHashMap([]const u8).init(allocator);
@@ -1801,6 +1912,7 @@ test "evalCondition: params.param_name truthy check" {
 
     // Test: params.port should be truthy (non-empty)
     const result1 = try evalConditionWithParams(
+        io,
         allocator,
         "params.port",
         null,
@@ -1810,6 +1922,7 @@ test "evalCondition: params.param_name truthy check" {
 
     // Test: params.empty_param should be falsy (empty string)
     const result2 = try evalConditionWithParams(
+        io,
         allocator,
         "params.empty_param",
         null,
@@ -1819,6 +1932,7 @@ test "evalCondition: params.param_name truthy check" {
 }
 
 test "evalCondition: params.missing_param should be falsy" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var params = std.StringHashMap([]const u8).init(allocator);
@@ -1835,6 +1949,7 @@ test "evalCondition: params.missing_param should be falsy" {
 
     // Test: params.missing_param should be falsy when param doesn't exist
     const result = try evalConditionWithParams(
+        io,
         allocator,
         "params.missing_param",
         null,
@@ -1844,6 +1959,7 @@ test "evalCondition: params.missing_param should be falsy" {
 }
 
 test "evalCondition: params with logical operators" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var params = std.StringHashMap([]const u8).init(allocator);
@@ -1861,6 +1977,7 @@ test "evalCondition: params with logical operators" {
 
     // Test: params.env == "production" && params.debug != "true"
     const result1 = try evalConditionWithParams(
+        io,
         allocator,
         "params.env == \"production\" && params.debug != \"true\"",
         null,
@@ -1870,6 +1987,7 @@ test "evalCondition: params with logical operators" {
 
     // Test: params.env == "staging" || params.debug == "false"
     const result2 = try evalConditionWithParams(
+        io,
         allocator,
         "params.env == \"staging\" || params.debug == \"false\"",
         null,
@@ -1883,12 +2001,14 @@ test "evalCondition: params with logical operators" {
 // ============================================================================
 
 test "evalCondition: has_tag() returns true for existing tag" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const tags = [_][]const u8{ "docker", "linux", "ci-ready" };
 
     // Test: has_tag('docker') should be true
     const result = try evalConditionWithTags(
+        io,
         allocator,
         "has_tag('docker')",
         null,
@@ -1898,12 +2018,14 @@ test "evalCondition: has_tag() returns true for existing tag" {
 }
 
 test "evalCondition: has_tag() returns false for missing tag" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const tags = [_][]const u8{ "docker", "linux" };
 
     // Test: has_tag('slow') should be false
     const result = try evalConditionWithTags(
+        io,
         allocator,
         "has_tag('slow')",
         null,
@@ -1913,12 +2035,14 @@ test "evalCondition: has_tag() returns false for missing tag" {
 }
 
 test "evalCondition: has_tag() with multiple tag checks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const tags = [_][]const u8{ "docker", "linux", "parallel" };
 
     // Test: has_tag('docker') && has_tag('linux') should be true
     const result1 = try evalConditionWithTags(
+        io,
         allocator,
         "has_tag('docker') && has_tag('linux')",
         null,
@@ -1928,6 +2052,7 @@ test "evalCondition: has_tag() with multiple tag checks" {
 
     // Test: has_tag('docker') && has_tag('windows') should be false
     const result2 = try evalConditionWithTags(
+        io,
         allocator,
         "has_tag('docker') && has_tag('windows')",
         null,
@@ -1937,6 +2062,7 @@ test "evalCondition: has_tag() with multiple tag checks" {
 
     // Test: has_tag('slow') || has_tag('parallel') should be true
     const result3 = try evalConditionWithTags(
+        io,
         allocator,
         "has_tag('slow') || has_tag('parallel')",
         null,
@@ -1946,12 +2072,14 @@ test "evalCondition: has_tag() with multiple tag checks" {
 }
 
 test "evalCondition: has_tag() with no tags" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const tags: [0][]const u8 = .{};
 
     // Test: has_tag('any_tag') should be false with empty tags
     const result = try evalConditionWithTags(
+        io,
         allocator,
         "has_tag('any_tag')",
         null,
@@ -1961,12 +2089,14 @@ test "evalCondition: has_tag() with no tags" {
 }
 
 test "evalCondition: has_tag() case sensitivity" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const tags = [_][]const u8{ "Docker", "Linux" };
 
     // Test: has_tag('docker') should be false (different case)
     const result1 = try evalConditionWithTags(
+        io,
         allocator,
         "has_tag('docker')",
         null,
@@ -1976,6 +2106,7 @@ test "evalCondition: has_tag() case sensitivity" {
 
     // Test: has_tag('Docker') should be true
     const result2 = try evalConditionWithTags(
+        io,
         allocator,
         "has_tag('Docker')",
         null,
@@ -1989,24 +2120,27 @@ test "evalCondition: has_tag() case sensitivity" {
 // ============================================================================
 
 test "evalCondition: negation operator with boolean literals" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Test: !false should be true
-    const result1 = try evalCondition(allocator, "!false", null);
+    const result1 = try evalCondition(io, allocator, "!false", null);
     try std.testing.expect(result1);
 
     // Test: !true should be false
-    const result2 = try evalCondition(allocator, "!true", null);
+    const result2 = try evalCondition(io, allocator, "!true", null);
     try std.testing.expect(!result2);
 }
 
 test "evalCondition: negation operator with environment checks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const env = [_][2][]const u8{.{ "CI", "true" }};
 
     // Test: !(env.CI == "false") should be true
     const result1 = try evalCondition(
+        io,
         allocator,
         "!(env.CI == \"false\")",
         &env,
@@ -2015,6 +2149,7 @@ test "evalCondition: negation operator with environment checks" {
 
     // Test: !(env.CI == "true") should be false
     const result2 = try evalCondition(
+        io,
         allocator,
         "!(env.CI == \"true\")",
         &env,
@@ -2023,6 +2158,7 @@ test "evalCondition: negation operator with environment checks" {
 }
 
 test "evalCondition: negation with parameter checks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var params = std.StringHashMap([]const u8).init(allocator);
@@ -2039,6 +2175,7 @@ test "evalCondition: negation with parameter checks" {
 
     // Test: !params.skip_tests should be false (param exists and non-empty)
     const result1 = try evalConditionWithParams(
+        io,
         allocator,
         "!params.skip_tests",
         null,
@@ -2048,6 +2185,7 @@ test "evalCondition: negation with parameter checks" {
 
     // Test: !params.missing_param should be true (param doesn't exist)
     const result2 = try evalConditionWithParams(
+        io,
         allocator,
         "!params.missing_param",
         null,
@@ -2057,12 +2195,14 @@ test "evalCondition: negation with parameter checks" {
 }
 
 test "evalCondition: negation with has_tag()" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const tags = [_][]const u8{ "docker", "ci-ready" };
 
     // Test: !has_tag('slow') should be true
     const result1 = try evalConditionWithTags(
+        io,
         allocator,
         "!has_tag('slow')",
         null,
@@ -2072,6 +2212,7 @@ test "evalCondition: negation with has_tag()" {
 
     // Test: !has_tag('docker') should be false
     const result2 = try evalConditionWithTags(
+        io,
         allocator,
         "!has_tag('docker')",
         null,
@@ -2081,6 +2222,7 @@ test "evalCondition: negation with has_tag()" {
 }
 
 test "evalCondition: complex negation with logical operators" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var params = std.StringHashMap([]const u8).init(allocator);
@@ -2099,6 +2241,7 @@ test "evalCondition: complex negation with logical operators" {
     const env = [_][2][]const u8{.{ "BUILD", "release" }};
 
     const result = try evalConditionWithParamsAndEnv(
+        io,
         allocator,
         "!(params.build_type == \"debug\") && env.BUILD == \"release\"",
         &env,
@@ -2108,6 +2251,7 @@ test "evalCondition: complex negation with logical operators" {
 }
 
 test "evalCondition: negation with platform checks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const current_os = switch (builtin.os.tag) {
@@ -2119,7 +2263,7 @@ test "evalCondition: negation with platform checks" {
 
     // Test: !(platform == "windows") should be true on non-Windows
     if (!std.mem.eql(u8, current_os, "windows")) {
-        const result = try evalCondition(allocator, "!(platform == \"windows\")", null);
+        const result = try evalCondition(io, allocator, "!(platform == \"windows\")", null);
         try std.testing.expect(result);
     }
 }
@@ -2129,6 +2273,7 @@ test "evalCondition: negation with platform checks" {
 // ============================================================================
 
 test "evalCondition: params + has_tag() + negation combined" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var params = std.StringHashMap([]const u8).init(allocator);
@@ -2147,6 +2292,7 @@ test "evalCondition: params + has_tag() + negation combined" {
 
     // Complex expression: (params.env == "production" && has_tag('docker')) || !has_tag('slow')
     const result = try evalConditionWithParamsAndTags(
+        io,
         allocator,
         "(params.env == \"production\" && has_tag('docker')) || !has_tag('slow')",
         null,
@@ -2157,12 +2303,14 @@ test "evalCondition: params + has_tag() + negation combined" {
 }
 
 test "evalCondition: error handling for malformed has_tag()" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const tags = [_][]const u8{ "docker" };
 
     // Malformed: missing closing quote in tag name
     const result1 = try evalConditionWithTags(
+        io,
         allocator,
         "has_tag('docker",
         null,
@@ -2173,6 +2321,7 @@ test "evalCondition: error handling for malformed has_tag()" {
 
     // Malformed: missing closing paren
     const result2 = try evalConditionWithTags(
+        io,
         allocator,
         "has_tag('docker'",
         null,
@@ -2187,6 +2336,7 @@ test "evalCondition: error handling for malformed has_tag()" {
 
 /// Helper: Evaluate condition with task parameters
 fn evalConditionWithParams(
+    io: std.Io,
     allocator: std.mem.Allocator,
     expr: []const u8,
     task_env: ?[]const [2][]const u8,
@@ -2200,7 +2350,7 @@ fn evalConditionWithParams(
         .task_params = task_params,
         .task_tags = null,
     };
-    return evalOr(&ctx, expr) catch |err| switch (err) {
+    return evalOr(io, &ctx, expr) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidExpression => return true, // fail-open
     };
@@ -2208,6 +2358,7 @@ fn evalConditionWithParams(
 
 /// Helper: Evaluate condition with task tags
 fn evalConditionWithTags(
+    io: std.Io,
     allocator: std.mem.Allocator,
     expr: []const u8,
     task_env: ?[]const [2][]const u8,
@@ -2221,7 +2372,7 @@ fn evalConditionWithTags(
         .task_params = null,
         .task_tags = task_tags,
     };
-    return evalOr(&ctx, expr) catch |err| switch (err) {
+    return evalOr(io, &ctx, expr) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidExpression => return true, // fail-open
     };
@@ -2229,6 +2380,7 @@ fn evalConditionWithTags(
 
 /// Helper: Evaluate condition with both params and tags
 fn evalConditionWithParamsAndTags(
+    io: std.Io,
     allocator: std.mem.Allocator,
     expr: []const u8,
     task_env: ?[]const [2][]const u8,
@@ -2243,7 +2395,7 @@ fn evalConditionWithParamsAndTags(
         .task_params = task_params,
         .task_tags = task_tags,
     };
-    return evalOr(&ctx, expr) catch |err| switch (err) {
+    return evalOr(io, &ctx, expr) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidExpression => return true, // fail-open
     };
@@ -2251,6 +2403,7 @@ fn evalConditionWithParamsAndTags(
 
 /// Helper: Evaluate condition with params and env
 fn evalConditionWithParamsAndEnv(
+    io: std.Io,
     allocator: std.mem.Allocator,
     expr: []const u8,
     task_env: ?[]const [2][]const u8,
@@ -2264,7 +2417,7 @@ fn evalConditionWithParamsAndEnv(
         .task_params = task_params,
         .task_tags = null,
     };
-    return evalOr(&ctx, expr) catch |err| switch (err) {
+    return evalOr(io, &ctx, expr) catch |err| switch (err) {
         error.OutOfMemory => return error.OutOfMemory,
         error.InvalidExpression => return true, // fail-open
     };

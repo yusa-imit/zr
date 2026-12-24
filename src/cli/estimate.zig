@@ -19,6 +19,7 @@ const StageEstimate = struct {
 };
 
 fn estimateWorkflow(
+    io: std.Io,
     allocator: Allocator,
     workflow: *const config_types.Workflow,
     workflow_name: []const u8,
@@ -35,7 +36,7 @@ fn estimateWorkflow(
     var store = try history.Store.init(allocator, history_path);
     defer store.deinit();
 
-    var records = try store.loadLast(allocator, 1000);
+    var records = try store.loadLast(io, allocator, 1000);
     defer {
         for (records.items) |r| r.deinit(allocator);
         records.deinit(allocator);
@@ -182,6 +183,7 @@ fn printWorkflowEstimation(
 }
 
 pub fn cmdEstimate(
+    io: std.Io,
     allocator: Allocator,
     task_name: []const u8,
     config_path: []const u8,
@@ -192,12 +194,12 @@ pub fn cmdEstimate(
     output_format: OutputFormat,
 ) !u8 {
     // Load config to verify task/workflow exists
-    var config = (try common.loadConfig(allocator, config_path, null, ew, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse return 1;
     defer config.deinit();
 
     // Check if it's a workflow first, then fall back to task
     if (config.workflows.get(task_name)) |workflow| {
-        return try estimateWorkflow(allocator, &workflow, task_name, &config, w, ew, use_color, output_format);
+        return try estimateWorkflow(io, allocator, &workflow, task_name, &config, w, ew, use_color, output_format);
     }
 
     if (config.tasks.get(task_name) == null) {
@@ -215,7 +217,7 @@ pub fn cmdEstimate(
     var store = try history.Store.init(allocator, history_path);
     defer store.deinit();
 
-    var records = try store.loadLast(allocator, 1000); // Load last 1000 records
+    var records = try store.loadLast(io, allocator, 1000); // Load last 1000 records
     defer {
         for (records.items) |r| r.deinit(allocator);
         records.deinit(allocator);

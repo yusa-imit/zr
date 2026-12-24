@@ -58,6 +58,7 @@ pub fn handleShutdown(
 
 /// Handle textDocument/didOpen notification
 pub fn handleDidOpen(
+    io: std.Io,
     allocator: std.mem.Allocator,
     params: []const u8,
     doc_store: *document_mod.DocumentStore,
@@ -78,11 +79,12 @@ pub fn handleDidOpen(
     try doc_store.open(uri, text, @intCast(version));
 
     // Generate diagnostics for the document
-    return try generateDiagnostics(allocator, uri, text);
+    return try generateDiagnostics(io, allocator, uri, text);
 }
 
 /// Handle textDocument/didChange notification
 pub fn handleDidChange(
+    io: std.Io,
     allocator: std.mem.Allocator,
     params: []const u8,
     doc_store: *document_mod.DocumentStore,
@@ -103,7 +105,7 @@ pub fn handleDidChange(
     try doc_store.change(uri, text, @intCast(version));
 
     // Generate diagnostics for the updated document
-    return try generateDiagnostics(allocator, uri, text);
+    return try generateDiagnostics(io, allocator, uri, text);
 }
 
 /// Handle textDocument/didClose notification
@@ -122,11 +124,12 @@ pub fn handleDidClose(
 
 /// Generate diagnostics for a document
 fn generateDiagnostics(
+    io: std.Io,
     allocator: std.mem.Allocator,
     uri: []const u8,
     text: []const u8,
 ) ![]const u8 {
-    var diagnostics = std.ArrayList(diagnostics_mod.Diagnostic){};
+    var diagnostics = std.ArrayList(diagnostics_mod.Diagnostic).empty;
     defer {
         for (diagnostics.items) |*diag| {
             diag.deinit();
@@ -140,7 +143,7 @@ fn generateDiagnostics(
     const arena_alloc = arena.allocator();
 
     // Attempt to parse TOML
-    const parse_result = config_parser.parseToml(arena_alloc, text);
+    const parse_result = config_parser.parseToml(io, arena_alloc, text);
 
     if (parse_result) |_| {
         // Success - no diagnostics
@@ -151,7 +154,7 @@ fn generateDiagnostics(
     }
 
     // Build publishDiagnostics notification
-    var diag_json = std.ArrayList(u8){};
+    var diag_json = std.ArrayList(u8).empty;
     defer diag_json.deinit(allocator);
 
     try diag_json.appendSlice(allocator, "[");

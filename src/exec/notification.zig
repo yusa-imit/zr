@@ -5,6 +5,7 @@
 //! Linux through `notify-send`; it does nothing on macOS or Windows, and it ignores failures.
 
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
 
 /// Notification trigger conditions
 pub const NotifyOn = enum {
@@ -48,7 +49,7 @@ pub fn buildMessage(allocator: std.mem.Allocator, task_name: []const u8, success
 /// - Windows: no-op (notifications not supported)
 ///
 /// This is a fire-and-forget operation; errors are silently ignored.
-pub fn send(allocator: std.mem.Allocator, title: []const u8, message: []const u8, success: bool) void {
+pub fn send(io: std.Io, allocator: std.mem.Allocator, title: []const u8, message: []const u8, success: bool) void {
     _ = success; // May be used for notification color/icon in future
 
     // Platform-specific notification command
@@ -58,8 +59,9 @@ pub fn send(allocator: std.mem.Allocator, title: []const u8, message: []const u8
         return;
     } else if (builtin.os.tag == .linux) {
         // Linux: notify-send
-        var proc = std.process.Child.init(&[_][]const u8{ "notify-send", title, message }, allocator);
-        _ = proc.spawnAndWait() catch return;
+        _ = subprocess.spawnAndWait(io, allocator, .{
+            .argv = &[_][]const u8{ "notify-send", title, message },
+        }) catch return;
     }
     // Windows or unsupported platform: no-op
 }

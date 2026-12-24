@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const common = @import("common.zig");
 
 pub const StatusOptions = struct {
@@ -7,12 +8,12 @@ pub const StatusOptions = struct {
     use_color: bool = true,
 };
 
-pub fn cmdStatus(allocator: std.mem.Allocator, options: StatusOptions, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
+pub fn cmdStatus(io: std.Io, allocator: std.mem.Allocator, options: StatusOptions, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
     const config_path = options.config_path orelse "zr.toml";
 
     // Check if config exists
     const config_exists = blk: {
-        std.fs.cwd().access(config_path, .{}) catch {
+        std.Io.Dir.cwd().access(io, config_path, .{}) catch {
             break :blk false;
         };
         break :blk true;
@@ -30,7 +31,7 @@ pub fn cmdStatus(allocator: std.mem.Allocator, options: StatusOptions, w: *std.I
 
     // Load config to count tasks
     const loader = @import("../config/loader.zig");
-    var config = loader.loadFromFile(allocator, config_path) catch |err| {
+    var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
         try ew.print("✗ Failed to load {s}: {}\n", .{ config_path, err });
         return 1;
     };
@@ -43,7 +44,7 @@ pub fn cmdStatus(allocator: std.mem.Allocator, options: StatusOptions, w: *std.I
     const failures_path = try std.fmt.allocPrint(allocator, "{s}/.zr/last-failures.txt", .{project_root});
     defer allocator.free(failures_path);
 
-    var failed_tasks = std.ArrayList([]const u8){};
+    var failed_tasks = std.ArrayList([]const u8).empty;
     defer {
         for (failed_tasks.items) |t| allocator.free(t);
         failed_tasks.deinit(allocator);
@@ -51,10 +52,10 @@ pub fn cmdStatus(allocator: std.mem.Allocator, options: StatusOptions, w: *std.I
 
     var has_run_history = false;
 
-    if (std.fs.cwd().openFile(failures_path, .{})) |file| {
-        defer file.close();
+    if (std.Io.Dir.cwd().openFile(io, failures_path, .{})) |file| {
+        defer file.close(io);
         has_run_history = true;
-        const content = file.readToEndAlloc(allocator, 1024 * 1024) catch "";
+        const content = fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024) catch "";
         defer allocator.free(content);
 
         var lines = std.mem.splitScalar(u8, content, '\n');
@@ -109,6 +110,7 @@ fn printStatusJson(w: *std.Io.Writer, config_path: []const u8, task_count: usize
 }
 
 test "cmdStatus: text output with no run history" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -121,9 +123,9 @@ test "cmdStatus: text output with no run history" {
         \\[tasks.test]
         \\cmd = "test"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -135,7 +137,7 @@ test "cmdStatus: text output with no run history" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const options = StatusOptions{ .config_path = config_path, .json_output = false, .use_color = false };
-    const code = try cmdStatus(allocator, options, &out_w, &err_w);
+    const code = try cmdStatus(io, allocator, options, &out_w, &err_w);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -144,6 +146,7 @@ test "cmdStatus: text output with no run history" {
 }
 
 test "cmdStatus: text output with run history and failures" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -156,14 +159,14 @@ test "cmdStatus: text output with run history and failures" {
         \\[tasks.test]
         \\cmd = "test"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
     // Create .zr directory and last-failures.txt
-    try tmp.dir.makePath(".zr");
+    try tmp.dir.createDirPath(io, ".zr");
     const failures_content = "build\ntest\n";
-    try tmp.dir.writeFile(.{ .sub_path = ".zr/last-failures.txt", .data = failures_content });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = failures_content });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -175,7 +178,7 @@ test "cmdStatus: text output with run history and failures" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const options = StatusOptions{ .config_path = config_path, .json_output = false, .use_color = false };
-    const code = try cmdStatus(allocator, options, &out_w, &err_w);
+    const code = try cmdStatus(io, allocator, options, &out_w, &err_w);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -185,6 +188,7 @@ test "cmdStatus: text output with run history and failures" {
 }
 
 test "cmdStatus: text output with run history but all succeeded" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -194,13 +198,13 @@ test "cmdStatus: text output with run history but all succeeded" {
         \\[tasks.build]
         \\cmd = "make"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
     // Create .zr directory with empty last-failures.txt (all succeeded)
-    try tmp.dir.makePath(".zr");
-    try tmp.dir.writeFile(.{ .sub_path = ".zr/last-failures.txt", .data = "" });
+    try tmp.dir.createDirPath(io, ".zr");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = "" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -212,7 +216,7 @@ test "cmdStatus: text output with run history but all succeeded" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const options = StatusOptions{ .config_path = config_path, .json_output = false, .use_color = false };
-    const code = try cmdStatus(allocator, options, &out_w, &err_w);
+    const code = try cmdStatus(io, allocator, options, &out_w, &err_w);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -220,6 +224,7 @@ test "cmdStatus: text output with run history but all succeeded" {
 }
 
 test "cmdStatus: json output format" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -232,13 +237,13 @@ test "cmdStatus: json output format" {
         \\[tasks.test]
         \\cmd = "test"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
     // Create failures file
-    try tmp.dir.makePath(".zr");
-    try tmp.dir.writeFile(.{ .sub_path = ".zr/last-failures.txt", .data = "build\n" });
+    try tmp.dir.createDirPath(io, ".zr");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = "build\n" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
@@ -250,7 +255,7 @@ test "cmdStatus: json output format" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const options = StatusOptions{ .config_path = config_path, .json_output = true, .use_color = false };
-    const code = try cmdStatus(allocator, options, &out_w, &err_w);
+    const code = try cmdStatus(io, allocator, options, &out_w, &err_w);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -262,6 +267,7 @@ test "cmdStatus: json output format" {
 }
 
 test "cmdStatus: missing config file returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
@@ -270,7 +276,7 @@ test "cmdStatus: missing config file returns error" {
     var err_w = std.Io.Writer.fixed(&err_buf);
 
     const options = StatusOptions{ .config_path = "/nonexistent/path/zr.toml", .json_output = false, .use_color = false };
-    const code = try cmdStatus(allocator, options, &out_w, &err_w);
+    const code = try cmdStatus(io, allocator, options, &out_w, &err_w);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const written_err = err_buf[0..err_w.end];

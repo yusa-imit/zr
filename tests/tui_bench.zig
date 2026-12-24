@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const testing = std.testing;
 const zr = @import("zr");
 const TuiProfiler = zr.tui_profiler.TuiProfiler;
@@ -42,7 +43,7 @@ fn generateTaskList(allocator: std.mem.Allocator, size: DatasetSize) ![][]const 
         .large => 1000,
     };
 
-    var tasks: std.ArrayList([]const u8) = .{};
+    var tasks: std.ArrayList([]const u8) = .empty;
     errdefer {
         for (tasks.items) |task| allocator.free(task);
         tasks.deinit(allocator);
@@ -70,7 +71,7 @@ fn generateGraphNodes(allocator: std.mem.Allocator, size: DatasetSize) ![]TestGr
         .large => 500,
     };
 
-    var nodes: std.ArrayList(TestGraphNode) = .{};
+    var nodes: std.ArrayList(TestGraphNode) = .empty;
     errdefer {
         for (nodes.items) |*node| node.deinit(allocator);
         nodes.deinit(allocator);
@@ -80,7 +81,7 @@ fn generateGraphNodes(allocator: std.mem.Allocator, size: DatasetSize) ![]TestGr
     while (i < task_count) : (i += 1) {
         var node: TestGraphNode = .{
             .path = try std.fmt.allocPrint(allocator, "task_{d:0>4}", .{i}),
-            .dependencies = .{},
+            .dependencies = .empty,
         };
         errdefer {
             allocator.free(node.path);
@@ -123,7 +124,7 @@ fn generateTaskStates(allocator: std.mem.Allocator, size: DatasetSize) ![]TestTa
         .large => 1000,
     };
 
-    var states: std.ArrayList(TestTaskState) = .{};
+    var states: std.ArrayList(TestTaskState) = .empty;
     errdefer {
         for (states.items) |*state| state.deinit(allocator);
         states.deinit(allocator);
@@ -137,7 +138,7 @@ fn generateTaskStates(allocator: std.mem.Allocator, size: DatasetSize) ![]TestTa
         var state = TestTaskState{
             .name = name,
             .status = if (i % 4 == 0) .running else if (i % 4 == 1) .success else if (i % 4 == 2) .failed else .pending,
-            .logs = .{},
+            .logs = .empty,
         };
 
         // Add some log lines
@@ -189,7 +190,7 @@ fn simulateKeyboardSpam(profiler: *TuiProfiler, count: usize) !void {
     var i: usize = 0;
     while (i < count) : (i += 1) {
         var guard = profiler.trackEvent("key", i % 10); // Queue depth 0-9
-        std.Thread.sleep(100_000); // 0.1ms per event
+        try io.sleep(.fromNanoseconds(100_000), .awake); // 0.1ms per event
         try guard.end();
     }
 }
@@ -199,7 +200,7 @@ fn simulateMouseDrag(profiler: *TuiProfiler, count: usize) !void {
     var i: usize = 0;
     while (i < count) : (i += 1) {
         var guard = profiler.trackEvent("mouse", 0);
-        std.Thread.sleep(50_000); // 0.05ms per event (faster than keyboard)
+        try io.sleep(.fromNanoseconds(50_000), .awake); // 0.05ms per event (faster than keyboard)
         try guard.end();
     }
 }
@@ -210,7 +211,7 @@ fn simulateMouseDrag(profiler: *TuiProfiler, count: usize) !void {
 
 test "TUI benchmark: task picker - small dataset" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     const tasks = try generateTaskList(allocator, .small);
@@ -265,7 +266,7 @@ test "TUI benchmark: task picker - small dataset" {
 
 test "TUI benchmark: task picker - medium dataset" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     const tasks = try generateTaskList(allocator, .medium);
@@ -311,7 +312,7 @@ test "TUI benchmark: task picker - medium dataset" {
 
 test "TUI benchmark: task picker - large dataset" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     const tasks = try generateTaskList(allocator, .large);
@@ -357,7 +358,7 @@ test "TUI benchmark: task picker - large dataset" {
 
 test "TUI benchmark: graph visualizer - small dataset" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     const nodes = try generateGraphNodes(allocator, .small);
@@ -405,7 +406,7 @@ test "TUI benchmark: graph visualizer - small dataset" {
 
 test "TUI benchmark: graph visualizer - medium dataset" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     const nodes = try generateGraphNodes(allocator, .medium);
@@ -452,7 +453,7 @@ test "TUI benchmark: graph visualizer - medium dataset" {
 
 test "TUI benchmark: graph visualizer - large dataset (1000 tasks)" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     const nodes = try generateGraphNodes(allocator, .large);
@@ -499,7 +500,7 @@ test "TUI benchmark: graph visualizer - large dataset (1000 tasks)" {
 
 test "TUI benchmark: live execution monitor - small dataset" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     const states = try generateTaskStates(allocator, .small);
@@ -552,7 +553,7 @@ test "TUI benchmark: live execution monitor - small dataset" {
 
 test "TUI benchmark: live execution monitor - medium dataset" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     const states = try generateTaskStates(allocator, .medium);
@@ -603,7 +604,7 @@ test "TUI benchmark: live execution monitor - medium dataset" {
 
 test "TUI benchmark: live execution monitor - large dataset" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     const states = try generateTaskStates(allocator, .large);
@@ -654,7 +655,7 @@ test "TUI benchmark: live execution monitor - large dataset" {
 
 test "TUI benchmark: analytics TUI - dashboard rendering" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     // Simulate analytics data
@@ -710,7 +711,7 @@ test "TUI benchmark: analytics TUI - dashboard rendering" {
 
 test "TUI stress test: rapid keyboard input" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     // Simulate 500 rapid key presses (keyboard spam)
@@ -728,7 +729,7 @@ test "TUI stress test: rapid keyboard input" {
 
 test "TUI stress test: rapid mouse drag" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     // Simulate 1000 rapid mouse movements (mouse drag)
@@ -745,7 +746,7 @@ test "TUI stress test: rapid mouse drag" {
 
 test "TUI stress test: window resize events" {
     const allocator = testing.allocator;
-    var profiler = try TuiProfiler.initWithThresholds(allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
+    var profiler = try TuiProfiler.initWithThresholds(io, allocator, FRAME_TIME_BUDGET_MS, EVENT_LATENCY_BUDGET_MS);
     defer profiler.deinit();
 
     // Simulate 50 window resize events
@@ -759,7 +760,7 @@ test "TUI stress test: window resize events" {
         const buffer_size = @as(usize, new_width) * @as(usize, new_height) * 16; // ~16 bytes per cell
         try profiler.trackMemory("buffer_resize", buffer_size);
 
-        std.Thread.sleep(500_000); // 0.5ms per resize
+        try io.sleep(.fromNanoseconds(500_000), .awake); // 0.5ms per resize
         try guard.end();
     }
 

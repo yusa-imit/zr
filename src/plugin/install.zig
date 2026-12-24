@@ -5,6 +5,8 @@
 //! the caller, who frees them with the allocator passed in.
 
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const fs_util = @import("../util/fs_util.zig");
 const platform = @import("../util/platform.zig");
 
 /// Largest single file `installLocalPlugin` copies; plugin binaries and manifests are far smaller.
@@ -69,11 +71,11 @@ pub const LibraryNotFoundError = error{LibraryNotFound};
 /// Find the shared library file inside a plugin directory.
 /// Tries plugin.so, plugin.dylib, plugin.dll in order.
 /// Caller owns the returned slice.
-pub fn findLibInDir(allocator: std.mem.Allocator, dir_path: []const u8) ![]const u8 {
+pub fn findLibInDir(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) ![]const u8 {
     const exts = [_][]const u8{ "so", "dylib", "dll" };
     for (exts) |ext| {
         const candidate = try std.fmt.allocPrint(allocator, "{s}/plugin.{s}", .{ dir_path, ext });
-        if (std.fs.accessAbsolute(candidate, .{})) |_| {
+        if (std.Io.Dir.accessAbsolute(io, candidate, .{})) |_| {
             return candidate;
         } else |_| {
             allocator.free(candidate);
@@ -84,16 +86,21 @@ pub fn findLibInDir(allocator: std.mem.Allocator, dir_path: []const u8) ![]const
 
 /// Write (or append) a git_url key to a plugin's plugin.toml.
 /// Creates the file if it doesn't exist; appends the key otherwise.
-fn writeGitUrlToMeta(allocator: std.mem.Allocator, plugin_dir: []const u8, git_url: []const u8) !void {
+fn writeGitUrlToMeta(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    plugin_dir: []const u8,
+    git_url: []const u8,
+) !void {
     const meta_path = try std.fmt.allocPrint(allocator, "{s}/plugin.toml", .{plugin_dir});
     defer allocator.free(meta_path);
 
     // Read existing content if any.
     var existing_buf: [8192]u8 = undefined;
     var existing: []const u8 = "";
-    if (std.fs.openFileAbsolute(meta_path, .{})) |f| {
-        defer f.close();
-        const n = try f.readAll(&existing_buf);
+    if (std.Io.Dir.openFileAbsolute(io, meta_path, .{})) |f| {
+        defer f.close(io);
+        const n = try fs_util.readAll(io, f, &existing_buf);
         existing = existing_buf[0..n];
     } else |_| {}
 
@@ -107,22 +114,22 @@ fn writeGitUrlToMeta(allocator: std.mem.Allocator, plugin_dir: []const u8, git_u
     const new_content = try std.fmt.allocPrint(allocator, "{s}{s}", .{ existing, line });
     defer allocator.free(new_content);
 
-    const file = try std.fs.createFileAbsolute(meta_path, .{});
-    defer file.close();
-    try file.writeAll(new_content);
+    const file = try std.Io.Dir.createFileAbsolute(io, meta_path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, new_content);
 }
 
 /// Read the git_url field from a plugin's plugin.toml.
 /// Returns null if the field is missing or the file doesn't exist.
-fn readGitUrl(allocator: std.mem.Allocator, plugin_dir: []const u8) !?[]const u8 {
+fn readGitUrl(io: std.Io, allocator: std.mem.Allocator, plugin_dir: []const u8) !?[]const u8 {
     const meta_path = try std.fmt.allocPrint(allocator, "{s}/plugin.toml", .{plugin_dir});
     defer allocator.free(meta_path);
 
-    const file = std.fs.openFileAbsolute(meta_path, .{}) catch return null;
-    defer file.close();
+    const file = std.Io.Dir.openFileAbsolute(io, meta_path, .{}) catch return null;
+    defer file.close(io);
 
     var buf: [8192]u8 = undefined;
-    const n = try file.readAll(&buf);
+    const n = try fs_util.readAll(io, file, &buf);
     const content = buf[0..n];
 
     var lines = std.mem.splitScalar(u8, content, '\n');
@@ -147,18 +154,22 @@ fn readGitUrl(allocator: std.mem.Allocator, plugin_dir: []const u8) !?[]const u8
 /// Read and parse plugin.toml from a plugin directory.
 /// Returns null if the file doesn't exist.
 /// Caller must call deinit() on the returned value.
-pub fn readPluginMeta(allocator: std.mem.Allocator, plugin_dir: []const u8) !?PluginMeta {
+pub fn readPluginMeta(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    plugin_dir: []const u8,
+) !?PluginMeta {
     const meta_path = try std.fmt.allocPrint(allocator, "{s}/plugin.toml", .{plugin_dir});
     defer allocator.free(meta_path);
 
-    const file = std.fs.openFileAbsolute(meta_path, .{}) catch |err| switch (err) {
+    const file = std.Io.Dir.openFileAbsolute(io, meta_path, .{}) catch |err| switch (err) {
         error.FileNotFound => return null,
         else => return err,
     };
-    defer file.close();
+    defer file.close(io);
 
     var buf: [4096]u8 = undefined;
-    const n = try file.readAll(&buf);
+    const n = try fs_util.readAll(io, file, &buf);
     const content = buf[0..n];
 
     // Simple key=value TOML parser for flat plugin.toml.
@@ -199,12 +210,13 @@ pub fn readPluginMeta(allocator: std.mem.Allocator, plugin_dir: []const u8) !?Pl
 /// `plugin_name` is the name to register it under.
 /// Returns the destination path (caller frees).
 pub fn installLocalPlugin(
+    io: std.Io,
     allocator: std.mem.Allocator,
     src_path: []const u8,
     plugin_name: []const u8,
 ) ![]const u8 {
     // Verify source exists.
-    std.fs.accessAbsolute(src_path, .{}) catch return InstallError.SourceNotFound;
+    std.Io.Dir.accessAbsolute(io, src_path, .{}) catch return InstallError.SourceNotFound;
 
     const home = platform.getHome();
     const dest_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/plugins/{s}", .{ home, plugin_name });
@@ -212,7 +224,7 @@ pub fn installLocalPlugin(
 
     // Check if already installed.
     const already = blk: {
-        std.fs.accessAbsolute(dest_dir, .{}) catch {
+        std.Io.Dir.accessAbsolute(io, dest_dir, .{}) catch {
             break :blk false;
         };
         break :blk true;
@@ -222,28 +234,30 @@ pub fn installLocalPlugin(
     // Ensure ~/.zr/plugins/ parent exists.
     const parent = try std.fmt.allocPrint(allocator, "{s}/.zr/plugins", .{home});
     defer allocator.free(parent);
-    std.fs.makeDirAbsolute(parent) catch |err| switch (err) {
+    std.Io.Dir.createDirAbsolute(io, parent, .default_dir) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return InstallError.DestinationCreateFailed,
     };
 
     // Copy the source directory tree into dest_dir.
-    var src_dir = std.fs.openDirAbsolute(src_path, .{ .iterate = true }) catch return InstallError.SourceNotFound;
-    defer src_dir.close();
+    var src_dir = std.Io.Dir.openDirAbsolute(io, src_path, .{ .iterate = true }) catch return InstallError.SourceNotFound;
+    defer src_dir.close(io);
 
-    std.fs.makeDirAbsolute(dest_dir) catch return InstallError.DestinationCreateFailed;
-    var dest = std.fs.openDirAbsolute(dest_dir, .{}) catch return InstallError.DestinationCreateFailed;
-    defer dest.close();
+    std.Io.Dir.createDirAbsolute(io, dest_dir, .default_dir) catch return InstallError.DestinationCreateFailed;
+    var dest = std.Io.Dir.openDirAbsolute(io, dest_dir, .{}) catch return InstallError.DestinationCreateFailed;
+    defer dest.close(io);
 
     // Walk and copy files (shallow — one level only for simplicity).
     var it = src_dir.iterate();
-    while (try it.next()) |entry| {
+    while (try it.next(io)) |entry| {
         if (entry.kind != .file) continue;
-        var src_file = try src_dir.openFile(entry.name, .{});
-        defer src_file.close();
-        var dst_file = try dest.createFile(entry.name, .{});
-        defer dst_file.close();
-        _ = try copyBounded(&src_file, &dst_file, file_bytes_max);
+        var src_file = try src_dir.openFile(io, entry.name, .{});
+        defer src_file.close(io);
+        var dst_file = try dest.createFile(io, entry.name, .{});
+        defer dst_file.close(io);
+        const source: fs_util.Source = .{ .io = io, .file = src_file };
+        var sink = dst_file.writerStreaming(io, &.{});
+        _ = try copyBounded(source, &sink.interface, file_bytes_max);
     }
 
     return dest_dir;
@@ -273,12 +287,12 @@ fn copyBounded(source: anytype, sink: anytype, bytes_max: u64) !u64 {
 }
 
 /// Remove an installed plugin from ~/.zr/plugins/<name>/.
-pub fn removePlugin(allocator: std.mem.Allocator, plugin_name: []const u8) !void {
+pub fn removePlugin(io: std.Io, allocator: std.mem.Allocator, plugin_name: []const u8) !void {
     const home = platform.getHome();
     const plugin_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/plugins/{s}", .{ home, plugin_name });
     defer allocator.free(plugin_dir);
 
-    std.fs.deleteTreeAbsolute(plugin_dir) catch |err| switch (err) {
+    fs_util.deleteTreeAbsolute(io, plugin_dir) catch |err| switch (err) {
         error.FileNotFound => return error.PluginNotFound,
         else => return err,
     };
@@ -288,6 +302,7 @@ pub fn removePlugin(allocator: std.mem.Allocator, plugin_name: []const u8) !void
 /// If the plugin is not installed, returns error.PluginNotFound.
 /// If src_path does not exist, returns InstallError.SourceNotFound.
 pub fn updateLocalPlugin(
+    io: std.Io,
     allocator: std.mem.Allocator,
     plugin_name: []const u8,
     src_path: []const u8,
@@ -297,25 +312,26 @@ pub fn updateLocalPlugin(
     defer allocator.free(plugin_dir);
 
     // Verify plugin is installed.
-    std.fs.accessAbsolute(plugin_dir, .{}) catch return error.PluginNotFound;
+    std.Io.Dir.accessAbsolute(io, plugin_dir, .{}) catch return error.PluginNotFound;
 
     // Verify source exists.
-    std.fs.accessAbsolute(src_path, .{}) catch return InstallError.SourceNotFound;
+    std.Io.Dir.accessAbsolute(io, src_path, .{}) catch return InstallError.SourceNotFound;
 
     // Remove existing installation.
-    std.fs.deleteTreeAbsolute(plugin_dir) catch |err| switch (err) {
+    fs_util.deleteTreeAbsolute(io, plugin_dir) catch |err| switch (err) {
         error.FileNotFound => {},
         else => return err,
     };
 
     // Re-install from new source.
-    return installLocalPlugin(allocator, src_path, plugin_name);
+    return installLocalPlugin(io, allocator, src_path, plugin_name);
 }
 
 /// Install a plugin from a git URL into ~/.zr/plugins/<name>/.
 /// Runs `git clone <url> <dest>` as a subprocess.
 /// Returns the destination path (caller frees).
 pub fn installGitPlugin(
+    io: std.Io,
     allocator: std.mem.Allocator,
     git_url: []const u8,
     plugin_name: []const u8,
@@ -326,7 +342,7 @@ pub fn installGitPlugin(
 
     // Check if already installed.
     const already = blk: {
-        std.fs.accessAbsolute(dest_dir, .{}) catch {
+        std.Io.Dir.accessAbsolute(io, dest_dir, .{}) catch {
             break :blk false;
         };
         break :blk true;
@@ -336,26 +352,27 @@ pub fn installGitPlugin(
     // Ensure ~/.zr/plugins/ parent exists.
     const parent = try std.fmt.allocPrint(allocator, "{s}/.zr/plugins", .{home});
     defer allocator.free(parent);
-    std.fs.makeDirAbsolute(parent) catch |err| switch (err) {
+    std.Io.Dir.createDirAbsolute(io, parent, .default_dir) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return err,
     };
 
     // Run: git clone <url> <dest_dir>
     const argv = [_][]const u8{ "git", "clone", "--depth=1", git_url, dest_dir };
-    var child = std.process.Child.init(&argv, allocator);
-    child.stdout_behavior = .Ignore;
-    child.stderr_behavior = .Ignore;
 
-    child.spawn() catch return GitInstallError.GitNotFound;
-    const term = try child.wait();
+    var child = subprocess.spawn(io, allocator, .{
+        .argv = &argv,
+        .stdout = .ignore,
+        .stderr = .ignore,
+    }) catch return GitInstallError.GitNotFound;
+    const term = try child.wait(io);
     switch (term) {
-        .Exited => |code| if (code != 0) return GitInstallError.CloneFailed,
+        .exited => |code| if (code != 0) return GitInstallError.CloneFailed,
         else => return GitInstallError.CloneFailed,
     }
 
     // Record the git URL in plugin.toml for future updates.
-    writeGitUrlToMeta(allocator, dest_dir, git_url) catch {};
+    writeGitUrlToMeta(io, allocator, dest_dir, git_url) catch {};
 
     return dest_dir;
 }
@@ -363,16 +380,16 @@ pub fn installGitPlugin(
 /// Update a git-installed plugin by running `git pull` inside its directory.
 /// Reads the git_url from plugin.toml to verify it is a git plugin.
 /// Returns GitUpdateError.NotAGitPlugin if no git_url is stored.
-pub fn updateGitPlugin(allocator: std.mem.Allocator, plugin_name: []const u8) !void {
+pub fn updateGitPlugin(io: std.Io, allocator: std.mem.Allocator, plugin_name: []const u8) !void {
     const home = platform.getHome();
     const plugin_dir = try std.fmt.allocPrint(allocator, "{s}/.zr/plugins/{s}", .{ home, plugin_name });
     defer allocator.free(plugin_dir);
 
     // Verify plugin is installed.
-    std.fs.accessAbsolute(plugin_dir, .{}) catch return GitUpdateError.PluginNotFound;
+    std.Io.Dir.accessAbsolute(io, plugin_dir, .{}) catch return GitUpdateError.PluginNotFound;
 
     // Check if it is a git plugin.
-    const git_url = try readGitUrl(allocator, plugin_dir);
+    const git_url = try readGitUrl(io, allocator, plugin_dir);
     if (git_url) |url| {
         allocator.free(url);
     } else {
@@ -381,21 +398,22 @@ pub fn updateGitPlugin(allocator: std.mem.Allocator, plugin_name: []const u8) !v
 
     // Run: git -C <plugin_dir> pull
     const argv = [_][]const u8{ "git", "-C", plugin_dir, "pull" };
-    var child = std.process.Child.init(&argv, allocator);
-    child.stdout_behavior = .Ignore;
-    child.stderr_behavior = .Ignore;
 
-    child.spawn() catch return GitUpdateError.GitNotFound;
-    const term = try child.wait();
+    var child = subprocess.spawn(io, allocator, .{
+        .argv = &argv,
+        .stdout = .ignore,
+        .stderr = .ignore,
+    }) catch return GitUpdateError.GitNotFound;
+    const term = try child.wait(io);
     switch (term) {
-        .Exited => |code| if (code != 0) return GitUpdateError.PullFailed,
+        .exited => |code| if (code != 0) return GitUpdateError.PullFailed,
         else => return GitUpdateError.PullFailed,
     }
 }
 
 /// List all installed plugins from ~/.zr/plugins/.
 /// Returns a slice of plugin directory names (caller frees slice and each name).
-pub fn listInstalledPlugins(allocator: std.mem.Allocator) ![][]const u8 {
+pub fn listInstalledPlugins(io: std.Io, allocator: std.mem.Allocator) ![][]const u8 {
     const home = platform.getHome();
     const plugins_dir_path = try std.fmt.allocPrint(allocator, "{s}/.zr/plugins", .{home});
     defer allocator.free(plugins_dir_path);
@@ -406,14 +424,14 @@ pub fn listInstalledPlugins(allocator: std.mem.Allocator) ![][]const u8 {
         result.deinit(allocator);
     }
 
-    var dir = std.fs.openDirAbsolute(plugins_dir_path, .{ .iterate = true }) catch |err| switch (err) {
+    var dir = std.Io.Dir.openDirAbsolute(io, plugins_dir_path, .{ .iterate = true }) catch |err| switch (err) {
         error.FileNotFound => return try result.toOwnedSlice(allocator),
         else => return err,
     };
-    defer dir.close();
+    defer dir.close(io);
 
     var it = dir.iterate();
-    while (try it.next()) |entry| {
+    while (try it.next(io)) |entry| {
         if (entry.kind != .directory) continue;
         try result.append(allocator, try allocator.dupe(u8, entry.name));
     }
@@ -450,27 +468,29 @@ test "resolveLocalPath: bare name expands to ~/.zr/plugins/<name>" {
 }
 
 test "readPluginMeta: returns null for missing file" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const result = try readPluginMeta(allocator, "/nonexistent/path/that/does/not/exist");
+    const result = try readPluginMeta(io, allocator, "/nonexistent/path/that/does/not/exist");
     try std.testing.expectEqual(@as(?PluginMeta, null), result);
 }
 
 test "readPluginMeta: parses plugin.toml in a temp dir" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     // Write a plugin.toml.
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"myplugin\"\nversion = \"1.0.0\"\ndescription = \"Test plugin\"\nauthor = \"tester\"\n",
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    var meta = (try readPluginMeta(allocator, tmp_path)) orelse return error.TestUnexpectedNull;
+    var meta = (try readPluginMeta(io, allocator, tmp_path)) orelse return error.TestUnexpectedNull;
     defer meta.deinit();
 
     try std.testing.expectEqualStrings("myplugin", meta.name);
@@ -480,12 +500,14 @@ test "readPluginMeta: parses plugin.toml in a temp dir" {
 }
 
 test "installLocalPlugin: source not found returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const result = installLocalPlugin(allocator, "/nonexistent/src/path", "testplugin");
+    const result = installLocalPlugin(io, allocator, "/nonexistent/src/path", "testplugin");
     try std.testing.expectError(InstallError.SourceNotFound, result);
 }
 
 test "installLocalPlugin and removePlugin round-trip" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create a temp directory as source.
@@ -493,29 +515,29 @@ test "installLocalPlugin and removePlugin round-trip" {
     defer tmp_src.cleanup();
 
     // Write a dummy shared library file.
-    try tmp_src.dir.writeFile(.{
+    try tmp_src.dir.writeFile(io, .{
         .sub_path = "plugin.dylib",
         .data = "dummy",
     });
-    try tmp_src.dir.writeFile(.{
+    try tmp_src.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"roundtrip\"\nversion = \"0.1.0\"\ndescription = \"\"\nauthor = \"\"\n",
     });
 
-    const src_path = try tmp_src.dir.realpathAlloc(allocator, ".");
+    const src_path = try tmp_src.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(src_path);
 
     // Use a unique plugin name to avoid HOME pollution.
     // We can't easily override HOME in tests, so use a name unlikely to collide.
-    const dest_path = installLocalPlugin(allocator, src_path, "zr-test-roundtrip-12345") catch |err| switch (err) {
+    const dest_path = installLocalPlugin(io, allocator, src_path, "zr-test-roundtrip-12345") catch |err| switch (err) {
         InstallError.AlreadyInstalled => {
             // Clean up if left from a previous run, then retry once.
-            try removePlugin(allocator, "zr-test-roundtrip-12345");
+            try removePlugin(io, allocator, "zr-test-roundtrip-12345");
             // Verify cleanup succeeded by attempting install again
-            const retry_dest = try installLocalPlugin(allocator, src_path, "zr-test-roundtrip-12345");
+            const retry_dest = try installLocalPlugin(io, allocator, src_path, "zr-test-roundtrip-12345");
             defer allocator.free(retry_dest);
             // Cleanup for next test run
-            try removePlugin(allocator, "zr-test-roundtrip-12345");
+            try removePlugin(io, allocator, "zr-test-roundtrip-12345");
             return;
         },
         else => return err,
@@ -523,19 +545,19 @@ test "installLocalPlugin and removePlugin round-trip" {
     defer allocator.free(dest_path);
 
     // Verify the plugin dir was created.
-    std.fs.accessAbsolute(dest_path, .{}) catch return error.TestExpectedDestDir;
+    std.Io.Dir.accessAbsolute(io, dest_path, .{}) catch return error.TestExpectedDestDir;
 
     // Verify plugin.toml was copied.
     const meta_path = try std.fmt.allocPrint(allocator, "{s}/plugin.toml", .{dest_path});
     defer allocator.free(meta_path);
-    std.fs.accessAbsolute(meta_path, .{}) catch return error.TestExpectedMetaFile;
+    std.Io.Dir.accessAbsolute(io, meta_path, .{}) catch return error.TestExpectedMetaFile;
 
     // Remove the plugin.
-    try removePlugin(allocator, "zr-test-roundtrip-12345");
+    try removePlugin(io, allocator, "zr-test-roundtrip-12345");
 
     // Verify it's gone.
     const gone = blk: {
-        std.fs.accessAbsolute(dest_path, .{}) catch {
+        std.Io.Dir.accessAbsolute(io, dest_path, .{}) catch {
             break :blk true;
         };
         break :blk false;
@@ -544,9 +566,10 @@ test "installLocalPlugin and removePlugin round-trip" {
 }
 
 test "listInstalledPlugins: empty when dir missing" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // This just shouldn't crash; it may return empty or real plugins.
-    const names = try listInstalledPlugins(allocator);
+    const names = try listInstalledPlugins(io, allocator);
     defer {
         for (names) |n| allocator.free(n);
         allocator.free(names);
@@ -563,23 +586,36 @@ test "listInstalledPlugins: empty when dir missing" {
 }
 
 test "updateLocalPlugin: not installed returns PluginNotFound" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const result = updateLocalPlugin(allocator, "zr-test-not-installed-99999", "/nonexistent/path");
+    const result = updateLocalPlugin(
+        io,
+        allocator,
+        "zr-test-not-installed-99999",
+        "/nonexistent/path",
+    );
     try std.testing.expectError(error.PluginNotFound, result);
 }
 
 test "updateLocalPlugin: source not found returns SourceNotFound" {
+    const io = std.testing.io;
     // This test needs an installed plugin first. We'll rely on the install/remove test
     // having cleaned up — so this plugin shouldn't exist. Skip if already installed.
     const allocator = std.testing.allocator;
     // If plugin doesn't exist, PluginNotFound is returned before SourceNotFound.
-    const result = updateLocalPlugin(allocator, "zr-test-update-nonexistent", "/nonexistent/src");
+    const result = updateLocalPlugin(
+        io,
+        allocator,
+        "zr-test-update-nonexistent",
+        "/nonexistent/src",
+    );
     // Either PluginNotFound (not installed) or SourceNotFound (installed but bad path).
     const err = result catch |e| e;
     try std.testing.expect(err == error.PluginNotFound or err == InstallError.SourceNotFound);
 }
 
 test "installGitPlugin: already installed returns AlreadyInstalled" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create a fake "installed" plugin dir in a temp location.
@@ -590,7 +626,7 @@ test "installGitPlugin: already installed returns AlreadyInstalled" {
 
     // We'll test via a second install attempt after a successful one, using the real HOME.
     // First clean up any leftover.
-    removePlugin(allocator, "zr-test-git-dup-99999") catch {};
+    removePlugin(io, allocator, "zr-test-git-dup-99999") catch {};
 
     // Create a fake dir manually to simulate "already installed".
     const home = platform.getHome();
@@ -600,52 +636,54 @@ test "installGitPlugin: already installed returns AlreadyInstalled" {
     // Ensure parent exists.
     const parent = try std.fmt.allocPrint(allocator, "{s}/.zr/plugins", .{home});
     defer allocator.free(parent);
-    std.fs.makeDirAbsolute(parent) catch |err| switch (err) {
+    std.Io.Dir.createDirAbsolute(io, parent, .default_dir) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return err,
     };
-    std.fs.makeDirAbsolute(fake_dir) catch |err| switch (err) {
+    std.Io.Dir.createDirAbsolute(io, fake_dir, .default_dir) catch |err| switch (err) {
         error.PathAlreadyExists => {},
         else => return err,
     };
-    defer removePlugin(allocator, "zr-test-git-dup-99999") catch {};
+    defer removePlugin(io, allocator, "zr-test-git-dup-99999") catch {};
 
     // Now try to install — should return AlreadyInstalled.
-    const result = installGitPlugin(allocator, "https://example.com/plugin.git", "zr-test-git-dup-99999");
+    const result = installGitPlugin(io, allocator, "https://example.com/plugin.git", "zr-test-git-dup-99999");
     try std.testing.expectError(GitInstallError.AlreadyInstalled, result);
 }
 
 test "installGitPlugin: function compiles and is callable" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Verify the function signature compiles correctly.
-    const fn_ptr: *const fn (std.mem.Allocator, []const u8, []const u8) anyerror![]const u8 = &installGitPlugin;
+    const fn_ptr: *const fn (std.Io, std.mem.Allocator, []const u8, []const u8) anyerror![]const u8 = &installGitPlugin;
     _ = fn_ptr;
 
     // Verify it rejects invalid git URLs by failing git clone (without network)
-    const result = installGitPlugin(allocator, "", "test-invalid-git-plugin");
+    const result = installGitPlugin(io, allocator, "", "test-invalid-git-plugin");
     try std.testing.expectError(GitInstallError.CloneFailed, result);
 }
 
 test "writeGitUrlToMeta and readGitUrl round-trip" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Write initial plugin.toml without git_url.
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"myplugin\"\nversion = \"1.0.0\"\n",
     });
 
     // Write git_url.
-    try writeGitUrlToMeta(allocator, tmp_path, "https://github.com/user/myplugin.git");
+    try writeGitUrlToMeta(io, allocator, tmp_path, "https://github.com/user/myplugin.git");
 
     // Read it back.
-    const url = try readGitUrl(allocator, tmp_path);
+    const url = try readGitUrl(io, allocator, tmp_path);
     defer if (url) |u| allocator.free(u);
 
     try std.testing.expect(url != null);
@@ -653,21 +691,22 @@ test "writeGitUrlToMeta and readGitUrl round-trip" {
 }
 
 test "writeGitUrlToMeta: idempotent (does not duplicate)" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{ .sub_path = "plugin.toml", .data = "" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "plugin.toml", .data = "" });
 
     // Write twice.
-    try writeGitUrlToMeta(allocator, tmp_path, "https://github.com/user/plugin.git");
-    try writeGitUrlToMeta(allocator, tmp_path, "https://github.com/user/plugin.git");
+    try writeGitUrlToMeta(io, allocator, tmp_path, "https://github.com/user/plugin.git");
+    try writeGitUrlToMeta(io, allocator, tmp_path, "https://github.com/user/plugin.git");
 
     // Read file and count occurrences.
-    const content = try tmp.dir.readFileAlloc(allocator, "plugin.toml", 4096);
+    const content = try fs_util.readFileAlloc(io, tmp.dir, allocator, "plugin.toml", 4096);
     defer allocator.free(content);
 
     var count: usize = 0;
@@ -678,106 +717,111 @@ test "writeGitUrlToMeta: idempotent (does not duplicate)" {
 }
 
 test "readGitUrl: returns null when no plugin.toml" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const result = try readGitUrl(allocator, "/nonexistent/plugin/path");
+    const result = try readGitUrl(io, allocator, "/nonexistent/plugin/path");
     try std.testing.expectEqual(@as(?[]const u8, null), result);
 }
 
 test "readGitUrl: returns null when git_url key missing" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"nope\"\nversion = \"0.1.0\"\n",
     });
 
-    const result = try readGitUrl(allocator, tmp_path);
+    const result = try readGitUrl(io, allocator, tmp_path);
     try std.testing.expectEqual(@as(?[]const u8, null), result);
 }
 
 test "updateGitPlugin: not installed returns PluginNotFound" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const result = updateGitPlugin(allocator, "zr-test-gitupdate-notfound-99999");
+    const result = updateGitPlugin(io, allocator, "zr-test-gitupdate-notfound-99999");
     try std.testing.expectError(GitUpdateError.PluginNotFound, result);
 }
 
 test "updateGitPlugin: local plugin returns NotAGitPlugin" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const plugin_name = "zr-test-gitupdate-local-54321";
 
     // Create a local plugin (no git_url in plugin.toml).
     var tmp_src = std.testing.tmpDir(.{});
     defer tmp_src.cleanup();
-    try tmp_src.dir.writeFile(.{
+    try tmp_src.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"local\"\nversion = \"1.0.0\"\n",
     });
-    try tmp_src.dir.writeFile(.{ .sub_path = "plugin.dylib", .data = "dummy" });
-    const src = try tmp_src.dir.realpathAlloc(allocator, ".");
+    try tmp_src.dir.writeFile(io, .{ .sub_path = "plugin.dylib", .data = "dummy" });
+    const src = try tmp_src.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(src);
 
     // Clean up any leftover.
-    removePlugin(allocator, plugin_name) catch {};
+    removePlugin(io, allocator, plugin_name) catch {};
 
     // Install it locally.
-    const dest = try installLocalPlugin(allocator, src, plugin_name);
+    const dest = try installLocalPlugin(io, allocator, src, plugin_name);
     allocator.free(dest);
-    defer removePlugin(allocator, plugin_name) catch {};
+    defer removePlugin(io, allocator, plugin_name) catch {};
 
     // Attempt git update — should fail with NotAGitPlugin.
-    const result = updateGitPlugin(allocator, plugin_name);
+    const result = updateGitPlugin(io, allocator, plugin_name);
     try std.testing.expectError(GitUpdateError.NotAGitPlugin, result);
 }
 
 test "updateLocalPlugin: round-trip install + update" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const plugin_name = "zr-test-update-54321";
 
     // Create source dir v1.
     var tmp_v1 = std.testing.tmpDir(.{});
     defer tmp_v1.cleanup();
-    try tmp_v1.dir.writeFile(.{
+    try tmp_v1.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"myplugin\"\nversion = \"1.0.0\"\ndescription = \"\"\nauthor = \"\"\n",
     });
-    try tmp_v1.dir.writeFile(.{ .sub_path = "plugin.dylib", .data = "v1" });
-    const src_v1 = try tmp_v1.dir.realpathAlloc(allocator, ".");
+    try tmp_v1.dir.writeFile(io, .{ .sub_path = "plugin.dylib", .data = "v1" });
+    const src_v1 = try tmp_v1.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(src_v1);
 
     // Create source dir v2.
     var tmp_v2 = std.testing.tmpDir(.{});
     defer tmp_v2.cleanup();
-    try tmp_v2.dir.writeFile(.{
+    try tmp_v2.dir.writeFile(io, .{
         .sub_path = "plugin.toml",
         .data = "name = \"myplugin\"\nversion = \"2.0.0\"\ndescription = \"\"\nauthor = \"\"\n",
     });
-    try tmp_v2.dir.writeFile(.{ .sub_path = "plugin.dylib", .data = "v2" });
-    const src_v2 = try tmp_v2.dir.realpathAlloc(allocator, ".");
+    try tmp_v2.dir.writeFile(io, .{ .sub_path = "plugin.dylib", .data = "v2" });
+    const src_v2 = try tmp_v2.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(src_v2);
 
     // Clean up any leftover from previous test run.
-    removePlugin(allocator, plugin_name) catch {};
+    removePlugin(io, allocator, plugin_name) catch {};
 
     // Install v1.
-    const dest_v1 = try installLocalPlugin(allocator, src_v1, plugin_name);
+    const dest_v1 = try installLocalPlugin(io, allocator, src_v1, plugin_name);
     defer allocator.free(dest_v1);
 
     // Update to v2.
-    const dest_v2 = try updateLocalPlugin(allocator, plugin_name, src_v2);
+    const dest_v2 = try updateLocalPlugin(io, allocator, plugin_name, src_v2);
     defer allocator.free(dest_v2);
 
     // Verify the updated plugin.toml has version 2.0.0.
-    var meta = (try readPluginMeta(allocator, dest_v2)) orelse return error.TestUnexpectedNull;
+    var meta = (try readPluginMeta(io, allocator, dest_v2)) orelse return error.TestUnexpectedNull;
     defer meta.deinit();
     try std.testing.expectEqualStrings("2.0.0", meta.version);
 
     // Clean up.
-    try removePlugin(allocator, plugin_name);
+    try removePlugin(io, allocator, plugin_name);
 }
 
 /// Test double for a file: serves `data` in chunks of at most `chunk_size` bytes, then signals

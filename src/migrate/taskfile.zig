@@ -1,16 +1,21 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 
 /// Parse a Taskfile.yml and extract task definitions
 /// Simple YAML parser for task definitions
-pub fn parseToZrToml(allocator: std.mem.Allocator, taskfile_path: []const u8) ![]const u8 {
-    const file = try std.fs.cwd().openFile(taskfile_path, .{});
-    defer file.close();
+pub fn parseToZrToml(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    taskfile_path: []const u8,
+) ![]const u8 {
+    const file = try std.Io.Dir.cwd().openFile(io, taskfile_path, .{});
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 10 * 1024 * 1024); // Max 10MB
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024); // Max 10MB
     defer allocator.free(content);
 
-    var buf = std.ArrayList(u8){};
-    const writer = buf.writer(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    const writer = &buf.writer;
 
     try writer.writeAll(
         \\# zr.toml — migrated from Taskfile.yml by `zr init --from-task`
@@ -25,15 +30,15 @@ pub fn parseToZrToml(allocator: std.mem.Allocator, taskfile_path: []const u8) ![
     var lines = std.mem.splitScalar(u8, content, '\n');
     var in_tasks_section = false;
     var current_task: ?[]const u8 = null;
-    var current_deps = std.ArrayList([]const u8){};
+    var current_deps = std.ArrayList([]const u8).empty;
     defer current_deps.deinit(allocator);
-    var current_cmds = std.ArrayList([]const u8){};
+    var current_cmds = std.ArrayList([]const u8).empty;
     defer current_cmds.deinit(allocator);
     var current_desc: ?[]const u8 = null;
     var current_indent: usize = 0;
 
     while (lines.next()) |line_raw| {
-        const line = std.mem.trimRight(u8, line_raw, " \t\r");
+        const line = std.mem.trimEnd(u8, line_raw, " \t\r");
 
         // Skip empty lines and comments
         if (line.len == 0 or std.mem.startsWith(u8, std.mem.trim(u8, line, " \t"), "#")) continue;
@@ -54,7 +59,7 @@ pub fn parseToZrToml(allocator: std.mem.Allocator, taskfile_path: []const u8) ![
         if (indent == 2 and std.mem.endsWith(u8, trimmed, ":")) {
             // Save previous task
             if (current_task) |task| {
-                try writeTask(allocator, &writer, task, current_deps.items, current_cmds.items, current_desc);
+                try writeTask(allocator, writer, task, current_deps.items, current_cmds.items, current_desc);
                 allocator.free(task);
                 for (current_deps.items) |dep| allocator.free(dep);
                 current_deps.clearRetainingCapacity();
@@ -106,14 +111,14 @@ pub fn parseToZrToml(allocator: std.mem.Allocator, taskfile_path: []const u8) ![
 
     // Write last task
     if (current_task) |task| {
-        try writeTask(allocator, &writer, task, current_deps.items, current_cmds.items, current_desc);
+        try writeTask(allocator, writer, task, current_deps.items, current_cmds.items, current_desc);
         allocator.free(task);
         for (current_deps.items) |dep| allocator.free(dep);
         for (current_cmds.items) |cmd| allocator.free(cmd);
         if (current_desc) |desc| allocator.free(desc);
     }
 
-    return try buf.toOwnedSlice(allocator);
+    return try buf.toOwnedSlice();
 }
 
 fn countLeadingSpaces(s: []const u8) usize {
@@ -160,14 +165,14 @@ fn writeTask(
             try writer.print("cmd = \"{s}\"\n", .{escaped});
         } else {
             // Multiple commands: join with &&
-            var joined = std.ArrayList(u8){};
-            defer joined.deinit(allocator);
-            const j_writer = joined.writer(allocator);
+            var joined: std.Io.Writer.Allocating = .init(allocator);
+            defer joined.deinit();
+            const j_writer = &joined.writer;
             for (cmds, 0..) |cmd, idx| {
                 if (idx > 0) try j_writer.writeAll(" && ");
                 try j_writer.writeAll(cmd);
             }
-            const escaped = try escapeString(allocator, joined.items);
+            const escaped = try escapeString(allocator, joined.written());
             defer allocator.free(escaped);
             try writer.print("cmd = \"{s}\"\n", .{escaped});
         }
@@ -179,8 +184,8 @@ fn writeTask(
 }
 
 fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var buf = std.ArrayList(u8){};
-    const writer = buf.writer(allocator);
+    var buf: std.Io.Writer.Allocating = .init(allocator);
+    const writer = &buf.writer;
     for (s) |c| {
         if (c == '"') {
             try writer.writeAll("\\\"");
@@ -190,10 +195,11 @@ fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
             try writer.writeByte(c);
         }
     }
-    return try buf.toOwnedSlice(allocator);
+    return try buf.toOwnedSlice();
 }
 
 test "parseToZrToml handles simple Taskfile.yml" {
+    const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -221,15 +227,15 @@ test "parseToZrToml handles simple Taskfile.yml" {
         \\
     ;
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = "Taskfile.yml",
         .data = taskfile_content,
     });
 
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const taskfile_path = try tmp.dir.realpath("Taskfile.yml", &path_buf);
+    const taskfile_path = path_buf[0..try tmp.dir.realPathFile(io, "Taskfile.yml", &path_buf)];
 
-    const result = try parseToZrToml(std.testing.allocator, taskfile_path);
+    const result = try parseToZrToml(io, std.testing.allocator, taskfile_path);
     defer std.testing.allocator.free(result);
 
     try std.testing.expect(std.mem.indexOf(u8, result, "[tasks.build]") != null);

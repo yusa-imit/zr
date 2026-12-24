@@ -33,7 +33,7 @@ See **[benchmarks/RESULTS.md](../../benchmarks/RESULTS.md)** for comprehensive r
 
 ### Prerequisites
 
-- Zig 0.15.2 or later
+- Zig 0.17.1
 - `hyperfine` for precise timing (optional): `brew install hyperfine`
 - Make, Just, Task installed for comparisons (optional)
 

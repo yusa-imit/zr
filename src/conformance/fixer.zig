@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const types = @import("types.zig");
 
 const ConformanceViolation = types.ConformanceViolation;
@@ -23,6 +24,7 @@ pub const FixResult = struct {
 
 /// Apply fixes to conformance violations where possible.
 pub fn applyFixes(
+    io: std.Io,
     allocator: std.mem.Allocator,
     violations: []const ConformanceViolation,
     rule_types: []const RuleType,
@@ -49,7 +51,7 @@ pub fn applyFixes(
             allocator.free(file_path); // Already have this key
             try list.append(allocator, violation);
         } else {
-            var list = std.ArrayList(ConformanceViolation){};
+            var list = std.ArrayList(ConformanceViolation).empty;
             try list.append(allocator, violation);
             try file_violations.put(file_path, list);
         }
@@ -60,7 +62,6 @@ pub fn applyFixes(
     while (it.next()) |entry| {
         const file_path = entry.key_ptr.*;
         const file_violations_list = entry.value_ptr.items;
-
         // Determine what kind of fixes to apply based on violation types
         var has_import_pattern = false;
         for (file_violations_list) |_| {
@@ -74,7 +75,7 @@ pub fn applyFixes(
         }
 
         if (has_import_pattern) {
-            const fixed = fixImportPatternViolations(allocator, file_path, file_violations_list) catch |err| {
+            const fixed = fixImportPatternViolations(io, allocator, file_path, file_violations_list) catch |err| {
                 std.debug.print("Warning: Failed to fix {s}: {s}\n", .{ file_path, @errorName(err) });
                 result.failed_count += file_violations_list.len;
                 continue;
@@ -95,15 +96,16 @@ pub fn applyFixes(
 
 /// Fix import pattern violations by removing lines with banned imports.
 fn fixImportPatternViolations(
+    io: std.Io,
     allocator: std.mem.Allocator,
     file_path: []const u8,
     violations: []const ConformanceViolation,
 ) !bool {
     // Read the file
-    const file = std.fs.openFileAbsolute(file_path, .{}) catch return false;
-    defer file.close();
+    const file = std.Io.Dir.openFileAbsolute(io, file_path, .{}) catch return false;
+    defer file.close(io);
 
-    const content = file.readToEndAlloc(allocator, 10 * 1024 * 1024) catch return false;
+    const content = fs_util.readToEndAlloc(io, file, allocator, 10 << 20) catch return false;
     defer allocator.free(content);
 
     // Build a set of line numbers to remove
@@ -121,7 +123,7 @@ fn fixImportPatternViolations(
     }
 
     // Filter out the offending lines
-    var new_lines = std.ArrayList([]const u8){};
+    var new_lines = std.ArrayList([]const u8).empty;
     defer new_lines.deinit(allocator);
 
     var lines = std.mem.splitScalar(u8, content, '\n');
@@ -140,7 +142,7 @@ fn fixImportPatternViolations(
     }
 
     // Reconstruct the file content
-    var new_content = std.ArrayList(u8){};
+    var new_content = std.ArrayList(u8).empty;
     defer new_content.deinit(allocator);
 
     for (new_lines.items, 0..) |line, i| {
@@ -155,10 +157,10 @@ fn fixImportPatternViolations(
     // So we don't need to add an extra newline
 
     // Write back to file
-    const out_file = try std.fs.createFileAbsolute(file_path, .{});
-    defer out_file.close();
+    const out_file = try std.Io.Dir.createFileAbsolute(io, file_path, .{});
+    defer out_file.close(io);
 
-    try out_file.writeAll(new_content.items);
+    try out_file.writeStreamingAll(io, new_content.items);
 
     return true;
 }
@@ -173,22 +175,23 @@ test "FixResult init" {
 }
 
 test "fixImportPatternViolations removes banned import lines" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create a temporary file with imports
     const tmp = std.testing.tmpDir(.{});
     var dir = tmp.dir;
-    const test_file = try dir.createFile("test.js", .{});
-    try test_file.writeAll(
+    const test_file = try dir.createFile(io, "test.js", .{});
+    try test_file.writeStreamingAll(io,
         \\import { foo } from './foo';
         \\import React from 'react';
         \\import { bar } from './bar';
         \\
     );
-    test_file.close();
+    test_file.close(io);
 
     var buf: [1024]u8 = undefined;
-    const file_path = try dir.realpath("test.js", &buf);
+    const file_path = buf[0..try dir.realPathFile(io, "test.js", &buf)];
 
     // Create a violation for line 2 (React import)
     const violations = [_]ConformanceViolation{
@@ -203,14 +206,14 @@ test "fixImportPatternViolations removes banned import lines" {
         },
     };
 
-    const fixed = try fixImportPatternViolations(allocator, file_path, &violations);
+    const fixed = try fixImportPatternViolations(io, allocator, file_path, &violations);
     try std.testing.expect(fixed);
 
     // Verify the file was modified
-    const result_file = try dir.openFile("test.js", .{});
-    defer result_file.close();
+    const result_file = try dir.openFile(io, "test.js", .{});
+    defer result_file.close(io);
 
-    const new_content = try result_file.readToEndAlloc(allocator, 1024);
+    const new_content = try fs_util.readToEndAlloc(io, result_file, allocator, 1024);
     defer allocator.free(new_content);
 
     const expected =
@@ -223,22 +226,23 @@ test "fixImportPatternViolations removes banned import lines" {
 }
 
 test "fixImportPatternViolations handles multiple violations" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const tmp = std.testing.tmpDir(.{});
     var dir = tmp.dir;
-    const test_file = try dir.createFile("multi.js", .{});
-    try test_file.writeAll(
+    const test_file = try dir.createFile(io, "multi.js", .{});
+    try test_file.writeStreamingAll(io,
         \\import { foo } from './foo';
         \\import React from 'react';
         \\import { useState } from 'react';
         \\import { bar } from './bar';
         \\
     );
-    test_file.close();
+    test_file.close(io);
 
     var buf: [1024]u8 = undefined;
-    const file_path = try dir.realpath("multi.js", &buf);
+    const file_path = buf[0..try dir.realPathFile(io, "multi.js", &buf)];
 
     const violations = [_]ConformanceViolation{
         .{
@@ -261,13 +265,13 @@ test "fixImportPatternViolations handles multiple violations" {
         },
     };
 
-    const fixed = try fixImportPatternViolations(allocator, file_path, &violations);
+    const fixed = try fixImportPatternViolations(io, allocator, file_path, &violations);
     try std.testing.expect(fixed);
 
-    const result_file = try dir.openFile("multi.js", .{});
-    defer result_file.close();
+    const result_file = try dir.openFile(io, "multi.js", .{});
+    defer result_file.close(io);
 
-    const new_content = try result_file.readToEndAlloc(allocator, 1024);
+    const new_content = try fs_util.readToEndAlloc(io, result_file, allocator, 1024);
     defer allocator.free(new_content);
 
     const expected =

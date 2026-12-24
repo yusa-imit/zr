@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
@@ -6,8 +7,9 @@ const types = @import("../config/types.zig");
 
 /// Handle `zr cd <member>` command — print path to workspace member for shell integration
 pub fn cmdCd(
+    io: std.Io,
     allocator: std.mem.Allocator,
-    dir: std.fs.Dir,
+    dir: std.Io.Dir,
     member_name: []const u8,
     w: anytype,
     err_writer: anytype,
@@ -15,45 +17,55 @@ pub fn cmdCd(
 ) !u8 {
     // Load config to get workspace members
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const config_path = dir.realpath(common.CONFIG_FILE, &path_buf) catch |err| {
-        try color.printError(err_writer, use_color,
+    const config_path_len = dir.realPathFile(io, common.CONFIG_FILE, &path_buf) catch |err| {
+        try color.printError(
+            err_writer,
+            use_color,
             "[CD]: Failed to find {s}: {s}\n\n  Hint: Run this command from a directory with {s}\n",
-            .{ common.CONFIG_FILE, @errorName(err), common.CONFIG_FILE });
+            .{ common.CONFIG_FILE, @errorName(err), common.CONFIG_FILE },
+        );
         return 1;
     };
+    const config_path = path_buf[0..config_path_len];
 
-    var cfg = loader.loadFromFile(allocator, config_path) catch |err| {
-        try color.printError(err_writer, use_color,
+    var cfg = loader.loadFromFile(io, allocator, config_path) catch |err| {
+        try color.printError(
+            err_writer,
+            use_color,
             "[CD]: Failed to load config: {s}\n\n  Hint: Check {s} for syntax errors\n",
-            .{ @errorName(err), common.CONFIG_FILE });
+            .{ @errorName(err), common.CONFIG_FILE },
+        );
         return 1;
     };
     defer cfg.deinit();
 
     // Check if workspace is configured
     if (cfg.workspace == null) {
-        try color.printError(err_writer, use_color,
+        try color.printError(
+            err_writer,
+            use_color,
             "[CD]: No workspace configured\n\n  Hint: Add [workspace] section to {s} with 'members' patterns\n",
-            .{common.CONFIG_FILE});
+            .{common.CONFIG_FILE},
+        );
         return 1;
     }
 
     const workspace = cfg.workspace.?;
 
     // Discover workspace members by expanding glob patterns
-    var members = std.ArrayList([]const u8){};
+    var members = std.ArrayList([]const u8).empty;
     defer {
         for (members.items) |path| allocator.free(path);
         members.deinit(allocator);
     }
 
-    const cwd_path = try dir.realpathAlloc(allocator, ".");
+    const cwd_path = try fs_util.realpathAlloc(io, dir, allocator, ".");
     defer allocator.free(cwd_path);
 
     for (workspace.members) |pattern| {
         // Use glob to expand patterns (e.g., "packages/*")
         const Glob = @import("../util/glob.zig");
-        const matches = try Glob.findDirs(allocator, dir, pattern);
+        const matches = try Glob.findDirs(io, allocator, dir, pattern);
         defer {
             for (matches) |match| allocator.free(match);
             allocator.free(matches);
@@ -61,10 +73,10 @@ pub fn cmdCd(
 
         for (matches) |match| {
             // Check if this is a directory with zr.toml
-            var match_dir = dir.openDir(match, .{}) catch continue;
-            defer match_dir.close();
+            var match_dir = dir.openDir(io, match, .{}) catch continue;
+            defer match_dir.close(io);
 
-            match_dir.access(common.CONFIG_FILE, .{}) catch continue;
+            match_dir.access(io, common.CONFIG_FILE, .{}) catch continue;
 
             // This is a valid workspace member
             const member_path = try allocator.dupe(u8, match);
@@ -92,7 +104,7 @@ pub fn cmdCd(
     if (target_path == null) {
         // Fuzzy match: find similar names
         const levenshtein = @import("../util/levenshtein.zig");
-        var suggestions = std.ArrayList([]const u8){};
+        var suggestions = std.ArrayList([]const u8).empty;
         defer suggestions.deinit(allocator);
 
         for (members.items) |path| {
@@ -131,19 +143,20 @@ pub fn cmdCd(
 }
 
 test "cmdCd: no config file returns 1 with error message" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdCd(allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCd(io, allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const err_output = err_buf[0..];
@@ -151,6 +164,7 @@ test "cmdCd: no config file returns 1 with error message" {
 }
 
 test "cmdCd: no workspace configured returns 1" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -158,16 +172,16 @@ test "cmdCd: no workspace configured returns 1" {
 
     // Create zr.toml without [workspace] section
     const toml = "[tasks.build]\ncmd = \"echo build\"\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdCd(allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCd(io, allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const err_output = err_buf[0..];
@@ -175,6 +189,7 @@ test "cmdCd: no workspace configured returns 1" {
 }
 
 test "cmdCd: no workspace members found returns 1" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -182,16 +197,16 @@ test "cmdCd: no workspace members found returns 1" {
 
     // Create zr.toml with [workspace] but pattern matches no directories
     const toml = "[workspace]\nmembers = [\"nonexistent/*\"]\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdCd(allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCd(io, allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const err_output = err_buf[0..];
@@ -199,31 +214,32 @@ test "cmdCd: no workspace members found returns 1" {
 }
 
 test "cmdCd: member found prints absolute path" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     // Create workspace structure
-    try tmp.dir.makePath("packages/frontend");
-    try tmp.dir.makePath("packages/backend");
+    try tmp.dir.createDirPath(io, "packages/frontend");
+    try tmp.dir.createDirPath(io, "packages/backend");
 
     // Create zr.toml in root
     const toml = "[workspace]\nmembers = [\"packages/*\"]\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
     // Create zr.toml in each member
-    try tmp.dir.writeFile(.{ .sub_path = "packages/frontend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/backend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/frontend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/backend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdCd(allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCd(io, allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..];
@@ -231,31 +247,32 @@ test "cmdCd: member found prints absolute path" {
 }
 
 test "cmdCd: member not found returns 1 with available members" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     // Create workspace structure
-    try tmp.dir.makePath("packages/frontend");
-    try tmp.dir.makePath("packages/backend");
+    try tmp.dir.createDirPath(io, "packages/frontend");
+    try tmp.dir.createDirPath(io, "packages/backend");
 
     // Create zr.toml in root
     const toml = "[workspace]\nmembers = [\"packages/*\"]\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
     // Create zr.toml in each member
-    try tmp.dir.writeFile(.{ .sub_path = "packages/frontend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/backend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/frontend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/backend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdCd(allocator, tmp.dir, "nonexistent", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCd(io, allocator, tmp.dir, "nonexistent", &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const err_output = err_buf[0..];

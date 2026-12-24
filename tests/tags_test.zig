@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -30,7 +31,7 @@ test "15100: tags: list all tags alphabetically" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "tags" }, tmp_path);
@@ -77,7 +78,7 @@ test "15101: tags: list all tags sorted by count" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "tags", "--sort=count" }, tmp_path);
@@ -123,7 +124,7 @@ test "15102: tags: filter tasks by specific tag" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "tags", "ci" }, tmp_path);
@@ -161,7 +162,7 @@ test "15103: tags: JSON output" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "tags", "--json" }, tmp_path);
@@ -199,7 +200,7 @@ test "15104: tags: JSON output for specific tag" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "tags", "production", "--json" }, tmp_path);
@@ -230,7 +231,7 @@ test "15105: tags: empty config (no tags)" {
     const config = try writeTmpConfig(allocator, tmp.dir, empty_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "tags" }, tmp_path);
@@ -263,7 +264,7 @@ test "15106: tags: nonexistent tag returns error" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "tags", "nonexistent" }, tmp_path);
@@ -295,7 +296,7 @@ test "15107: tags: task with multiple tags appears in each" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Test that build task appears under 'ci' tag
@@ -335,7 +336,7 @@ test "15108: tags: --sort=name (alphabetical, default)" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "tags", "--sort=name" }, tmp_path);
@@ -380,7 +381,7 @@ test "15109: tags: shows tag count when listing all tags" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "tags" }, tmp_path);
@@ -401,7 +402,7 @@ test "15110: tags: --help shows usage information" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "tags", "--help" }, tmp_path);

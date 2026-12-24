@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -16,7 +17,7 @@ test "17000: share_output = true captures task stdout as ZR_OUTPUT env var" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -45,7 +46,7 @@ test "17001: downstream task accesses captured output via ZR_OUTPUT_ env var" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -73,7 +74,7 @@ test "17002: {{output.task-name}} template in downstream cmd uses captured outpu
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -101,7 +102,7 @@ test "17003: {{output.task-name}} template in downstream env value uses captured
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -130,7 +131,7 @@ test "17004: captured output is trimmed (no trailing newlines in env var)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -162,7 +163,7 @@ test "17005: share_output = false (default) does not inject ZR_OUTPUT_ env var" 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -189,7 +190,7 @@ test "17006: chained output capture: A captures → B uses A's output and also s
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -225,7 +226,7 @@ test "17007: capture only populated for tasks that actually ran (skip_if: up-to-
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -264,7 +265,7 @@ test "17008: multi-word output (spaces) is captured verbatim in env var" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -292,7 +293,7 @@ test "17009: multiple tasks with share_output = true each get their own ZR_OUTPU
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -325,7 +326,7 @@ test "17010: capture works when task is a serial dependency (deps_serial)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -353,7 +354,7 @@ test "17011: empty stdout results in empty env var (ZR_OUTPUT_TASK= with no valu
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -381,7 +382,7 @@ test "17012: task name with hyphen: get-version → ZR_OUTPUT_GET_VERSION" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -409,7 +410,7 @@ test "17013: task name with dot: v1.build → ZR_OUTPUT_V1_BUILD" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -437,7 +438,7 @@ test "17014: share_output = true but task fails → output NOT captured (no ZR_O
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -465,7 +466,7 @@ test "17015: --show-outputs displays captured outputs after execution" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -496,7 +497,7 @@ test "17016: --show-outputs with no share_output tasks prints nothing extra" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -520,7 +521,7 @@ test "17017: --show-outputs shows multiple captured task outputs" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -555,7 +556,7 @@ test "17018: zr explain shows Share output env var for tasks with share_output=t
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -581,7 +582,7 @@ test "17019: zr explain does NOT show Share output line for tasks without share_
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -605,7 +606,7 @@ test "17020: zr explain --json includes share_output_env_var field when share_ou
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -633,7 +634,7 @@ test "951: output_mode=stream creates file with task output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml = try std.fmt.allocPrint(
@@ -659,11 +660,11 @@ test "951: output_mode=stream creates file with task output" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify output file exists and contains expected content
-    var output_file = try tmp.dir.openFile("stream_output.log", .{});
-    defer output_file.close();
+    var output_file = try tmp.dir.openFile(io, "stream_output.log", .{});
+    defer output_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try output_file.readAll(&buf);
+    const bytes_read = try helpers.readAll(output_file, &buf);
     const file_content = buf[0..bytes_read];
 
     // Verify both lines are in the file
@@ -678,7 +679,7 @@ test "952: output_mode=buffer silences task output (not relayed to user stdout)"
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -710,7 +711,7 @@ test "953: multiple tasks with different output modes in parallel" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml = try std.fmt.allocPrint(
@@ -748,16 +749,16 @@ test "953: multiple tasks with different output modes in parallel" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify stream mode file was created and contains output
-    var stream_file = try tmp.dir.openFile("parallel_stream.log", .{});
-    defer stream_file.close();
+    var stream_file = try tmp.dir.openFile(io, "parallel_stream.log", .{});
+    defer stream_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try stream_file.readAll(&buf);
+    const bytes_read = try helpers.readAll(stream_file, &buf);
     const stream_content = buf[0..bytes_read];
     try std.testing.expect(std.mem.indexOf(u8, stream_content, "Stream parallel output") != null);
 
     // discard mode file should not exist (discard mode = no file)
-    const discard_result = tmp.dir.openFile("discard_output.log", .{});
+    const discard_result = tmp.dir.openFile(io, "discard_output.log", .{});
     if (discard_result) |_| {
         // If file exists, that's an error
         return error.TestUnexpectedResult;
@@ -773,7 +774,7 @@ test "954: buffer mode with large output triggers FIFO eviction" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a command that outputs many lines to exceed the 1MB default buffer
@@ -805,7 +806,7 @@ test "955: task failure with output_mode=stream captures partial output" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml = try std.fmt.allocPrint(
@@ -834,11 +835,11 @@ test "955: task failure with output_mode=stream captures partial output" {
                            std.mem.indexOf(u8, result.stdout, "exit: 42") != null);
 
     // Verify output file still exists with partial output
-    var output_file = try tmp.dir.openFile("failure_output.log", .{});
-    defer output_file.close();
+    var output_file = try tmp.dir.openFile(io, "failure_output.log", .{});
+    defer output_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try output_file.readAll(&buf);
+    const bytes_read = try helpers.readAll(output_file, &buf);
     const file_content = buf[0..bytes_read];
 
     // Partial output should be captured before failure
@@ -851,7 +852,7 @@ test "956: output_mode=discard produces no output file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -873,7 +874,7 @@ test "956: output_mode=discard produces no output file" {
 
     // Verify no output file was created (discard mode = no file)
     // Try to open a file that would be created in stream/buffer mode
-    const discard_file_result = tmp.dir.openFile("discard_output.log", .{});
+    const discard_file_result = tmp.dir.openFile(io, "discard_output.log", .{});
     if (discard_file_result) |_| {
         // If file exists, that's an error
         return error.TestUnexpectedResult;
@@ -889,7 +890,7 @@ test "957: output_file with absolute path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const output_file_path = try std.fs.path.join(allocator, &.{ tmp_path, "absolute_output.log" });
@@ -918,11 +919,11 @@ test "957: output_file with absolute path" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify output file was created at absolute path
-    var output_file = try tmp.dir.openFile("absolute_output.log", .{});
-    defer output_file.close();
+    var output_file = try tmp.dir.openFile(io, "absolute_output.log", .{});
+    defer output_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try output_file.readAll(&buf);
+    const bytes_read = try helpers.readAll(output_file, &buf);
     const file_content = buf[0..bytes_read];
     try std.testing.expect(std.mem.indexOf(u8, file_content, "Absolute path output") != null);
 }
@@ -933,7 +934,7 @@ test "958: stream mode captures both stdout and stderr" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml = try std.fmt.allocPrint(
@@ -959,11 +960,11 @@ test "958: stream mode captures both stdout and stderr" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify output file contains both stdout and stderr
-    var output_file = try tmp.dir.openFile("stderr_output.log", .{});
-    defer output_file.close();
+    var output_file = try tmp.dir.openFile(io, "stderr_output.log", .{});
+    defer output_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try output_file.readAll(&buf);
+    const bytes_read = try helpers.readAll(output_file, &buf);
     const file_content = buf[0..bytes_read];
 
     // Both outputs should be captured
@@ -977,7 +978,7 @@ test "959: output_file path can include environment variables via expression" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml = try std.fmt.allocPrint(
@@ -1004,11 +1005,11 @@ test "959: output_file path can include environment variables via expression" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify output file was created
-    var output_file = try tmp.dir.openFile("env_output.log", .{});
-    defer output_file.close();
+    var output_file = try tmp.dir.openFile(io, "env_output.log", .{});
+    defer output_file.close(io);
 
     var buf: [256]u8 = undefined;
-    const bytes_read = try output_file.readAll(&buf);
+    const bytes_read = try helpers.readAll(output_file, &buf);
     const file_content = buf[0..bytes_read];
     try std.testing.expect(std.mem.indexOf(u8, file_content, "Output with env variable") != null);
 }
@@ -1019,7 +1020,7 @@ test "960: default output_mode (no config) streams task output to terminal" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =
@@ -1042,7 +1043,6 @@ test "960: default output_mode (no config) streams task output to terminal" {
     // zr prints task completion line (task name + duration)
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "default_mode") != null);
     // No log file should be created (default is not stream-to-file)
-    const log_file_result = tmp.dir.openFile("default_mode.log", .{});
-    if (log_file_result) |_| return error.TestUnexpectedResult else |err|
-        try std.testing.expectEqual(error.FileNotFound, err);
+    const log_file_result = tmp.dir.openFile(io, "default_mode.log", .{});
+    try std.testing.expectError(error.FileNotFound, log_file_result);
 }

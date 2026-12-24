@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const stdx = @import("../stdx.zig");
 pub const types = @import("types.zig");
 pub const Config = types.Config;
@@ -23,7 +24,7 @@ pub const addMatrixTask = matrix_mod.addMatrixTask;
 const parser_mod = @import("parser.zig");
 pub const parseToml = parser_mod.parseToml;
 
-pub fn loadFromFile(allocator: std.mem.Allocator, path: []const u8) !Config {
+pub fn loadFromFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !Config {
     var visited_files = std.StringHashMap(void).init(allocator);
     defer {
         var it = visited_files.keyIterator();
@@ -31,7 +32,7 @@ pub fn loadFromFile(allocator: std.mem.Allocator, path: []const u8) !Config {
         visited_files.deinit();
     }
 
-    return loadFromFileInternal(allocator, path, &visited_files);
+    return loadFromFileInternal(io, allocator, path, &visited_files);
 }
 
 /// Find parent workspace config and apply shared tasks, mixins, and templates (v1.114.0, v1.115.0).
@@ -40,6 +41,7 @@ pub fn loadFromFile(allocator: std.mem.Allocator, path: []const u8) !Config {
 /// A missing, unreadable or non-workspace parent is not an error (the member simply inherits
 /// nothing); running out of memory is, because it would leave the inheritance half applied.
 fn findAndApplyParentWorkspace(
+    io: std.Io,
     allocator: std.mem.Allocator,
     member_config: *Config,
     config_path: []const u8,
@@ -66,10 +68,14 @@ fn findAndApplyParentWorkspace(
         defer allocator.free(parent_config_path);
 
         // Check if zr.toml exists in parent
-        std.fs.cwd().access(parent_config_path, .{}) catch continue;
+        std.Io.Dir.cwd().access(io, parent_config_path, .{}) catch continue;
 
         // Try to load parent config
-        var parent_config = loadFromFile(allocator, parent_config_path) catch |err| switch (err) {
+        var parent_config = loadFromFile(
+            io,
+            allocator,
+            parent_config_path,
+        ) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => continue,
         };
@@ -87,9 +93,9 @@ fn findAndApplyParentWorkspace(
     }
 }
 
-fn loadFromFileInternal(allocator: std.mem.Allocator, path: []const u8, visited: *std.StringHashMap(void)) !Config {
+fn loadFromFileInternal(io: std.Io, allocator: std.mem.Allocator, path: []const u8, visited: *std.StringHashMap(void)) !Config {
     // Get absolute path for cycle detection
-    const abs_path = try std.fs.cwd().realpathAlloc(allocator, path);
+    const abs_path = try fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, path);
     defer allocator.free(abs_path);
 
     // Check for circular imports
@@ -98,19 +104,19 @@ fn loadFromFileInternal(allocator: std.mem.Allocator, path: []const u8, visited:
     }
     try visited.put(try allocator.dupe(u8, abs_path), {});
 
-    const file = try std.fs.cwd().openFile(path, .{});
-    defer file.close();
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 1024 * 1024);
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024);
     defer allocator.free(content);
 
-    var config = try parseToml(allocator, content);
+    var config = try parseToml(io, allocator, content);
     errdefer config.deinit();
 
     // Process imports first (imported configs are merged before main config)
     if (config.imports.len > 0) {
         var import_error: ?anyerror = null;
-        var loaded_imports = std.ArrayList(Config){};
+        var loaded_imports = std.ArrayList(Config).empty;
         defer {
             for (loaded_imports.items) |*cfg| cfg.deinit();
             loaded_imports.deinit(allocator);
@@ -133,7 +139,7 @@ fn loadFromFileInternal(allocator: std.mem.Allocator, path: []const u8, visited:
             defer allocator.free(import_path);
 
             // Load imported config recursively
-            if (loadFromFileInternal(allocator, import_path, visited)) |imported_config| {
+            if (loadFromFileInternal(io, allocator, import_path, visited)) |imported_config| {
                 try loaded_imports.append(allocator, imported_config);
             } else |err| {
                 import_error = err;
@@ -170,7 +176,7 @@ fn loadFromFileInternal(allocator: std.mem.Allocator, path: []const u8, visited:
 
     // Auto-load .env file if enabled (v1.55.0)
     if (config.load_dotenv) {
-        try loadDotenvIntoConfig(allocator, &config);
+        try loadDotenvIntoConfig(io, allocator, &config);
     }
 
     // Apply variable substitution to all task fields (v1.55.0)
@@ -179,7 +185,7 @@ fn loadFromFileInternal(allocator: std.mem.Allocator, path: []const u8, visited:
     // Inherit workspace shared tasks, mixins, and templates from parent workspace root (v1.114.0, v1.115.0)
     // Call this BEFORE resolveMixins so that workspace mixins are available when resolving task mixins
     if (config.workspace == null) {
-        try findAndApplyParentWorkspace(allocator, &config, abs_path);
+        try findAndApplyParentWorkspace(io, allocator, &config, abs_path);
     }
 
     // Resolve task mixins (v1.67.0) — apply mixin fields to tasks
@@ -1393,17 +1399,17 @@ fn copyTask(allocator: std.mem.Allocator, task: *const Task) !Task {
 
 /// Load .env file from project root and merge into all task environments.
 /// Silently ignores if .env file doesn't exist.
-fn loadDotenvIntoConfig(allocator: std.mem.Allocator, config: *Config) !void {
+fn loadDotenvIntoConfig(io: std.Io, allocator: std.mem.Allocator, config: *Config) !void {
     const dotenv_mod = @import("dotenv.zig");
 
     // Try to read .env file (project root)
-    const dotenv_file = std.fs.cwd().openFile(".env", .{}) catch |err| {
+    const dotenv_file = std.Io.Dir.cwd().openFile(io, ".env", .{}) catch |err| {
         if (err == error.FileNotFound) return; // Silently ignore if .env doesn't exist
         return err;
     };
-    defer dotenv_file.close();
+    defer dotenv_file.close(io);
 
-    const dotenv_content = dotenv_file.readToEndAlloc(allocator, 1024 * 1024) catch {
+    const dotenv_content = fs_util.readToEndAlloc(io, dotenv_file, allocator, 1024 * 1024) catch {
         // If read fails, just skip .env loading
         return;
     };
@@ -1568,10 +1574,14 @@ fn mergeConfigs(allocator: std.mem.Allocator, main: *Config, imported: *Config) 
 
 /// Discover workspace members from a glob pattern.
 /// Returns owned slice of discovered member paths.
-pub fn discoverWorkspaceMembers(allocator: std.mem.Allocator, pattern: []const u8) ![][]const u8 {
+pub fn discoverWorkspaceMembers(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    pattern: []const u8,
+) ![][]const u8 {
     const glob_mod = @import("../util/glob.zig");
 
-    var members = std.ArrayList([]const u8){};
+    var members = std.ArrayList([]const u8).empty;
     errdefer {
         for (members.items) |m| allocator.free(m);
         members.deinit(allocator);
@@ -1582,8 +1592,8 @@ pub fn discoverWorkspaceMembers(allocator: std.mem.Allocator, pattern: []const u
     const toml_pattern = try std.fmt.bufPrint(&pattern_buf, "{s}/zr.toml", .{pattern});
 
     // Use glob to find matching zr.toml files
-    const cwd = std.fs.cwd();
-    const matches = try glob_mod.find(allocator, cwd, toml_pattern);
+    const cwd = std.Io.Dir.cwd();
+    const matches = try glob_mod.find(io, allocator, cwd, toml_pattern);
     defer {
         for (matches) |m| allocator.free(m);
         allocator.free(matches);
@@ -1740,7 +1750,7 @@ test "validateTaskAliases: no conflicts with valid aliases" {
     // Task with aliases that don't conflict
     try config.addTask("build", "zig build", null, null, &[_][]const u8{});
     var build_task = config.tasks.getPtr("build").?;
-    var build_aliases = std.ArrayList([]const u8){};
+    var build_aliases = std.ArrayList([]const u8).empty;
     defer build_aliases.deinit(allocator);
     try build_aliases.append(allocator, try allocator.dupe(u8, "b"));
     try build_aliases.append(allocator, try allocator.dupe(u8, "compile"));
@@ -1748,7 +1758,7 @@ test "validateTaskAliases: no conflicts with valid aliases" {
 
     try config.addTask("test", "zig build test", null, null, &[_][]const u8{});
     var test_task = config.tasks.getPtr("test").?;
-    var test_aliases = std.ArrayList([]const u8){};
+    var test_aliases = std.ArrayList([]const u8).empty;
     defer test_aliases.deinit(allocator);
     try test_aliases.append(allocator, try allocator.dupe(u8, "t"));
     try test_aliases.append(allocator, try allocator.dupe(u8, "check"));
@@ -1769,7 +1779,7 @@ test "validateTaskAliases: alias conflicts with task name" {
 
     // Alias "test" conflicts with task name "test"
     var build_task = config.tasks.getPtr("build").?;
-    var aliases = std.ArrayList([]const u8){};
+    var aliases = std.ArrayList([]const u8).empty;
     defer aliases.deinit(allocator);
     try aliases.append(allocator, try allocator.dupe(u8, "test"));
     build_task.aliases = try aliases.toOwnedSlice(allocator);
@@ -1786,14 +1796,14 @@ test "validateTaskAliases: duplicate alias across tasks" {
 
     try config.addTask("build", "zig build", null, null, &[_][]const u8{});
     var build_task = config.tasks.getPtr("build").?;
-    var build_aliases = std.ArrayList([]const u8){};
+    var build_aliases = std.ArrayList([]const u8).empty;
     defer build_aliases.deinit(allocator);
     try build_aliases.append(allocator, try allocator.dupe(u8, "b"));
     build_task.aliases = try build_aliases.toOwnedSlice(allocator);
 
     try config.addTask("benchmark", "zig build benchmark", null, null, &[_][]const u8{});
     var bench_task = config.tasks.getPtr("benchmark").?;
-    var bench_aliases = std.ArrayList([]const u8){};
+    var bench_aliases = std.ArrayList([]const u8).empty;
     defer bench_aliases.deinit(allocator);
     try bench_aliases.append(allocator, try allocator.dupe(u8, "b")); // duplicate!
     bench_task.aliases = try bench_aliases.toOwnedSlice(allocator);
@@ -1826,6 +1836,7 @@ test "addWorkflow: programmatic workflow construction" {
 }
 
 test "resolveMixins: mixin env parsed from array-of-pairs syntax is applied to task" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1839,11 +1850,11 @@ test "resolveMixins: mixin env parsed from array-of-pairs syntax is applied to t
         \\mixins = ["parent_env"]
         \\
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = toml });
-    const path = try tmp.dir.realpathAlloc(allocator, "zr.toml");
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
+    const path = try tmp.dir.realPathFileAlloc(io, "zr.toml", allocator);
     defer allocator.free(path);
 
-    var config = try loadFromFile(allocator, path);
+    var config = try loadFromFile(io, allocator, path);
     defer config.deinit();
 
     const mixin = config.mixins.get("parent_env").?;
@@ -1858,6 +1869,7 @@ test "resolveMixins: mixin env parsed from array-of-pairs syntax is applied to t
 }
 
 test "findAndApplyParentWorkspace: out of memory is returned, never swallowed" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -1871,17 +1883,17 @@ test "findAndApplyParentWorkspace: out of memory is returned, never swallowed" {
         \\
     ;
     const member_toml = "[tasks.build]\ncmd = \"echo b\"\n";
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = workspace_toml });
-    try tmp.dir.makeDir("member");
-    try tmp.dir.writeFile(.{ .sub_path = "member/zr.toml", .data = member_toml });
-    const member_path = try tmp.dir.realpathAlloc(allocator, "member/zr.toml");
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = workspace_toml });
+    try tmp.dir.createDir(io, "member", .default_dir);
+    try tmp.dir.writeFile(io, .{ .sub_path = "member/zr.toml", .data = member_toml });
+    const member_path = try tmp.dir.realPathFileAlloc(io, "member/zr.toml", allocator);
     defer allocator.free(member_path);
 
     // A working allocator inherits the shared task.
     {
-        var member = try parseToml(allocator, member_toml);
+        var member = try parseToml(io, allocator, member_toml);
         defer member.deinit();
-        try findAndApplyParentWorkspace(allocator, &member, member_path);
+        try findAndApplyParentWorkspace(io, allocator, &member, member_path);
         try std.testing.expect(member.tasks.get("lint").?.inherited);
     }
 
@@ -1890,11 +1902,11 @@ test "findAndApplyParentWorkspace: out of memory is returned, never swallowed" {
     // as OutOfMemory and leave the member without inherited tasks.
     for (0..3) |fail_index| {
         var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = fail_index });
-        var member = try parseToml(allocator, member_toml);
+        var member = try parseToml(io, allocator, member_toml);
         defer member.deinit();
         try std.testing.expectError(
             error.OutOfMemory,
-            findAndApplyParentWorkspace(failing.allocator(), &member, member_path),
+            findAndApplyParentWorkspace(io, failing.allocator(), &member, member_path),
         );
         try std.testing.expect(!member.tasks.contains("lint"));
     }

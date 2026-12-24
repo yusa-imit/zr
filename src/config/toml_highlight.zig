@@ -50,7 +50,7 @@ pub const TomlLexer = struct {
         return TomlLexer{
             .allocator = allocator,
             .input = input,
-            .tokens = std.ArrayList(Token){},
+            .tokens = std.ArrayList(Token).empty,
         };
     }
 
@@ -456,7 +456,7 @@ pub fn highlightToml(allocator: Allocator, input: []const u8) ![]const u8 {
 
     try lexer.tokenize();
 
-    var result = std.ArrayList(u8){};
+    var result = std.ArrayList(u8).empty;
     errdefer result.deinit(allocator);
 
     for (lexer.tokens.items) |token| {

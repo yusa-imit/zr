@@ -45,7 +45,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   library code, `anyerror` on a `pub fn`). File-length is a warning only (24 files over 800
   lines recorded, not gated).
 
+### Changed
+- **Requires Zig 0.17.1** (was 0.15.2), sailor v4.0.0 and zuda v3.0.0, both pinned by tag. `main`
+  passes `std.Io` down as the first parameter of every function that touches files, processes,
+  sockets, clocks or locks. History files, cache keys and entries, and `--format json` output are
+  unchanged; files written by 1.114.0 are read by this version and the other way round.
+- A task whose `cwd` does not exist, or a tool that is not installed, is now detected when the
+  process is started instead of when it is waited for. zr reports the same failure as before.
+- A standard stream that is closed when zr starts is opened on `/dev/null`, so a task started that
+  way reads an empty stdin instead of getting an invalid descriptor.
+- The MCP server collects command output in memory. It no longer creates `.zig-cache/tmp`
+  directories in the project.
+
 ### Fixed
+- **Live-reload server closed a client socket twice**: when sending to a browser that had gone
+  away failed, `trigger` closed a socket its handler thread was still using. It now shuts the
+  socket down and the handler closes it.
 - **Interactive prompts read a line without a limit**: `zr add` (`src/cli/add.zig`,
   `src/cli/add_interactive.zig`) and the config editor (`src/cli/config_editor.zig`) each carried
   a copy of a byte-by-byte stdin loop that appended to a growing buffer until a newline. They now

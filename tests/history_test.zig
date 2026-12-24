@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -11,7 +12,7 @@ test "25: history lists recent executions" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run a task first to create history
@@ -33,7 +34,7 @@ test "123: history with --limit flag restricts output" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task twice to create history
@@ -64,7 +65,7 @@ test "124: history with --format json outputs JSON" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task to create history
@@ -89,7 +90,7 @@ test "139: history with filtering and different formats" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run task to create history
@@ -126,9 +127,9 @@ test "187: history with --format json outputs JSON array" {
         \\[tasks.hello]
         \\cmd = "echo hello"
     ;
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = config });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr.toml" });
@@ -155,7 +156,7 @@ test "214: history --since filters by time range" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create simple task
     const history_toml =
@@ -164,9 +165,9 @@ test "214: history --since filters by time range" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(history_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, history_toml);
 
     // Run task to create history
     var result1 = try runZr(allocator, &.{ "run", "test" }, tmp_path);
@@ -185,7 +186,7 @@ test "227: history with corrupted data file handles gracefully" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create config
     const history_toml =
@@ -194,14 +195,14 @@ test "227: history with corrupted data file handles gracefully" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(history_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, history_toml);
 
     // Create corrupted .zr_history file
-    const history_file = try tmp.dir.createFile(".zr_history", .{});
-    defer history_file.close();
-    try history_file.writeAll("corrupted\tdata\nmalformed\n12345\t\t\n");
+    const history_file = try tmp.dir.createFile(io, ".zr_history", .{});
+    defer history_file.close(io);
+    try history_file.writeStreamingAll(io, "corrupted\tdata\nmalformed\n12345\t\t\n");
 
     // History command skips corrupted lines and exits cleanly
     var result = try runZr(allocator, &.{"history"}, tmp_path);
@@ -215,7 +216,7 @@ test "232: history with --limit flag restricts output count" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.test]
@@ -223,9 +224,9 @@ test "232: history with --limit flag restricts output count" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     // Run task multiple times to create history
     var r1 = try runZr(allocator, &.{ "run", "test" }, tmp_path);
@@ -255,7 +256,7 @@ test "246: history with partially corrupted entries recovers and shows valid rec
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.test]
@@ -263,19 +264,19 @@ test "246: history with partially corrupted entries recovers and shows valid rec
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     // Run task to create a valid .zr_history entry
     var run_result = try runZr(allocator, &.{ "run", "test" }, tmp_path);
     defer run_result.deinit();
 
     // Append a corrupted (invalid tab-separated) line to .zr_history (the actual history file)
-    const history_file = try tmp.dir.openFile(".zr_history", .{ .mode = .read_write });
-    defer history_file.close();
-    try history_file.seekFromEnd(0);
-    try history_file.writeAll("corrupted\tdata\nmalformed\n12345\t\t\n");
+    const history_file = try tmp.dir.openFile(io, ".zr_history", .{ .mode = .read_write });
+    defer history_file.close(io);
+    try helpers.seekToEnd(history_file);
+    try history_file.writeStreamingAll(io, "corrupted\tdata\nmalformed\n12345\t\t\n");
 
     // History command should still work and show the valid entry (skips corrupted lines)
     var history_result = try runZr(allocator, &.{ "history" }, tmp_path);
@@ -291,7 +292,7 @@ test "268: history with binary corruption recovers gracefully" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.test]
@@ -299,14 +300,14 @@ test "268: history with binary corruption recovers gracefully" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     // Write binary garbage directly to .zr_history (the actual history file zr reads)
-    const history_file = try tmp.dir.createFile(".zr_history", .{});
-    defer history_file.close();
-    try history_file.writeAll("\x00\x01\x02\x03\xFF\xFE\xFD\xFC");
+    const history_file = try tmp.dir.createFile(io, ".zr_history", .{});
+    defer history_file.close(io);
+    try history_file.writeStreamingAll(io, "\x00\x01\x02\x03\xFF\xFE\xFD\xFC");
 
     // History command should skip binary-corrupted lines and exit cleanly
     var result = try runZr(allocator, &.{ "history" }, tmp_path);
@@ -320,7 +321,7 @@ test "297: history with --format=csv outputs comma-separated values" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.quick]
@@ -328,9 +329,9 @@ test "297: history with --format=csv outputs comma-separated values" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     // Run task to create history
     var run_result = try runZr(allocator, &.{ "run", "quick" }, tmp_path);
@@ -350,11 +351,11 @@ test "326: history command with --format=json and multiple past runs" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Run the task a few times
     var run1 = try runZr(allocator, &.{ "run", "hello" }, tmp_path);
@@ -377,11 +378,11 @@ test "348: history with --limit=1 shows only most recent execution" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Run task multiple times
     var run1 = try runZr(allocator, &.{ "run", "hello" }, tmp_path);
@@ -405,11 +406,11 @@ test "391: history command with --format csv outputs CSV data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Run a task to create history
     var run_result = try runZr(allocator, &.{ "run", "hello" }, tmp_path);
@@ -429,11 +430,11 @@ test "401: history with --limit=0 returns no results" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.test]
         \\cmd = "echo test"
         \\
@@ -455,11 +456,11 @@ test "413: history with --limit=1 returns single most recent entry" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Run task multiple times
     var r1 = try runZr(allocator, &.{ "run", "hello" }, tmp_path);
@@ -481,7 +482,7 @@ test "422: history command with empty history directory shows appropriate messag
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const minimal_toml =
         \\[tasks.hello]
@@ -489,9 +490,9 @@ test "422: history command with empty history directory shows appropriate messag
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(minimal_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, minimal_toml);
 
     // Run history without any previous runs
     var result = try runZr(allocator, &.{ "history" }, tmp_path);
@@ -508,7 +509,7 @@ test "433: history with --format=csv outputs comma-separated values" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.build]
@@ -536,7 +537,7 @@ test "473: history with --format=csv outputs CSV format" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const history_toml =
         \\[tasks.logged]
@@ -544,9 +545,9 @@ test "473: history with --format=csv outputs CSV format" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(history_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, history_toml);
 
     // Run a task first to create history
     var run_result = try runZr(allocator, &.{ "run", "logged" }, tmp_path);
@@ -567,7 +568,7 @@ test "482: history --limit with --format json outputs limited records" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const simple_toml =
@@ -576,9 +577,9 @@ test "482: history --limit with --format json outputs limited records" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     // Run the task once to create history
     var run_result = try runZr(allocator, &.{ "run", "hello" }, tmp_path);
@@ -595,7 +596,7 @@ test "511: history with --format json and empty history returns empty array" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -604,9 +605,9 @@ test "511: history with --format json and empty history returns empty array" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "history", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -619,7 +620,7 @@ test "549: history with --limit=0 shows all history entries" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -648,7 +649,7 @@ test "564: history with --format text explicitly shows default text formatting" 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -675,7 +676,7 @@ test "583: history with corrupted JSON file recovers gracefully" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -702,7 +703,7 @@ test "595: history with --format yaml shows unsupported format or fallback" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -730,7 +731,7 @@ test "609: history with --format json and --limit combined shows valid JSON obje
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml = HELLO_TOML;
@@ -756,20 +757,20 @@ test "655: history with corrupted timestamp in JSON file" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create .zr directory with corrupted history
-    try tmp.dir.makeDir(".zr");
-    const history_file = try tmp.dir.createFile(".zr/history.json", .{});
-    defer history_file.close();
+    try tmp.dir.createDir(io, ".zr", .default_dir);
+    const history_file = try tmp.dir.createFile(io, ".zr/history.json", .{});
+    defer history_file.close(io);
 
     // Write corrupted history with invalid timestamp
     const corrupted_history =
         \\{"runs":[{"task":"test","timestamp":"not-a-valid-timestamp","duration":100,"success":true}]}
         \\
     ;
-    try history_file.writeAll(corrupted_history);
+    try history_file.writeStreamingAll(io, corrupted_history);
 
     const toml =
         \\[tasks.test]
@@ -792,7 +793,7 @@ test "685: history with --format csv outputs comma-separated values" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -820,7 +821,7 @@ test "710: history clear removes all history entries" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -849,7 +850,7 @@ test "711: history clear on empty history reports nothing to clear" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -857,9 +858,9 @@ test "711: history clear on empty history reports nothing to clear" {
         \\cmd = "echo hello"
         \\
     ;
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     // Clear with no history — should succeed with an empty/nothing message
     var result = try runZr(allocator, &.{ "history", "clear" }, tmp_path);
@@ -871,7 +872,7 @@ test "712: history after clear shows no entries" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -909,7 +910,7 @@ test "713: history stats subcommand shows per-task statistics" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -940,7 +941,7 @@ test "714: history stats with no history shows empty or appropriate message" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -948,9 +949,9 @@ test "714: history stats with no history shows empty or appropriate message" {
         \\cmd = "echo test"
         \\
     ;
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     // Check stats with no history
     var result = try runZr(allocator, &.{ "history", "stats" }, tmp_path);
@@ -962,7 +963,7 @@ test "715: history stats with multiple tasks shows all tasks" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -996,7 +997,7 @@ test "history --help: exits 0 and shows usage" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "history", "--help" }, tmp_path);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const testing = std.testing;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
@@ -51,7 +52,7 @@ test "41001: status with valid config shows task count and no run history" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{"status"}, tmp_path);
@@ -90,10 +91,10 @@ test "41002: status with last-failures.txt lists failed tasks" {
     defer testing.allocator.free(config);
 
     // Create .zr directory and last-failures.txt
-    try tmp.dir.makePath(".zr");
-    try tmp.dir.writeFile(.{ .sub_path = ".zr/last-failures.txt", .data = "test\nlint\n" });
+    try tmp.dir.createDirPath(io, ".zr");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = "test\nlint\n" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{"status"}, tmp_path);
@@ -128,10 +129,10 @@ test "41003: status suggests retry-failed hint when failures exist" {
     defer testing.allocator.free(config);
 
     // Create .zr directory with last failures
-    try tmp.dir.makePath(".zr");
-    try tmp.dir.writeFile(.{ .sub_path = ".zr/last-failures.txt", .data = "test\n" });
+    try tmp.dir.createDirPath(io, ".zr");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = "test\n" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{"status"}, tmp_path);
@@ -161,10 +162,10 @@ test "41004: status --json outputs JSON format" {
     defer testing.allocator.free(config);
 
     // Create .zr directory with last failures
-    try tmp.dir.makePath(".zr");
-    try tmp.dir.writeFile(.{ .sub_path = ".zr/last-failures.txt", .data = "test\n" });
+    try tmp.dir.createDirPath(io, ".zr");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = "test\n" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{ "status", "--json" }, tmp_path);
@@ -198,10 +199,10 @@ test "41005: status with no failures shows all succeeded message" {
     defer testing.allocator.free(config);
 
     // Create .zr directory but with EMPTY last-failures.txt (previous run succeeded)
-    try tmp.dir.makePath(".zr");
-    try tmp.dir.writeFile(.{ .sub_path = ".zr/last-failures.txt", .data = "" });
+    try tmp.dir.createDirPath(io, ".zr");
+    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = "" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     var result = try runZr(testing.allocator, &.{"status"}, tmp_path);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
@@ -12,11 +13,12 @@ const synthetic = @import("../multirepo/synthetic.zig");
 /// Supports wildcards in patterns (e.g., "packages/*", "tools/*/src", "apps/*/backend").
 /// Returns a caller-owned slice of owned paths (absolute or relative to cwd).
 pub fn resolveWorkspaceMembers(
+    io: std.Io,
     allocator: std.mem.Allocator,
     ws: loader.Workspace,
     config_filename: []const u8,
 ) ![][]const u8 {
-    var members = std.ArrayList([]const u8){};
+    var members = std.ArrayList([]const u8).empty;
     errdefer {
         for (members.items) |m| allocator.free(m);
         members.deinit(allocator);
@@ -29,7 +31,7 @@ pub fn resolveWorkspaceMembers(
         if (has_wildcards) {
             // Determine base directory and relative pattern
             // If pattern is absolute, extract the base dir
-            var base_dir: std.fs.Dir = blk: {
+            var base_dir: std.Io.Dir = blk: {
                 if (std.fs.path.isAbsolute(pattern)) {
                     // Absolute path - find the first component with wildcard
                     var i: usize = 0;
@@ -40,15 +42,19 @@ pub fn resolveWorkspaceMembers(
                     const last_slash = std.mem.lastIndexOfScalar(u8, pattern[0..i], std.fs.path.sep);
                     if (last_slash) |idx| {
                         const base_path = pattern[0..idx];
-                        break :blk std.fs.openDirAbsolute(base_path, .{ .iterate = true }) catch {
+                        break :blk std.Io.Dir.openDirAbsolute(
+                            io,
+                            base_path,
+                            .{ .iterate = true },
+                        ) catch {
                             continue;
                         };
                     }
                 }
-                break :blk std.fs.cwd();
+                break :blk std.Io.Dir.cwd();
             };
             const is_absolute = std.fs.path.isAbsolute(pattern);
-            defer if (is_absolute) base_dir.close();
+            defer if (is_absolute) base_dir.close(io);
 
             // Extract relative pattern
             const relative_pattern: []const u8 = blk: {
@@ -66,7 +72,12 @@ pub fn resolveWorkspaceMembers(
             };
 
             // Use glob.findDirs to resolve directories matching the pattern
-            const matching_dirs = glob.findDirs(allocator, base_dir, relative_pattern) catch continue;
+            const matching_dirs = glob.findDirs(
+                io,
+                allocator,
+                base_dir,
+                relative_pattern,
+            ) catch continue;
             defer {
                 for (matching_dirs) |d| allocator.free(d);
                 allocator.free(matching_dirs);
@@ -95,7 +106,7 @@ pub fn resolveWorkspaceMembers(
                 const cfg_path = try std.fs.path.join(allocator, &[_][]const u8{ full_path, config_filename });
                 defer allocator.free(cfg_path);
                 const has_config: bool = blk: {
-                    std.fs.cwd().access(cfg_path, .{}) catch break :blk false;
+                    std.Io.Dir.cwd().access(io, cfg_path, .{}) catch break :blk false;
                     break :blk true;
                 };
                 if (!has_config) continue;
@@ -108,7 +119,7 @@ pub fn resolveWorkspaceMembers(
             const cfg_path = try std.fs.path.join(allocator, &[_][]const u8{ pattern, config_filename });
             defer allocator.free(cfg_path);
             const has_config: bool = blk: {
-                std.fs.cwd().access(cfg_path, .{}) catch break :blk false;
+                std.Io.Dir.cwd().access(io, cfg_path, .{}) catch break :blk false;
                 break :blk true;
             };
             if (!has_config) continue;
@@ -128,6 +139,7 @@ pub fn resolveWorkspaceMembers(
 }
 
 pub fn cmdWorkspaceList(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     json_output: bool,
@@ -136,7 +148,7 @@ pub fn cmdWorkspaceList(
     use_color: bool,
 ) !u8 {
     // Check if synthetic workspace is active
-    var synthetic_workspace = try synthetic.loadSyntheticWorkspace(allocator);
+    var synthetic_workspace = try synthetic.loadSyntheticWorkspace(io, allocator);
     if (synthetic_workspace) |*sw| {
         defer sw.deinit(allocator);
 
@@ -166,17 +178,27 @@ pub fn cmdWorkspaceList(
     }
 
     // Fall back to regular workspace configuration
-    var config = (try common.loadConfig(allocator, config_path, null, ew, use_color)) orelse return 1;
+    var config = (try common.loadConfig(
+        io,
+        allocator,
+        config_path,
+        null,
+        ew,
+        use_color,
+    )) orelse return 1;
     defer config.deinit();
 
     const ws = config.workspace orelse {
-        try color.printError(ew, use_color,
+        try color.printError(
+            ew,
+            use_color,
             "workspace: no [workspace] section in {s}\n\n  Hint: Add [workspace] members = [\"packages/*\"] to your zr.toml\n",
-            .{config_path});
+            .{config_path},
+        );
         return 1;
     };
 
-    const members = try resolveWorkspaceMembers(allocator, ws, common.CONFIG_FILE);
+    const members = try resolveWorkspaceMembers(io, allocator, ws, common.CONFIG_FILE);
     defer {
         for (members) |m| allocator.free(m);
         allocator.free(members);
@@ -208,6 +230,7 @@ pub fn cmdWorkspaceList(
 }
 
 pub fn cmdWorkspaceRun(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
     profile_name: ?[]const u8,
@@ -221,7 +244,7 @@ pub fn cmdWorkspaceRun(
     use_color: bool,
 ) !u8 {
     // Check if synthetic workspace is active
-    var synthetic_workspace = try synthetic.loadSyntheticWorkspace(allocator);
+    var synthetic_workspace = try synthetic.loadSyntheticWorkspace(io, allocator);
     const members_from_synthetic = if (synthetic_workspace) |*sw| blk: {
         // Use synthetic workspace members
         const members_copy = try allocator.alloc([]const u8, sw.members.len);
@@ -245,24 +268,38 @@ pub fn cmdWorkspaceRun(
     const members = if (members_from_synthetic) |mfs| blk: {
         break :blk mfs;
     } else blk: {
-        const root_config = (try common.loadConfig(allocator, config_path, profile_name, ew, use_color)) orelse return 1;
+        const root_config = (try common.loadConfig(
+            io,
+            allocator,
+            config_path,
+            profile_name,
+            ew,
+            use_color,
+        )) orelse return 1;
         root_config_opt = root_config;
 
         const ws = root_config.workspace orelse {
-            try color.printError(ew, use_color,
+            try color.printError(
+                ew,
+                use_color,
                 "workspace: no [workspace] section in {s}\n\n  Hint: Add [workspace] members = [\"packages/*\"] to your zr.toml\n",
-                .{config_path});
+                .{config_path},
+            );
             return 1;
         };
 
-        const resolved_members = try resolveWorkspaceMembers(allocator, ws, common.CONFIG_FILE);
+        const resolved_members = try resolveWorkspaceMembers(io, allocator, ws, common.CONFIG_FILE);
         break :blk resolved_members;
     };
     // Note: members will be freed by the defers above
 
     if (members.len == 0) {
-        try color.printError(ew, use_color,
-            "workspace: no member directories found\n\n  Hint: Check your [workspace] members patterns\n", .{});
+        try color.printError(
+            ew,
+            use_color,
+            "workspace: no member directories found\n\n  Hint: Check your [workspace] members patterns\n",
+            .{},
+        );
         return 1;
     }
 
@@ -272,13 +309,22 @@ pub fn cmdWorkspaceRun(
     defer if (affected_result_opt) |*ar| ar.deinit(allocator);
 
     if (affected_base) |base_ref| {
-        const cwd = std.fs.cwd().realpathAlloc(allocator, ".") catch ".";
+        const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch ".";
         defer allocator.free(cwd);
 
-        affected_result_opt = affected_mod.detectAffected(allocator, base_ref, members, cwd) catch |err| {
-            try color.printError(ew, use_color,
+        affected_result_opt = affected_mod.detectAffected(
+            io,
+            allocator,
+            base_ref,
+            members,
+            cwd,
+        ) catch |err| {
+            try color.printError(
+                ew,
+                use_color,
                 "workspace: affected detection failed: {s}\n\n  Hint: Ensure git is installed and {s} is a valid git reference\n",
-                .{ @errorName(err), base_ref });
+                .{ @errorName(err), base_ref },
+            );
             return 1;
         };
 
@@ -298,7 +344,7 @@ pub fn cmdWorkspaceRun(
             const member_cfg = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ member_path, common.CONFIG_FILE });
             defer allocator.free(member_cfg);
 
-            var member_config = loader.loadFromFile(allocator, member_cfg) catch continue;
+            var member_config = loader.loadFromFile(io, allocator, member_cfg) catch continue;
             defer member_config.deinit();
 
             // Inherit workspace shared tasks (v1.63.0)
@@ -322,7 +368,7 @@ pub fn cmdWorkspaceRun(
         try affected_mod.expandWithDependents(allocator, &affected_result_opt.?, dep_map);
 
         // Filter members to only affected ones
-        var filtered = std.ArrayList([]const u8){};
+        var filtered = std.ArrayList([]const u8).empty;
         defer filtered.deinit(allocator);
 
         for (members) |m| {
@@ -374,10 +420,14 @@ pub fn cmdWorkspaceRun(
         const member_cfg = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ member_path, common.CONFIG_FILE });
         defer allocator.free(member_cfg);
 
-        var member_config = loader.loadFromFile(allocator, member_cfg) catch |err| {
+        var member_config = loader.loadFromFile(io, allocator, member_cfg) catch |err| {
             if (err == error.FileNotFound) continue;
-            try color.printError(ew, use_color,
-                "workspace: failed to load {s}: {s}\n", .{ member_cfg, @errorName(err) });
+            try color.printError(
+                ew,
+                use_color,
+                "workspace: failed to load {s}: {s}\n",
+                .{ member_cfg, @errorName(err) },
+            );
             overall_success = false;
             continue;
         };
@@ -398,7 +448,13 @@ pub fn cmdWorkspaceRun(
 
         if (dry_run) {
             try color.printBold(w, use_color, "\n── {s} (dry-run) ──\n", .{member_path});
-            var plan = try scheduler.planDryRun(allocator, &member_config, &[_][]const u8{task_name}, false);
+            var plan = try scheduler.planDryRun(
+                io,
+                allocator,
+                &member_config,
+                &[_][]const u8{task_name},
+                false,
+            );
             defer plan.deinit();
             for (plan.levels, 0..) |level, li| {
                 try w.print("  Level {d}: ", .{li});
@@ -423,9 +479,19 @@ pub fn cmdWorkspaceRun(
             .dry_run = false,
         };
         const task_names = [_][]const u8{task_name};
-        var result = scheduler.run(allocator, &member_config, &task_names, sched_cfg) catch |err| {
-            try color.printError(ew, use_color,
-                "workspace: {s}: failed: {s}\n", .{ member_path, @errorName(err) });
+        var result = scheduler.run(
+            io,
+            allocator,
+            &member_config,
+            &task_names,
+            sched_cfg,
+        ) catch |err| {
+            try color.printError(
+                ew,
+                use_color,
+                "workspace: {s}: failed: {s}\n",
+                .{ member_path, @errorName(err) },
+            );
             overall_success = false;
             if (effective_json) {
                 const JsonObj2 = sailor.fmt.JsonObject(*std.Io.Writer);
@@ -466,8 +532,12 @@ pub fn cmdWorkspaceRun(
         if (effective_json) {
             try w.print("],\"ran\":0,\"skipped\":{d},\"success\":false}}\n", .{skip_count});
         } else {
-            try color.printError(ew, use_color,
-                "workspace: no members define task '{s}'\n", .{task_name});
+            try color.printError(
+                ew,
+                use_color,
+                "workspace: no members define task '{s}'\n",
+                .{task_name},
+            );
         }
         return 1;
     }
@@ -496,6 +566,7 @@ pub fn cmdWorkspaceRun(
 /// Run a task on a filtered list of workspace members
 /// Used by `zr affected` command with pre-computed affected projects
 pub fn cmdWorkspaceRunFiltered(
+    io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
     filtered_members: []const []const u8,
@@ -511,7 +582,7 @@ pub fn cmdWorkspaceRunFiltered(
     _ = profile_name;
 
     // Load workspace root config for shared task inheritance (v1.63.0)
-    var root_config_opt = try common.loadConfig(allocator, config_path, null, ew, use_color);
+    var root_config_opt = try common.loadConfig(io, allocator, config_path, null, ew, use_color);
     defer if (root_config_opt) |*cfg| cfg.deinit();
 
     var overall_success: bool = true;
@@ -532,7 +603,7 @@ pub fn cmdWorkspaceRunFiltered(
         const member_cfg = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ member_path, common.CONFIG_FILE });
         defer allocator.free(member_cfg);
 
-        var member_config = loader.loadFromFile(allocator, member_cfg) catch |err| {
+        var member_config = loader.loadFromFile(io, allocator, member_cfg) catch |err| {
             if (err == error.FileNotFound) continue;
             try color.printError(ew, use_color,
                 "workspace: failed to load {s}: {s}\n", .{ member_cfg, @errorName(err) });
@@ -555,7 +626,7 @@ pub fn cmdWorkspaceRunFiltered(
 
         if (dry_run) {
             try color.printBold(w, use_color, "\n── {s} (dry-run) ──\n", .{member_path});
-            var plan = try scheduler.planDryRun(allocator, &member_config, &[_][]const u8{task_name}, false);
+            var plan = try scheduler.planDryRun(io, allocator, &member_config, &[_][]const u8{task_name}, false);
             defer plan.deinit();
             for (plan.levels, 0..) |level, li| {
                 try w.print("  Level {d}: ", .{li});
@@ -580,9 +651,14 @@ pub fn cmdWorkspaceRunFiltered(
             .dry_run = false,
         };
         const task_names = [_][]const u8{task_name};
-        var result = scheduler.run(allocator, &member_config, &task_names, sched_cfg) catch |err| {
-            try color.printError(ew, use_color,
-                "workspace: {s}: failed: {s}\n", .{ member_path, @errorName(err) });
+        var result = scheduler.run(
+            io,
+            allocator,
+            &member_config,
+            &task_names,
+            sched_cfg,
+        ) catch |err| {
+            try color.printError(ew, use_color, "workspace: {s}: failed: {s}\n", .{ member_path, @errorName(err) });
             overall_success = false;
             if (effective_json) {
                 const JsonObj2 = sailor.fmt.JsonObject(*std.Io.Writer);
@@ -675,23 +751,24 @@ test "workspace: Workspace struct deinit is safe" {
 }
 
 test "resolveWorkspaceMembers: glob pattern finds dirs with config" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
     // Get absolute path to the tmp directory
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create packages/foo/, packages/bar/, packages/baz/
-    try tmp.dir.makePath("packages/foo");
-    try tmp.dir.makePath("packages/bar");
-    try tmp.dir.makePath("packages/baz");
+    try tmp.dir.createDirPath(io, "packages/foo");
+    try tmp.dir.createDirPath(io, "packages/bar");
+    try tmp.dir.createDirPath(io, "packages/baz");
 
     // Write zr.toml in foo and bar but NOT baz
-    try tmp.dir.writeFile(.{ .sub_path = "packages/foo/zr.toml", .data = "[tasks.build]\ncmd = \"echo foo\"\n" });
-    try tmp.dir.writeFile(.{ .sub_path = "packages/bar/zr.toml", .data = "[tasks.build]\ncmd = \"echo bar\"\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/foo/zr.toml", .data = "[tasks.build]\ncmd = \"echo foo\"\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "packages/bar/zr.toml", .data = "[tasks.build]\ncmd = \"echo bar\"\n" });
 
     // Build the glob pattern as absolute path
     const pattern = try std.fmt.allocPrint(allocator, "{s}/packages/*", .{tmp_path});
@@ -705,7 +782,7 @@ test "resolveWorkspaceMembers: glob pattern finds dirs with config" {
         .shared_tasks = std.StringHashMap(loader.Task).init(allocator),
     };
 
-    const result = try resolveWorkspaceMembers(allocator, ws, "zr.toml");
+    const result = try resolveWorkspaceMembers(io, allocator, ws, "zr.toml");
     defer {
         for (result) |m| allocator.free(m);
         allocator.free(result);
@@ -725,17 +802,18 @@ test "resolveWorkspaceMembers: glob pattern finds dirs with config" {
 }
 
 test "resolveWorkspaceMembers: literal path with config" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create myapp/ with a zr.toml
-    try tmp.dir.makePath("myapp");
-    try tmp.dir.writeFile(.{ .sub_path = "myapp/zr.toml", .data = "[tasks.start]\ncmd = \"echo myapp\"\n" });
+    try tmp.dir.createDirPath(io, "myapp");
+    try tmp.dir.writeFile(io, .{ .sub_path = "myapp/zr.toml", .data = "[tasks.start]\ncmd = \"echo myapp\"\n" });
 
     const pattern = try std.fmt.allocPrint(allocator, "{s}/myapp", .{tmp_path});
     defer allocator.free(pattern);
@@ -748,7 +826,7 @@ test "resolveWorkspaceMembers: literal path with config" {
         .shared_tasks = std.StringHashMap(loader.Task).init(allocator),
     };
 
-    const result = try resolveWorkspaceMembers(allocator, ws, "zr.toml");
+    const result = try resolveWorkspaceMembers(io, allocator, ws, "zr.toml");
     defer {
         for (result) |m| allocator.free(m);
         allocator.free(result);
@@ -759,16 +837,17 @@ test "resolveWorkspaceMembers: literal path with config" {
 }
 
 test "resolveWorkspaceMembers: literal path without config returns empty" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create myapp/ but do NOT write a zr.toml inside
-    try tmp.dir.makePath("myapp");
+    try tmp.dir.createDirPath(io, "myapp");
 
     const pattern = try std.fmt.allocPrint(allocator, "{s}/myapp", .{tmp_path});
     defer allocator.free(pattern);
@@ -781,7 +860,7 @@ test "resolveWorkspaceMembers: literal path without config returns empty" {
         .shared_tasks = std.StringHashMap(loader.Task).init(allocator),
     };
 
-    const result = try resolveWorkspaceMembers(allocator, ws, "zr.toml");
+    const result = try resolveWorkspaceMembers(io, allocator, ws, "zr.toml");
     defer {
         for (result) |m| allocator.free(m);
         allocator.free(result);
@@ -791,6 +870,7 @@ test "resolveWorkspaceMembers: literal path without config returns empty" {
 }
 
 test "resolveWorkspaceMembers: empty members list" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const ws = loader.Workspace{
@@ -800,7 +880,7 @@ test "resolveWorkspaceMembers: empty members list" {
         .shared_tasks = std.StringHashMap(loader.Task).init(allocator),
     };
 
-    const result = try resolveWorkspaceMembers(allocator, ws, "zr.toml");
+    const result = try resolveWorkspaceMembers(io, allocator, ws, "zr.toml");
     defer {
         for (result) |m| allocator.free(m);
         allocator.free(result);
@@ -810,32 +890,37 @@ test "resolveWorkspaceMembers: empty members list" {
 }
 
 test "cmdWorkspaceList: no workspace section returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Write a zr.toml with tasks but no [workspace] section
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = "[tasks.build]\ncmd = \"make\"\n" });
+    try tmp.dir.writeFile(
+        io,
+        .{ .sub_path = "zr.toml", .data = "[tasks.build]\ncmd = \"make\"\n" },
+    );
 
     const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
     defer allocator.free(config_path);
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdWorkspaceList(allocator, config_path, false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdWorkspaceList(io, allocator, config_path, false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
 pub fn cmdWorkspaceSync(
+    io: std.Io,
     allocator: std.mem.Allocator,
     repo_config_path: ?[]const u8,
     w: *std.Io.Writer,
@@ -846,27 +931,23 @@ pub fn cmdWorkspaceSync(
     const config_path = repo_config_path orelse "zr-repos.toml";
 
     // Check if file exists
-    std.fs.cwd().access(config_path, .{}) catch {
-        try color.printError(ew, use_color,
-            "workspace sync: {s} not found\n\n  Hint: Create a zr-repos.toml file with [workspace] and [[repos.X]] sections\n",
-            .{config_path});
+    std.Io.Dir.cwd().access(io, config_path, .{}) catch {
+        try color.printError(ew, use_color, "workspace sync: {s} not found\n\n  Hint: Create a zr-repos.toml file with [workspace] and [[repos.X]] sections\n", .{config_path});
         return 1;
     };
 
     try color.printBold(w, use_color, "Building synthetic workspace from {s}...\n", .{config_path});
 
     // Build synthetic workspace (this also syncs all repos)
-    var workspace = synthetic.buildSyntheticWorkspace(allocator, config_path) catch |err| {
-        try color.printError(ew, use_color,
-            "workspace sync: failed to build synthetic workspace: {s}\n", .{@errorName(err)});
+    var workspace = synthetic.buildSyntheticWorkspace(io, allocator, config_path) catch |err| {
+        try color.printError(ew, use_color, "workspace sync: failed to build synthetic workspace: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer workspace.deinit(allocator);
 
     // Save to cache
-    synthetic.saveSyntheticWorkspace(allocator, &workspace) catch |err| {
-        try color.printError(ew, use_color,
-            "workspace sync: failed to save workspace metadata: {s}\n", .{@errorName(err)});
+    synthetic.saveSyntheticWorkspace(io, allocator, &workspace) catch |err| {
+        try color.printError(ew, use_color, "workspace sync: failed to save workspace metadata: {s}\n", .{@errorName(err)});
         return 1;
     };
 
@@ -880,15 +961,16 @@ pub fn cmdWorkspaceSync(
 }
 
 test "cmdWorkspaceList: missing config returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.fs.File.stderr();
-    var err_w = stderr_f.writer(&err_buf);
+    const stderr_f = std.Io.File.stderr();
+    var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdWorkspaceList(allocator, "/nonexistent/path/to/zr.toml", false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdWorkspaceList(io, allocator, "/nonexistent/path/to/zr.toml", false, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }

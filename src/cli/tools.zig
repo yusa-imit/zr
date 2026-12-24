@@ -9,6 +9,7 @@ const InstalledTool = toolchain_types.InstalledTool;
 
 /// Main entry point for `zr tools <subcommand>` commands
 pub fn cmdTools(
+    io: std.Io,
     allocator: std.mem.Allocator,
     sub: []const u8,
     args: []const []const u8,
@@ -23,20 +24,23 @@ pub fn cmdTools(
     }
 
     if (std.mem.eql(u8, sub, "list")) {
-        return cmdToolsList(allocator, args, w, ew, use_color);
+        return cmdToolsList(io, allocator, args, w, ew, use_color);
     } else if (std.mem.eql(u8, sub, "install")) {
-        return cmdToolsInstall(allocator, args, w, ew, use_color);
+        return cmdToolsInstall(io, allocator, args, w, ew, use_color);
     } else if (std.mem.eql(u8, sub, "outdated")) {
-        return cmdToolsOutdated(allocator, args, w, ew, use_color);
+        return cmdToolsOutdated(io, allocator, args, w, ew, use_color);
     } else if (std.mem.eql(u8, sub, "upgrade")) {
-        return cmdToolsUpgrade(allocator, args, w, ew, use_color);
+        return cmdToolsUpgrade(io, allocator, args, w, ew, use_color);
     } else if (std.mem.eql(u8, sub, "")) {
         try printToolsHelp(w, ew, use_color);
         return 0;
     } else {
-        try color.printError(ew, use_color,
+        try color.printError(
+            ew,
+            use_color,
             "✗ [Tools]: Unknown subcommand '{s}'\n\n  Hint: zr tools list | install | outdated | upgrade\n",
-            .{sub});
+            .{sub},
+        );
         return 1;
     }
 }
@@ -44,6 +48,7 @@ pub fn cmdTools(
 /// `zr tools list [kind]` - List all installed toolchain versions
 /// If kind is omitted, list all tools. If specified, list only that tool kind.
 fn cmdToolsList(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -77,7 +82,7 @@ fn cmdToolsList(
         &[_]ToolKind{ .node, .python, .zig, .go, .rust, .deno, .bun, .java };
 
     for (tool_kinds) |kind| {
-        const installed = try toolchain_installer.listInstalled(allocator, kind);
+        const installed = try toolchain_installer.listInstalled(io, allocator, kind);
         defer {
             for (installed) |*tool| tool.deinit(allocator);
             allocator.free(installed);
@@ -110,6 +115,7 @@ fn cmdToolsList(
 
 /// `zr tools install <kind>@<version>` - Install a specific toolchain version
 fn cmdToolsInstall(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -161,7 +167,7 @@ fn cmdToolsInstall(
 
     // Resolve partial version to complete version if needed
     const version = if (parsed_version.minor == null or parsed_version.patch == null)
-        toolchain_registry.resolvePartialVersion(allocator, kind, parsed_version) catch |err| {
+        toolchain_registry.resolvePartialVersion(io, allocator, kind, parsed_version) catch |err| {
             if (err == error.PartialVersionNotSupported) {
                 const minor = parsed_version.minor orelse 0;
                 try color.printError(ew, use_color,
@@ -178,7 +184,7 @@ fn cmdToolsInstall(
         parsed_version;
 
     // Check if already installed
-    const already_installed = try toolchain_installer.isInstalled(allocator, kind, version);
+    const already_installed = try toolchain_installer.isInstalled(io, allocator, kind, version);
     if (already_installed) {
         const version_display = try version.toString(allocator);
         defer allocator.free(version_display);
@@ -189,10 +195,8 @@ fn cmdToolsInstall(
     // Install the tool
     try color.printBold(w, use_color, "Installing {s} {s}...\n", .{ kind.toString(), version_str });
 
-    toolchain_installer.install(allocator, kind, version) catch |err| {
-        try color.printError(ew, use_color,
-            "✗ [Tools Install]: Failed to install {s} {s}: {s}\n\n  Hint: check network connection and version availability\n",
-            .{ kind.toString(), version_str, @errorName(err) });
+    toolchain_installer.install(io, allocator, kind, version) catch |err| {
+        try color.printError(ew, use_color, "✗ [Tools Install]: Failed to install {s} {s}: {s}\n\n  Hint: check network connection and version availability\n", .{ kind.toString(), version_str, @errorName(err) });
         return 1;
     };
 
@@ -206,6 +210,7 @@ fn cmdToolsInstall(
 
 /// `zr tools outdated [kind]` - Check for installed tools that might have newer versions
 fn cmdToolsOutdated(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -237,7 +242,7 @@ fn cmdToolsOutdated(
         }
 
         // List installed versions for this kind
-        const installed = try toolchain_installer.listInstalled(allocator, kind);
+        const installed = try toolchain_installer.listInstalled(io, allocator, kind);
         defer {
             for (installed) |*tool| {
                 tool.deinit(allocator);
@@ -250,7 +255,7 @@ fn cmdToolsOutdated(
         checked_count += 1;
 
         // Fetch latest version from registry
-        const latest = toolchain_registry.fetchLatestVersion(allocator, kind) catch |err| {
+        const latest = toolchain_registry.fetchLatestVersion(io, allocator, kind) catch |err| {
             if (checked_count == 1) {
                 try color.printDim(w, use_color, "Checking for outdated toolchains...\n\n", .{});
             }
@@ -319,6 +324,7 @@ fn cmdToolsOutdated(
 
 /// `zr tools upgrade [--check-updates] [--cleanup] [kind]` - Upgrade outdated toolchains
 fn cmdToolsUpgrade(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -360,7 +366,7 @@ fn cmdToolsUpgrade(
         }
 
         // List installed versions for this kind
-        const installed = try toolchain_installer.listInstalled(allocator, kind);
+        const installed = try toolchain_installer.listInstalled(io, allocator, kind);
         defer {
             for (installed) |*tool| {
                 tool.deinit(allocator);
@@ -373,7 +379,7 @@ fn cmdToolsUpgrade(
         checked_count += 1;
 
         // Fetch latest version from registry
-        const latest = toolchain_registry.fetchLatestVersion(allocator, kind) catch |err| {
+        const latest = toolchain_registry.fetchLatestVersion(io, allocator, kind) catch |err| {
             try color.printDim(w, use_color, "  {s}: ", .{kind.toString()});
             try color.printError(ew, use_color, "failed to fetch latest version ({s})\n", .{@errorName(err)});
             continue;
@@ -412,7 +418,7 @@ fn cmdToolsUpgrade(
                 try color.printDim(w, use_color, "(upgrading...)", .{});
 
                 // Perform the upgrade
-                toolchain_installer.install(allocator, kind, latest) catch |err| {
+                toolchain_installer.install(io, allocator, kind, latest) catch |err| {
                     try w.print("\n", .{});
                     try color.printError(ew, use_color,
                         "    ✗ Failed to upgrade: {s}\n", .{@errorName(err)});
@@ -425,7 +431,7 @@ fn cmdToolsUpgrade(
                 // Cleanup old versions if requested
                 if (cleanup_old) {
                     // Uninstall the old version
-                    toolchain_installer.uninstall(allocator, kind, curr_version) catch |err| {
+                    toolchain_installer.uninstall(io, allocator, kind, curr_version) catch |err| {
                         try color.printDim(w, use_color, " (cleanup failed: {s})", .{@errorName(err)});
                     };
                 }
@@ -552,97 +558,118 @@ fn printToolsHelp(w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !void 
 }
 
 test "cmdTools with empty subcommand shows help" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
 
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "" };
-    const exit_code = try cmdTools(allocator, "", args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdTools(
+        io,
+        allocator,
+        "",
+        args,
+        &out_w.interface,
+        &err_w.interface,
+        false,
+    );
 
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }
 
 test "cmdTools with unknown subcommand returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
 
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "unknown" };
-    const exit_code = try cmdTools(allocator, "unknown", args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdTools(io, allocator, "unknown", args, &out_w.interface, &err_w.interface, false);
 
     try std.testing.expectEqual(@as(u8, 1), exit_code);
 }
 
 test "cmdToolsList returns 0 exit code" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
 
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "list" };
-    const exit_code = try cmdToolsList(allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsList(
+        io,
+        allocator,
+        args,
+        &out_w.interface,
+        &err_w.interface,
+        false,
+    );
 
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }
 
 test "cmdToolsInstall without spec returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
 
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "install" };
-    const exit_code = try cmdToolsInstall(allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsInstall(io, allocator, args, &out_w.interface, &err_w.interface, false);
 
     try std.testing.expectEqual(@as(u8, 1), exit_code);
 }
 
 test "cmdToolsInstall with invalid spec returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
 
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "install", "invalid-spec" };
-    const exit_code = try cmdToolsInstall(allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsInstall(io, allocator, args, &out_w.interface, &err_w.interface, false);
 
     try std.testing.expectEqual(@as(u8, 1), exit_code);
 }
 
 test "cmdToolsInstall with unknown kind returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    const stdout = std.fs.File.stdout();
-    var out_w = stdout.writer(&out_buf);
+    const stdout = std.Io.File.stdout();
+    var out_w = stdout.writer(io, &out_buf);
 
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_w = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_w = stderr_file.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "install", "unknown@1.0.0" };
-    const exit_code = try cmdToolsInstall(allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsInstall(io, allocator, args, &out_w.interface, &err_w.interface, false);
 
     try std.testing.expectEqual(@as(u8, 1), exit_code);
 }
@@ -670,37 +697,39 @@ test "isNewer version comparison" {
 }
 
 test "cmdToolsOutdated with --help shows help" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // Use /dev/null to avoid corrupting test protocol
-    const devnull = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
+    const devnull = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
 
     var out_buf: [1]u8 = undefined;
-    var out_w = devnull.writer(&out_buf);
+    var out_w = devnull.writer(io, &out_buf);
 
     var err_buf: [1]u8 = undefined;
-    var err_w = devnull.writer(&err_buf);
+    var err_w = devnull.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "outdated", "--help" };
-    const exit_code = try cmdToolsOutdated(allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsOutdated(io, allocator, args, &out_w.interface, &err_w.interface, false);
 
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }
 
 test "cmdToolsOutdated with no installed tools" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // Use /dev/null to avoid corrupting test protocol
-    const devnull = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
+    const devnull = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
 
     var out_buf: [1]u8 = undefined;
-    var out_w = devnull.writer(&out_buf);
+    var out_w = devnull.writer(io, &out_buf);
 
     var err_buf: [1]u8 = undefined;
-    var err_w = devnull.writer(&err_buf);
+    var err_w = devnull.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "outdated" };
-    const exit_code = try cmdToolsOutdated(allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsOutdated(io, allocator, args, &out_w.interface, &err_w.interface, false);
 
     // Exit code can be 0 (no tools/all up-to-date) or 1 (updates available)
     // Both are valid non-error cases, so just check it doesn't crash
@@ -708,56 +737,59 @@ test "cmdToolsOutdated with no installed tools" {
 }
 
 test "cmdToolsUpgrade with --help shows help" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // Use /dev/null to avoid corrupting test protocol
-    const devnull = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
+    const devnull = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
 
     var out_buf: [1]u8 = undefined;
-    var out_w = devnull.writer(&out_buf);
+    var out_w = devnull.writer(io, &out_buf);
 
     var err_buf: [1]u8 = undefined;
-    var err_w = devnull.writer(&err_buf);
+    var err_w = devnull.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "upgrade", "--help" };
-    const exit_code = try cmdToolsUpgrade(allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsUpgrade(io, allocator, args, &out_w.interface, &err_w.interface, false);
 
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }
 
 test "cmdToolsUpgrade with no installed tools" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // Use /dev/null to avoid corrupting test protocol
-    const devnull = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
+    const devnull = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
 
     var out_buf: [1]u8 = undefined;
-    var out_w = devnull.writer(&out_buf);
+    var out_w = devnull.writer(io, &out_buf);
 
     var err_buf: [1]u8 = undefined;
-    var err_w = devnull.writer(&err_buf);
+    var err_w = devnull.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "upgrade" };
-    const exit_code = try cmdToolsUpgrade(allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsUpgrade(io, allocator, args, &out_w.interface, &err_w.interface, false);
 
     // Exit code 0 expected when no tools installed
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }
 
 test "cmdToolsUpgrade with --check-updates flag" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // Use /dev/null to avoid corrupting test protocol
-    const devnull = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
+    const devnull = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
 
     var out_buf: [1]u8 = undefined;
-    var out_w = devnull.writer(&out_buf);
+    var out_w = devnull.writer(io, &out_buf);
 
     var err_buf: [1]u8 = undefined;
-    var err_w = devnull.writer(&err_buf);
+    var err_w = devnull.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "upgrade", "--check-updates" };
-    const exit_code = try cmdToolsUpgrade(allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsUpgrade(io, allocator, args, &out_w.interface, &err_w.interface, false);
 
     // Exit code can be 0 (no tools/all up-to-date) or 1 (upgrades failed)
     // Both are valid non-error cases, so just check it doesn't crash
@@ -765,19 +797,20 @@ test "cmdToolsUpgrade with --check-updates flag" {
 }
 
 test "cmdToolsUpgrade with --cleanup flag" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     // Use /dev/null to avoid corrupting test protocol
-    const devnull = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer devnull.close();
+    const devnull = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer devnull.close(io);
 
     var out_buf: [1]u8 = undefined;
-    var out_w = devnull.writer(&out_buf);
+    var out_w = devnull.writer(io, &out_buf);
 
     var err_buf: [1]u8 = undefined;
-    var err_w = devnull.writer(&err_buf);
+    var err_w = devnull.writer(io, &err_buf);
 
     const args = &[_][]const u8{ "zr", "tools", "upgrade", "--check-updates", "--cleanup" };
-    const exit_code = try cmdToolsUpgrade(allocator, args, &out_w.interface, &err_w.interface, false);
+    const exit_code = try cmdToolsUpgrade(io, allocator, args, &out_w.interface, &err_w.interface, false);
 
     // Exit code can be 0 (no tools/all up-to-date/cleaned) or 1 (upgrades failed)
     // Both are valid non-error cases, so just check it doesn't crash

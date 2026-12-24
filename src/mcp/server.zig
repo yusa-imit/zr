@@ -4,6 +4,7 @@
 // Phase 10A — MCP Server implementation
 
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const jsonrpc = @import("../jsonrpc/types.zig");
 const parser = @import("../jsonrpc/parser.zig");
 const writer = @import("../jsonrpc/writer.zig");
@@ -52,13 +53,13 @@ const ServerState = enum {
 };
 
 /// Run MCP server (JSON-RPC over stdio, newline-delimited framing)
-pub fn serve(allocator: std.mem.Allocator) !u8 {
+pub fn serve(io: std.Io, allocator: std.mem.Allocator) !u8 {
     // For MCP server over stdio, we implement the protocol directly without Transport
     // to avoid Zig 0.15 reader/writer type conversion complexity.
     // The protocol is simple: newline-delimited JSON-RPC messages.
 
-    const stdin_file = std.fs.File.stdin();
-    const stdout_file = std.fs.File.stdout();
+    const stdin: fs_util.Source = .{ .io = io, .file = std.Io.File.stdin() };
+    const stdout_file = std.Io.File.stdout();
 
     var state = ServerState.uninitialized;
 
@@ -68,7 +69,7 @@ pub fn serve(allocator: std.mem.Allocator) !u8 {
 
     // Main server loop
     while (true) {
-        const json_text = switch (next_request_line(&stdin_file, line_buf) catch |err| {
+        const json_text = switch (next_request_line(&stdin, line_buf) catch |err| {
             std.debug.print("MCP server: read error: {s}\n", .{@errorName(err)});
             return 1;
         }) {
@@ -89,7 +90,7 @@ pub fn serve(allocator: std.mem.Allocator) !u8 {
 
         switch (message) {
             .request => |req| {
-                const response = handleRequest(allocator, &state, req) catch |err| {
+                const response = handleRequest(io, allocator, &state, req) catch |err| {
                     std.debug.print("MCP server: error handling request: {s}\n", .{@errorName(err)});
                     const err_code: jsonrpc.ErrorCode = switch (err) {
                         error.MethodNotFound => .method_not_found,
@@ -108,8 +109,8 @@ pub fn serve(allocator: std.mem.Allocator) !u8 {
                     defer err_resp.deinit(allocator);
                     const err_json = try writer.serializeMessage(allocator, .{ .error_response = err_resp });
                     defer allocator.free(err_json);
-                    try stdout_file.writeAll(err_json);
-                    try stdout_file.writeAll("\n");
+                    try stdout_file.writeStreamingAll(io, err_json);
+                    try stdout_file.writeStreamingAll(io, "\n");
                     continue;
                 };
                 defer {
@@ -119,8 +120,8 @@ pub fn serve(allocator: std.mem.Allocator) !u8 {
 
                 const resp_json = try writer.serializeMessage(allocator, .{ .response = response });
                 defer allocator.free(resp_json);
-                try stdout_file.writeAll(resp_json);
-                try stdout_file.writeAll("\n");
+                try stdout_file.writeStreamingAll(io, resp_json);
+                try stdout_file.writeStreamingAll(io, "\n");
             },
             .notification => |notif| {
                 if (std.mem.eql(u8, notif.method, "exit")) {
@@ -137,6 +138,7 @@ pub fn serve(allocator: std.mem.Allocator) !u8 {
 
 /// Handle a single JSON-RPC request
 fn handleRequest(
+    io: std.Io,
     allocator: std.mem.Allocator,
     state: *ServerState,
     req: jsonrpc.Request,
@@ -186,7 +188,7 @@ fn handleRequest(
 
     // Handle tool calls (tools/call method in MCP)
     if (std.mem.eql(u8, req.method, "tools/call")) {
-        return try handleToolCall(allocator, req);
+        return try handleToolCall(io, allocator, req);
     }
 
     // Unknown method
@@ -195,6 +197,7 @@ fn handleRequest(
 
 /// Handle MCP tool call
 fn handleToolCall(
+    io: std.Io,
     allocator: std.mem.Allocator,
     req: jsonrpc.Request,
 ) !jsonrpc.Response {
@@ -215,7 +218,7 @@ fn handleToolCall(
     const tool_params: ?[]const u8 = params_json;
 
     // Call the tool handler
-    var tool_result = handlers.handleTool(allocator, tool_name, tool_params) catch |err| {
+    var tool_result = handlers.handleTool(io, allocator, tool_name, tool_params) catch |err| {
         if (err == error.MethodNotFound) {
             return error.MethodNotFound;
         }
@@ -240,6 +243,7 @@ fn handleToolCall(
 // ────────────────────────────────────────────────────────────────────────────
 
 test "handleRequest: initialize sets state" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var state = ServerState.uninitialized;
 
@@ -250,7 +254,7 @@ test "handleRequest: initialize sets state" {
         .params = null,
     };
 
-    var resp = try handleRequest(allocator, &state, req);
+    var resp = try handleRequest(io, allocator, &state, req);
     defer resp.deinit(allocator);
 
     try std.testing.expectEqual(ServerState.initialized, state);
@@ -258,6 +262,7 @@ test "handleRequest: initialize sets state" {
 }
 
 test "handleRequest: shutdown sets state" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var state = ServerState.initialized;
 
@@ -268,13 +273,14 @@ test "handleRequest: shutdown sets state" {
         .params = null,
     };
 
-    var resp = try handleRequest(allocator, &state, req);
+    var resp = try handleRequest(io, allocator, &state, req);
     defer resp.deinit(allocator);
 
     try std.testing.expectEqual(ServerState.shutdown, state);
 }
 
 test "handleRequest: tool call without initialize returns error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var state = ServerState.uninitialized;
 
@@ -288,14 +294,17 @@ test "handleRequest: tool call without initialize returns error" {
     };
     defer allocator.free(req.params.?);
 
-    try std.testing.expectError(error.ServerNotInitialized, handleRequest(allocator, &state, req));
+    try std.testing.expectError(
+        error.ServerNotInitialized,
+        handleRequest(io, allocator, &state, req),
+    );
 }
 
 const TestSource = struct {
     data: []const u8,
     position: usize = 0,
 
-    pub fn read(source: *TestSource, out: []u8) error{NotOpenForReading}!usize {
+    pub fn read(source: *TestSource, out: []u8) error{ NotOpenForReading, InputOutput }!usize {
         if (source.position >= source.data.len) return 0;
         out[0] = source.data[source.position];
         source.position += 1;

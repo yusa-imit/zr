@@ -79,7 +79,7 @@ fn buildErrorResponseJson(allocator: std.mem.Allocator, err: ErrorResponse) ![]c
     const id_str = try formatId(allocator, err.id);
     defer allocator.free(id_str);
 
-    const code = @intFromEnum(err.@"error".code);
+    const code = @backingInt(err.@"error".code);
     const message = std.json.fmt(err.@"error".message, .{});
     if (err.@"error".data) |data| {
         return try std.fmt.allocPrint(allocator,

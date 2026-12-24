@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const build_options = @import("build_options");
 const config_mod = @import("../config/types.zig");
 const parser = @import("../config/parser.zig");
@@ -17,7 +18,13 @@ const ToolKind = toolchain_types.ToolKind;
 const ToolVersion = toolchain_types.ToolVersion;
 
 /// Handle `zr deps` subcommands
-pub fn handle(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
+pub fn handle(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !void {
     if (args.len < 3) {
         try printUsage(w);
         return;
@@ -26,13 +33,13 @@ pub fn handle(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io
     const subcommand = args[2];
 
     if (std.mem.eql(u8, subcommand, "check")) {
-        try handleCheck(allocator, args[3..], w, ew);
+        try handleCheck(io, allocator, args[3..], w, ew);
     } else if (std.mem.eql(u8, subcommand, "install")) {
-        try handleInstall(allocator, args[3..], w, ew);
+        try handleInstall(io, allocator, args[3..], w, ew);
     } else if (std.mem.eql(u8, subcommand, "outdated")) {
         try handleOutdated(args[3..], w, ew);
     } else if (std.mem.eql(u8, subcommand, "lock")) {
-        try handleLock(allocator, args[3..], w, ew);
+        try handleLock(io, allocator, args[3..], w, ew);
     } else if (std.mem.eql(u8, subcommand, "help") or std.mem.eql(u8, subcommand, "--help")) {
         try printUsage(w);
     } else {
@@ -43,7 +50,7 @@ pub fn handle(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io
 }
 
 /// Handle `zr deps check` - verify all dependencies satisfy constraints
-fn handleCheck(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
+fn handleCheck(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
     var task_filter: ?[]const u8 = null;
     var json_output = false;
 
@@ -66,7 +73,7 @@ fn handleCheck(allocator: std.mem.Allocator, args: []const []const u8, w: *std.I
     }
 
     // Load config
-    var config = loadConfig(allocator) catch |err| {
+    var config = loadConfig(io, allocator) catch |err| {
         if (err == error.FileNotFound) {
             try ew.print("✗ [Deps]: zr.toml not found in current directory\n\n  Hint: Run 'zr init' to create a configuration file\n", .{});
             return error.ConfigNotFound;
@@ -119,7 +126,7 @@ fn handleCheck(allocator: std.mem.Allocator, args: []const []const u8, w: *std.I
     }
 
     var all_satisfied = true;
-    var results: std.ArrayList(CheckResult) = .{};
+    var results: std.ArrayList(CheckResult) = .empty;
     defer {
         for (results.items) |result| {
             if (result.installed) |installed| allocator.free(installed);
@@ -132,7 +139,7 @@ fn handleCheck(allocator: std.mem.Allocator, args: []const []const u8, w: *std.I
         const tool_name = entry.key_ptr.*;
         const constraint_str = entry.value_ptr.*;
 
-        const result = checkDependency(allocator, tool_name, constraint_str) catch |err| {
+        const result = checkDependency(io, allocator, tool_name, constraint_str) catch |err| {
             all_satisfied = false;
             try results.append(allocator, .{
                 .tool = tool_name,
@@ -161,7 +168,7 @@ fn handleCheck(allocator: std.mem.Allocator, args: []const []const u8, w: *std.I
 }
 
 /// Handle `zr deps install` - list/install missing dependencies
-fn handleInstall(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
+fn handleInstall(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
     var install_deps = false;
     var json_output = false;
 
@@ -177,7 +184,7 @@ fn handleInstall(allocator: std.mem.Allocator, args: []const []const u8, w: *std
         }
     }
 
-    var config = loadConfig(allocator) catch |err| {
+    var config = loadConfig(io, allocator) catch |err| {
         if (err == error.FileNotFound) {
             try ew.print("✗ [Deps]: zr.toml not found in current directory\n\n  Hint: Run 'zr init' to create a configuration file\n", .{});
             return error.ConfigNotFound;
@@ -212,7 +219,7 @@ fn handleInstall(allocator: std.mem.Allocator, args: []const []const u8, w: *std
 
             // Check if dependency is already satisfied
             const already_satisfied = blk: {
-                const result = checkDependency(allocator, tool_name, constraint_str) catch break :blk false;
+                const result = checkDependency(io, allocator, tool_name, constraint_str) catch break :blk false;
                 if (result.installed) |installed| {
                     allocator.free(installed);
                 }
@@ -251,7 +258,7 @@ fn handleInstall(allocator: std.mem.Allocator, args: []const []const u8, w: *std
 
             // Attempt installation
             try w.print("Installing {s} {s}...\n", .{ tool_name, version_str });
-            toolchain_installer.install(allocator, kind.?, version) catch |err| {
+            toolchain_installer.install(io, allocator, kind.?, version) catch |err| {
                 if (err == error.AlreadyInstalled) {
                     try w.print("✓ {s} {s}: already installed\n", .{ tool_name, version_str });
                     already_ok_count += 1;
@@ -332,7 +339,7 @@ fn handleOutdated(args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Write
 }
 
 /// Handle `zr deps lock` - generate lock file
-fn handleLock(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
+fn handleLock(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !void {
     var update_mode = false;
     var json_output = false;
 
@@ -348,7 +355,7 @@ fn handleLock(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io
         }
     }
 
-    var config = loadConfig(allocator) catch |err| {
+    var config = loadConfig(io, allocator) catch |err| {
         if (err == error.FileNotFound) {
             try ew.print("✗ [Deps]: zr.toml not found in current directory\n\n  Hint: Run 'zr init' to create a configuration file\n", .{});
             return error.ConfigNotFound;
@@ -366,7 +373,7 @@ fn handleLock(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io
     }
     var has_existing_lock = false;
     if (update_mode) {
-        if (lock_mod.parseLockFile(allocator, ".zr-lock.toml")) |old_lock| {
+        if (lock_mod.parseLockFile(io, allocator, ".zr-lock.toml")) |old_lock| {
             var old_lock_copy = old_lock;
             defer old_lock_copy.deinit(allocator);
             has_existing_lock = true;
@@ -379,7 +386,7 @@ fn handleLock(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io
     }
 
     // Collect all dependencies
-    var dep_list: std.ArrayList(LockFileDependency) = .{};
+    var dep_list: std.ArrayList(LockFileDependency) = .empty;
     defer {
         for (dep_list.items) |*dep| {
             dep.deinit(allocator);
@@ -406,7 +413,7 @@ fn handleLock(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io
                 const version_config = version_mod.VersionDetectionConfig{
                     .tool_name = tool_name,
                 };
-                const detected_version = version_mod.detectVersion(allocator, version_config) catch {
+                const detected_version = version_mod.detectVersion(io, allocator, version_config) catch {
                     try w.print("⚠ Warning: Could not detect version for {s}\n", .{tool_name});
                     continue;
                 };
@@ -431,7 +438,7 @@ fn handleLock(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io
                 }
 
                 // Generate ISO 8601 timestamp
-                const unix_timestamp = std.time.timestamp();
+                const unix_timestamp = std.Io.Timestamp.now(io, .real).toSeconds();
                 const timestamp = try std.fmt.allocPrint(allocator, "{d}", .{unix_timestamp});
 
                 try dep_list.append(allocator, .{
@@ -446,7 +453,7 @@ fn handleLock(allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io
 
     // Generate lock file
     const zr_version = build_options.version;
-    try lock_mod.generateLockFile(allocator, ".zr-lock.toml", dep_list.items, zr_version);
+    try lock_mod.generateLockFile(io, allocator, ".zr-lock.toml", dep_list.items, zr_version);
 
     if (json_output) {
         try w.print("{{\"status\":\"ok\",\"lock_file\":\".zr-lock.toml\"}}\n", .{});
@@ -471,12 +478,12 @@ const CheckResult = struct {
     error_msg: ?[]const u8 = null,
 };
 
-fn checkDependency(allocator: std.mem.Allocator, tool_name: []const u8, constraint_str: []const u8) !CheckResult {
+fn checkDependency(io: std.Io, allocator: std.mem.Allocator, tool_name: []const u8, constraint_str: []const u8) !CheckResult {
     const version_config = version_mod.VersionDetectionConfig{
         .tool_name = tool_name,
     };
 
-    const installed_version = try version_mod.detectVersion(allocator, version_config);
+    const installed_version = try version_mod.detectVersion(io, allocator, version_config);
     var constraint = try constraint_mod.parseConstraint(allocator, constraint_str);
     defer constraint.deinit(allocator);
 
@@ -496,11 +503,11 @@ fn checkDependency(allocator: std.mem.Allocator, tool_name: []const u8, constrai
     };
 }
 
-fn loadConfig(allocator: std.mem.Allocator) !Config {
-    const file_data = try std.fs.cwd().readFileAlloc(allocator, "zr.toml", 10 * 1024 * 1024);
+fn loadConfig(io: std.Io, allocator: std.mem.Allocator) !Config {
+    const file_data = try fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, "zr.toml", 10 * 1024 * 1024);
     defer allocator.free(file_data);
 
-    return try parser.parseToml(allocator, file_data);
+    return try parser.parseToml(io, allocator, file_data);
 }
 
 fn printCheckResults(results: []const CheckResult, w: *std.Io.Writer, ew: *std.Io.Writer) !void {

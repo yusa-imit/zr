@@ -10,6 +10,7 @@ const BenchmarkConfig = types.BenchmarkConfig;
 
 /// Run a task multiple times and collect statistics.
 pub fn runBenchmark(
+    io: std.Io,
     allocator: std.mem.Allocator,
     bench_config: *const BenchmarkConfig,
 ) !BenchmarkStats {
@@ -18,10 +19,10 @@ pub fn runBenchmark(
 
     // Get stderr writer for common.loadConfig error reporting
     var err_buf: [8192]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var err_writer = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var err_writer = stderr_file.writer(io, &err_buf);
 
-    var cfg = (try common.loadConfig(allocator, cfg_path, bench_config.profile, &err_writer.interface, false)) orelse {
+    var cfg = (try common.loadConfig(io, allocator, cfg_path, bench_config.profile, &err_writer.interface, false)) orelse {
         std.debug.print("Failed to load configuration from {s}\n", .{cfg_path});
         return error.ConfigLoadFailed;
     };
@@ -33,7 +34,7 @@ pub fn runBenchmark(
         return error.TaskNotFound;
     }
 
-    var runs_list = std.ArrayList(BenchmarkRun){};
+    var runs_list = std.ArrayList(BenchmarkRun).empty;
     defer runs_list.deinit(allocator);
 
     var successful: usize = 0;
@@ -45,7 +46,7 @@ pub fn runBenchmark(
     }
     var i: usize = 0;
     while (i < bench_config.warmup_runs) : (i += 1) {
-        _ = try runSingleIteration(allocator, &cfg, bench_config.task_name, bench_config.profile, true);
+        _ = try runSingleIteration(io, allocator, &cfg, bench_config.task_name, bench_config.profile, true);
     }
 
     // Actual benchmark runs
@@ -58,7 +59,7 @@ pub fn runBenchmark(
             std.debug.print("\rIteration {d}/{d}...", .{ i + 1, bench_config.iterations });
         }
 
-        const run = try runSingleIteration(allocator, &cfg, bench_config.task_name, bench_config.profile, bench_config.quiet);
+        const run = try runSingleIteration(io, allocator, &cfg, bench_config.task_name, bench_config.profile, bench_config.quiet);
         try runs_list.append(allocator, run);
 
         if (run.exit_code == 0) {
@@ -80,6 +81,7 @@ pub fn runBenchmark(
 
 /// Run a single iteration of the task.
 fn runSingleIteration(
+    io: std.Io,
     allocator: std.mem.Allocator,
     cfg: *config.Config,
     task_name: []const u8,
@@ -89,11 +91,12 @@ fn runSingleIteration(
     // Profile is already applied in runBenchmark via common.loadConfig
     _ = profile;
 
-    const start_time = std.time.nanoTimestamp();
+    const start_time = std.Io.Timestamp.now(io, .real).toNanoseconds();
 
     const task_names = &[_][]const u8{task_name};
 
     const result = try exec.run(
+        io,
         allocator,
         cfg,
         task_names,
@@ -107,7 +110,7 @@ fn runSingleIteration(
         },
     );
 
-    const end_time = std.time.nanoTimestamp();
+    const end_time = std.Io.Timestamp.now(io, .real).toNanoseconds();
     const duration: u64 = @intCast(end_time - start_time);
 
     // Determine exit code from results
@@ -126,7 +129,7 @@ fn runSingleIteration(
     return BenchmarkRun{
         .duration_ns = duration,
         .exit_code = exit_code,
-        .timestamp = std.time.timestamp(),
+        .timestamp = std.Io.Timestamp.now(io, .real).toSeconds(),
     };
 }
 

@@ -1,5 +1,7 @@
 /// Interactive TUI for dependency graph visualization using sailor Tree widget.
 const std = @import("std");
+const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const sailor = @import("sailor");
 const stui = sailor.tui;
@@ -25,7 +27,7 @@ pub fn buildTreeNodes(
     allocator: std.mem.Allocator,
     nodes: []const GraphNode,
 ) ![]stui.widgets.TreeNode {
-    var tree_nodes = std.ArrayList(stui.widgets.TreeNode){};
+    var tree_nodes = std.ArrayList(stui.widgets.TreeNode).empty;
     errdefer {
         for (tree_nodes.items) |*node| {
             freeTreeNode(allocator, node);
@@ -38,7 +40,7 @@ pub fn buildTreeNodes(
         errdefer allocator.free(label);
 
         // Build children from dependencies
-        var children = std.ArrayList(stui.widgets.TreeNode){};
+        var children = std.ArrayList(stui.widgets.TreeNode).empty;
         errdefer {
             for (children.items) |*child| {
                 freeTreeNode(allocator, child);
@@ -77,15 +79,15 @@ fn freeTreeNode(allocator: std.mem.Allocator, node: *const stui.widgets.TreeNode
 }
 
 /// Raw terminal mode helpers (POSIX only)
-fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
+fn enterRawMode(io: std.Io) !if (IS_POSIX) std.posix.termios else void {
     if (comptime !IS_POSIX) return;
 
-    const stdin = std.fs.File.stdin();
+    const stdin = std.Io.File.stdin();
 
     // Check if stdin is a terminal before calling tcgetattr.
     // On closed/invalid fd (EBADF), tcgetattr would panic with unreachable.
     // isatty safely returns false for any error including closed fd.
-    if (!std.posix.isatty(stdin.handle)) {
+    if (!fs_util.isTty(io, stdin)) {
         return error.NotATerminal;
     }
 
@@ -98,8 +100,8 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
     raw.lflag.IEXTEN = false;
     raw.iflag.IXON = false;
     raw.iflag.ICRNL = false;
-    raw.cc[@intFromEnum(std.posix.V.MIN)] = 1;
-    raw.cc[@intFromEnum(std.posix.V.TIME)] = 0;
+    raw.cc[@backingInt(std.posix.V.MIN)] = 1;
+    raw.cc[@backingInt(std.posix.V.TIME)] = 0;
 
     try std.posix.tcsetattr(stdin.handle, .NOW, raw);
     return original;
@@ -107,13 +109,13 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
 
 fn leaveRawMode(original: if (IS_POSIX) std.posix.termios else void) void {
     if (comptime !IS_POSIX) return;
-    std.posix.tcsetattr(std.fs.File.stdin().handle, .NOW, original) catch {};
+    std.posix.tcsetattr(std.Io.File.stdin().handle, .NOW, original) catch {};
 }
 
-fn readByte() ?u8 {
-    const stdin = std.fs.File.stdin();
+fn readByte(io: std.Io) ?u8 {
+    const stdin = std.Io.File.stdin();
     var b: [1]u8 = undefined;
-    const n = stdin.read(&b) catch return null;
+    const n = fs_util.read(io, stdin, &b) catch return null;
     if (n == 0) return null;
     return b[0];
 }
@@ -177,6 +179,7 @@ fn colorToAnsi(c: stui.Color, is_bg: bool) []const u8 {
 
 /// Interactive TUI mode for graph visualization
 pub fn graphTui(
+    io: std.Io,
     allocator: std.mem.Allocator,
     nodes: []const GraphNode,
     w: *std.Io.Writer,
@@ -197,7 +200,7 @@ pub fn graphTui(
     }
 
     // Terminal state
-    const original = try enterRawMode();
+    const original = try enterRawMode(io);
     defer leaveRawMode(original);
 
     // Enable mouse tracking (click + drag mode)
@@ -205,9 +208,9 @@ pub fn graphTui(
     defer tui_mouse.disableMouseTracking(w) catch {};
 
     // Initialize performance profiler (disabled by default, enable via ZR_PROFILE=1)
-    const enable_profiling = std.process.hasEnvVarConstant("ZR_PROFILE");
+    const enable_profiling = environ.has("ZR_PROFILE");
     var profiler: ?TuiProfiler = if (enable_profiling)
-        try TuiProfiler.init(allocator)
+        try TuiProfiler.init(io, allocator)
     else
         null;
     defer if (profiler) |*p| p.deinit();
@@ -297,7 +300,7 @@ pub fn graphTui(
         }
 
         // Handle input
-        if (readByte()) |byte| {
+        if (readByte(io)) |byte| {
             // Track event processing latency
             var event_guard = if (profiler) |*p|
                 p.trackEvent("input_processing", 0)
@@ -331,9 +334,9 @@ pub fn graphTui(
                     // Full expand/collapse requires mutable tree nodes
                 },
                 0x1b => { // ESC sequence - check for mouse event
-                    const b2 = readByte() orelse continue;
+                    const b2 = readByte(io) orelse continue;
                     if (b2 == '[') {
-                        const b3 = readByte() orelse continue;
+                        const b3 = readByte(io) orelse continue;
 
                         // Check for mouse event (SGR format: ESC [ <...)
                         if (b3 == '<') {
@@ -343,7 +346,7 @@ pub fn graphTui(
                             var seq_len: usize = 1;
 
                             while (seq_len < seq_buf.len) {
-                                const next = readByte() orelse break;
+                                const next = readByte(io) orelse break;
                                 seq_buf[seq_len] = next;
                                 seq_len += 1;
 
@@ -447,7 +450,7 @@ pub fn graphTui(
         }
 
         // Small delay to avoid busy loop
-        std.Thread.sleep(50_000_000); // 50ms
+        try io.sleep(.fromNanoseconds(50_000_000), .awake); // 50ms
     }
 
     // Clear screen on exit

@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -78,7 +79,7 @@ test "600: run with --fail-fast glob pattern stops on first failure" {
     const config = try writeTmpConfig(allocator, tmp.dir, FAIL_FAST_GLOB_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Tasks sorted alphabetically: test_a (success), test_b (fail), test_c (should be skipped)
@@ -104,7 +105,7 @@ test "601: run with --fail-fast tag filter stops on first failure" {
     const config = try writeTmpConfig(allocator, tmp.dir, FAIL_FAST_TAG_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Tasks sorted alphabetically: a_lint (success), b_format (fail), c_test (should be skipped)
@@ -129,7 +130,7 @@ test "602: run without --fail-fast continues despite failure" {
     const config = try writeTmpConfig(allocator, tmp.dir, FAIL_FAST_GLOB_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run WITHOUT --fail-fast — test_a (success), test_b (fail), test_c (should still run)
@@ -152,7 +153,7 @@ test "603: run with --fail-fast when all tasks succeed executes all tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, FAIL_FAST_SUCCESS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with --fail-fast but all tasks succeed
@@ -177,7 +178,7 @@ test "604: run with --fail-fast error message names the failing task" {
     const config = try writeTmpConfig(allocator, tmp.dir, FAIL_FAST_BASIC_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run: task_a (success), task_b (fail), task_c (should be skipped due to --fail-fast)
@@ -204,7 +205,7 @@ test "605: run with --fail-fast and --dry-run shows all tasks without executing"
     const config = try writeTmpConfig(allocator, tmp.dir, FAIL_FAST_GLOB_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with both --fail-fast and --dry-run
@@ -246,7 +247,7 @@ test "606: run with --fail-fast on first task failure stops immediately" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // First task fails immediately
@@ -290,7 +291,7 @@ test "607: run with --fail-fast multiple tags AND filter stops on first failure"
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with multiple tag filters (AND logic) and --fail-fast
@@ -318,7 +319,7 @@ test "608: run with --fail-fast and --json output includes executed tasks only" 
     const config = try writeTmpConfig(allocator, tmp.dir, FAIL_FAST_GLOB_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with both --fail-fast and --format json (JSON output)
@@ -366,7 +367,7 @@ test "609: run with --fail-fast preserves task execution order before failure" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run all tasks with --fail-fast (glob selects all, sorted alphabetically)

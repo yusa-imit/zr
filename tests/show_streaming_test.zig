@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -9,20 +10,20 @@ test "show --output streams large file without OOM (>100MB simulated)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a large output file (simulated with many lines)
     // Each line is ~100 bytes, so 1M lines = ~100MB
-    const output_file = try tmp.dir.createFile("large_output.txt", .{});
-    defer output_file.close();
+    const output_file = try tmp.dir.createFile(io, "large_output.txt", .{});
+    defer output_file.close(io);
 
     // Write 1 million lines to simulate a large file
     var line_buf: [128]u8 = undefined;
     var i: usize = 0;
     while (i < 1_000_000) : (i += 1) {
         const line = try std.fmt.bufPrint(&line_buf, "Log line {d}: This is a simulated log entry with some padding text to make it realistic\n", .{i});
-        try output_file.writeAll(line);
+        try output_file.writeStreamingAll(io, line);
         // Write every 100k lines to show progress
         if (i % 100_000 == 0) {
             std.debug.print("Written {d} lines...\n", .{i});
@@ -36,9 +37,9 @@ test "show --output streams large file without OOM (>100MB simulated)" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Track memory usage before and during the command
     const initial_stats = try allocator.memoryStats();
@@ -62,12 +63,12 @@ test "show --output --search streams and filters without loading full file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a file with mixed log levels
-    const output_file = try tmp.dir.createFile("search_output.txt", .{});
-    defer output_file.close();
+    const output_file = try tmp.dir.createFile(io, "search_output.txt", .{});
+    defer output_file.close(io);
 
     // Write many lines with occasional ERROR lines
     var line_buf: [128]u8 = undefined;
@@ -75,10 +76,10 @@ test "show --output --search streams and filters without loading full file" {
     while (i < 100_000) : (i += 1) {
         if (i % 1000 == 0) {
             const line = try std.fmt.bufPrint(&line_buf, "ERROR: Critical failure at line {d}\n", .{i});
-            try output_file.writeAll(line);
+            try output_file.writeStreamingAll(io, line);
         } else {
             const line = try std.fmt.bufPrint(&line_buf, "INFO: Regular log entry {d}\n", .{i});
-            try output_file.writeAll(line);
+            try output_file.writeStreamingAll(io, line);
         }
     }
 
@@ -89,9 +90,9 @@ test "show --output --search streams and filters without loading full file" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     const initial_stats = try allocator.memoryStats();
 
@@ -118,18 +119,18 @@ test "show --output --head streams only requested lines" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a large file
-    const output_file = try tmp.dir.createFile("head_output.txt", .{});
-    defer output_file.close();
+    const output_file = try tmp.dir.createFile(io, "head_output.txt", .{});
+    defer output_file.close(io);
 
     var line_buf: [128]u8 = undefined;
     var i: usize = 0;
     while (i < 500_000) : (i += 1) {
         const line = try std.fmt.bufPrint(&line_buf, "Line number {d}\n", .{i});
-        try output_file.writeAll(line);
+        try output_file.writeStreamingAll(io, line);
     }
 
     const show_toml =
@@ -139,9 +140,9 @@ test "show --output --head streams only requested lines" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     const initial_stats = try allocator.memoryStats();
 
@@ -169,18 +170,18 @@ test "show --output --tail streams only last N lines efficiently" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a large file
-    const output_file = try tmp.dir.createFile("tail_output.txt", .{});
-    defer output_file.close();
+    const output_file = try tmp.dir.createFile(io, "tail_output.txt", .{});
+    defer output_file.close(io);
 
     var line_buf: [128]u8 = undefined;
     var i: usize = 0;
     while (i < 500_000) : (i += 1) {
         const line = try std.fmt.bufPrint(&line_buf, "Line number {d}\n", .{i});
-        try output_file.writeAll(line);
+        try output_file.writeStreamingAll(io, line);
     }
 
     const show_toml =
@@ -190,9 +191,9 @@ test "show --output --tail streams only last N lines efficiently" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     const initial_stats = try allocator.memoryStats();
 
@@ -221,19 +222,19 @@ test "show --output --search preserves highlighting in streaming mode" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create output file with content
-    const output_file = try tmp.dir.createFile("highlight_output.txt", .{});
-    defer output_file.close();
+    const output_file = try tmp.dir.createFile(io, "highlight_output.txt", .{});
+    defer output_file.close(io);
 
     var i: usize = 0;
     while (i < 10_000) : (i += 1) {
         if (i % 100 == 0) {
-            try output_file.writeAll("This line contains ERROR keyword\n");
+            try output_file.writeStreamingAll(io, "This line contains ERROR keyword\n");
         } else {
-            try output_file.writeAll("Regular line\n");
+            try output_file.writeStreamingAll(io, "Regular line\n");
         }
     }
 
@@ -244,9 +245,9 @@ test "show --output --search preserves highlighting in streaming mode" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Search for ERROR - should highlight matches
     var result = try runZr(allocator, &.{ "show", "highlight-task", "--output", "--search", "ERROR" }, tmp_path);
@@ -275,19 +276,19 @@ test "show --output memory usage stays under 50MB for large files" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create a very large file (2M lines = ~200MB)
-    const output_file = try tmp.dir.createFile("huge_output.txt", .{});
-    defer output_file.close();
+    const output_file = try tmp.dir.createFile(io, "huge_output.txt", .{});
+    defer output_file.close(io);
 
     var line_buf: [128]u8 = undefined;
     var i: usize = 0;
     std.debug.print("Creating large test file (2M lines)...\n", .{});
     while (i < 2_000_000) : (i += 1) {
         const line = try std.fmt.bufPrint(&line_buf, "Log entry {d}: Some data here with padding to make realistic size\n", .{i});
-        try output_file.writeAll(line);
+        try output_file.writeStreamingAll(io, line);
         if (i % 250_000 == 0) {
             std.debug.print("  {d} lines written...\n", .{i});
         }
@@ -301,9 +302,9 @@ test "show --output memory usage stays under 50MB for large files" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     // Get baseline memory
     const initial_stats = try allocator.memoryStats();
@@ -333,21 +334,21 @@ test "show --output --search --head streams with combined filters" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create file with mixed content
-    const output_file = try tmp.dir.createFile("combined_output.txt", .{});
-    defer output_file.close();
+    const output_file = try tmp.dir.createFile(io, "combined_output.txt", .{});
+    defer output_file.close(io);
 
     var i: usize = 0;
     while (i < 100_000) : (i += 1) {
         if (i % 10 == 0) {
             var buf: [128]u8 = undefined;
             const line = try std.fmt.bufPrint(&buf, "MATCH: Line {d}\n", .{i});
-            try output_file.writeAll(line);
+            try output_file.writeStreamingAll(io, line);
         } else {
-            try output_file.writeAll("No match here\n");
+            try output_file.writeStreamingAll(io, "No match here\n");
         }
     }
 
@@ -358,9 +359,9 @@ test "show --output --search --head streams with combined filters" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     const initial_stats = try allocator.memoryStats();
 
@@ -391,12 +392,12 @@ test "show --output streams empty file correctly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create empty file
-    const output_file = try tmp.dir.createFile("empty_output.txt", .{});
-    defer output_file.close();
+    const output_file = try tmp.dir.createFile(io, "empty_output.txt", .{});
+    defer output_file.close(io);
 
     const show_toml =
         \\[tasks.empty-task]
@@ -405,9 +406,9 @@ test "show --output streams empty file correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     var result = try runZr(allocator, &.{ "show", "empty-task", "--output" }, tmp_path);
     defer result.deinit();
@@ -424,12 +425,12 @@ test "show --output streams single line file correctly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    const output_file = try tmp.dir.createFile("single_output.txt", .{});
-    defer output_file.close();
-    try output_file.writeAll("Only one line\n");
+    const output_file = try tmp.dir.createFile(io, "single_output.txt", .{});
+    defer output_file.close(io);
+    try output_file.writeStreamingAll(io, "Only one line\n");
 
     const show_toml =
         \\[tasks.single-task]
@@ -438,9 +439,9 @@ test "show --output streams single line file correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(show_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, show_toml);
 
     var result = try runZr(allocator, &.{ "show", "single-task", "--output" }, tmp_path);
     defer result.deinit();

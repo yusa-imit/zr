@@ -1,14 +1,19 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const types = @import("types.zig");
 const RepoConfig = types.RepoConfig;
 const RepoWorkspaceConfig = types.RepoWorkspaceConfig;
 
 /// Load and parse a zr-repos.toml file.
-pub fn loadRepoConfig(allocator: std.mem.Allocator, path: []const u8) !RepoWorkspaceConfig {
-    const file = try std.fs.cwd().openFile(path, .{});
-    defer file.close();
+pub fn loadRepoConfig(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    path: []const u8,
+) !RepoWorkspaceConfig {
+    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
+    defer file.close(io);
 
-    const content = try file.readToEndAlloc(allocator, 10 * 1024 * 1024); // 10MB max
+    const content = try fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024); // 10MB max
     defer allocator.free(content);
 
     return try parseRepoConfig(allocator, content);
@@ -29,17 +34,17 @@ pub fn parseRepoConfig(allocator: std.mem.Allocator, content: []const u8) !RepoW
     var repo_url: ?[]const u8 = null;
     var repo_path: ?[]const u8 = null;
     var repo_branch: ?[]const u8 = "main";
-    var repo_tags = std.ArrayList([]const u8){};
+    var repo_tags = std.ArrayList([]const u8).empty;
     defer repo_tags.deinit(allocator);
 
     // Accumulated repos (owned)
-    var repos_list = std.ArrayList(RepoConfig){};
+    var repos_list = std.ArrayList(RepoConfig).empty;
     defer repos_list.deinit(allocator);
 
     // Current deps section parsing
     var in_deps_section = false;
     var current_dep_repo: ?[]const u8 = null;
-    var dep_list = std.ArrayList([]const u8){};
+    var dep_list = std.ArrayList([]const u8).empty;
     defer dep_list.deinit(allocator);
 
     while (lines.next()) |raw_line| {

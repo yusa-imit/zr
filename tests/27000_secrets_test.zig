@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const runZrEnv = helpers.runZrEnv;
@@ -44,14 +45,14 @@ test "27000: zr run task with secrets succeeds when all secrets are set in env" 
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with a task that has secrets
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = SECRETS_TOML_SINGLE });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SECRETS_TOML_SINGLE });
 
     // Set up environment with the secret
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("MY_API_KEY", "super-secret-123");
 
@@ -70,14 +71,14 @@ test "27001: zr run task fails when required secret is missing from env" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with a task that requires a secret
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = SECRETS_TOML_SINGLE });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SECRETS_TOML_SINGLE });
 
     // Set up empty environment (no MY_API_KEY)
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
 
     // Run the task WITHOUT the secret set
@@ -99,14 +100,14 @@ test "27002: zr secrets list shows tasks with their secret names and status" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with two tasks: one with secrets, one without
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = SECRETS_TOML_MULTIPLE });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SECRETS_TOML_MULTIPLE });
 
     // Set up environment with one secret set, one missing
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("API_KEY", "key-value");
     // AUTH_TOKEN is NOT set
@@ -142,12 +143,12 @@ test "27003: zr secrets check exits 0 when all secrets are set, 1 when any missi
     {
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
-        const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+        const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
         defer allocator.free(tmp_path);
 
-        try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = SECRETS_TOML_MULTIPLE });
+        try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SECRETS_TOML_MULTIPLE });
 
-        var env_map = std.process.EnvMap.init(allocator);
+        var env_map = std.process.Environ.Map.init(allocator);
         defer env_map.deinit();
         try env_map.put("API_KEY", "key-value");
         try env_map.put("AUTH_TOKEN", "token-value");
@@ -163,12 +164,12 @@ test "27003: zr secrets check exits 0 when all secrets are set, 1 when any missi
     {
         var tmp = std.testing.tmpDir(.{});
         defer tmp.cleanup();
-        const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+        const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
         defer allocator.free(tmp_path);
 
-        try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = SECRETS_TOML_MULTIPLE });
+        try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SECRETS_TOML_MULTIPLE });
 
-        var env_map = std.process.EnvMap.init(allocator);
+        var env_map = std.process.Environ.Map.init(allocator);
         defer env_map.deinit();
         try env_map.put("API_KEY", "key-value");
         // AUTH_TOKEN NOT set
@@ -190,14 +191,14 @@ test "27004: Secret values are masked in task output with ***" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with a task that echoes the secret value
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = SECRETS_TOML_SINGLE });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SECRETS_TOML_SINGLE });
 
     // Set up environment with a known secret value
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("MY_API_KEY", "secret-api-key-12345");
 
@@ -219,14 +220,14 @@ test "27005: zr run --dry-run shows 'Secrets required: ...' for tasks with secre
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Create zr.toml with a task that has multiple secrets
-    try tmp.dir.writeFile(.{ .sub_path = "zr.toml", .data = SECRETS_TOML_MULTIPLE });
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SECRETS_TOML_MULTIPLE });
 
     // Set up environment (may or may not have secrets — dry-run doesn't require them)
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
 
     // Run: zr run --dry-run auth

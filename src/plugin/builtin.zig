@@ -1,4 +1,5 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
 const platform = @import("../util/platform.zig");
 const cache_store = @import("../cache/store.zig");
 const stdx = @import("../stdx.zig");
@@ -75,15 +76,19 @@ pub const NotifyPlugin = struct {
         return switch (kind) {
             .slack => blk: {
                 const name = username orelse "zr";
-                break :blk std.fmt.allocPrint(allocator,
+                break :blk std.fmt.allocPrint(
+                    allocator,
                     "{{\"username\":\"{s}\",\"text\":\"{s}\"}}",
-                    .{ name, message });
+                    .{ name, message },
+                );
             },
             .discord => blk: {
                 const name = username orelse "zr";
-                break :blk std.fmt.allocPrint(allocator,
+                break :blk std.fmt.allocPrint(
+                    allocator,
                     "{{\"username\":\"{s}\",\"content\":\"{s}\"}}",
-                    .{ name, message });
+                    .{ name, message },
+                );
             },
             .generic => blk: {
                 break :blk std.fmt.allocPrint(allocator,
@@ -96,6 +101,7 @@ pub const NotifyPlugin = struct {
     /// Send a webhook notification by executing `curl` as a subprocess.
     /// Returns true on success (curl exit code 0).
     pub fn sendWebhook(
+        io: std.Io,
         allocator: std.mem.Allocator,
         url: []const u8,
         message: []const u8,
@@ -114,14 +120,14 @@ pub const NotifyPlugin = struct {
             url,
         };
 
-        var child = std.process.Child.init(&argv, allocator);
-        child.stdout_behavior = .Ignore;
-        child.stderr_behavior = .Ignore;
-
-        child.spawn() catch return false;
-        const result = try child.wait();
+        var child = subprocess.spawn(io, allocator, .{
+            .argv = &argv,
+            .stdout = .ignore,
+            .stderr = .ignore,
+        }) catch return false;
+        const result = try child.wait(io);
         return switch (result) {
-            .Exited => |code| code == 0,
+            .exited => |code| code == 0,
             else => false,
         };
     }
@@ -145,13 +151,14 @@ const BuiltinState = union(enum) {
 /// `warning_writer` as one line and returns false: the env plugin runs at init, where the user
 /// cannot otherwise learn that their variables were not loaded.
 fn loadEnvFileOrWarn(
+    io: std.Io,
     gpa: std.mem.Allocator,
     env_path: []const u8,
     overwrite: bool,
     warning_writer: *std.Io.Writer,
 ) bool {
     assert(env_path.len > 0);
-    EnvPlugin.loadDotEnv(gpa, env_path, overwrite) catch |err| {
+    EnvPlugin.loadDotEnv(io, gpa, env_path, overwrite) catch |err| {
         const prefix = "zr: warning: env plugin could not load";
         // A failed warning write has nowhere left to be reported, so it is dropped.
         switch (err) {
@@ -199,7 +206,7 @@ pub const BuiltinHandle = struct {
     /// Called when the plugin is initialized (after config is loaded).
     /// The env plugin auto-loads .env files specified in config.
     /// The cache plugin initializes the cache store and optionally clears stale entries.
-    pub fn onInit(self: *BuiltinHandle) void {
+    pub fn onInit(self: *BuiltinHandle, io: std.Io) void {
         switch (self.kind) {
             .env => {
                 // Look for env_file config key; load it if present.
@@ -209,8 +216,9 @@ pub const BuiltinHandle = struct {
                         defer arena.deinit();
                         const overwrite = self.configBool("overwrite", false);
                         var warning_buf: [512]u8 = undefined;
-                        var stderr_writer = std.fs.File.stderr().writer(&warning_buf);
+                        var stderr_writer = std.Io.File.stderr().writer(io, &warning_buf);
                         const loaded = loadEnvFileOrWarn(
+                            io,
                             arena.allocator(),
                             pair[1],
                             overwrite,
@@ -227,11 +235,11 @@ pub const BuiltinHandle = struct {
                 //   dir            — custom cache directory path (optional)
                 //   max_age_seconds — evict entries older than this (0 = no eviction)
                 //   clear_on_start  — if "true", wipe all cache entries on init
-                var store = cache_store.CacheStore.init(self.allocator) catch return;
+                var store = cache_store.CacheStore.init(io, self.allocator) catch return;
 
                 const clear_on_start = self.configBool("clear_on_start", false);
                 if (clear_on_start) {
-                    _ = store.clearAll() catch {};
+                    _ = store.clearAll(io) catch {};
                 }
 
                 const max_age: u64 = blk: {
@@ -243,7 +251,7 @@ pub const BuiltinHandle = struct {
             },
             .docker => {
                 // Verify Docker daemon is available
-                const available = DockerPlugin.onInit(self.allocator, null) catch false;
+                const available = DockerPlugin.onInit(io, self.allocator, null) catch false;
                 if (!available) {
                     // Docker not available - silently continue (user will get error when trying to run docker commands)
                 }
@@ -254,7 +262,7 @@ pub const BuiltinHandle = struct {
 
     /// Called before a task runs.
     /// The cache plugin evicts stale entries if max_age_seconds is configured.
-    pub fn onBeforeTask(self: *BuiltinHandle, task_name: []const u8) void {
+    pub fn onBeforeTask(self: *BuiltinHandle, io: std.Io, task_name: []const u8) void {
         _ = task_name;
         switch (self.kind) {
             .cache => {
@@ -262,14 +270,19 @@ pub const BuiltinHandle = struct {
                 if (self.state != .cache) return;
                 const cs = &self.state.cache;
                 if (cs.max_age_seconds == 0) return;
-                evictStaleEntries(&cs.store, self.allocator, cs.max_age_seconds) catch {};
+                evictStaleEntries(io, &cs.store, self.allocator, cs.max_age_seconds) catch {};
             },
             else => {},
         }
     }
 
     /// Called after a task completes with its exit code.
-    pub fn onAfterTask(self: *BuiltinHandle, task_name: []const u8, exit_code: i32) void {
+    pub fn onAfterTask(
+        self: *BuiltinHandle,
+        io: std.Io,
+        task_name: []const u8,
+        exit_code: i32,
+    ) void {
         switch (self.kind) {
             .notify => {
                 // Send webhook if configured and (optionally) only on failure.
@@ -289,7 +302,7 @@ pub const BuiltinHandle = struct {
                     .{ prefix, task_name, exit_code },
                 ) catch return;
                 const username = self.configValue("username");
-                _ = NotifyPlugin.sendWebhook(arena.allocator(), url, msg, username) catch {};
+                _ = NotifyPlugin.sendWebhook(io, arena.allocator(), url, msg, username) catch {};
             },
             else => {},
         }
@@ -311,27 +324,27 @@ pub const BuiltinHandle = struct {
 };
 
 /// Evict cache entries older than max_age_seconds by checking file modification time.
-fn evictStaleEntries(store: *cache_store.CacheStore, allocator: std.mem.Allocator, max_age_seconds: u64) !void {
-    var dir = std.fs.cwd().openDir(store.dir_path, .{ .iterate = true }) catch return;
-    defer dir.close();
+fn evictStaleEntries(io: std.Io, store: *cache_store.CacheStore, allocator: std.mem.Allocator, max_age_seconds: u64) !void {
+    var dir = std.Io.Dir.cwd().openDir(io, store.dir_path, .{ .iterate = true }) catch return;
+    defer dir.close(io);
 
     // Collect stale file names first to avoid iterator invalidation.
-    var stale = std.ArrayList([]u8){};
+    var stale = std.ArrayList([]u8).empty;
     defer {
         for (stale.items) |n| allocator.free(n);
         stale.deinit(allocator);
     }
 
-    const now_ns: i128 = std.time.nanoTimestamp();
+    const now_ns: i128 = std.Io.Timestamp.now(io, .real).toNanoseconds();
     const max_age_ns: i128 = @as(i128, max_age_seconds) * std.time.ns_per_s;
 
     var it = dir.iterate();
-    while (try it.next()) |entry| {
+    while (try it.next(io)) |entry| {
         if (entry.kind != .file) continue;
         if (!std.mem.endsWith(u8, entry.name, ".ok")) continue;
 
-        const stat = dir.statFile(entry.name) catch continue;
-        const age_ns = now_ns - stat.mtime;
+        const stat = dir.statFile(io, entry.name, .{}) catch continue;
+        const age_ns = now_ns - stat.mtime.nanoseconds;
         if (age_ns > max_age_ns) {
             const name_copy = try allocator.dupe(u8, entry.name);
             try stale.append(allocator, name_copy);
@@ -339,7 +352,7 @@ fn evictStaleEntries(store: *cache_store.CacheStore, allocator: std.mem.Allocato
     }
 
     for (stale.items) |name| {
-        dir.deleteFile(name) catch {};
+        dir.deleteFile(io, name) catch {};
     }
 }
 
@@ -483,17 +496,18 @@ test "loadBuiltin: config pairs are duped" {
 }
 
 test "BuiltinHandle.onInit: env plugin loads .env file" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    try tmp.dir.writeFile(.{
+    try tmp.dir.writeFile(io, .{
         .sub_path = ".env",
         .data = "ZR_TEST_BUILTIN_ENV_VAR=hello_builtin\n",
     });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const env_file_path = try std.fmt.allocPrint(allocator, "{s}/.env", .{tmp_path});
@@ -507,7 +521,7 @@ test "BuiltinHandle.onInit: env plugin loads .env file" {
     var handle = (try loadBuiltin(allocator, "env", config)) orelse return error.TestExpectedHandle;
     defer handle.deinit();
 
-    handle.onInit();
+    handle.onInit(io);
 
     // The variable should now be set in the environment.
     const val = platform.getenv("ZR_TEST_BUILTIN_ENV_VAR");
@@ -516,6 +530,7 @@ test "BuiltinHandle.onInit: env plugin loads .env file" {
 }
 
 test "cache plugin: onInit initializes CacheStore" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config: [][2][]const u8 = &.{};
 
@@ -526,7 +541,7 @@ test "cache plugin: onInit initializes CacheStore" {
     // Before onInit, state should be .none
     try std.testing.expect(handle.state == .none);
 
-    handle.onInit();
+    handle.onInit(io);
 
     // After onInit, state should be .cache with a valid store
     try std.testing.expect(handle.state == .cache);
@@ -534,6 +549,7 @@ test "cache plugin: onInit initializes CacheStore" {
 }
 
 test "cache plugin: onInit with max_age_seconds config" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var config_arr = [_][2][]const u8{
         .{ "max_age_seconds", "3600" },
@@ -543,23 +559,24 @@ test "cache plugin: onInit with max_age_seconds config" {
     var handle = (try loadBuiltin(allocator, "cache", config)) orelse return error.TestExpectedHandle;
     defer handle.deinit();
 
-    handle.onInit();
+    handle.onInit(io);
 
     try std.testing.expect(handle.state == .cache);
     try std.testing.expectEqual(@as(u64, 3600), handle.state.cache.max_age_seconds);
 }
 
 test "cache plugin: onInit with clear_on_start removes entries" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // First, create a cache entry to be cleared.
     {
-        var store = try cache_store.CacheStore.init(allocator);
+        var store = try cache_store.CacheStore.init(io, allocator);
         defer store.deinit();
         const key = try cache_store.CacheStore.computeKey(allocator, "zr-cache-plugin-clear-test", null);
         defer allocator.free(key);
-        try store.recordHit(key);
-        try std.testing.expect(store.hasHit(key));
+        try store.recordHit(io, key);
+        try std.testing.expect(store.hasHit(io, key));
     }
 
     var config_arr = [_][2][]const u8{
@@ -570,17 +587,18 @@ test "cache plugin: onInit with clear_on_start removes entries" {
     var handle = (try loadBuiltin(allocator, "cache", config)) orelse return error.TestExpectedHandle;
     defer handle.deinit();
 
-    handle.onInit();
+    handle.onInit(io);
 
     // After clear_on_start, the previously recorded entry should be gone.
     try std.testing.expect(handle.state == .cache);
     const store = &handle.state.cache.store;
     const key = try cache_store.CacheStore.computeKey(allocator, "zr-cache-plugin-clear-test", null);
     defer allocator.free(key);
-    try std.testing.expect(!store.hasHit(key));
+    try std.testing.expect(!store.hasHit(io, key));
 }
 
 test "cache plugin: onBeforeTask with no max_age is a no-op" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config: [][2][]const u8 = &.{};
 
@@ -590,20 +608,21 @@ test "cache plugin: onBeforeTask with no max_age is a no-op" {
     // Verify plugin is cache kind
     try std.testing.expectEqual(BuiltinHandle.BuiltinKind.cache, handle.kind);
 
-    handle.onInit();
+    handle.onInit(io);
 
     // Verify cache state was initialized with max_age_seconds = 0 (no expiry)
     try std.testing.expect(handle.state == .cache);
     try std.testing.expectEqual(@as(u64, 0), handle.state.cache.max_age_seconds);
 
     // Should not panic or error — max_age_seconds == 0 means no eviction.
-    handle.onBeforeTask("my-task");
+    handle.onBeforeTask(io, "my-task");
 
     // Verify state is still .cache after calling onBeforeTask
     try std.testing.expect(handle.state == .cache);
 }
 
 test "loadEnvFileOrWarn: oversized .env file is reported, not silently ignored" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
@@ -612,16 +631,16 @@ test "loadEnvFileOrWarn: oversized .env file is reported, not silently ignored" 
     const data = try allocator.alloc(u8, builtin_env.file_bytes_max + 1);
     defer allocator.free(data);
     @memset(data, 'x');
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = data });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = data });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
     const env_path = try std.fmt.allocPrint(allocator, "{s}/.env", .{tmp_path});
     defer allocator.free(env_path);
 
     var out: [512]u8 = undefined;
     var w = std.Io.Writer.fixed(&out);
-    try std.testing.expect(!loadEnvFileOrWarn(allocator, env_path, false, &w));
+    try std.testing.expect(!loadEnvFileOrWarn(io, allocator, env_path, false, &w));
 
     const expected = try std.fmt.allocPrint(
         allocator,
@@ -633,13 +652,14 @@ test "loadEnvFileOrWarn: oversized .env file is reported, not silently ignored" 
 }
 
 test "loadEnvFileOrWarn: missing and valid files write nothing" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.writeFile(.{ .sub_path = ".env", .data = "ZR_TEST_WARN_OK=1\n" });
+    try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = "ZR_TEST_WARN_OK=1\n" });
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
     const good = try std.fmt.allocPrint(allocator, "{s}/.env", .{tmp_path});
     defer allocator.free(good);
@@ -648,7 +668,7 @@ test "loadEnvFileOrWarn: missing and valid files write nothing" {
 
     var out: [512]u8 = undefined;
     var w = std.Io.Writer.fixed(&out);
-    try std.testing.expect(loadEnvFileOrWarn(allocator, good, false, &w));
-    try std.testing.expect(loadEnvFileOrWarn(allocator, missing, false, &w));
+    try std.testing.expect(loadEnvFileOrWarn(io, allocator, good, false, &w));
+    try std.testing.expect(loadEnvFileOrWarn(io, allocator, missing, false, &w));
     try std.testing.expectEqual(@as(usize, 0), w.buffered().len);
 }

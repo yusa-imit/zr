@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 
 // Task Name Abbreviation & Fuzzy Matching Tests (Milestone v1.69.0)
@@ -17,11 +18,11 @@ test "abbreviation: unique prefix match (zr b -> build)" {
         \\[tasks.test]
         \\cmd = "echo 'Testing...'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr run b` - should match "build"
@@ -52,11 +53,11 @@ test "abbreviation: two-letter prefix (zr te -> test)" {
         \\[tasks.teardown]
         \\cmd = "echo 'Tearing down...'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr run te` - should be ambiguous (test, teardown)
@@ -86,11 +87,11 @@ test "abbreviation: exact match takes precedence over prefix" {
         \\[tasks.build]
         \\cmd = "echo 'Building...'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr run b` - should match exact task "b", not prefix-match "build"
@@ -117,11 +118,11 @@ test "abbreviation: no prefix match falls back to fuzzy suggestion" {
         \\[tasks.test]
         \\cmd = "echo 'Testing...'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr run tset` - no prefix match, should suggest "test" via fuzzy
@@ -154,11 +155,11 @@ test "abbreviation: single-letter prefix with many tasks" {
         \\[tasks.clean]
         \\cmd = "echo 'clean'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr run a` - should match "analyze" (unique prefix)
@@ -192,11 +193,11 @@ test "abbreviation: list shows unique prefix hints" {
         \\[tasks.test]
         \\cmd = "echo 'test'"
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr list` - should show unique prefix hints
@@ -229,11 +230,11 @@ test "abbreviation: prefix with dependencies" {
         \\cmd = "echo 'Building...'"
         \\deps = ["clean"]
     ;
-    const zr_file = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_file.close();
-    try zr_file.writeAll(zr_config);
+    const zr_file = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_file.close(io);
+    try zr_file.writeStreamingAll(io, zr_config);
 
-    const tmp_path = try tmp_dir.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run `zr run b` - should match "build" and run its dependency "clean"

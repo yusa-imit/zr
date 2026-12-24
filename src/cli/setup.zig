@@ -1,9 +1,11 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const config_mod = @import("../config/loader.zig");
 const toolchain = @import("../toolchain/installer.zig");
 const run = @import("run.zig");
 
 pub fn cmdSetup(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -28,7 +30,7 @@ pub fn cmdSetup(
     // Step 1: Load config
     try w.print("\n🔧 Starting project setup...\n\n", .{});
 
-    const cwd_path = std.fs.cwd().realpathAlloc(allocator, ".") catch |err| {
+    const cwd_path = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch |err| {
         try ew.print(" ✗ Failed to get current directory: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -36,7 +38,7 @@ pub fn cmdSetup(
 
     try w.print(" → Loading configuration...\n", .{});
 
-    const cfg = config_mod.loadFromFile(allocator, "zr.toml") catch |err| {
+    const cfg = config_mod.loadFromFile(io, allocator, "zr.toml") catch |err| {
         try ew.print(" ✗ Failed to load zr.toml: {s}\n", .{@errorName(err)});
         try ew.print("\n   Hint: Run `zr init` to create a starter config.\n", .{});
         return 1;
@@ -53,7 +55,7 @@ pub fn cmdSetup(
         try w.print(" → Installing toolchains...\n", .{});
 
         for (cfg.toolchains.tools) |tool_spec| {
-            const is_installed = try toolchain.isInstalled(allocator, tool_spec.kind, tool_spec.version);
+            const is_installed = try toolchain.isInstalled(io, allocator, tool_spec.kind, tool_spec.version);
 
             if (is_installed) {
                 try w.print("   ✓ {s}@{} already installed\n", .{
@@ -66,7 +68,7 @@ pub fn cmdSetup(
                     tool_spec.version,
                 });
 
-                toolchain.install(allocator, tool_spec.kind, tool_spec.version) catch |err| {
+                toolchain.install(io, allocator, tool_spec.kind, tool_spec.version) catch |err| {
                     try ew.print("   ✗ Failed to install {s}@{}: {s}\n", .{
                         @tagName(tool_spec.kind),
                         tool_spec.version,
@@ -107,6 +109,7 @@ pub fn cmdSetup(
         var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
         defer empty_cli_env.deinit();
         const exit_code = try run.cmdRun(
+            io,
             allocator,
             task_name,
             null, // profile_name
@@ -162,19 +165,20 @@ pub fn cmdSetup(
 
 // Tests
 test "setup command basic validation" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     // Create null file writers to discard output
-    const null_file = try std.fs.openFileAbsolute("/dev/null", .{ .mode = .write_only });
-    defer null_file.close();
+    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
+    defer null_file.close(io);
 
     var buf: [4096]u8 = undefined;
-    var writer = null_file.writer(&buf);
+    var writer = null_file.writer(io, &buf);
     var err_buf: [1024]u8 = undefined;
-    var err_writer = null_file.writer(&err_buf);
+    var err_writer = null_file.writer(io, &err_buf);
 
     // Call setup with no args - should work without crashing
-    const result = cmdSetup(allocator, &[_][]const u8{}, &writer.interface, &err_writer.interface, false) catch |err| {
+    const result = cmdSetup(io, allocator, &[_][]const u8{}, &writer.interface, &err_writer.interface, false) catch |err| {
         // Expected to fail if no zr.toml exists in current directory
         try std.testing.expect(err == error.FileNotFound or err == error.AccessDenied);
         return;

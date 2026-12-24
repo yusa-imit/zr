@@ -30,7 +30,8 @@ fn addTidyStep(b: *std.Build) *std.Build.Step.Run {
         }),
     });
     const run_tidy = b.addRunArtifact(tidy_exe);
-    run_tidy.addArgs(&.{ "--root", b.pathFromRoot(".") });
+    run_tidy.addArg("--root");
+    run_tidy.addDirectoryArg2(b.path("."), .{ .make_absolute = true });
 
     const tidy_step = b.step("tidy", "Run the tidy lint on its own");
     tidy_step.dependOn(&run_tidy.step);
@@ -75,7 +76,7 @@ pub fn build(b: *std.Build) void {
     // Strip debug symbols in release builds for smaller binary size
     // Only keep symbols in Debug mode for easier debugging
     exe.root_module.strip = switch (optimize) {
-        .Debug => false,
+        .debug => false,
         else => true,
     };
 
@@ -84,9 +85,7 @@ pub fn build(b: *std.Build) void {
     const run_cmd = b.addRunArtifact(exe);
     run_cmd.step.dependOn(b.getInstallStep());
 
-    if (b.args) |args| {
-        run_cmd.addArgs(args);
-    }
+    run_cmd.addPassthruArgs();
 
     const run_step = b.step("run", "Run the app");
     run_step.dependOn(&run_cmd.step);
@@ -171,7 +170,7 @@ pub fn build(b: *std.Build) void {
         .root_module = b.createModule(.{
             .root_source_file = b.path("src/main.zig"),
             .target = target,
-            .optimize = .ReleaseSmall,
+            .optimize = .small,
             .link_libc = if (target.result.os.tag != .windows) true else null,
         }),
     });

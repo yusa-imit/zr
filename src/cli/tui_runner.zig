@@ -4,6 +4,8 @@
 /// for structured rendering. Status icons and log display are composed
 /// into a cell buffer and flushed to the writer with color.Code ANSI codes.
 const std = @import("std");
+const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const color = @import("../output/color.zig");
 const sailor = @import("sailor");
@@ -57,7 +59,7 @@ pub const TaskState = struct {
     }
 
     /// Append a log line; if buffer exceeds MAX_LOG_LINES, discard oldest.
-    pub fn appendLog(self: *TaskState, text: []const u8, is_stderr: bool) !void {
+    pub fn appendLog(self: *TaskState, io: std.Io, text: []const u8, is_stderr: bool) !void {
         const owned = try self.allocator.dupe(u8, text);
         errdefer self.allocator.free(owned);
 
@@ -66,7 +68,7 @@ pub const TaskState = struct {
             self.allocator.free(old.message);
         }
 
-        const timestamp_ms: u64 = @intCast(std.time.milliTimestamp());
+        const timestamp_ms: u64 = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds());
         try self.logs.append(self.allocator, .{
             .timestamp_ms = timestamp_ms,
             .level = if (is_stderr) .err else .info,
@@ -81,21 +83,21 @@ pub const TuiRunner = struct {
     tasks: std.ArrayListUnmanaged(TaskState),
     selected_task: usize,
     scroll_offset: usize,
-    mutex: std.Thread.Mutex,
+    mutex: std.Io.Mutex,
     should_quit: std.atomic.Value(bool),
     profiler: ?TuiProfiler,
 
-    pub fn init(allocator: std.mem.Allocator) TuiRunner {
-        const enable_profiling = std.process.hasEnvVarConstant("ZR_PROFILE");
+    pub fn init(io: std.Io, allocator: std.mem.Allocator) TuiRunner {
+        const enable_profiling = environ.has("ZR_PROFILE");
         return .{
             .allocator = allocator,
             .tasks = .empty,
             .selected_task = 0,
             .scroll_offset = 0,
-            .mutex = .{},
+            .mutex = .init,
             .should_quit = std.atomic.Value(bool).init(false),
             .profiler = if (enable_profiling)
-                TuiProfiler.init(allocator) catch null
+                TuiProfiler.init(io, allocator) catch null
             else
                 null,
         };
@@ -112,18 +114,18 @@ pub const TuiRunner = struct {
     }
 
     /// Add a task to the runner.
-    pub fn addTask(self: *TuiRunner, name: []const u8) !void {
-        self.mutex.lock();
-        defer self.mutex.unlock();
+    pub fn addTask(self: *TuiRunner, io: std.Io, name: []const u8) !void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
 
         const task = TaskState.init(self.allocator, name);
         try self.tasks.append(self.allocator, task);
     }
 
     /// Update task status (thread-safe).
-    pub fn setTaskStatus(self: *TuiRunner, name: []const u8, status: TaskStatus) void {
-        self.mutex.lock();
-        defer self.mutex.unlock();
+    pub fn setTaskStatus(self: *TuiRunner, io: std.Io, name: []const u8, status: TaskStatus) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
 
         for (self.tasks.items) |*task| {
             if (std.mem.eql(u8, task.name, name)) {
@@ -134,22 +136,34 @@ pub const TuiRunner = struct {
     }
 
     /// Append a log line to a task (thread-safe).
-    pub fn appendTaskLog(self: *TuiRunner, name: []const u8, text: []const u8, is_stderr: bool) !void {
-        self.mutex.lock();
-        defer self.mutex.unlock();
+    pub fn appendTaskLog(
+        self: *TuiRunner,
+        io: std.Io,
+        name: []const u8,
+        text: []const u8,
+        is_stderr: bool,
+    ) !void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
 
         for (self.tasks.items) |*task| {
             if (std.mem.eql(u8, task.name, name)) {
-                try task.appendLog(text, is_stderr);
+                try task.appendLog(io, text, is_stderr);
                 return;
             }
         }
     }
 
     /// Mark task as complete with exit code and duration.
-    pub fn completeTask(self: *TuiRunner, name: []const u8, exit_code: u8, duration_ms: u64) void {
-        self.mutex.lock();
-        defer self.mutex.unlock();
+    pub fn completeTask(
+        self: *TuiRunner,
+        io: std.Io,
+        name: []const u8,
+        exit_code: u8,
+        duration_ms: u64,
+    ) void {
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
 
         for (self.tasks.items) |*task| {
             if (std.mem.eql(u8, task.name, name)) {
@@ -178,7 +192,13 @@ pub const TuiRunner = struct {
     }
 
     /// Render the TUI screen to the writer using sailor.tui widgets.
-    pub fn render(self: *TuiRunner, w: anytype, use_color: bool, terminal_height: usize) !void {
+    pub fn render(
+        self: *TuiRunner,
+        io: std.Io,
+        w: anytype,
+        use_color: bool,
+        terminal_height: usize,
+    ) !void {
         if (self.profiler) |*p| {
             try p.beginScope("render_frame");
         }
@@ -186,8 +206,8 @@ pub const TuiRunner = struct {
             p.endScope() catch {};
         };
 
-        self.mutex.lock();
-        defer self.mutex.unlock();
+        self.mutex.lockUncancelable(io);
+        defer self.mutex.unlock(io);
 
         const screen_width: u16 = 80;
         const screen_height: u16 = @intCast(@min(terminal_height, 50));
@@ -371,7 +391,7 @@ pub const TuiRunner = struct {
 fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
     if (comptime !IS_POSIX) return;
 
-    const stdin = std.fs.File.stdin();
+    const stdin = std.Io.File.stdin();
     const original = try std.posix.tcgetattr(stdin.handle);
     var raw = original;
 
@@ -381,8 +401,8 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
     raw.lflag.IEXTEN = false;
     raw.iflag.IXON = false;
     raw.iflag.ICRNL = false;
-    raw.cc[@intFromEnum(std.posix.V.MIN)] = 1;
-    raw.cc[@intFromEnum(std.posix.V.TIME)] = 0;
+    raw.cc[@backingInt(std.posix.V.MIN)] = 1;
+    raw.cc[@backingInt(std.posix.V.TIME)] = 0;
 
     try std.posix.tcsetattr(stdin.handle, .NOW, raw);
     return original;
@@ -390,31 +410,33 @@ fn enterRawMode() !if (IS_POSIX) std.posix.termios else void {
 
 fn leaveRawMode(original: if (IS_POSIX) std.posix.termios else void) void {
     if (comptime !IS_POSIX) return;
-    std.posix.tcsetattr(std.fs.File.stdin().handle, .NOW, original) catch {};
+    std.posix.tcsetattr(std.Io.File.stdin().handle, .NOW, original) catch {};
 }
 
-fn readByte() ?u8 {
-    const stdin = std.fs.File.stdin();
+fn readByte(io: std.Io) ?u8 {
+    const stdin = std.Io.File.stdin();
     var b: [1]u8 = undefined;
-    const n = stdin.read(&b) catch return null;
+    const n = fs_util.read(io, stdin, &b) catch return null;
     if (n == 0) return null;
     return b[0];
 }
 
 /// Background thread that handles keyboard input for the TUI.
-fn inputThread(runner: *TuiRunner) void {
+fn inputThread(io: std.Io, runner: *TuiRunner) void {
     if (comptime !IS_POSIX) return;
 
     const original = enterRawMode() catch return;
     defer leaveRawMode(original);
 
     // Enable mouse tracking
-    const stdout = std.io.getStdOut().writer();
+    // Unbuffered: the terminal has to see each sequence when it is written.
+    var stdout_writer = std.Io.File.stdout().writerStreaming(io, &.{});
+    const stdout = &stdout_writer.interface;
     tui_mouse.enableMouseTracking(stdout, .drag) catch {};
     defer tui_mouse.disableMouseTracking(stdout) catch {};
 
     while (!runner.should_quit.load(.seq_cst)) {
-        const byte = readByte() orelse break;
+        const byte = readByte(io) orelse break;
 
         switch (byte) {
             'q', 'Q' => {
@@ -423,8 +445,8 @@ fn inputThread(runner: *TuiRunner) void {
             },
 
             'k', 'j' => {
-                runner.mutex.lock();
-                defer runner.mutex.unlock();
+                runner.mutex.lockUncancelable(io);
+                defer runner.mutex.unlock(io);
 
                 if (byte == 'k' and runner.selected_task > 0) {
                     runner.selected_task -= 1;
@@ -436,9 +458,9 @@ fn inputThread(runner: *TuiRunner) void {
             },
 
             0x1b => {
-                const b2 = readByte() orelse continue;
+                const b2 = readByte(io) orelse continue;
                 if (b2 == '[') {
-                    const b3 = readByte() orelse continue;
+                    const b3 = readByte(io) orelse continue;
 
                     // Check for mouse event (SGR format: ESC [ <...)
                     if (b3 == '<') {
@@ -448,7 +470,7 @@ fn inputThread(runner: *TuiRunner) void {
                         var seq_len: usize = 1;
 
                         while (seq_len < seq_buf.len) {
-                            const next = readByte() orelse break;
+                            const next = readByte(io) orelse break;
                             seq_buf[seq_len] = next;
                             seq_len += 1;
 
@@ -456,8 +478,8 @@ fn inputThread(runner: *TuiRunner) void {
                             if (next == 'M' or next == 'm') {
                                 const mouse_event = sailor.tui.mouse.parseSGR(seq_buf[0..seq_len]);
                                 if (mouse_event) |evt| {
-                                    runner.mutex.lock();
-                                    defer runner.mutex.unlock();
+                                    runner.mutex.lockUncancelable(io);
+                                    defer runner.mutex.unlock(io);
 
                                     // Handle mouse click in task list area
                                     // Task list starts at y=2 (after header), ends before log area
@@ -491,25 +513,25 @@ fn inputThread(runner: *TuiRunner) void {
 
                     switch (b3) {
                         'A' => {
-                            runner.mutex.lock();
-                            defer runner.mutex.unlock();
+                            runner.mutex.lockUncancelable(io);
+                            defer runner.mutex.unlock(io);
                             if (runner.selected_task > 0) {
                                 runner.selected_task -= 1;
                                 runner.scroll_offset = 0;
                             }
                         },
                         'B' => {
-                            runner.mutex.lock();
-                            defer runner.mutex.unlock();
+                            runner.mutex.lockUncancelable(io);
+                            defer runner.mutex.unlock(io);
                             if (runner.selected_task + 1 < runner.tasks.items.len) {
                                 runner.selected_task += 1;
                                 runner.scroll_offset = 0;
                             }
                         },
                         '5' => {
-                            _ = readByte();
-                            runner.mutex.lock();
-                            defer runner.mutex.unlock();
+                            _ = readByte(io);
+                            runner.mutex.lockUncancelable(io);
+                            defer runner.mutex.unlock(io);
                             if (runner.scroll_offset >= 10) {
                                 runner.scroll_offset -= 10;
                             } else {
@@ -517,9 +539,9 @@ fn inputThread(runner: *TuiRunner) void {
                             }
                         },
                         '6' => {
-                            _ = readByte();
-                            runner.mutex.lock();
-                            defer runner.mutex.unlock();
+                            _ = readByte(io);
+                            runner.mutex.lockUncancelable(io);
+                            defer runner.mutex.unlock(io);
                             runner.scroll_offset += 10;
                         },
                         else => {},
@@ -533,20 +555,20 @@ fn inputThread(runner: *TuiRunner) void {
 }
 
 /// Start the TUI runner with background input handling.
-pub fn start(allocator: std.mem.Allocator) !*TuiRunner {
+pub fn start(io: std.Io, allocator: std.mem.Allocator) !*TuiRunner {
     const runner = try allocator.create(TuiRunner);
-    runner.* = TuiRunner.init(allocator);
+    runner.* = TuiRunner.init(io, allocator);
 
-    const thread = try std.Thread.spawn(.{}, inputThread, .{runner});
+    const thread = try std.Thread.spawn(.{}, inputThread, .{ io, runner });
     thread.detach();
 
     return runner;
 }
 
 /// Stop the TUI runner and clean up.
-pub fn stop(runner: *TuiRunner, allocator: std.mem.Allocator) void {
+pub fn stop(io: std.Io, runner: *TuiRunner, allocator: std.mem.Allocator) void {
     runner.should_quit.store(true, .seq_cst);
-    std.Thread.sleep(100 * std.time.ns_per_ms);
+    io.sleep(.fromNanoseconds(100 * std.time.ns_per_ms), .awake) catch return;
     runner.deinit();
     allocator.destroy(runner);
 }
@@ -556,9 +578,10 @@ pub fn stop(runner: *TuiRunner, allocator: std.mem.Allocator) void {
 // ---------------------------------------------------------------------------
 
 test "TuiRunner: init and deinit" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     try std.testing.expectEqual(@as(usize, 0), runner.tasks.items.len);
@@ -566,33 +589,35 @@ test "TuiRunner: init and deinit" {
 }
 
 test "TuiRunner: add task and update status" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
-    try runner.addTask("build");
-    try runner.addTask("test");
+    try runner.addTask(io, "build");
+    try runner.addTask(io, "test");
 
     try std.testing.expectEqual(@as(usize, 2), runner.tasks.items.len);
 
-    runner.setTaskStatus("build", .running);
+    runner.setTaskStatus(io, "build", .running);
     try std.testing.expectEqual(TaskStatus.running, runner.tasks.items[0].status);
 
-    runner.completeTask("build", 0, 123);
+    runner.completeTask(io, "build", 0, 123);
     try std.testing.expectEqual(TaskStatus.success, runner.tasks.items[0].status);
     try std.testing.expectEqual(@as(u64, 123), runner.tasks.items[0].duration_ms);
 }
 
 test "TuiRunner: append logs" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
-    try runner.addTask("compile");
-    try runner.appendTaskLog("compile", "Building src/main.zig", false);
-    try runner.appendTaskLog("compile", "Error: undefined symbol", true);
+    try runner.addTask(io, "compile");
+    try runner.appendTaskLog(io, "compile", "Building src/main.zig", false);
+    try runner.appendTaskLog(io, "compile", "Error: undefined symbol", true);
 
     try std.testing.expectEqual(@as(usize, 2), runner.tasks.items[0].logs.items.len);
     try std.testing.expect(std.mem.eql(u8, "Building src/main.zig", runner.tasks.items[0].logs.items[0].message));
@@ -600,16 +625,17 @@ test "TuiRunner: append logs" {
 }
 
 test "TuiRunner: LogEntry has timestamp and correct level" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
-    try runner.addTask("svc");
-    const before_ms: u64 = @intCast(std.time.milliTimestamp());
-    try runner.appendTaskLog("svc", "started", false);
-    try runner.appendTaskLog("svc", "fatal error", true);
-    const after_ms: u64 = @intCast(std.time.milliTimestamp());
+    try runner.addTask(io, "svc");
+    const before_ms: u64 = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds());
+    try runner.appendTaskLog(io, "svc", "started", false);
+    try runner.appendTaskLog(io, "svc", "fatal error", true);
+    const after_ms: u64 = @intCast(std.Io.Timestamp.now(io, .real).toMilliseconds());
 
     const stdout_entry = runner.tasks.items[0].logs.items[0];
     const stderr_entry = runner.tasks.items[0].logs.items[1];
@@ -622,107 +648,112 @@ test "TuiRunner: LogEntry has timestamp and correct level" {
 }
 
 test "TuiRunner: render output includes log level tags" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
-    try runner.addTask("deploy");
-    try runner.appendTaskLog("deploy", "starting", false);
-    try runner.appendTaskLog("deploy", "fatal crash", true);
+    try runner.addTask(io, "deploy");
+    try runner.appendTaskLog(io, "deploy", "starting", false);
+    try runner.appendTaskLog(io, "deploy", "fatal crash", true);
 
     var out_buf: [16384]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var w = fbs.writer();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const w = &fbs;
 
-    try runner.render(&w, false, 24);
+    try runner.render(io, w, false, 24);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     // LogViewer shows level tags — stdout lines get [INFO], stderr gets [ERR]
     try std.testing.expect(std.mem.indexOf(u8, output, "[INFO]") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "[ERR]") != null);
 }
 
 test "TuiRunner: scroll_offset past end does not blank the log pane" {
+    const io = std.testing.io;
     // Regression test: over-scrolling must clamp to last visible entry.
     // Before the fix, setting scroll_offset beyond log_count caused an empty pane.
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
-    try runner.addTask("svc");
-    try runner.appendTaskLog("svc", "line one", false);
-    try runner.appendTaskLog("svc", "line two", false);
+    try runner.addTask(io, "svc");
+    try runner.appendTaskLog(io, "svc", "line one", false);
+    try runner.appendTaskLog(io, "svc", "line two", false);
 
     // Scroll far past the end of the 2-entry log
     runner.scroll_offset = 9999;
 
     var out_buf: [16384]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var w = fbs.writer();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const w = &fbs;
 
-    try runner.render(&w, false, 24);
+    try runner.render(io, w, false, 24);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     // Both lines must still appear (clamped scroll_offset = 0)
     try std.testing.expect(std.mem.indexOf(u8, output, "line one") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "line two") != null);
 }
 
 test "TuiRunner: log buffer limit" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
-    try runner.addTask("spam");
+    try runner.addTask(io, "spam");
 
     var i: usize = 0;
     while (i < MAX_LOG_LINES + 100) : (i += 1) {
         const line = try std.fmt.allocPrint(allocator, "Line {d}", .{i});
         defer allocator.free(line);
-        try runner.appendTaskLog("spam", line, false);
+        try runner.appendTaskLog(io, "spam", line, false);
     }
 
     try std.testing.expectEqual(@as(usize, MAX_LOG_LINES), runner.tasks.items[0].logs.items.len);
 }
 
 test "TuiRunner: render with no tasks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     var out_buf: [16384]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var w = fbs.writer();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const w = &fbs;
 
-    try runner.render(&w, false, 24);
+    try runner.render(io, w, false, 24);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "zr Live Execution") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "(no tasks)") != null);
 }
 
 test "TuiRunner: render with tasks" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
-    try runner.addTask("build");
-    try runner.addTask("test");
-    runner.setTaskStatus("build", .running);
-    try runner.appendTaskLog("build", "Compiling...", false);
+    try runner.addTask(io, "build");
+    try runner.addTask(io, "test");
+    runner.setTaskStatus(io, "build", .running);
+    try runner.appendTaskLog(io, "build", "Compiling...", false);
 
     var out_buf: [16384]u8 = undefined;
-    var fbs = std.io.fixedBufferStream(&out_buf);
-    var w = fbs.writer();
+    var fbs: std.Io.Writer = .fixed(&out_buf);
+    const w = &fbs;
 
-    try runner.render(&w, false, 24);
+    try runner.render(io, w, false, 24);
 
-    const output = fbs.getWritten();
+    const output = fbs.buffered();
     try std.testing.expect(std.mem.indexOf(u8, output, "build") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "test") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "Compiling...") != null);
@@ -733,9 +764,10 @@ test "TuiRunner: render with tasks" {
 const MockTerminal = stui.test_utils.MockTerminal;
 
 test "TuiRunner: MockTerminal snapshot - empty runner" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
     var mock = try MockTerminal.init(allocator, 80, 24);
@@ -771,14 +803,15 @@ test "TuiRunner: MockTerminal snapshot - empty runner" {
 }
 
 test "TuiRunner: MockTerminal snapshot - single running task" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
-    try runner.addTask("build");
-    runner.setTaskStatus("build", .running);
-    try runner.appendTaskLog("build", "Compiling src/main.zig", false);
+    try runner.addTask(io, "build");
+    runner.setTaskStatus(io, "build", .running);
+    try runner.appendTaskLog(io, "build", "Compiling src/main.zig", false);
 
     var mock = try MockTerminal.init(allocator, 80, 24);
     defer mock.deinit();
@@ -812,17 +845,18 @@ test "TuiRunner: MockTerminal snapshot - single running task" {
 }
 
 test "TuiRunner: MockTerminal snapshot - multiple tasks with different states" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
-    var runner = TuiRunner.init(allocator);
+    var runner = TuiRunner.init(io, allocator);
     defer runner.deinit();
 
-    try runner.addTask("lint");
-    try runner.addTask("build");
-    try runner.addTask("test");
+    try runner.addTask(io, "lint");
+    try runner.addTask(io, "build");
+    try runner.addTask(io, "test");
 
-    runner.completeTask("lint", 0, 100);
-    runner.setTaskStatus("build", .running);
+    runner.completeTask(io, "lint", 0, 100);
+    runner.setTaskStatus(io, "build", .running);
     // test is pending
 
     var mock = try MockTerminal.init(allocator, 80, 24);

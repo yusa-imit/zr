@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 
@@ -9,7 +10,7 @@ test "zr ci list shows all available GitHub Actions templates" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "list" }, tmp_path);
@@ -33,7 +34,7 @@ test "zr ci list output is properly formatted" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "list" }, tmp_path);
@@ -55,7 +56,7 @@ test "zr ci generate with explicit platform creates valid YAML structure" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions" }, tmp_path);
@@ -64,7 +65,12 @@ test "zr ci generate with explicit platform creates valid YAML structure" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify file was created
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-ci.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-ci.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify YAML structure
@@ -80,7 +86,7 @@ test "zr ci generate basic template contains zr install and zr run commands" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions" }, tmp_path);
@@ -88,7 +94,12 @@ test "zr ci generate basic template contains zr install and zr run commands" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-ci.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-ci.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify zr install command
@@ -106,7 +117,7 @@ test "zr ci generate default template is basic CI" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Generate with only platform, should default to basic
@@ -116,7 +127,12 @@ test "zr ci generate default template is basic CI" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify basic CI file (not monorepo)
-    const file_content = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-ci.yml", 16 * 1024);
+    const file_content = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-ci.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(file_content);
 
     // Basic CI should not have matrix strategy (monorepo feature)
@@ -134,7 +150,7 @@ test "zr ci generate monorepo template includes affected detection" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions", "--type=monorepo" }, tmp_path);
@@ -142,7 +158,12 @@ test "zr ci generate monorepo template includes affected detection" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-monorepo.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-monorepo.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify monorepo-specific features
@@ -156,7 +177,7 @@ test "zr ci generate monorepo template includes caching" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions", "--type=monorepo" }, tmp_path);
@@ -164,7 +185,12 @@ test "zr ci generate monorepo template includes caching" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-monorepo.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-monorepo.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify cache configuration
@@ -178,7 +204,7 @@ test "zr ci generate monorepo template uses matrix strategy for projects" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions", "--type=monorepo" }, tmp_path);
@@ -186,7 +212,12 @@ test "zr ci generate monorepo template uses matrix strategy for projects" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-monorepo.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-monorepo.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify matrix includes projects variable
@@ -201,7 +232,7 @@ test "zr ci generate release template includes publish and release steps" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions", "--type=release" }, tmp_path);
@@ -209,7 +240,12 @@ test "zr ci generate release template includes publish and release steps" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-release.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-release.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify release-specific features
@@ -223,7 +259,7 @@ test "zr ci generate release template triggers on version tags" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions", "--type=release" }, tmp_path);
@@ -231,7 +267,12 @@ test "zr ci generate release template triggers on version tags" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-release.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-release.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify release triggered on tags
@@ -244,7 +285,7 @@ test "zr ci generate release template includes GITHUB_TOKEN secret" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions", "--type=release" }, tmp_path);
@@ -252,7 +293,12 @@ test "zr ci generate release template includes GITHUB_TOKEN secret" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-release.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(
+        io,
+        ".github/workflows/zr-release.yml",
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(generated_file);
 
     // Verify GitHub token usage
@@ -267,7 +313,7 @@ test "zr ci generate substitutes DEFAULT_BRANCH variable with default value" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions" }, tmp_path);
@@ -275,7 +321,7 @@ test "zr ci generate substitutes DEFAULT_BRANCH variable with default value" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-ci.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-ci.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify ${DEFAULT_BRANCH} was substituted (should be "main" by default)
@@ -288,7 +334,7 @@ test "zr ci generate substitutes RUNNER variable with default value" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions" }, tmp_path);
@@ -296,7 +342,7 @@ test "zr ci generate substitutes RUNNER variable with default value" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-ci.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-ci.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify ${RUNNER} was substituted (should be "ubuntu-latest" by default)
@@ -309,7 +355,7 @@ test "zr ci generate substitutes BUILD_TASK and TEST_TASK variables" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions" }, tmp_path);
@@ -317,7 +363,7 @@ test "zr ci generate substitutes BUILD_TASK and TEST_TASK variables" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-ci.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-ci.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify task variables were substituted (defaults: build, test)
@@ -332,7 +378,7 @@ test "zr ci generate release template substitutes PUBLISH_TASK and ARTIFACTS_PAT
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions", "--type=release" }, tmp_path);
@@ -340,7 +386,7 @@ test "zr ci generate release template substitutes PUBLISH_TASK and ARTIFACTS_PAT
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".github/workflows/zr-release.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".github/workflows/zr-release.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify release-specific variables were substituted
@@ -358,9 +404,9 @@ test "zr ci generate auto-detects GitHub Actions platform when .github/workflows
     defer tmp.cleanup();
 
     // Create .github/workflows directory
-    try tmp.dir.makePath(".github/workflows");
+    try tmp.dir.createDirPath(io, ".github/workflows");
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Generate without explicit platform (should auto-detect GitHub Actions)
@@ -376,7 +422,7 @@ test "zr ci generate auto-detects GitHub Actions platform when .github/workflows
         std.mem.indexOf(u8, output, "Generated") != null);
 
     // Verify file was created with correct extension
-    _ = tmp.dir.openDir(".github/workflows", .{}) catch {
+    _ = tmp.dir.openDir(io, ".github/workflows", .{}) catch {
         return error.TestUnexpectedResult;
     };
 }
@@ -386,7 +432,7 @@ test "zr ci generate fails with clear error when platform cannot be detected" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Generate without explicit platform and no CI config files (should fail)
@@ -409,7 +455,7 @@ test "zr ci generate fails with invalid template type" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions", "--type=invalid-type" }, tmp_path);
@@ -428,7 +474,7 @@ test "zr ci generate fails with invalid platform" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=unsupported-platform" }, tmp_path);
@@ -446,7 +492,7 @@ test "zr ci generate error message suggests valid platforms" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=invalid" }, tmp_path);
@@ -468,7 +514,7 @@ test "zr ci generate creates nested directories for output file" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions" }, tmp_path);
@@ -477,7 +523,7 @@ test "zr ci generate creates nested directories for output file" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify .github/workflows directory was created
-    _ = tmp.dir.openDir(".github/workflows", .{}) catch {
+    _ = tmp.dir.openDir(io, ".github/workflows", .{}) catch {
         return error.TestUnexpectedResult;
     };
 }
@@ -487,7 +533,7 @@ test "zr ci generate with custom output path respects output flag" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const custom_output = "custom-ci.yml";
@@ -497,7 +543,12 @@ test "zr ci generate with custom output path respects output flag" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify file was created at custom path
-    const custom_file = try tmp.dir.readFileAlloc(allocator, custom_output, 16 * 1024);
+    const custom_file = try tmp.dir.readFileAlloc(
+        io,
+        custom_output,
+        allocator,
+        .limited(16 * 1024),
+    );
     defer allocator.free(custom_file);
 
     try std.testing.expect(custom_file.len > 0);
@@ -510,7 +561,7 @@ test "zr ci generate outputs success message with file path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions" }, tmp_path);
@@ -529,7 +580,7 @@ test "zr ci generate outputs template information in success message" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=github-actions", "--type=monorepo" }, tmp_path);
@@ -550,7 +601,7 @@ test "zr ci generate CircleCI basic template creates valid YAML" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=circleci" }, tmp_path);
@@ -559,7 +610,7 @@ test "zr ci generate CircleCI basic template creates valid YAML" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // Verify file was created
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".circleci/config.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".circleci/config.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify CircleCI-specific structure
@@ -574,7 +625,7 @@ test "zr ci generate CircleCI basic template includes zr installation" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=circleci" }, tmp_path);
@@ -582,7 +633,7 @@ test "zr ci generate CircleCI basic template includes zr installation" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".circleci/config.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".circleci/config.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify zr install command
@@ -596,7 +647,7 @@ test "zr ci generate CircleCI basic template uses executors" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=circleci" }, tmp_path);
@@ -604,7 +655,7 @@ test "zr ci generate CircleCI basic template uses executors" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".circleci/config.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".circleci/config.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify executor usage
@@ -618,7 +669,7 @@ test "zr ci generate CircleCI basic template includes caching" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=circleci" }, tmp_path);
@@ -626,7 +677,7 @@ test "zr ci generate CircleCI basic template includes caching" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".circleci/config.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".circleci/config.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify cache commands
@@ -640,7 +691,7 @@ test "zr ci generate CircleCI monorepo template uses parameterized jobs" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=circleci", "--type=monorepo" }, tmp_path);
@@ -648,7 +699,7 @@ test "zr ci generate CircleCI monorepo template uses parameterized jobs" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".circleci/config.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".circleci/config.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify parameterized jobs
@@ -662,7 +713,7 @@ test "zr ci generate CircleCI monorepo template includes affected detection" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=circleci", "--type=monorepo" }, tmp_path);
@@ -670,7 +721,7 @@ test "zr ci generate CircleCI monorepo template includes affected detection" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".circleci/config.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".circleci/config.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify affected detection job
@@ -683,7 +734,7 @@ test "zr ci generate CircleCI monorepo template uses workspace persistence" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=circleci", "--type=monorepo" }, tmp_path);
@@ -691,7 +742,7 @@ test "zr ci generate CircleCI monorepo template uses workspace persistence" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".circleci/config.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".circleci/config.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify workspace commands
@@ -704,7 +755,7 @@ test "zr ci generate CircleCI release template triggers on tags" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=circleci", "--type=release" }, tmp_path);
@@ -712,7 +763,7 @@ test "zr ci generate CircleCI release template triggers on tags" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".circleci/config.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".circleci/config.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify tag filtering
@@ -726,7 +777,7 @@ test "zr ci generate CircleCI release template includes publish job" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "generate", "--platform=circleci", "--type=release" }, tmp_path);
@@ -734,7 +785,7 @@ test "zr ci generate CircleCI release template includes publish job" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    const generated_file = try tmp.dir.readFileAlloc(allocator, ".circleci/config.yml", 16 * 1024);
+    const generated_file = try tmp.dir.readFileAlloc(io, ".circleci/config.yml", allocator, .limited(16 * 1024));
     defer allocator.free(generated_file);
 
     // Verify release jobs
@@ -748,7 +799,7 @@ test "zr ci list shows CircleCI templates" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "ci", "list" }, tmp_path);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -28,7 +29,7 @@ test "41: workflow runs workflow stages" {
     const config = try writeTmpConfig(allocator, tmp.dir, workflow_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "test" }, tmp_path);
@@ -64,7 +65,7 @@ test "127: workflow with approval field (non-interactive dry-run)" {
     const config = try writeTmpConfig(allocator, tmp.dir, workflow_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Use --dry-run to avoid interactive approval prompt
@@ -99,7 +100,7 @@ test "131: workflow with matrix, cache, and dependencies" {
     const config = try writeTmpConfig(allocator, tmp.dir, matrix_workflow_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
@@ -125,7 +126,7 @@ test "167: workflow with empty stages array" {
     const config = try writeTmpConfig(allocator, tmp.dir, empty_workflow_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "empty" }, tmp_path);
@@ -141,7 +142,7 @@ test "221: workflow with circular stage dependencies fails validation" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create workflow with circular dependency via on_failure
     const circular_toml =
@@ -163,9 +164,9 @@ test "221: workflow with circular stage dependencies fails validation" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(circular_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, circular_toml);
 
     // This should detect the circular dependency at runtime
     var result = try runZr(allocator, &.{ "workflow", "circular" }, tmp_path);
@@ -181,7 +182,7 @@ test "233: workflow with stage fail_fast stops on failure" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workflow_toml =
         \\[tasks.task1]
@@ -211,9 +212,9 @@ test "233: workflow with stage fail_fast stops on failure" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workflow_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workflow_toml);
 
     // Workflow should fail at stage 2 with fail_fast
     var result = try runZr(allocator, &.{ "workflow", "deploy" }, tmp_path);
@@ -227,7 +228,7 @@ test "242: workflow with ZR_APPROVE_ALL env var bypasses approval prompt" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workflow_toml =
         \\[workflows.deploy]
@@ -242,30 +243,35 @@ test "242: workflow with ZR_APPROVE_ALL env var bypasses approval prompt" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workflow_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workflow_toml);
 
     // Set ZR_APPROVE_ALL environment variable
-    const cwd = std.fs.cwd();
-    var zr_bin_path_buf: [512]u8 = undefined;
-    const zr_bin_path = try cwd.realpath("./zig-out/bin/zr", &zr_bin_path_buf);
+    const cwd = std.Io.Dir.cwd();
+    var zr_bin_path_buf: [std.fs.max_path_bytes]u8 = undefined;
+    const zr_bin_path = zr_bin_path_buf[0..try cwd.realPathFile(
+        io,
+        "./zig-out/bin/zr",
+        &zr_bin_path_buf,
+    )];
 
-    var child = std.process.Child.init(&.{ zr_bin_path, "workflow", "deploy" }, allocator);
-    child.cwd = tmp_path;
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Pipe;
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("ZR_APPROVE_ALL", "1");
-    child.env_map = &env_map;
 
-    try child.spawn();
-    const stdout = try child.stdout.?.readToEndAlloc(allocator, 1024 * 1024);
+    var child = try std.process.spawn(io, .{
+        .argv = &.{ zr_bin_path, "workflow", "deploy" },
+        .cwd = .{ .path = tmp_path },
+        .stdout = .pipe,
+        .stderr = .pipe,
+        .environ_map = &env_map,
+    });
+    const stdout = try helpers.readToEndAlloc(child.stdout.?, allocator, 1024 * 1024);
     defer allocator.free(stdout);
-    const stderr = try child.stderr.?.readToEndAlloc(allocator, 1024 * 1024);
+    const stderr = try helpers.readToEndAlloc(child.stderr.?, allocator, 1024 * 1024);
     defer allocator.free(stderr);
-    _ = try child.wait();
+    _ = try child.wait(io);
 
     // Should execute without prompting (or may not support env var yet)
     // Check that either stdout or stderr has content
@@ -278,7 +284,7 @@ test "259: workflow with approval = false skips interactive prompt" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workflow_toml =
         \\[tasks.build]
@@ -296,9 +302,9 @@ test "259: workflow with approval = false skips interactive prompt" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workflow_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workflow_toml);
 
     var result = try runZr(allocator, &.{ "workflow", "ci" }, tmp_path);
     defer result.deinit();
@@ -312,7 +318,7 @@ test "307: workflow with stage that has empty tasks array reports error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const empty_stage_toml =
         \\[tasks.build]
@@ -326,9 +332,9 @@ test "307: workflow with stage that has empty tasks array reports error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(empty_stage_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, empty_stage_toml);
 
     var result = try runZr(allocator, &.{ "workflow", "deploy" }, tmp_path);
     defer result.deinit();
@@ -343,7 +349,7 @@ test "317: workflow with --format=json outputs structured workflow data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const workflow_toml =
         \\[tasks.test]
@@ -361,9 +367,9 @@ test "317: workflow with --format=json outputs structured workflow data" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(workflow_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, workflow_toml);
 
     var result = try runZr(allocator, &.{ "workflow", "release", "--format=json", "--dry-run" }, tmp_path);
     defer result.deinit();
@@ -380,11 +386,11 @@ test "351: workflow command with no arguments shows appropriate error" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     var result = try runZr(allocator, &.{"workflow"}, tmp_path);
     defer result.deinit();
@@ -401,7 +407,7 @@ test "405: workflow with conditional stage execution based on previous stage suc
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const conditional_workflow_toml =
         \\[tasks.build]
@@ -429,9 +435,9 @@ test "405: workflow with conditional stage execution based on previous stage suc
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(conditional_workflow_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, conditional_workflow_toml);
 
     var result = try runZr(allocator, &.{ "workflow", "ci" }, tmp_path);
     defer result.deinit();
@@ -446,7 +452,7 @@ test "443: workflow with all stages having approval=false executes automatically
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const auto_workflow_toml =
         \\[tasks.build]
@@ -485,7 +491,7 @@ test "465: workflow with multiple stages executes sequentially" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const multi_stage_toml =
         \\[tasks.prepare]
@@ -513,9 +519,9 @@ test "465: workflow with multiple stages executes sequentially" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(multi_stage_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, multi_stage_toml);
 
     var result = try runZr(allocator, &.{ "workflow", "deploy" }, tmp_path);
     defer result.deinit();
@@ -530,7 +536,7 @@ test "502: workflow with single-stage workflow executes without multi-stage coor
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -544,9 +550,9 @@ test "502: workflow with single-stage workflow executes without multi-stage coor
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "workflow", "simple" }, tmp_path);
     defer result.deinit();
@@ -558,7 +564,7 @@ test "520: workflow with no stages defined returns error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -570,9 +576,9 @@ test "520: workflow with no stages defined returns error" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "workflow", "empty" }, tmp_path);
     defer result.deinit();
@@ -584,7 +590,7 @@ test "616: workflow with --format json outputs structured workflow execution dat
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -613,7 +619,7 @@ test "641: workflow with --verbose shows detailed stage execution" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -645,7 +651,7 @@ test "652: workflow with stage containing empty tasks array" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -680,7 +686,7 @@ test "677: workflow with --jobs flag limits parallel stage execution" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -717,7 +723,7 @@ test "687: workflow with single task and complex dependencies executes correctly
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -759,7 +765,7 @@ test "852: workflow with anonymous stages auto-generates stage names" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -799,7 +805,7 @@ test "853: workflow with mixed named and anonymous stages preserves all" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -843,7 +849,7 @@ test "854: example workflow with anonymous stages from docker-kubernetes" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Simplified version of docker-kubernetes example with anonymous stages
@@ -887,7 +893,7 @@ test "860: inline workflow stages syntax is supported" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Test that inline stages array syntax IS now supported by parser (fixed in v1.X)
@@ -923,7 +929,7 @@ test "861: task without cmd field is now recognized (v1.19.0 feature)" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Test that dependency-only tasks (without cmd) are now recognized
@@ -956,7 +962,7 @@ test "862: workaround for dependency-only task with echo command" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Test workaround: dependency-only task with dummy echo cmd
@@ -1010,7 +1016,7 @@ test "workflow with inline stages syntax" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "workflow", "pipeline" }, tmp_path);
@@ -1045,7 +1051,7 @@ test "cmd-less dependency-only task" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "all" }, tmp_path);
@@ -1079,7 +1085,7 @@ test "cmd-less task with deps_serial" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "run", "setup" }, tmp_path);
@@ -1114,7 +1120,7 @@ test "inline stages with all stage options" {
     const config_path = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config_path);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config_path, "workflow", "ci" }, tmp_path);
@@ -1130,7 +1136,7 @@ test "workflow --help: exits 0 and shows focused workflow usage" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "workflow", "--help" }, tmp_path);

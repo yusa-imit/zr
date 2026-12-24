@@ -46,7 +46,7 @@ test "conditional_deps_dryrun: condition met shows both tasks in plan" {
     defer allocator.free(config);
 
     // Set TARGET to 'production' → condition is met
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("TARGET", "production");
 
@@ -81,7 +81,7 @@ test "conditional_deps_dryrun: condition not met shows only target task" {
     defer allocator.free(config);
 
     // Set TARGET to 'dev' (not 'production') → condition is NOT met
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("TARGET", "dev");
 
@@ -186,7 +186,7 @@ test "conditional_deps_dryrun: multiple deps_if with some met some not" {
     defer allocator.free(config);
 
     // SKIP_LINT=true (condition NOT met), SKIP_TEST=false (condition met)
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("SKIP_LINT", "true");
     try env_map.put("SKIP_TEST", "false");
@@ -226,7 +226,7 @@ test "conditional_deps_dryrun: all conditional deps met shows all tasks" {
     defer allocator.free(config);
 
     // Both conditions met (neither SKIP var is 'true')
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("SKIP_LINT", "false");
     try env_map.put("SKIP_TEST", "false");
@@ -266,7 +266,7 @@ test "conditional_deps_dryrun: all conditional deps not met shows only target" {
     defer allocator.free(config);
 
     // Both conditions NOT met (both SKIP vars are 'true')
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("SKIP_LINT", "true");
     try env_map.put("SKIP_TEST", "true");
@@ -310,7 +310,7 @@ test "conditional_deps_dryrun: nested chain A->B->C with condition met" {
     defer allocator.free(config);
 
     // Condition met → A depends on B, B depends on C
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("ENV_MODE", "production");
 
@@ -349,7 +349,7 @@ test "conditional_deps_dryrun: nested chain A->B->C with condition not met" {
     defer allocator.free(config);
 
     // Condition NOT met → A does not depend on B (or C)
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("ENV_MODE", "dev");
 
@@ -394,7 +394,7 @@ test "conditional_deps_dryrun: diamond dependency with conditional middle branch
     defer allocator.free(config);
 
     // USE_C is 'false' → C's conditional dep on A is NOT met
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("USE_C", "false");
 
@@ -441,7 +441,7 @@ test "conditional_deps_dryrun: mix of deps and deps_if shows correct plan" {
     defer allocator.free(config);
 
     // Condition met → test should be included
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("SKIP_TEST", "false");
 
@@ -481,7 +481,7 @@ test "conditional_deps_dryrun: mix with conditional dep skipped shows regular de
     defer allocator.free(config);
 
     // Condition NOT met → test should be skipped
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("SKIP_TEST", "true");
 
@@ -530,7 +530,7 @@ test "conditional_deps_dryrun: complex mix with multiple regular and conditional
     defer allocator.free(config);
 
     // RUN_TESTS != 'false' (true), GEN_DOCS != 'true' (false)
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("RUN_TESTS", "true");
     try env_map.put("GEN_DOCS", "false");
@@ -597,7 +597,7 @@ test "conditional_deps_dryrun: complex boolean expression in condition" {
     defer allocator.free(config);
 
     // ENV_TYPE == 'prod' AND has_tag('docker') is TRUE
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("ENV_TYPE", "prod");
 

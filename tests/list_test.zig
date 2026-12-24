@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -54,7 +55,7 @@ test "51: list --tags filters by tags" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_config);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--tags=ci" }, tmp_path);
@@ -84,7 +85,7 @@ test "72: list with pattern filter" {
     const config = try writeTmpConfig(allocator, tmp.dir, multi_task_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "test" }, tmp_path);
@@ -101,7 +102,7 @@ test "78: list --tree with filtered pattern" {
     const config = try writeTmpConfig(allocator, tmp.dir, DEPS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "build", "--tree" }, tmp_path);
@@ -118,7 +119,7 @@ test "108: list with --tree and --format json combination" {
     const config = try writeTmpConfig(allocator, tmp.dir, DEPS_TOML);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--tree", "--format", "json" }, tmp_path);
@@ -150,7 +151,7 @@ test "121: list --tags with multiple tags filters correctly" {
     const config = try writeTmpConfig(allocator, tmp.dir, tags_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--tags=ci,build" }, tmp_path);
@@ -188,7 +189,7 @@ test "150: list command with multiple flag combinations" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_with_tags);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Test list with pattern and tags together
@@ -234,7 +235,7 @@ test "157: list with --format json and --tags filter" {
     const config = try writeTmpConfig(allocator, tmp.dir, tagged_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "--format", "json", "--tags=ci" }, tmp_path);
@@ -266,7 +267,7 @@ test "168: list with both --tree and pattern filter" {
     const config = try writeTmpConfig(allocator, tmp.dir, deps_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "build", "--tree" }, tmp_path);
@@ -283,12 +284,12 @@ test "199: list with --format and invalid value" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create basic config
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // Try list with invalid format
     var result = try runZr(allocator, &.{ "list", "--format", "invalid" }, tmp_path);
@@ -305,7 +306,7 @@ test "207: list with both --tags and pattern filters correctly" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const tagged_toml =
         \\[tasks.test-unit]
@@ -322,9 +323,9 @@ test "207: list with both --tags and pattern filters correctly" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(tagged_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, tagged_toml);
 
     // Filter by tag AND pattern
     var result = try runZr(allocator, &.{ "list", "test", "--tags", "unit" }, tmp_path);
@@ -342,7 +343,7 @@ test "218: list with multiple tasks shows all entries" {
     defer tmp_dir.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp_dir.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp_dir.dir.realPathFile(io, ".", &buf)];
 
     // Create config with multiple tasks
     const multi_toml =
@@ -357,9 +358,9 @@ test "218: list with multiple tasks shows all entries" {
         \\
     ;
 
-    const zr_toml = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(multi_toml);
+    const zr_toml = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, multi_toml);
 
     // List all tasks
     var result = try runZr(allocator, &.{"list"}, tmp_path);
@@ -376,7 +377,7 @@ test "225: list command with --format json and --tree flag combination" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     // Create tasks with dependencies
     const list_toml =
@@ -389,9 +390,9 @@ test "225: list command with --format json and --tree flag combination" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(list_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, list_toml);
 
     // List with both --format json and --tree should work (tree takes precedence)
     var result = try runZr(allocator, &.{ "list", "--tree", "--format", "json" }, tmp_path);
@@ -405,7 +406,7 @@ test "252: list with --format yaml outputs structured YAML data" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const simple_toml =
         \\[tasks.build]
@@ -418,9 +419,9 @@ test "252: list with --format yaml outputs structured YAML data" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(simple_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, simple_toml);
 
     var result = try runZr(allocator, &.{ "list", "--format", "yaml" }, tmp_path);
     defer result.deinit();
@@ -434,7 +435,7 @@ test "273: list with complex filters --tags=build,test --format=json --tree" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const tagged_toml =
         \\[tasks.build]
@@ -452,9 +453,9 @@ test "273: list with complex filters --tags=build,test --format=json --tree" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(tagged_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, tagged_toml);
 
     var result = try runZr(allocator, &.{ "list", "--tags=build,test", "--format=json", "--tree" }, tmp_path);
     defer result.deinit();
@@ -471,13 +472,13 @@ test "286: list with no tasks in config displays empty message" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const empty_toml = "# No tasks\n";
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(empty_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, empty_toml);
 
     var result = try runZr(allocator, &.{"list"}, tmp_path);
     defer result.deinit();
@@ -491,7 +492,7 @@ test "293: list with --format=yaml rejects unsupported format" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const yaml_test_toml =
         \\[tasks.build]
@@ -501,9 +502,9 @@ test "293: list with --format=yaml rejects unsupported format" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(yaml_test_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, yaml_test_toml);
 
     // "list" only supports text/json — yaml is not implemented and must error,
     // consistently whether passed as --format=yaml or --format yaml.
@@ -519,13 +520,13 @@ test "304: list with --format=json and no tasks shows empty list" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const empty_toml = "# No tasks defined\\n";
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(empty_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, empty_toml);
 
     var result = try runZr(allocator, &.{ "list", "--format=json" }, tmp_path);
     defer result.deinit();
@@ -541,7 +542,7 @@ test "322: list command with tasks that have no description shows clean output" 
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const no_desc_toml =
         \\[tasks.build]
@@ -555,9 +556,9 @@ test "322: list command with tasks that have no description shows clean output" 
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(no_desc_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, no_desc_toml);
 
     var result = try runZr(allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
@@ -573,7 +574,7 @@ test "333: list --tree with circular dependency produces output" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const circular_toml =
         \\[tasks.a]
@@ -590,9 +591,9 @@ test "333: list --tree with circular dependency produces output" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(circular_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, circular_toml);
 
     // list --tree with circular dependency - implementation may handle differently
     var result = try runZr(allocator, &.{ "list", "--tree" }, tmp_path);
@@ -608,7 +609,7 @@ test "344: list with --tags filtering by nonexistent tag shows empty result" {
     defer tmp_dir.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp_dir.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp_dir.dir.realPathFile(io, ".", &buf)];
 
     const tagged_toml =
         \\[tasks.frontend]
@@ -621,9 +622,9 @@ test "344: list with --tags filtering by nonexistent tag shows empty result" {
         \\
     ;
 
-    const zr_toml = try tmp_dir.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(tagged_toml);
+    const zr_toml = try tmp_dir.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, tagged_toml);
 
     var result = try runZr(allocator, &.{ "list", "--tags=nonexistent" }, tmp_path);
     defer result.deinit();
@@ -639,11 +640,11 @@ test "383: list command with --json and --tree flags combined" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(DEPS_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, DEPS_TOML);
 
     // Test combined flags (JSON and tree view)
     var result = try runZr(allocator, &.{ "list", "--format", "json", "--tree" }, tmp_path);
@@ -659,11 +660,11 @@ test "389: list with --format yaml outputs YAML structure" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(HELLO_TOML);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, HELLO_TOML);
 
     // List with YAML format
     var result = try runZr(allocator, &.{ "list", "--format", "yaml" }, tmp_path);
@@ -679,11 +680,11 @@ test "399: list with --tags filter and --tree combined on large task set" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo build"
         \\tags = ["backend", "production"]
@@ -728,7 +729,7 @@ test "409: list with --tags filter for nonexistent tag returns empty list" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const tagged_toml =
         \\[tasks.build]
@@ -741,9 +742,9 @@ test "409: list with --tags filter for nonexistent tag returns empty list" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(tagged_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, tagged_toml);
 
     var result = try runZr(allocator, &.{ "list", "--tags=deploy,release" }, tmp_path);
     defer result.deinit();
@@ -759,7 +760,7 @@ test "427: list with --tree flag on config with task referencing itself in deps 
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const self_ref_toml =
         \\[tasks.build]
@@ -784,7 +785,7 @@ test "442: list with --format=json and --quiet flag combined" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const tasks_toml =
         \\[tasks.build]
@@ -813,7 +814,7 @@ test "467: list with --format=yaml outputs YAML format" {
     defer tmp.cleanup();
 
     var buf: [256]u8 = undefined;
-    const tmp_path = try tmp.dir.realpath(".", &buf);
+    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const yaml_toml =
         \\[tasks.test]
@@ -822,9 +823,9 @@ test "467: list with --format=yaml outputs YAML format" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(yaml_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, yaml_toml);
 
     var result = try runZr(allocator, &.{ "list", "--format=yaml" }, tmp_path);
     defer result.deinit();
@@ -839,7 +840,7 @@ test "478: list with multiple --tags filters applies AND logic" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const multi_tag_toml =
@@ -857,9 +858,9 @@ test "478: list with multiple --tags filters applies AND logic" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(multi_tag_toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, multi_tag_toml);
 
     var result = try runZr(allocator, &.{ "list", "--tags=build,ci" }, tmp_path);
     defer result.deinit();
@@ -877,7 +878,7 @@ test "507: list with --format json produces parseable JSON output" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -891,9 +892,9 @@ test "507: list with --format json produces parseable JSON output" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "list", "--format", "json" }, tmp_path);
     defer result.deinit();
@@ -907,7 +908,7 @@ test "519: list with invalid --format shows error message" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -922,9 +923,9 @@ test "519: list with invalid --format shows error message" {
         \\
     ;
 
-    const zr_toml = try tmp.dir.createFile("zr.toml", .{});
-    defer zr_toml.close();
-    try zr_toml.writeAll(toml);
+    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer zr_toml.close(io);
+    try zr_toml.writeStreamingAll(io, toml);
 
     var result = try runZr(allocator, &.{ "list", "--format", "yaml" }, tmp_path);
     defer result.deinit();
@@ -938,7 +939,7 @@ test "553: list with --format json and no tasks shows empty array" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -960,7 +961,7 @@ test "559: list with --format text explicitly shows default text formatting" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -985,7 +986,7 @@ test "589: list with pattern filter containing special characters handles escapi
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1015,7 +1016,7 @@ test "684: list with --format json shows structured task data" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1047,7 +1048,7 @@ test "688: list with --tags requires all tags (AND logic)" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const toml =
@@ -1092,7 +1093,7 @@ test "710: list with missing closing bracket is lenient" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config =
@@ -1100,9 +1101,9 @@ test "710: list with missing closing bracket is lenient" {
         \\cmd = "echo test"
         \\
     ;
-    const config_file = try tmp.dir.createFile("zr.toml", .{});
-    defer config_file.close();
-    try config_file.writeAll(config);
+    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
+    defer config_file.close(io);
+    try config_file.writeStreamingAll(io, config);
 
     var result = try runZr(allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
@@ -1117,7 +1118,7 @@ test "9999: list --status shows task up-to-date indicators" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const status_toml =
@@ -1135,8 +1136,8 @@ test "9999: list --status shows task up-to-date indicators" {
     defer allocator.free(config);
 
     // Create source file
-    const src_dir = try tmp.dir.makeOpenPath("src", .{});
-    try src_dir.writeFile(.{ .sub_path = "main.zig", .data = "// source" });
+    const src_dir = try tmp.dir.createDirPathOpen(io, "src", .{ .open_options = .{} });
+    try src_dir.writeFile(io, .{ .sub_path = "main.zig", .data = "// source" });
 
     // Run list --status
     var result = try runZr(allocator, &.{ "--config", config, "list", "--status" }, tmp_path);
@@ -1154,7 +1155,7 @@ test "list --help: exits 0 and shows usage" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "list", "--help" }, tmp_path);

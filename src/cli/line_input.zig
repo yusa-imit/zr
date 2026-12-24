@@ -36,7 +36,7 @@ pub const Line = union(enum) {
 };
 
 /// Reads one line from `source`, a pointer to any value with `read([]u8) !usize` whose error set
-/// contains `NotOpenForReading` (a `std.fs.File` qualifies); a closed source reads as `.eof`.
+/// contains `NotOpenForReading` (a `fs_util.Source` qualifies); a closed source reads as `.eof`.
 /// `buffer.len` is the line limit in bytes and must be non-zero. Carriage returns are dropped
 /// and do not count against the limit. At most `buffer.len + discard_bytes_max` bytes are
 /// consumed per call, so a source that never sends a newline cannot hang the caller.
@@ -78,7 +78,7 @@ const SliceSource = struct {
     data: []const u8,
     position: usize = 0,
 
-    fn read(self: *SliceSource, out: []u8) error{NotOpenForReading}!usize {
+    fn read(self: *SliceSource, out: []u8) error{ NotOpenForReading, InputOutput }!usize {
         if (self.position >= self.data.len) return 0;
         out[0] = self.data[self.position];
         self.position += 1;
@@ -87,7 +87,7 @@ const SliceSource = struct {
 };
 
 const ClosedSource = struct {
-    fn read(_: *ClosedSource, _: []u8) error{NotOpenForReading}!usize {
+    fn read(_: *ClosedSource, _: []u8) error{ NotOpenForReading, InputOutput }!usize {
         return error.NotOpenForReading;
     }
 };
@@ -173,7 +173,7 @@ test "readLine stops discarding at discard_bytes_max on an endless line" {
     const Endless = struct {
         count: usize = 0,
 
-        fn read(self: *@This(), out: []u8) error{NotOpenForReading}!usize {
+        fn read(self: *@This(), out: []u8) error{ NotOpenForReading, InputOutput }!usize {
             out[0] = 'x';
             self.count += 1;
             return 1;

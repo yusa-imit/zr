@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -23,7 +24,7 @@ test "3935: workflow matrix: single dimension expansion" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "test", "--matrix-show" }, tmp_path);
@@ -59,7 +60,7 @@ test "workflow matrix: cartesian product 2x3" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "test", "--matrix-show" }, tmp_path);
@@ -104,7 +105,7 @@ test "workflow matrix: exclusions filter combinations" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "test", "--matrix-show" }, tmp_path);
@@ -138,7 +139,7 @@ test "workflow matrix: variable substitution in commands" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "ci", "--dry-run" }, tmp_path);
@@ -173,7 +174,7 @@ test "workflow matrix: parallel execution of all combinations" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "parallel-test" }, tmp_path);
@@ -214,7 +215,7 @@ test "workflow matrix: multi-stage with matrix" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "build-test", "--dry-run" }, tmp_path);
@@ -250,7 +251,7 @@ test "workflow matrix: workflow without matrix runs normally" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "simple" }, tmp_path);
@@ -280,7 +281,7 @@ test "workflow matrix: matrix-show with non-matrix workflow" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "simple", "--matrix-show" }, tmp_path);
@@ -312,7 +313,7 @@ test "workflow matrix: keys sorted alphabetically in variant names" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "test", "--matrix-show" }, tmp_path);
@@ -346,7 +347,7 @@ test "workflow matrix: variable substitution in env vars" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_content);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "test" }, tmp_path);

@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const testing = std.testing;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
@@ -37,7 +38,7 @@ test "priority: list shows badge for non-zero priority" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const result = try runZr(testing.allocator, &.{ "--config", config, "list" }, tmp_path);
@@ -56,7 +57,7 @@ test "priority: higher priority runs first with --jobs 1" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const order_file = try std.fs.path.join(testing.allocator, &.{ tmp_path, "order.txt" });
@@ -89,7 +90,12 @@ test "priority: higher priority runs first with --jobs 1" {
     defer testing.allocator.free(result.stderr);
     try testing.expect(result.exit_code == 0);
 
-    const order_content = try tmp.dir.readFileAlloc(testing.allocator, "order.txt", 1024);
+    const order_content = try tmp.dir.readFileAlloc(
+        io,
+        "order.txt",
+        testing.allocator,
+        .limited(1024),
+    );
     defer testing.allocator.free(order_content);
 
     // high(100) → mid(50) → low(1)
@@ -117,7 +123,7 @@ test "priority: default priority (no field) works normally" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const result = try runZr(testing.allocator, &.{ "--config", config, "run", "b" }, tmp_path);
@@ -131,7 +137,7 @@ test "priority: negative priority runs after default priority tasks" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const order_file = try std.fs.path.join(testing.allocator, &.{ tmp_path, "order.txt" });
@@ -159,7 +165,12 @@ test "priority: negative priority runs after default priority tasks" {
     defer testing.allocator.free(result.stderr);
     try testing.expect(result.exit_code == 0);
 
-    const order_content = try tmp.dir.readFileAlloc(testing.allocator, "order.txt", 1024);
+    const order_content = try tmp.dir.readFileAlloc(
+        io,
+        "order.txt",
+        testing.allocator,
+        .limited(1024),
+    );
     defer testing.allocator.free(order_content);
 
     const normal_pos = std.mem.indexOf(u8, order_content, "normal") orelse return error.NotFound;
@@ -189,7 +200,7 @@ test "priority: list --sort=priority shows highest priority first" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const result = try runZr(testing.allocator, &.{ "--config", config, "list", "--sort=priority" }, tmp_path);
@@ -221,7 +232,7 @@ test "priority: dry-run shows tasks regardless of priority" {
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
     defer testing.allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(testing.allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", testing.allocator);
     defer testing.allocator.free(tmp_path);
 
     const result = try runZr(testing.allocator, &.{ "--config", config, "run", "--dry-run", "critical" }, tmp_path);

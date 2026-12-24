@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 const loader = @import("../config/loader.zig");
 const common = @import("common.zig");
@@ -17,6 +18,7 @@ const affected_util = @import("../util/affected.zig");
 ///   --include-dependencies     Also run on dependencies of affected projects
 ///   --list                     Only list affected projects without running tasks
 pub fn cmdAffected(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     profile_name: ?[]const u8,
@@ -82,7 +84,7 @@ pub fn cmdAffected(
     }
 
     // Load config to check if this is a workspace
-    var cfg = (try common.loadConfig(allocator, config_path, profile_name, ew, use_color)) orelse return 1;
+    var cfg = (try common.loadConfig(io, allocator, config_path, profile_name, ew, use_color)) orelse return 1;
     defer cfg.deinit();
 
     if (cfg.workspace == null) {
@@ -91,7 +93,7 @@ pub fn cmdAffected(
     }
 
     // Resolve workspace members
-    const members = try workspace_mod.resolveWorkspaceMembers(allocator, cfg.workspace.?, common.CONFIG_FILE);
+    const members = try workspace_mod.resolveWorkspaceMembers(io, allocator, cfg.workspace.?, common.CONFIG_FILE);
     defer {
         for (members) |m| allocator.free(m);
         allocator.free(members);
@@ -103,11 +105,11 @@ pub fn cmdAffected(
     }
 
     // Get current working directory for git operations
-    const cwd = std.fs.cwd().realpathAlloc(allocator, ".") catch ".";
+    const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch ".";
     defer allocator.free(cwd);
 
     // Detect affected projects
-    var affected_result = affected_util.detectAffected(allocator, base_ref, members, cwd) catch |err| {
+    var affected_result = affected_util.detectAffected(io, allocator, base_ref, members, cwd) catch |err| {
         try color.printError(ew, use_color, "[Affected]: failed to detect changes: {s}\n\n  Hint: ensure git is installed and this is a git repository\n", .{@errorName(err)});
         return 1;
     };
@@ -129,7 +131,7 @@ pub fn cmdAffected(
         const member_cfg_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ member_path, common.CONFIG_FILE });
         defer allocator.free(member_cfg_path);
 
-        var member_cfg = loader.loadFromFile(allocator, member_cfg_path) catch continue;
+        var member_cfg = loader.loadFromFile(io, allocator, member_cfg_path) catch continue;
         defer member_cfg.deinit();
 
         if (member_cfg.workspace) |member_ws| {
@@ -150,7 +152,7 @@ pub fn cmdAffected(
     }
 
     // Build final project list
-    var final_projects = std.ArrayList([]const u8){};
+    var final_projects = std.ArrayList([]const u8).empty;
     defer {
         for (final_projects.items) |p| allocator.free(p);
         final_projects.deinit(allocator);
@@ -186,7 +188,7 @@ pub fn cmdAffected(
 
     // Handle --include-dependencies: add dependencies of affected projects
     if (include_dependencies) {
-        var deps_to_add = std.ArrayList([]const u8){};
+        var deps_to_add = std.ArrayList([]const u8).empty;
         defer {
             for (deps_to_add.items) |d| allocator.free(d);
             deps_to_add.deinit(allocator);
@@ -257,6 +259,7 @@ pub fn cmdAffected(
 
     // Delegate to workspace run with filtered members
     return workspace_mod.cmdWorkspaceRunFiltered(
+        io,
         allocator,
         task_name.?,
         final_projects.items,
@@ -304,25 +307,26 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
 }
 
 test "affected: help prints output without colors" {
+    const io = std.testing.io;
     // Use temp file for capturing output
     const temp_path = "/tmp/zr_test_affected_help.txt";
-    const test_file = std.fs.createFileAbsolute(temp_path, .{}) catch return;
+    const test_file = std.Io.Dir.createFileAbsolute(io, temp_path, .{}) catch return;
     defer {
-        test_file.close();
-        std.fs.deleteFileAbsolute(temp_path) catch {};
+        test_file.close(io);
+        std.Io.Dir.deleteFileAbsolute(io, temp_path) catch {};
     }
 
     var buf: [1024]u8 = undefined;
-    var writer = test_file.writer(&buf);
+    var writer = test_file.writer(io, &buf);
 
     // Call printHelp with color disabled
     try printHelp(&writer.interface, false);
 
     // Read back what was written
-    const file = std.fs.openFileAbsolute(temp_path, .{}) catch return;
-    defer file.close();
+    const file = std.Io.Dir.openFileAbsolute(io, temp_path, .{}) catch return;
+    defer file.close(io);
 
-    const content = file.readToEndAlloc(std.testing.allocator, 4096) catch return;
+    const content = fs_util.readToEndAlloc(io, file, std.testing.allocator, 4096) catch return;
     defer std.testing.allocator.free(content);
 
     // Verify output is not empty
@@ -338,25 +342,26 @@ test "affected: help prints output without colors" {
 }
 
 test "affected: help with colors produces output" {
+    const io = std.testing.io;
     // Use temp file for capturing output
     const temp_path = "/tmp/zr_test_affected_help_color.txt";
-    const test_file = std.fs.createFileAbsolute(temp_path, .{}) catch return;
+    const test_file = std.Io.Dir.createFileAbsolute(io, temp_path, .{}) catch return;
     defer {
-        test_file.close();
-        std.fs.deleteFileAbsolute(temp_path) catch {};
+        test_file.close(io);
+        std.Io.Dir.deleteFileAbsolute(io, temp_path) catch {};
     }
 
     var buf: [1024]u8 = undefined;
-    var writer = test_file.writer(&buf);
+    var writer = test_file.writer(io, &buf);
 
     // Call printHelp with color enabled
     try printHelp(&writer.interface, true);
 
     // Read back what was written
-    const file = std.fs.openFileAbsolute(temp_path, .{}) catch return;
-    defer file.close();
+    const file = std.Io.Dir.openFileAbsolute(io, temp_path, .{}) catch return;
+    defer file.close(io);
 
-    const content = file.readToEndAlloc(std.testing.allocator, 4096) catch return;
+    const content = fs_util.readToEndAlloc(io, file, std.testing.allocator, 4096) catch return;
     defer std.testing.allocator.free(content);
 
     // Verify output is not empty

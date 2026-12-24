@@ -33,7 +33,7 @@ pub fn findClosestMatches(
     max_distance: usize,
     max_suggestions: usize,
 ) ![]Suggestion {
-    var suggestions = std.ArrayList(Suggestion){};
+    var suggestions = std.ArrayList(Suggestion).empty;
     defer suggestions.deinit(allocator);
 
     // Calculate distances for all candidates

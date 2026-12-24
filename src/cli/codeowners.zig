@@ -14,6 +14,7 @@ const codeowners_types = @import("../codeowners/types.zig");
 const common = @import("common.zig");
 
 pub fn cmdCodeowners(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -27,7 +28,7 @@ pub fn cmdCodeowners(
 
     const subcommand = args[0];
     if (std.mem.eql(u8, subcommand, "generate")) {
-        return try cmdCodeownersGenerate(allocator, args[1..], w, ew, use_color);
+        return try cmdCodeownersGenerate(io, allocator, args[1..], w, ew, use_color);
     } else if (std.mem.eql(u8, subcommand, "--help") or std.mem.eql(u8, subcommand, "-h")) {
         try printHelp(w, use_color);
         return 0;
@@ -38,6 +39,7 @@ pub fn cmdCodeowners(
 }
 
 fn cmdCodeownersGenerate(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -77,14 +79,14 @@ fn cmdCodeownersGenerate(
     }
 
     // Load config
-    var config = config_loader.loadFromFile(allocator, config_path) catch |err| {
+    var config = config_loader.loadFromFile(io, allocator, config_path) catch |err| {
         try color.printError(ew, use_color, "✗ [codeowners]: Failed to load config: {s}\n\n  Hint: Ensure a valid zr.toml exists or use --config <path>\n", .{@errorName(err)});
         return 1;
     };
     defer config.deinit();
 
     // Get workspace members
-    var member_paths = std.ArrayList([]const u8){};
+    var member_paths = std.ArrayList([]const u8).empty;
     defer {
         for (member_paths.items) |path| allocator.free(path);
         member_paths.deinit(allocator);
@@ -93,7 +95,11 @@ fn cmdCodeownersGenerate(
     if (config.workspace) |ws| {
         // Discover workspace members for all patterns
         for (ws.members) |pattern| {
-            const members = config_loader.discoverWorkspaceMembers(allocator, pattern) catch |err| {
+            const members = config_loader.discoverWorkspaceMembers(
+                io,
+                allocator,
+                pattern,
+            ) catch |err| {
                 try color.printError(ew, use_color, "Failed to discover workspace members for pattern '{s}': {s}\n", .{ pattern, @errorName(err) });
                 return 1;
             };
@@ -135,13 +141,13 @@ fn cmdCodeownersGenerate(
     }
 
     // Write to file
-    const file = std.fs.cwd().createFile(final_output_path, .{}) catch |err| {
+    const file = std.Io.Dir.cwd().createFile(io, final_output_path, .{}) catch |err| {
         try color.printError(ew, use_color, "Failed to create {s}: {s}\n", .{ final_output_path, @errorName(err) });
         return 1;
     };
-    defer file.close();
+    defer file.close(io);
 
-    file.writeAll(content) catch |err| {
+    file.writeStreamingAll(io, content) catch |err| {
         try color.printError(ew, use_color, "Failed to write {s}: {s}\n", .{ final_output_path, @errorName(err) });
         return 1;
     };
@@ -177,15 +183,16 @@ fn printGenerateHelp(w: *std.Io.Writer, use_color: bool) !void {
 }
 
 test "codeowners help" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var out_buf: [4096]u8 = undefined;
-    var out_file = std.fs.File.stdout();
-    var out_writer = out_file.writer(&out_buf);
+    var out_file = std.Io.File.stdout();
+    var out_writer = out_file.writer(io, &out_buf);
     var err_buf: [4096]u8 = undefined;
-    var err_file = std.fs.File.stderr();
-    var err_writer = err_file.writer(&err_buf);
+    var err_file = std.Io.File.stderr();
+    var err_writer = err_file.writer(io, &err_buf);
 
     const args = [_][]const u8{"--help"};
-    const exit_code = try cmdCodeowners(allocator, &args, &out_writer.interface, &err_writer.interface, false);
+    const exit_code = try cmdCodeowners(io, allocator, &args, &out_writer.interface, &err_writer.interface, false);
     try std.testing.expectEqual(@as(u8, 0), exit_code);
 }

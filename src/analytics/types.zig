@@ -99,9 +99,9 @@ pub const AnalyticsReport = struct {
     pub fn init(allocator: std.mem.Allocator) AnalyticsReport {
         return .{
             .allocator = allocator,
-            .task_stats = std.ArrayList(TaskStats){},
+            .task_stats = std.ArrayList(TaskStats).empty,
             .time_series = std.StringHashMap(std.ArrayList(TimeSeriesPoint)).init(allocator),
-            .critical_path = std.ArrayList(CriticalPathNode){},
+            .critical_path = std.ArrayList(CriticalPathNode).empty,
             .parallelization = ParallelizationMetrics.init(0, 0, 1),
             .overall_cache_hit_rate = 0.0,
             .total_executions = 0,

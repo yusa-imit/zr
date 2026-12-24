@@ -31,7 +31,15 @@ pub const ProgressBar = struct {
     /// `writer` should be stderr (not stdout) when used alongside task output.
     /// `total` is the total number of steps.
     /// `estimated_total_ms` is the optional estimated total duration in milliseconds (from historical data).
-    pub fn init(writer: *std.Io.Writer, use_color: bool, total: usize, estimated_total_ms: ?u64) ProgressBar {
+    pub fn init(io: std.Io, writer: *std.Io.Writer, use_color: bool, total: usize, estimated_total_ms: ?u64) std.Io.Cancelable!ProgressBar {
+        // sailor reads the environment only to detect color support, which `use_color` settles.
+        const no_environ: std.process.Environ.Map = .init(std.heap.page_allocator);
+        const bar = try sailor.progress.Bar.init(&no_environ, io, @intCast(total), .{
+            .width = 20,
+            .show_percent = false,
+            .show_count = false,
+            .use_color = use_color,
+        });
         return .{
             .writer = writer,
             .use_color = use_color,
@@ -39,50 +47,45 @@ pub const ProgressBar = struct {
             .current = 0,
             .label = "",
             .started = false,
-            .bar = sailor.progress.Bar.init(@intCast(total), .{
-                .width = 20,
-                .show_percent = false,
-                .show_count = false,
-                .use_color = use_color,
-            }),
+            .bar = bar,
             .estimated_total_ms = estimated_total_ms,
-            .start_time_ns = std.time.nanoTimestamp(),
+            .start_time_ns = std.Io.Timestamp.now(io, .real).toNanoseconds(),
         };
     }
 
     /// Advance progress by one step and render.
     /// `task_label` is the name of the task just completed (non-owning).
-    pub fn tick(self: *ProgressBar, task_label: []const u8) void {
+    pub fn tick(self: *ProgressBar, io: std.Io, task_label: []const u8) void {
         if (self.current < self.total) self.current += 1;
         self.label = task_label;
         self.bar.update(@intCast(self.current));
-        self.render() catch {};
+        self.render(io) catch {};
     }
 
     /// Mark progress complete (sets current = total) and render a final line.
-    pub fn finish(self: *ProgressBar) void {
+    pub fn finish(self: *ProgressBar, io: std.Io) void {
         self.current = self.total;
         self.label = "Done";
         self.bar.update(@intCast(self.total));
-        self.render() catch {};
+        self.render(io) catch {};
         // Move to next line so subsequent output doesn't overwrite the bar.
         self.writer.writeAll("\n") catch {};
     }
 
     /// Calculate elapsed time in milliseconds since start.
-    fn getElapsedMs(self: *const ProgressBar) u64 {
-        const now_ns = std.time.nanoTimestamp();
+    fn getElapsedMs(self: *const ProgressBar, io: std.Io) u64 {
+        const now_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
         const elapsed_ns = now_ns - self.start_time_ns;
         return @intCast(@divFloor(elapsed_ns, 1_000_000));
     }
 
     /// Calculate estimated time remaining in milliseconds.
     /// Returns null if no estimate is available or progress is zero.
-    fn getEtaMs(self: *const ProgressBar) ?u64 {
+    fn getEtaMs(self: *const ProgressBar, io: std.Io) ?u64 {
         if (self.estimated_total_ms == null) return null;
         if (self.current == 0) return self.estimated_total_ms;
 
-        const elapsed_ms = self.getElapsedMs();
+        const elapsed_ms = self.getElapsedMs(io);
         const estimated = self.estimated_total_ms.?;
 
         // If we've already exceeded the estimate, show the excess
@@ -119,7 +122,7 @@ pub const ProgressBar = struct {
 
     /// Render the bar in-place using carriage return (stays on same line).
     /// On first call, no CR is needed; subsequent calls overwrite.
-    fn render(self: *ProgressBar) !void {
+    fn render(self: *ProgressBar, io: std.Io) !void {
         const pct: usize = if (self.total == 0) 100 else self.current * 100 / self.total;
 
         // Overwrite previous render by returning to start of line.
@@ -141,7 +144,7 @@ pub const ProgressBar = struct {
             }, " {d}/{d}", .{ self.current, self.total });
 
             // Display ETA if available
-            if (self.getEtaMs()) |eta_ms| {
+            if (self.getEtaMs(io)) |eta_ms| {
                 var eta_buf: [64]u8 = undefined;
                 const eta_str = try self.formatDuration(eta_ms, &eta_buf);
                 try sailor.color.printStyled(self.writer, .{
@@ -159,7 +162,7 @@ pub const ProgressBar = struct {
             try self.writer.print(" {d:>3}% {d}/{d}", .{ pct, self.current, self.total });
 
             // Display ETA if available
-            if (self.getEtaMs()) |eta_ms| {
+            if (self.getEtaMs(io)) |eta_ms| {
                 var eta_buf: [64]u8 = undefined;
                 const eta_str = try self.formatDuration(eta_ms, &eta_buf);
                 try self.writer.print("  ETA {s}", .{eta_str});
@@ -223,13 +226,14 @@ pub fn printSummary(
 // ---------------------------------------------------------------------------
 
 test "ProgressBar: basic tick and finish (no-color)" {
+    const io = std.testing.io;
     var buf: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf);
 
-    var bar = ProgressBar.init(&writer, false, 5, null);
-    bar.tick("compile");
-    bar.tick("link");
-    bar.finish();
+    var bar = try ProgressBar.init(io, &writer, false, 5, null);
+    bar.tick(io, "compile");
+    bar.tick(io, "link");
+    bar.finish(io);
 
     const out = buf[0..writer.end];
     // Should contain progress indicators
@@ -242,34 +246,37 @@ test "ProgressBar: basic tick and finish (no-color)" {
 }
 
 test "ProgressBar: 0-total treated as 100%" {
+    const io = std.testing.io;
     var buf: [256]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf);
 
-    var bar = ProgressBar.init(&writer, false, 0, null);
-    bar.finish();
+    var bar = try ProgressBar.init(io, &writer, false, 0, null);
+    bar.finish(io);
 
     const out = buf[0..writer.end];
     try std.testing.expect(std.mem.indexOf(u8, out, "100%") != null);
 }
 
 test "ProgressBar: single step reaches 100%" {
+    const io = std.testing.io;
     var buf: [256]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf);
 
-    var bar = ProgressBar.init(&writer, false, 1, null);
-    bar.tick("build");
-    bar.finish();
+    var bar = try ProgressBar.init(io, &writer, false, 1, null);
+    bar.tick(io, "build");
+    bar.finish(io);
 
     const out = buf[0..writer.end];
     try std.testing.expect(std.mem.indexOf(u8, out, "100%") != null);
 }
 
 test "ProgressBar: color mode output contains ANSI codes" {
+    const io = std.testing.io;
     var buf: [1024]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf);
 
-    var bar = ProgressBar.init(&writer, true, 3, null);
-    bar.tick("test");
+    var bar = try ProgressBar.init(io, &writer, true, 3, null);
+    bar.tick(io, "test");
 
     const out = buf[0..writer.end];
     // ANSI escape prefix
@@ -315,11 +322,12 @@ test "printSummary: color mode contains ANSI codes" {
 }
 
 test "ProgressBar: ETA calculation with no progress" {
+    const io = std.testing.io;
     var buf: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf);
 
-    var bar = ProgressBar.init(&writer, false, 5, 5000);
-    const eta = bar.getEtaMs();
+    var bar = try ProgressBar.init(io, &writer, false, 5, 5000);
+    const eta = bar.getEtaMs(io);
 
     // At start, ETA should equal estimate
     try std.testing.expect(eta != null);
@@ -327,20 +335,22 @@ test "ProgressBar: ETA calculation with no progress" {
 }
 
 test "ProgressBar: no ETA when estimate not provided" {
+    const io = std.testing.io;
     var buf: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf);
 
-    var bar = ProgressBar.init(&writer, false, 3, null);
-    const eta = bar.getEtaMs();
+    var bar = try ProgressBar.init(io, &writer, false, 3, null);
+    const eta = bar.getEtaMs(io);
 
     // Should return null when no estimate provided
     try std.testing.expect(eta == null);
 }
 
 test "formatDuration: seconds only" {
+    const io = std.testing.io;
     var buf_storage: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf_storage);
-    var bar = ProgressBar.init(&writer, false, 1, null);
+    var bar = try ProgressBar.init(io, &writer, false, 1, null);
 
     var buf: [64]u8 = undefined;
     const result = try bar.formatDuration(5000, &buf);
@@ -348,9 +358,10 @@ test "formatDuration: seconds only" {
 }
 
 test "formatDuration: minutes and seconds" {
+    const io = std.testing.io;
     var buf_storage: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf_storage);
-    var bar = ProgressBar.init(&writer, false, 1, null);
+    var bar = try ProgressBar.init(io, &writer, false, 1, null);
 
     var buf: [64]u8 = undefined;
     const result = try bar.formatDuration(150000, &buf); // 2m 30s
@@ -358,9 +369,10 @@ test "formatDuration: minutes and seconds" {
 }
 
 test "formatDuration: minutes only" {
+    const io = std.testing.io;
     var buf_storage: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf_storage);
-    var bar = ProgressBar.init(&writer, false, 1, null);
+    var bar = try ProgressBar.init(io, &writer, false, 1, null);
 
     var buf: [64]u8 = undefined;
     const result = try bar.formatDuration(120000, &buf); // 2m 0s
@@ -368,9 +380,10 @@ test "formatDuration: minutes only" {
 }
 
 test "formatDuration: hours and minutes" {
+    const io = std.testing.io;
     var buf_storage: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf_storage);
-    var bar = ProgressBar.init(&writer, false, 1, null);
+    var bar = try ProgressBar.init(io, &writer, false, 1, null);
 
     var buf: [64]u8 = undefined;
     const result = try bar.formatDuration(5400000, &buf); // 1h 30m
@@ -378,9 +391,10 @@ test "formatDuration: hours and minutes" {
 }
 
 test "formatDuration: hours only" {
+    const io = std.testing.io;
     var buf_storage: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf_storage);
-    var bar = ProgressBar.init(&writer, false, 1, null);
+    var bar = try ProgressBar.init(io, &writer, false, 1, null);
 
     var buf: [64]u8 = undefined;
     const result = try bar.formatDuration(3600000, &buf); // 1h 0m
@@ -388,33 +402,35 @@ test "formatDuration: hours only" {
 }
 
 test "ProgressBar: getElapsedMs returns non-zero after some time" {
+    const io = std.testing.io;
     var buf: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf);
 
-    var bar = ProgressBar.init(&writer, false, 5, 5000);
+    var bar = try ProgressBar.init(io, &writer, false, 5, 5000);
 
     // Immediately after init, elapsed should be very small (close to 0)
-    const elapsed1 = bar.getElapsedMs();
+    const elapsed1 = bar.getElapsedMs(io);
     try std.testing.expect(elapsed1 < 100); // Should be less than 100ms
 
     // Manually adjust start time to simulate elapsed time
     bar.start_time_ns -= 2_000_000_000; // Subtract 2 seconds in nanoseconds
 
-    const elapsed2 = bar.getElapsedMs();
+    const elapsed2 = bar.getElapsedMs(io);
     try std.testing.expect(elapsed2 >= 2000); // Should be at least 2000ms
 }
 
 test "ProgressBar: ETA is zero when elapsed exceeds estimate" {
+    const io = std.testing.io;
     var buf: [512]u8 = undefined;
     var writer = std.Io.Writer.fixed(&buf);
 
-    var bar = ProgressBar.init(&writer, false, 5, 1000); // 1 second estimate
+    var bar = try ProgressBar.init(io, &writer, false, 5, 1000); // 1 second estimate
     bar.current = 1;
 
     // Manually set start time to past to simulate elapsed time
     bar.start_time_ns -= 2_000_000_000; // 2 seconds ago
 
-    const eta = bar.getEtaMs();
+    const eta = bar.getEtaMs(io);
     try std.testing.expect(eta != null);
     try std.testing.expectEqual(@as(u64, 0), eta.?);
 }

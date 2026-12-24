@@ -25,7 +25,7 @@ pub const Generator = struct {
         return .{
             .allocator = allocator,
             .config = config,
-            .patterns = std.ArrayList(OwnerPattern){},
+            .patterns = std.ArrayList(OwnerPattern).empty,
         };
     }
 
@@ -83,7 +83,7 @@ pub const Generator = struct {
 
     /// Generate CODEOWNERS file content.
     pub fn generate(self: *Generator) ![]const u8 {
-        var buf = std.ArrayList(u8){};
+        var buf = std.ArrayList(u8).empty;
         errdefer buf.deinit(self.allocator);
 
         // Header

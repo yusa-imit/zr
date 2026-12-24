@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
@@ -53,19 +54,27 @@ pub const GraphNode = struct {
 
 /// Build dependency graph from workspace configuration
 pub fn buildDependencyGraph(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     ew: *std.Io.Writer,
 ) ![]GraphNode {
     // Check if synthetic workspace is active first
-    var synthetic_workspace = try synthetic.loadSyntheticWorkspace(allocator);
+    var synthetic_workspace = try synthetic.loadSyntheticWorkspace(io, allocator);
     if (synthetic_workspace) |*sw| {
         defer sw.deinit(allocator);
         return buildGraphFromSyntheticWorkspace(allocator, sw);
     }
 
     // Fall back to regular workspace configuration
-    var root_config = (try common.loadConfig(allocator, config_path, null, ew, true)) orelse return error.NoConfig;
+    var root_config = (try common.loadConfig(
+        io,
+        allocator,
+        config_path,
+        null,
+        ew,
+        true,
+    )) orelse return error.NoConfig;
     defer root_config.deinit();
 
     const ws = root_config.workspace orelse {
@@ -82,13 +91,13 @@ pub fn buildDependencyGraph(
     };
 
     // Resolve workspace members
-    const members = try workspace.resolveWorkspaceMembers(allocator, ws, common.CONFIG_FILE);
+    const members = try workspace.resolveWorkspaceMembers(io, allocator, ws, common.CONFIG_FILE);
     defer {
         for (members) |m| allocator.free(m);
         allocator.free(members);
     }
 
-    var nodes = std.ArrayList(GraphNode){};
+    var nodes = std.ArrayList(GraphNode).empty;
     errdefer {
         for (nodes.items) |node| {
             allocator.free(node.path);
@@ -103,7 +112,7 @@ pub fn buildDependencyGraph(
         const member_cfg = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ member_path, common.CONFIG_FILE });
         defer allocator.free(member_cfg);
 
-        var member_config = loader.loadFromFile(allocator, member_cfg) catch {
+        var member_config = loader.loadFromFile(io, allocator, member_cfg) catch {
             // Member without config - add with no dependencies
             const path_copy = try allocator.dupe(u8, member_path);
             const empty_deps = try allocator.alloc([]const u8, 0);
@@ -117,7 +126,7 @@ pub fn buildDependencyGraph(
         defer member_config.deinit();
 
         const path_copy = try allocator.dupe(u8, member_path);
-        var deps = std.ArrayList([]const u8){};
+        var deps = std.ArrayList([]const u8).empty;
         if (member_config.workspace) |member_ws| {
             for (member_ws.member_dependencies) |dep| {
                 try deps.append(allocator, try allocator.dupe(u8, dep));
@@ -139,7 +148,7 @@ fn buildGraphFromSyntheticWorkspace(
     allocator: std.mem.Allocator,
     sw: *const synthetic.SyntheticWorkspace,
 ) ![]GraphNode {
-    var nodes = std.ArrayList(GraphNode){};
+    var nodes = std.ArrayList(GraphNode).empty;
     errdefer {
         for (nodes.items) |node| {
             allocator.free(node.path);
@@ -153,7 +162,7 @@ fn buildGraphFromSyntheticWorkspace(
         const path_copy = try allocator.dupe(u8, member_path);
 
         // Get dependencies from synthetic workspace dependency map
-        var deps = std.ArrayList([]const u8){};
+        var deps = std.ArrayList([]const u8).empty;
         if (sw.dependencies.get(member_path)) |member_deps| {
             for (member_deps) |dep| {
                 try deps.append(allocator, try allocator.dupe(u8, dep));
@@ -417,7 +426,7 @@ fn collectDownstream(
             for (deps) |dep| {
                 const gop = try reverse.getOrPut(dep);
                 if (!gop.found_existing) {
-                    gop.value_ptr.* = std.ArrayList([]const u8){};
+                    gop.value_ptr.* = std.ArrayList([]const u8).empty;
                 }
                 try gop.value_ptr.append(allocator, task.name);
             }
@@ -425,7 +434,7 @@ fn collectDownstream(
         for (task.deps_if) |dep| {
             const gop = try reverse.getOrPut(dep.task);
             if (!gop.found_existing) {
-                gop.value_ptr.* = std.ArrayList([]const u8){};
+                gop.value_ptr.* = std.ArrayList([]const u8).empty;
             }
             try gop.value_ptr.append(allocator, task.name);
         }
@@ -433,7 +442,7 @@ fn collectDownstream(
 
     // BFS from start following reverse edges
     var included = std.StringHashMap(void).init(allocator);
-    var queue = std.ArrayList(struct { name: []const u8, depth: usize }){};
+    var queue = std.ArrayList(struct { name: []const u8, depth: usize }).empty;
     defer queue.deinit(allocator);
 
     try included.put(start, {});
@@ -469,7 +478,7 @@ fn collectUpstream(
     max_depth_opt: ?usize,
 ) !std.StringHashMap(void) {
     var included = std.StringHashMap(void).init(allocator);
-    var queue = std.ArrayList(struct { name: []const u8, depth: usize }){};
+    var queue = std.ArrayList(struct { name: []const u8, depth: usize }).empty;
     defer queue.deinit(allocator);
 
     try included.put(target, {});
@@ -762,7 +771,7 @@ fn renderTasksDot(
         if (task.description) |desc| {
             // Escape quotes in description
             const desc_str = desc.getShort();
-            var escaped = std.ArrayList(u8){};
+            var escaped = std.ArrayList(u8).empty;
             defer escaped.deinit(std.heap.page_allocator);
 
             for (desc_str) |c| {
@@ -929,6 +938,7 @@ fn renderTasksJson(
 
 /// Main entry point for `zr graph` command
 pub fn graphCommand(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     w: *std.Io.Writer,
@@ -969,9 +979,12 @@ pub fn graphCommand(
         } else if (std.mem.startsWith(u8, arg, "--type=")) {
             const type_str = arg["--type=".len..];
             graph_type = GraphType.fromString(type_str) orelse {
-                try color.printError(ew, use_color,
+                try color.printError(
+                    ew,
+                    use_color,
                     "graph: invalid type '{s}'\n\n  Valid types: workspace, tasks\n",
-                    .{type_str});
+                    .{type_str},
+                );
                 return 1;
             };
             type_explicit = true;
@@ -984,9 +997,12 @@ pub fn graphCommand(
             i += 1;
             const type_str = args[i];
             graph_type = GraphType.fromString(type_str) orelse {
-                try color.printError(ew, use_color,
+                try color.printError(
+                    ew,
+                    use_color,
                     "graph: invalid type '{s}'\n\n  Valid types: workspace, tasks\n",
-                    .{type_str});
+                    .{type_str},
+                );
                 return 1;
             };
             type_explicit = true;
@@ -1044,7 +1060,7 @@ pub fn graphCommand(
     if (!type_explicit and graph_type == .workspace and affected_base == null and
         format != .html and format != .tui)
     {
-        var peek_config = loader.loadFromFile(allocator, config_path) catch null;
+        var peek_config = loader.loadFromFile(io, allocator, config_path) catch null;
         if (peek_config) |*pc| {
             defer pc.deinit();
             if (pc.workspace == null) graph_type = .tasks;
@@ -1054,7 +1070,7 @@ pub fn graphCommand(
     // Handle tasks graph (new in v1.58.0)
     if (graph_type == .tasks) {
         // Load task configuration
-        var config = (try common.loadConfig(allocator, config_path, null, ew, true)) orelse return error.NoConfig;
+        var config = (try common.loadConfig(io, allocator, config_path, null, ew, true)) orelse return error.NoConfig;
         defer config.deinit();
 
         // Compute task filter if any filters are requested
@@ -1087,7 +1103,7 @@ pub fn graphCommand(
             if (group_filter) |gf| {
                 const prefix = try std.fmt.allocPrint(allocator, "{s}.", .{gf});
                 defer allocator.free(prefix);
-                var keys_to_remove = std.ArrayList([]const u8){};
+                var keys_to_remove = std.ArrayList([]const u8).empty;
                 defer keys_to_remove.deinit(allocator);
                 var kit = filter.keyIterator();
                 while (kit.next()) |key| {
@@ -1102,7 +1118,7 @@ pub fn graphCommand(
                 var downstream = try collectDownstream(allocator, &config, from, max_depth);
                 defer downstream.deinit();
                 var kit = filter.keyIterator();
-                var to_remove = std.ArrayList([]const u8){};
+                var to_remove = std.ArrayList([]const u8).empty;
                 defer to_remove.deinit(allocator);
                 while (kit.next()) |key| {
                     if (!downstream.contains(key.*)) try to_remove.append(allocator, key.*);
@@ -1114,7 +1130,7 @@ pub fn graphCommand(
                 var upstream = try collectUpstream(allocator, &config, to, max_depth);
                 defer upstream.deinit();
                 var kit = filter.keyIterator();
-                var to_remove = std.ArrayList([]const u8){};
+                var to_remove = std.ArrayList([]const u8).empty;
                 defer to_remove.deinit(allocator);
                 while (kit.next()) |key| {
                     if (!upstream.contains(key.*)) try to_remove.append(allocator, key.*);
@@ -1131,7 +1147,7 @@ pub fn graphCommand(
         var store: ?history_store.Store = null;
         defer if (store) |s| s.deinit();
 
-        var records = std.ArrayList(history_store.Record){};
+        var records = std.ArrayList(history_store.Record).empty;
         defer {
             for (records.items) |r| r.deinit(allocator);
             records.deinit(allocator);
@@ -1141,7 +1157,7 @@ pub fn graphCommand(
             // Try to load history (optional - may not exist)
             store = history_store.Store.init(allocator, ".zr_history") catch null;
             if (store) |s| {
-                records = s.loadLast(allocator, 1000) catch std.ArrayList(history_store.Record){};
+                records = s.loadLast(io, allocator, 1000) catch std.ArrayList(history_store.Record).empty;
             }
         }
 
@@ -1181,7 +1197,7 @@ pub fn graphCommand(
         return 1;
     }
 
-    const nodes = buildDependencyGraph(allocator, config_path, ew) catch |err| {
+    const nodes = buildDependencyGraph(io, allocator, config_path, ew) catch |err| {
         if (err == error.NoWorkspace) {
             try color.printError(ew, use_color,
                 "graph: no [workspace] section in {s}\n\n  Hint: This command requires workspace configuration\n",
@@ -1201,7 +1217,7 @@ pub fn graphCommand(
 
     // Apply affected detection if requested
     if (affected_base) |base_ref| {
-        const cwd = std.fs.cwd().realpathAlloc(allocator, ".") catch ".";
+        const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch ".";
         defer allocator.free(cwd);
 
         const members = try allocator.alloc([]const u8, nodes.len);
@@ -1210,10 +1226,8 @@ pub fn graphCommand(
             members[idx] = node.path;
         }
 
-        var affected_result = affected_mod.detectAffected(allocator, base_ref, members, cwd) catch |err| {
-            try color.printError(ew, use_color,
-                "graph: affected detection failed: {s}\n\n  Hint: Ensure git is installed and {s} is a valid git reference\n",
-                .{ @errorName(err), base_ref });
+        var affected_result = affected_mod.detectAffected(io, allocator, base_ref, members, cwd) catch |err| {
+            try color.printError(ew, use_color, "graph: affected detection failed: {s}\n\n  Hint: Ensure git is installed and {s} is a valid git reference\n", .{ @errorName(err), base_ref });
             return 1;
         };
         defer affected_result.deinit(allocator);
@@ -1235,10 +1249,8 @@ pub fn graphCommand(
         .html => try renderHtml(w, nodes, use_color),
         .tui => {
             // Re-enabled: sailor#8 fixed in v1.0.3 (Tree widget ArrayList.init compatibility)
-            graph_tui.graphTui(allocator, nodes, w, use_color) catch |err| {
-                try color.printError(ew, use_color,
-                    "graph: TUI mode failed: {s}\n\n  Hint: TUI mode requires a terminal (not supported on Windows)\n",
-                    .{@errorName(err)});
+            graph_tui.graphTui(io, allocator, nodes, w, use_color) catch |err| {
+                try color.printError(ew, use_color, "graph: TUI mode failed: {s}\n\n  Hint: TUI mode requires a terminal (not supported on Windows)\n", .{@errorName(err)});
                 return 1;
             };
         },

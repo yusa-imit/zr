@@ -1,4 +1,5 @@
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const semver = @import("../util/semver.zig");
 const constraint = @import("constraint.zig");
 const stdx = @import("../stdx.zig");
@@ -54,20 +55,21 @@ pub const LockFile = struct {
 /// Generate a lock file from task constraints.
 /// Writes a .zr-lock.toml file with resolved versions.
 pub fn generateLockFile(
+    io: std.Io,
     allocator: std.mem.Allocator,
     output_path: []const u8,
     dependencies: []const LockFileDependency,
     zr_version: []const u8,
 ) !void {
     // Build TOML content
-    var content: std.ArrayList(u8) = .{};
-    defer content.deinit(allocator);
+    var content: std.Io.Writer.Allocating = .init(allocator);
+    defer content.deinit();
 
-    const writer = content.writer(allocator);
+    const writer = &content.writer;
 
     // Write metadata section
     try writer.print("[metadata]\n", .{});
-    const timestamp = try getCurrentTimestamp(allocator);
+    const timestamp = try getCurrentTimestamp(io, allocator);
     defer allocator.free(timestamp);
     try writer.print("generated = \"{s}\"\n", .{timestamp});
     try writer.print("zr_version = \"{s}\"\n", .{zr_version});
@@ -84,19 +86,25 @@ pub fn generateLockFile(
     }
 
     // Write to file
-    var file = try std.fs.cwd().createFile(output_path, .{});
-    defer file.close();
-    try file.writeAll(content.items);
+    var file = try std.Io.Dir.cwd().createFile(io, output_path, .{});
+    defer file.close(io);
+    try file.writeStreamingAll(io, content.written());
 }
 
 /// Parse an existing lock file from disk.
-pub fn parseLockFile(allocator: std.mem.Allocator, path: []const u8) !LockFile {
-    const file_data = try std.fs.cwd().readFileAlloc(allocator, path, 10 * 1024 * 1024);
+pub fn parseLockFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !LockFile {
+    const file_data = try fs_util.readFileAlloc(
+        io,
+        std.Io.Dir.cwd(),
+        allocator,
+        path,
+        10 * 1024 * 1024,
+    );
     defer allocator.free(file_data);
 
     // Simple TOML parsing for lock file structure
     var metadata: LockFileMetadata = undefined;
-    var dependencies: std.ArrayList(LockFileDependency) = .{};
+    var dependencies: std.ArrayList(LockFileDependency) = .empty;
     errdefer {
         for (dependencies.items) |*dep| {
             dep.deinit(allocator);
@@ -259,8 +267,8 @@ fn yearFromDaysSinceEpoch(days_since_epoch: u64) struct { year: u64, days_left: 
 }
 
 /// Get current timestamp in ISO 8601 format
-fn getCurrentTimestamp(allocator: std.mem.Allocator) ![]const u8 {
-    const ts = std.time.timestamp();
+fn getCurrentTimestamp(io: std.Io, allocator: std.mem.Allocator) ![]const u8 {
+    const ts = std.Io.Timestamp.now(io, .real).toSeconds();
     const epoch_seconds = @as(u64, @intCast(ts));
 
     // Calculate date components from Unix timestamp
@@ -702,6 +710,7 @@ test "Lock file deinit cleans up all allocated memory" {
 }
 
 test "generateLockFile creates valid TOML file" {
+    const io = std.testing.io;
     const deps = [_]LockFileDependency{
         .{
             .tool = "node",
@@ -712,12 +721,18 @@ test "generateLockFile creates valid TOML file" {
     };
 
     const test_path = "/tmp/zr-test-lock.toml";
-    defer std.fs.cwd().deleteFile(test_path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, test_path) catch {};
 
-    try generateLockFile(std.testing.allocator, test_path, &deps, "1.82.0");
+    try generateLockFile(io, std.testing.allocator, test_path, &deps, "1.82.0");
 
     // Verify file exists and has content
-    const file_data = try std.fs.cwd().readFileAlloc(std.testing.allocator, test_path, 1024 * 1024);
+    const file_data = try fs_util.readFileAlloc(
+        io,
+        std.Io.Dir.cwd(),
+        std.testing.allocator,
+        test_path,
+        1024 * 1024,
+    );
     defer std.testing.allocator.free(file_data);
 
     try std.testing.expect(std.mem.indexOf(u8, file_data, "[metadata]") != null);
@@ -726,6 +741,7 @@ test "generateLockFile creates valid TOML file" {
 }
 
 test "parseLockFile parses generated lock file" {
+    const io = std.testing.io;
     const deps = [_]LockFileDependency{
         .{
             .tool = "node",
@@ -736,11 +752,11 @@ test "parseLockFile parses generated lock file" {
     };
 
     const test_path = "/tmp/zr-test-parse-lock.toml";
-    defer std.fs.cwd().deleteFile(test_path) catch {};
+    defer std.Io.Dir.cwd().deleteFile(io, test_path) catch {};
 
-    try generateLockFile(std.testing.allocator, test_path, &deps, "1.82.0");
+    try generateLockFile(io, std.testing.allocator, test_path, &deps, "1.82.0");
 
-    var parsed = try parseLockFile(std.testing.allocator, test_path);
+    var parsed = try parseLockFile(io, std.testing.allocator, test_path);
     defer parsed.deinit(std.testing.allocator);
 
     try std.testing.expectEqual(@as(usize, 1), parsed.dependencies.len);
@@ -831,7 +847,8 @@ test "Lock file constraint and resolved have different values" {
 }
 
 test "getCurrentTimestamp returns valid ISO 8601 format" {
-    const timestamp = try getCurrentTimestamp(std.testing.allocator);
+    const io = std.testing.io;
+    const timestamp = try getCurrentTimestamp(io, std.testing.allocator);
     defer std.testing.allocator.free(timestamp);
 
     // ISO 8601 format: YYYY-MM-DDTHH:MM:SSZ

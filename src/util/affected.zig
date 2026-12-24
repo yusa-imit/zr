@@ -1,4 +1,6 @@
 const std = @import("std");
+const subprocess = @import("subprocess.zig");
+const fs_util = @import("fs_util.zig");
 const graph = @import("../graph/dag.zig");
 
 /// Represents the result of affected detection
@@ -27,6 +29,7 @@ pub const AffectedResult = struct {
 /// `workspace_members` - list of workspace member directories
 /// `cwd` - current working directory
 pub fn detectAffected(
+    io: std.Io,
     allocator: std.mem.Allocator,
     base_ref: []const u8,
     workspace_members: []const []const u8,
@@ -42,7 +45,7 @@ pub fn detectAffected(
     }
 
     // Get changed files from git diff
-    const changed_files = try getChangedFiles(allocator, base_ref, cwd);
+    const changed_files = try getChangedFiles(io, allocator, base_ref, cwd);
     defer {
         for (changed_files) |f| allocator.free(f);
         allocator.free(changed_files);
@@ -68,6 +71,7 @@ pub fn detectAffected(
 
 /// Execute git diff to get list of changed files
 fn getChangedFiles(
+    io: std.Io,
     allocator: std.mem.Allocator,
     base_ref: []const u8,
     cwd: []const u8,
@@ -84,23 +88,28 @@ fn getChangedFiles(
         base_ref,
     };
 
-    var child = std.process.Child.init(&args, allocator);
-    child.cwd = cwd;
-    child.stdout_behavior = .Pipe;
-    child.stderr_behavior = .Ignore;
+    var child = try subprocess.spawn(io, allocator, .{
+        .argv = &args,
+        .cwd = cwd,
+        .stdout = .pipe,
+        .stderr = .ignore,
+    });
 
-    try child.spawn();
-
-    const stdout = try child.stdout.?.readToEndAlloc(allocator, 10 * 1024 * 1024); // 10MB max
+    const stdout = try fs_util.readToEndAlloc(
+        io,
+        child.stdout.?,
+        allocator,
+        10 * 1024 * 1024,
+    ); // 10MB max
     defer allocator.free(stdout);
 
-    const term = try child.wait();
-    if (term != .Exited or term.Exited != 0) {
+    const term = try child.wait(io);
+    if (term != .exited or term.exited != 0) {
         return error.GitDiffFailed;
     }
 
     // Parse output lines
-    var files = std.ArrayList([]const u8){};
+    var files = std.ArrayList([]const u8).empty;
     errdefer {
         for (files.items) |f| allocator.free(f);
         files.deinit(allocator);
@@ -170,14 +179,14 @@ pub fn expandWithDependents(
         for (deps) |dep| {
             const gop = try dependents.getOrPut(dep);
             if (!gop.found_existing) {
-                gop.value_ptr.* = std.ArrayList([]const u8){};
+                gop.value_ptr.* = std.ArrayList([]const u8).empty;
             }
             try gop.value_ptr.*.append(allocator, project);
         }
     }
 
     // BFS traversal to find all transitive dependents
-    var queue = std.ArrayList([]const u8){};
+    var queue = std.ArrayList([]const u8).empty;
     defer queue.deinit(allocator);
 
     // Seed queue with currently affected projects

@@ -1,6 +1,7 @@
 /// Interactive Task Builder TUI using text prompts.
 /// Provides form-based task/workflow creation with validation, templates, and live preview.
 const std = @import("std");
+const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const color = @import("../output/color.zig");
 const line_input = @import("line_input.zig");
@@ -8,17 +9,24 @@ const parser = @import("../config/parser.zig");
 const types = @import("../config/types.zig");
 
 /// Check if stdout is connected to a TTY (interactive terminal).
-pub fn isTty() bool {
-    return color.isTty(std.fs.File.stdout());
+pub fn isTty(io: std.Io) bool {
+    return color.isTty(io, std.Io.File.stdout());
 }
 
 /// Prompt user for input with a message.
-fn prompt(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !?[]const u8 {
+fn prompt(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    w: anytype,
+    ew: anytype,
+    use_color: bool,
+    message: []const u8,
+) !?[]const u8 {
     try color.printBold(w, use_color, "{s}", .{message});
     try w.writeAll(": ");
     try w.flush();
 
-    const stdin = std.fs.File.stdin();
+    const stdin: fs_util.Source = .{ .io = io, .file = std.Io.File.stdin() };
 
     var line_buf: [line_input.line_bytes_max]u8 = undefined;
     const read = line_input.readLine(&stdin, &line_buf) catch |err| switch (err) {
@@ -44,7 +52,7 @@ fn prompt(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool
 
 /// Escape special characters in TOML string values.
 fn escapeTomlString(allocator: std.mem.Allocator, input: []const u8) ![]const u8 {
-    var result = std.ArrayList(u8){};
+    var result = std.ArrayList(u8).empty;
     defer result.deinit(allocator);
 
     for (input) |ch| {
@@ -63,6 +71,7 @@ fn escapeTomlString(allocator: std.mem.Allocator, input: []const u8) ![]const u8
 
 /// Interactive task creation with text prompts.
 pub fn addTaskInteractive(
+    io: std.Io,
     allocator: std.mem.Allocator,
     name_arg: ?[]const u8,
     config_path: []const u8,
@@ -71,23 +80,28 @@ pub fn addTaskInteractive(
     use_color: bool,
 ) !u8 {
     // Check if config file exists
-    const config_file = std.fs.cwd().openFile(config_path, .{}) catch |err| {
+    const config_file = std.Io.Dir.cwd().openFile(io, config_path, .{}) catch |err| {
         if (err == error.FileNotFound) {
             try color.printError(ew, use_color, "✗ [add]: Config file not found: {s}\n\n  Hint: Run 'zr init' to create a new configuration\n", .{config_path});
             return 1;
         }
         return err;
     };
-    defer config_file.close();
+    defer config_file.close(io);
 
     // Try to parse config to validate it's not corrupted
-    const config_content = config_file.readToEndAlloc(allocator, 10 * 1024 * 1024) catch |err| {
+    const config_content = fs_util.readToEndAlloc(
+        io,
+        config_file,
+        allocator,
+        10 * 1024 * 1024,
+    ) catch |err| {
         try color.printError(ew, use_color, "Failed to read config file: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer allocator.free(config_content);
 
-    var config = parser.parseToml(allocator, config_content) catch |err| {
+    var config = parser.parseToml(io, allocator, config_content) catch |err| {
         try color.printError(ew, use_color, "Config file is corrupted or has syntax errors: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -106,7 +120,7 @@ pub fn addTaskInteractive(
             try w.flush();
             break :blk try allocator.dupe(u8, n);
         } else blk: {
-            const n = try prompt(allocator, w, ew, use_color, "Task name");
+            const n = try prompt(io, allocator, w, ew, use_color, "Task name");
             if (n == null) {
                 try color.printError(ew, use_color, "Task name is required\n", .{});
                 continue;
@@ -138,7 +152,7 @@ pub fn addTaskInteractive(
 
     var cmd_loop = true;
     while (cmd_loop) {
-        const c = try prompt(allocator, w, ew, use_color, "Command");
+        const c = try prompt(io, allocator, w, ew, use_color, "Command");
         if (c == null or c.?.len == 0) {
             try color.printError(ew, use_color, "Command is required\n", .{});
             if (c) |cmd_ptr| allocator.free(cmd_ptr);
@@ -154,7 +168,14 @@ pub fn addTaskInteractive(
 
     var deps_loop = true;
     while (deps_loop) {
-        const d = try prompt(allocator, w, ew, use_color, "Dependencies (comma-separated, or empty)");
+        const d = try prompt(
+            io,
+            allocator,
+            w,
+            ew,
+            use_color,
+            "Dependencies (comma-separated, or empty)",
+        );
         if (d == null) {
             deps = null;
             deps_loop = false;
@@ -188,7 +209,7 @@ pub fn addTaskInteractive(
 
     var cond_loop = true;
     while (cond_loop) {
-        const c = try prompt(allocator, w, ew, use_color, "Condition/Expression (or empty)");
+        const c = try prompt(io, allocator, w, ew, use_color, "Condition/Expression (or empty)");
         if (c == null or c.?.len == 0) {
             if (c) |cond_ptr| allocator.free(cond_ptr);
             condition = null;
@@ -206,47 +227,47 @@ pub fn addTaskInteractive(
     }
 
     // Generate TOML preview
-    var toml_entry = std.ArrayList(u8){};
-    defer toml_entry.deinit(allocator);
+    var toml_entry: std.Io.Writer.Allocating = .init(allocator);
+    defer toml_entry.deinit();
 
-    try toml_entry.writer(allocator).print("\n[tasks.{s}]\n", .{task_name});
+    try toml_entry.writer.print("\n[tasks.{s}]\n", .{task_name});
 
     if (cmd) |c| {
         const escaped_cmd = try escapeTomlString(allocator, c);
         defer if (escaped_cmd.ptr != c.ptr) allocator.free(escaped_cmd);
-        try toml_entry.writer(allocator).print("cmd = \"{s}\"\n", .{escaped_cmd});
+        try toml_entry.writer.print("cmd = \"{s}\"\n", .{escaped_cmd});
     }
 
     if (deps) |d| {
         if (d.len > 0) {
-            try toml_entry.writer(allocator).writeAll("deps = [");
+            try toml_entry.writer.writeAll("deps = [");
             var it = std.mem.splitSequence(u8, d, ",");
             var first = true;
             while (it.next()) |dep| {
                 const trimmed = std.mem.trim(u8, dep, " \t\r\n");
                 if (trimmed.len > 0) {
-                    if (!first) try toml_entry.writer(allocator).writeAll(", ");
-                    try toml_entry.writer(allocator).print("\"{s}\"", .{trimmed});
+                    if (!first) try toml_entry.writer.writeAll(", ");
+                    try toml_entry.writer.print("\"{s}\"", .{trimmed});
                     first = false;
                 }
             }
-            try toml_entry.writer(allocator).writeAll("]\n");
+            try toml_entry.writer.writeAll("]\n");
         }
     }
 
     if (condition) |c| {
         const escaped_cond = try escapeTomlString(allocator, c);
         defer if (escaped_cond.ptr != c.ptr) allocator.free(escaped_cond);
-        try toml_entry.writer(allocator).print("condition = \"{s}\"\n", .{escaped_cond});
+        try toml_entry.writer.print("condition = \"{s}\"\n", .{escaped_cond});
     }
 
     // Show preview
     try color.printBold(w, use_color, "\n--- TOML Preview ---\n", .{});
-    try w.print("{s}\n", .{toml_entry.items});
+    try w.print("{s}\n", .{toml_entry.written()});
     try w.flush();
 
     // Ask for confirmation
-    const should_save = try promptBool(allocator, w, ew, use_color, "Save task?");
+    const should_save = try promptBool(io, allocator, w, ew, use_color, "Save task?");
     if (!should_save) {
         try color.printError(ew, use_color, "Task not saved\n", .{});
         return 1;
@@ -256,28 +277,37 @@ pub fn addTaskInteractive(
     const backup_path = try std.fmt.allocPrint(allocator, "{s}.bak", .{config_path});
     defer allocator.free(backup_path);
 
-    std.fs.cwd().copyFile(config_path, std.fs.cwd(), backup_path, .{}) catch {
+    std.Io.Dir.cwd().copyFile(config_path, std.Io.Dir.cwd(), backup_path, io, .{}) catch {
         // Backup failure is not fatal
     };
 
     // Append to config file
-    const cfg_file = std.fs.cwd().openFile(config_path, .{ .mode = .read_write }) catch |err| {
+    const cfg_file = std.Io.Dir.cwd().openFile(
+        io,
+        config_path,
+        .{ .mode = .read_write },
+    ) catch |err| {
         try color.printError(ew, use_color, "Failed to open config file: {s}\n", .{@errorName(err)});
         return 1;
     };
-    defer cfg_file.close();
+    defer cfg_file.close(io);
 
-    try cfg_file.seekFromEnd(0);
-    try cfg_file.writeAll(toml_entry.items);
+    try fs_util.seekToEnd(io, cfg_file);
+    try cfg_file.writeStreamingAll(io, toml_entry.written());
 
     // Re-parse to validate
-    const updated_content = cfg_file.readToEndAlloc(allocator, 10 * 1024 * 1024) catch |err| {
+    const updated_content = fs_util.readToEndAlloc(
+        io,
+        cfg_file,
+        allocator,
+        10 * 1024 * 1024,
+    ) catch |err| {
         try color.printError(ew, use_color, "Failed to re-read config: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer allocator.free(updated_content);
 
-    _ = parser.parseToml(allocator, updated_content) catch |err| {
+    _ = parser.parseToml(io, allocator, updated_content) catch |err| {
         try color.printError(ew, use_color, "Validation failed after save: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -288,8 +318,8 @@ pub fn addTaskInteractive(
 }
 
 /// Prompt for yes/no question.
-fn promptBool(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !bool {
-    const response = try prompt(allocator, w, ew, use_color, message);
+fn promptBool(io: std.Io, allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: bool, message: []const u8) !bool {
+    const response = try prompt(io, allocator, w, ew, use_color, message);
     defer if (response) |r| allocator.free(r);
 
     if (response) |r| {
@@ -302,6 +332,7 @@ fn promptBool(allocator: std.mem.Allocator, w: anytype, ew: anytype, use_color: 
 
 /// Interactive workflow creation with text prompts.
 pub fn addWorkflowInteractive(
+    io: std.Io,
     allocator: std.mem.Allocator,
     name_arg: ?[]const u8,
     config_path: []const u8,
@@ -310,23 +341,23 @@ pub fn addWorkflowInteractive(
     use_color: bool,
 ) !u8 {
     // Check if config file exists
-    const config_file = std.fs.cwd().openFile(config_path, .{}) catch |err| {
+    const config_file = std.Io.Dir.cwd().openFile(io, config_path, .{}) catch |err| {
         if (err == error.FileNotFound) {
             try color.printError(ew, use_color, "✗ [add]: Config file not found: {s}\n\n  Hint: Run 'zr init' to create a new configuration\n", .{config_path});
             return 1;
         }
         return err;
     };
-    defer config_file.close();
+    defer config_file.close(io);
 
     // Try to parse config to validate it's not corrupted
-    const config_content = config_file.readToEndAlloc(allocator, 10 * 1024 * 1024) catch |err| {
+    const config_content = fs_util.readToEndAlloc(io, config_file, allocator, 10 * 1024 * 1024) catch |err| {
         try color.printError(ew, use_color, "Failed to read config file: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer allocator.free(config_content);
 
-    var config = parser.parseToml(allocator, config_content) catch |err| {
+    var config = parser.parseToml(io, allocator, config_content) catch |err| {
         try color.printError(ew, use_color, "Config file is corrupted or has syntax errors: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -345,7 +376,7 @@ pub fn addWorkflowInteractive(
             try w.flush();
             break :blk try allocator.dupe(u8, n);
         } else blk: {
-            const n = try prompt(allocator, w, ew, use_color, "Workflow name");
+            const n = try prompt(io, allocator, w, ew, use_color, "Workflow name");
             if (n == null) {
                 try color.printError(ew, use_color, "Workflow name is required\n", .{});
                 continue;
@@ -368,7 +399,7 @@ pub fn addWorkflowInteractive(
     try color.printBold(w, use_color, "Add stages (one stage per entry, empty to finish)\n", .{});
     try w.flush();
 
-    var stages = std.ArrayList([]const u8){};
+    var stages = std.ArrayList([]const u8).empty;
     defer {
         for (stages.items) |stage| {
             allocator.free(stage);
@@ -381,7 +412,7 @@ pub fn addWorkflowInteractive(
         const stage_prompt = try std.fmt.allocPrint(allocator, "Stage {d} tasks (comma-separated, or empty to finish)", .{stage_index});
         defer allocator.free(stage_prompt);
 
-        const stage_input = try prompt(allocator, w, ew, use_color, stage_prompt);
+        const stage_input = try prompt(io, allocator, w, ew, use_color, stage_prompt);
         if (stage_input == null or stage_input.?.len == 0) {
             if (stage_input) |s| allocator.free(s);
             break;
@@ -413,33 +444,33 @@ pub fn addWorkflowInteractive(
     }
 
     // Generate TOML preview
-    var toml_entry = std.ArrayList(u8){};
-    defer toml_entry.deinit(allocator);
+    var toml_entry: std.Io.Writer.Allocating = .init(allocator);
+    defer toml_entry.deinit();
 
-    try toml_entry.writer(allocator).print("\n[[workflows.{s}.stages]]\n", .{workflow_name});
+    try toml_entry.writer.print("\n[[workflows.{s}.stages]]\n", .{workflow_name});
 
     for (stages.items) |stage_tasks| {
-        try toml_entry.writer(allocator).writeAll("tasks = [");
+        try toml_entry.writer.writeAll("tasks = [");
         var it = std.mem.splitSequence(u8, stage_tasks, ",");
         var first = true;
         while (it.next()) |task| {
             const trimmed = std.mem.trim(u8, task, " \t\r\n");
             if (trimmed.len > 0) {
-                if (!first) try toml_entry.writer(allocator).writeAll(", ");
-                try toml_entry.writer(allocator).print("\"{s}\"", .{trimmed});
+                if (!first) try toml_entry.writer.writeAll(", ");
+                try toml_entry.writer.print("\"{s}\"", .{trimmed});
                 first = false;
             }
         }
-        try toml_entry.writer(allocator).writeAll("]\n");
+        try toml_entry.writer.writeAll("]\n");
     }
 
     // Show preview
     try color.printBold(w, use_color, "\n--- TOML Preview ---\n", .{});
-    try w.print("{s}\n", .{toml_entry.items});
+    try w.print("{s}\n", .{toml_entry.written()});
     try w.flush();
 
     // Ask for confirmation
-    const should_save = try promptBool(allocator, w, ew, use_color, "Save workflow?");
+    const should_save = try promptBool(io, allocator, w, ew, use_color, "Save workflow?");
     if (!should_save) {
         try color.printError(ew, use_color, "Workflow not saved\n", .{});
         return 1;
@@ -449,28 +480,32 @@ pub fn addWorkflowInteractive(
     const backup_path = try std.fmt.allocPrint(allocator, "{s}.bak", .{config_path});
     defer allocator.free(backup_path);
 
-    std.fs.cwd().copyFile(config_path, std.fs.cwd(), backup_path, .{}) catch {
+    std.Io.Dir.cwd().copyFile(config_path, std.Io.Dir.cwd(), backup_path, io, .{}) catch {
         // Backup failure is not fatal
     };
 
     // Append to config file
-    const cfg_file = std.fs.cwd().openFile(config_path, .{ .mode = .read_write }) catch |err| {
+    const cfg_file = std.Io.Dir.cwd().openFile(
+        io,
+        config_path,
+        .{ .mode = .read_write },
+    ) catch |err| {
         try color.printError(ew, use_color, "Failed to open config file: {s}\n", .{@errorName(err)});
         return 1;
     };
-    defer cfg_file.close();
+    defer cfg_file.close(io);
 
-    try cfg_file.seekFromEnd(0);
-    try cfg_file.writeAll(toml_entry.items);
+    try fs_util.seekToEnd(io, cfg_file);
+    try cfg_file.writeStreamingAll(io, toml_entry.written());
 
     // Re-parse to validate
-    const updated_content = cfg_file.readToEndAlloc(allocator, 10 * 1024 * 1024) catch |err| {
+    const updated_content = fs_util.readToEndAlloc(io, cfg_file, allocator, 10 * 1024 * 1024) catch |err| {
         try color.printError(ew, use_color, "Failed to re-read config: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer allocator.free(updated_content);
 
-    _ = parser.parseToml(allocator, updated_content) catch |err| {
+    _ = parser.parseToml(io, allocator, updated_content) catch |err| {
         try color.printError(ew, use_color, "Validation failed after save: {s}\n", .{@errorName(err)});
         return 1;
     };
@@ -481,7 +516,8 @@ pub fn addWorkflowInteractive(
 }
 
 test "isTty returns boolean" {
-    const is_tty = isTty();
+    const io = std.testing.io;
+    const is_tty = isTty(io);
     // isTty should return either true or false (never error)
     try std.testing.expect(is_tty == true or is_tty == false);
 }

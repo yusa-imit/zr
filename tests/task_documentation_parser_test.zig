@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -38,7 +39,7 @@ test "parser: rich description with short and long fields" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "deploy" }, tmp_path);
@@ -69,7 +70,7 @@ test "parser: rich description with only short field (long optional)" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "build" }, tmp_path);
@@ -95,7 +96,7 @@ test "parser: simple string description (backward compatibility)" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "test" }, tmp_path);
@@ -131,7 +132,7 @@ test "parser: rich description with multiline long field in triple quotes" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "migrate" }, tmp_path);
@@ -162,7 +163,7 @@ test "parser: empty strings in rich description fields handled gracefully" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "empty" }, tmp_path);
@@ -193,7 +194,7 @@ test "parser: special characters in description fields" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "special" }, tmp_path);
@@ -227,7 +228,7 @@ test "parser: examples array with multiple entries" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "test" }, tmp_path);
@@ -256,7 +257,7 @@ test "parser: examples with single-line array syntax" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "build" }, tmp_path);
@@ -283,7 +284,7 @@ test "parser: empty examples array handled gracefully" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "minimal" }, tmp_path);
@@ -313,7 +314,7 @@ test "parser: examples with special characters and escapes" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "complex" }, tmp_path);
@@ -338,7 +339,7 @@ test "parser: examples without description field still works" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "partial" }, tmp_path);
@@ -372,7 +373,7 @@ test "parser: outputs table with multiple entries" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "build" }, tmp_path);
@@ -401,7 +402,7 @@ test "parser: outputs table empty (no outputs section)" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "lint" }, tmp_path);
@@ -431,7 +432,7 @@ test "parser: outputs with file paths containing special characters" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "special-paths" }, tmp_path);
@@ -460,7 +461,7 @@ test "parser: outputs with long descriptions" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "verbose-outputs" }, tmp_path);
@@ -489,7 +490,7 @@ test "parser: outputs with empty description values" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "empty-desc" }, tmp_path);
@@ -528,7 +529,7 @@ test "parser: see_also array with multiple task references" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "build" }, tmp_path);
@@ -559,7 +560,7 @@ test "parser: see_also with empty array" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "standalone" }, tmp_path);
@@ -585,7 +586,7 @@ test "parser: see_also referencing non-existent tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "main" }, tmp_path);
@@ -617,7 +618,7 @@ test "parser: see_also with single-line array syntax" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "quick" }, tmp_path);
@@ -649,7 +650,7 @@ test "parser: see_also with namespace task names" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "test:unit" }, tmp_path);
@@ -698,7 +699,7 @@ test "parser: task with all documentation fields combined" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "comprehensive" }, tmp_path);
@@ -731,7 +732,7 @@ test "parser: mix of old and new description formats in same config" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Test both tasks parse correctly
@@ -771,7 +772,7 @@ test "parser: partial documentation fields (not all fields present)" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Both tasks with partial fields should parse
@@ -818,7 +819,7 @@ test "parser: documentation fields in complex task with params and deps" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "complex" }, tmp_path);
@@ -850,7 +851,7 @@ test "parser: malformed rich description table missing short field" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "bad" }, tmp_path);
@@ -878,7 +879,7 @@ test "parser: invalid type for examples field" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "bad-examples" }, tmp_path);
@@ -905,7 +906,7 @@ test "parser: invalid type for outputs field" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "bad-outputs" }, tmp_path);
@@ -931,7 +932,7 @@ test "parser: invalid type for see_also field" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "bad-see-also" }, tmp_path);
@@ -959,7 +960,7 @@ test "parser: description as both string and table causes error" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "conflict" }, tmp_path);
@@ -980,7 +981,7 @@ test "parser: very long description stress test" {
     defer tmp.cleanup();
 
     // Generate very long description programmatically
-    var long_desc = std.ArrayList(u8){};
+    var long_desc = std.ArrayList(u8).empty;
     defer long_desc.deinit(allocator);
 
     try long_desc.appendSlice(allocator, "This is a very long description. ");
@@ -989,7 +990,7 @@ test "parser: very long description stress test" {
         try long_desc.appendSlice(allocator, "Lorem ipsum dolor sit amet. ");
     }
 
-    var config_str = std.ArrayList(u8){};
+    var config_str = std.ArrayList(u8).empty;
     defer config_str.deinit(allocator);
 
     try config_str.appendSlice(allocator, "[tasks.stress]\n");
@@ -1003,7 +1004,7 @@ test "parser: very long description stress test" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_str.items);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "stress" }, tmp_path);
@@ -1018,26 +1019,25 @@ test "parser: task with 100 examples array elements" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    var config_str = std.ArrayList(u8){};
-    defer config_str.deinit(allocator);
+    var config_str: std.Io.Writer.Allocating = .init(allocator);
+    defer config_str.deinit();
 
-    try config_str.appendSlice(allocator, "[tasks.many-examples]\n");
-    try config_str.appendSlice(allocator, "cmd = \"echo Many\"\n");
-    try config_str.appendSlice(allocator, "description = \"Many examples\"\n");
-    try config_str.appendSlice(allocator, "examples = [\n");
+    try config_str.writer.writeAll("[tasks.many-examples]\n");
+    try config_str.writer.writeAll("cmd = \"echo Many\"\n");
+    try config_str.writer.writeAll("description = \"Many examples\"\n");
+    try config_str.writer.writeAll("examples = [\n");
 
     var i: u32 = 0;
     while (i < 100) : (i += 1) {
-        try config_str.writer(allocator).print("  \"zr run many-examples --arg={d}\"", .{i});
-        if (i < 99) try config_str.appendSlice(allocator, ",\n")
-        else try config_str.appendSlice(allocator, "\n");
+        try config_str.writer.print("  \"zr run many-examples --arg={d}\"", .{i});
+        if (i < 99) try config_str.writer.writeAll(",\n") else try config_str.writer.writeAll("\n");
     }
-    try config_str.appendSlice(allocator, "]\n");
+    try config_str.writer.writeAll("]\n");
 
-    const config = try writeTmpConfig(allocator, tmp.dir, config_str.items);
+    const config = try writeTmpConfig(allocator, tmp.dir, config_str.written());
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "many-examples" }, tmp_path);
@@ -1052,23 +1052,23 @@ test "parser: task with 50 output entries" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    var config_str = std.ArrayList(u8){};
-    defer config_str.deinit(allocator);
+    var config_str: std.Io.Writer.Allocating = .init(allocator);
+    defer config_str.deinit();
 
-    try config_str.appendSlice(allocator, "[tasks.many-outputs]\n");
-    try config_str.appendSlice(allocator, "cmd = \"echo Many\"\n");
-    try config_str.appendSlice(allocator, "description = \"Many outputs\"\n");
-    try config_str.appendSlice(allocator, "\n[tasks.many-outputs.outputs]\n");
+    try config_str.writer.writeAll("[tasks.many-outputs]\n");
+    try config_str.writer.writeAll("cmd = \"echo Many\"\n");
+    try config_str.writer.writeAll("description = \"Many outputs\"\n");
+    try config_str.writer.writeAll("\n[tasks.many-outputs.outputs]\n");
 
     var i: u32 = 0;
     while (i < 50) : (i += 1) {
-        try config_str.writer(allocator).print("\"output{d}.txt\" = \"Output file {d}\"\n", .{ i, i });
+        try config_str.writer.print("\"output{d}.txt\" = \"Output file {d}\"\n", .{ i, i });
     }
 
-    const config = try writeTmpConfig(allocator, tmp.dir, config_str.items);
+    const config = try writeTmpConfig(allocator, tmp.dir, config_str.written());
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "many-outputs" }, tmp_path);
@@ -1107,7 +1107,7 @@ test "parser: unicode and emoji in all documentation fields" {
     const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "help", "unicode" }, tmp_path);

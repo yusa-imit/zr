@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -24,7 +25,7 @@ test "task params: basic param with default value" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run without providing param → should use default "dev"
@@ -58,7 +59,7 @@ test "task params: required param fails without value" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run without required param → should fail with error
@@ -95,7 +96,7 @@ test "task params: multiple params mixed required and optional" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Provide only required param → optional uses default
@@ -130,7 +131,7 @@ test "task params: positional arguments" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Positional syntax: zr run greet Alice London
@@ -165,7 +166,7 @@ test "task params: named key=value syntax" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Named syntax: version=2.0 app=api
@@ -199,7 +200,7 @@ test "task params: --param flag syntax" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // --param syntax: zr run deploy --param env=staging
@@ -235,7 +236,7 @@ test "task params: mixed positional and named syntax" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Mixed: positional "lib" + named "cores=8"
@@ -270,7 +271,7 @@ test "task params: type validation string" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "deploy", "env=production" }, tmp_path);
@@ -304,7 +305,7 @@ test "task params: interpolation in cmd field" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "test", "pattern=unit*", "verbose=true" }, tmp_path);
@@ -340,7 +341,7 @@ test "task params: interpolation in env field" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "serve", "port=8080", "host=0.0.0.0" }, tmp_path);
@@ -376,7 +377,7 @@ test "task params: --help shows available params" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "deploy", "--help" }, tmp_path);
@@ -415,7 +416,7 @@ test "task params: list command shows task params" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
@@ -449,7 +450,7 @@ test "task params: history records actual param values" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Run with param
@@ -495,7 +496,7 @@ test "task params: workflow passes params to tasks" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "release" }, tmp_path);
@@ -528,7 +529,7 @@ test "task params: error on unknown param" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Provide unknown param "unknown"
@@ -564,7 +565,7 @@ test "task params: CLI override beats default" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // CLI provides mode=release → overrides default "debug"
@@ -597,7 +598,7 @@ test "task params: empty params array backward compatible" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
@@ -630,7 +631,7 @@ test "task params: param value with spaces" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "commit", "message=feat: add new feature" }, tmp_path);
@@ -663,7 +664,7 @@ test "task params: boolean param type" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "test", "debug=true" }, tmp_path);
@@ -696,7 +697,7 @@ test "task params: number param type" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "bench", "iterations=1000" }, tmp_path);
@@ -729,7 +730,7 @@ test "task params: type mismatch error" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Provide non-number value to number param
@@ -763,7 +764,7 @@ test "task params: no params field backward compatible" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
@@ -808,7 +809,7 @@ test "task params: multiple tasks in workflow with different params" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "release" }, tmp_path);
@@ -852,7 +853,7 @@ test "task params: workflow with plain string task syntax backward compatible" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "simple" }, tmp_path);
@@ -895,7 +896,7 @@ test "task params: workflow stage with inline table params" {
     const config = try writeTmpConfig(allocator, tmp.dir, params_toml);
     defer allocator.free(config);
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     var result = try runZr(allocator, &.{ "--config", config, "workflow", "staged" }, tmp_path);

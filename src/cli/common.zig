@@ -1,4 +1,5 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
 const dag_mod = @import("../graph/dag.zig");
@@ -9,9 +10,9 @@ pub const CONFIG_FILE = "zr.toml";
 /// Find zr.toml by searching current directory and parent directories.
 /// Returns absolute path to zr.toml or null if not found.
 /// Caller owns returned memory.
-pub fn findConfigPath(allocator: std.mem.Allocator) !?[]const u8 {
+pub fn findConfigPath(io: std.Io, allocator: std.mem.Allocator) !?[]const u8 {
     var cwd_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const cwd = try std.fs.cwd().realpath(".", &cwd_buf);
+    const cwd = cwd_buf[0..try std.Io.Dir.cwd().realPathFile(io, ".", &cwd_buf)];
 
     var current_dir = try allocator.dupe(u8, cwd);
     defer allocator.free(current_dir);
@@ -24,7 +25,7 @@ pub fn findConfigPath(allocator: std.mem.Allocator) !?[]const u8 {
         errdefer allocator.free(candidate);
 
         // Check if file exists
-        std.fs.accessAbsolute(candidate, .{}) catch |err| {
+        std.Io.Dir.accessAbsolute(io, candidate, .{}) catch |err| {
             if (err == error.FileNotFound) {
                 allocator.free(candidate);
 
@@ -59,13 +60,14 @@ pub fn findConfigPath(allocator: std.mem.Allocator) !?[]const u8 {
 /// Load config from file, applying profile overrides if requested.
 /// Returns null and prints an error message if loading fails.
 pub fn loadConfig(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     profile_name_opt: ?[]const u8,
     err_writer: *std.Io.Writer,
     use_color: bool,
 ) !?loader.Config {
-    var config = loader.loadFromFile(allocator, config_path) catch |err| {
+    var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
         switch (err) {
             error.FileNotFound => {
                 try color.printError(
@@ -99,7 +101,7 @@ pub fn loadConfig(
     var effective_profile: ?[]const u8 = profile_name_opt;
     var env_profile_buf: [256]u8 = undefined;
     if (effective_profile == null) {
-        if (std.process.getEnvVarOwned(allocator, "ZR_PROFILE")) |pname| {
+        if (environ.getOwned(allocator, "ZR_PROFILE")) |pname| {
             defer allocator.free(pname);
             if (pname.len > 0 and pname.len <= env_profile_buf.len) {
                 @memcpy(env_profile_buf[0..pname.len], pname);
@@ -146,7 +148,11 @@ pub fn loadConfig(
 }
 
 /// Construct a DAG from all tasks in the config.
-pub fn buildDag(allocator: std.mem.Allocator, config: *const loader.Config) !dag_mod.DAG {
+pub fn buildDag(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: *const loader.Config,
+) !dag_mod.DAG {
     var dag = dag_mod.DAG.init(allocator);
     errdefer dag.deinit();
 
@@ -163,7 +169,7 @@ pub fn buildDag(allocator: std.mem.Allocator, config: *const loader.Config) !dag
         // Add conditional dependencies (only if condition evaluates to true)
         const expr = @import("../config/expr.zig");
         for (task.deps_if) |dep_if| {
-            const condition_met = expr.evalCondition(allocator, dep_if.condition, task.env) catch false;
+            const condition_met = expr.evalCondition(io, allocator, dep_if.condition, task.env) catch false;
             if (condition_met) {
                 try dag.addEdge(task.name, dep_if.task);
             }
@@ -199,30 +205,31 @@ pub fn writeJsonString(w: anytype, s: []const u8) !void {
 
 test "writeJsonString escapes special characters" {
     var buf: [256]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    const writer = stream.writer();
+    var stream: std.Io.Writer = .fixed(&buf);
+    const writer = &stream;
 
     // Test basic string
     try writeJsonString(writer, "hello world");
-    try std.testing.expectEqualStrings("\"hello world\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"hello world\"", stream.buffered());
 
     // Test quotes
-    stream.reset();
+    stream.end = 0;
     try writeJsonString(writer, "with \"quotes\"");
-    try std.testing.expectEqualStrings("\"with \\\"quotes\\\"\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with \\\"quotes\\\"\"", stream.buffered());
 
     // Test newline
-    stream.reset();
+    stream.end = 0;
     try writeJsonString(writer, "with\nnewline");
-    try std.testing.expectEqualStrings("\"with\\nnewline\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with\\nnewline\"", stream.buffered());
 
     // Test backslash
-    stream.reset();
+    stream.end = 0;
     try writeJsonString(writer, "with\\backslash");
-    try std.testing.expectEqualStrings("\"with\\\\backslash\"", stream.getWritten());
+    try std.testing.expectEqualStrings("\"with\\\\backslash\"", stream.buffered());
 }
 
 test "buildDag with conditional dependencies - condition true" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var config = types.Config.init(allocator);
     defer config.deinit();
@@ -236,7 +243,7 @@ test "buildDag with conditional dependencies - condition true" {
         .{ .task = "lint", .condition = "true" },
     });
 
-    var dag = try buildDag(allocator, &config);
+    var dag = try buildDag(io, allocator, &config);
     defer dag.deinit();
 
     // build should depend on lint because condition is true
@@ -257,6 +264,7 @@ test "buildDag with conditional dependencies - condition true" {
 }
 
 test "buildDag with conditional dependencies - condition false" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var config = types.Config.init(allocator);
     defer config.deinit();
@@ -270,7 +278,7 @@ test "buildDag with conditional dependencies - condition false" {
         .{ .task = "lint", .condition = "false" },
     });
 
-    var dag = try buildDag(allocator, &config);
+    var dag = try buildDag(io, allocator, &config);
     defer dag.deinit();
 
     // build should NOT depend on lint because condition is false
@@ -283,6 +291,7 @@ test "buildDag with conditional dependencies - condition false" {
 }
 
 test "buildDag with optional dependencies - task exists" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var config = types.Config.init(allocator);
     defer config.deinit();
@@ -294,7 +303,7 @@ test "buildDag with optional dependencies - task exists" {
     // Add task with optional deps where tasks exist
     try config.addTaskWithDepsOptional("build", "echo build", &[_][]const u8{ "format", "lint" });
 
-    var dag = try buildDag(allocator, &config);
+    var dag = try buildDag(io, allocator, &config);
     defer dag.deinit();
 
     // build should depend on format and lint because they exist
@@ -307,6 +316,7 @@ test "buildDag with optional dependencies - task exists" {
 }
 
 test "buildDag with optional dependencies - task missing" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var config = types.Config.init(allocator);
     defer config.deinit();
@@ -318,7 +328,7 @@ test "buildDag with optional dependencies - task missing" {
     // Add task with optional dep where one task doesn't exist
     try config.addTaskWithDepsOptional("build", "echo build", &[_][]const u8{ "format", "missing_task" });
 
-    var dag = try buildDag(allocator, &config);
+    var dag = try buildDag(io, allocator, &config);
     defer dag.deinit();
 
     // build should only depend on format (missing_task is ignored)
@@ -332,6 +342,7 @@ test "buildDag with optional dependencies - task missing" {
 }
 
 test "buildDag with mixed dependency types" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var config = types.Config.init(allocator);
     defer config.deinit();
@@ -343,7 +354,7 @@ test "buildDag with mixed dependency types" {
     // Add task with parallel deps only (deps_serial are handled by scheduler, not DAG)
     try config.addTask("build", "echo build", null, null, &[_][]const u8{ "install", "generate" });
 
-    var dag = try buildDag(allocator, &config);
+    var dag = try buildDag(io, allocator, &config);
     defer dag.deinit();
 
     // Verify the regular deps

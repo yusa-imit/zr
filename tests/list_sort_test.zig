@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
@@ -34,7 +35,7 @@ test "list --sort=name: tasks appear in alphabetical order" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config = try writeTmpConfig(allocator, tmp.dir, MULTI_TASK_TOML);
@@ -59,7 +60,7 @@ test "list --sort=freq: command succeeds with no history (falls back to alpha)" 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config = try writeTmpConfig(allocator, tmp.dir, MULTI_TASK_TOML);
@@ -81,7 +82,7 @@ test "list --sort=time: command succeeds with no history (falls back to alpha)" 
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config = try writeTmpConfig(allocator, tmp.dir, MULTI_TASK_TOML);
@@ -101,7 +102,7 @@ test "list --sort=recent: command succeeds with no history (falls back to alpha)
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config = try writeTmpConfig(allocator, tmp.dir, MULTI_TASK_TOML);
@@ -121,7 +122,7 @@ test "list --sort: space-separated form works (--sort name)" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config = try writeTmpConfig(allocator, tmp.dir, MULTI_TASK_TOML);
@@ -142,7 +143,7 @@ test "list --sort: unknown key still exits successfully" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config = try writeTmpConfig(allocator, tmp.dir, MULTI_TASK_TOML);
@@ -161,7 +162,7 @@ test "list --sort=freq: after running tasks, most-run task appears first" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config = try writeTmpConfig(allocator, tmp.dir, MULTI_TASK_TOML);
@@ -196,7 +197,7 @@ test "list --sort=recent: most-recently-run task appears first" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config = try writeTmpConfig(allocator, tmp.dir, MULTI_TASK_TOML);
@@ -229,7 +230,7 @@ test "list --sort=freq combined with filter pattern" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_toml =

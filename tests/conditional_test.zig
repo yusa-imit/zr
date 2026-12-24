@@ -1,4 +1,5 @@
 const std = @import("std");
+const io = std.testing.io;
 const builtin = @import("builtin");
 const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
@@ -6,13 +7,14 @@ const runZrEnv = helpers.runZrEnv;
 const writeTmpConfig = helpers.writeTmpConfig;
 
 // Helper to run git commands
-fn runGitCommand(allocator: std.mem.Allocator, args: []const []const u8, cwd: []const u8) !void {
-    var child = std.process.Child.init(args, allocator);
-    child.cwd = cwd;
-    child.stdout_behavior = .Ignore;
-    child.stderr_behavior = .Ignore;
-    try child.spawn();
-    _ = try child.wait();
+fn runGitCommand(_: std.mem.Allocator, args: []const []const u8, cwd: []const u8) !void {
+    var child = try std.process.spawn(io, .{
+        .argv = args,
+        .cwd = .{ .path = cwd },
+        .stdout = .ignore,
+        .stderr = .ignore,
+    });
+    _ = try child.wait(io);
 }
 
 // Test skip_if with constant boolean
@@ -21,7 +23,7 @@ test "882: skip_if with true constant skips task" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_content = try std.fmt.allocPrint(
@@ -47,7 +49,7 @@ test "882: skip_if with true constant skips task" {
 
     // File should NOT exist (task was skipped)
     const file_exists = blk: {
-        tmp.dir.access("should_not_exist", .{}) catch |err| {
+        tmp.dir.access(io, "should_not_exist", .{}) catch |err| {
             if (err == error.FileNotFound) {
                 break :blk false;
             }
@@ -63,7 +65,7 @@ test "882: skip_if with true constant skips task" {
     try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
 
     // This file SHOULD exist
-    try tmp.dir.access("should_exist", .{});
+    try tmp.dir.access(io, "should_exist", .{});
 }
 
 // Test skip_if with false constant
@@ -72,7 +74,7 @@ test "883: skip_if with false constant executes task" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_content = try std.fmt.allocPrint(
@@ -94,7 +96,7 @@ test "883: skip_if with false constant executes task" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // File SHOULD exist (task was executed)
-    try tmp.dir.access("marker", .{});
+    try tmp.dir.access(io, "marker", .{});
 }
 
 // Test skip_if with environment variable
@@ -103,7 +105,7 @@ test "884: skip_if with env variable condition" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_content = try std.fmt.allocPrint(
@@ -121,7 +123,7 @@ test "884: skip_if with env variable condition" {
     defer allocator.free(config);
 
     // Test with SKIP_TASK=yes (should skip)
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("SKIP_TASK", "yes");
 
@@ -130,7 +132,7 @@ test "884: skip_if with env variable condition" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // File should NOT exist (task was skipped)
-    tmp.dir.access("marker", .{}) catch |err| {
+    tmp.dir.access(io, "marker", .{}) catch |err| {
         if (err == error.FileNotFound) {
             // Expected - test passes
         } else {
@@ -145,7 +147,7 @@ test "885: git.dirty predicate detects uncommitted changes" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Initialize git repo with main as default branch
@@ -168,14 +170,14 @@ test "885: git.dirty predicate detects uncommitted changes" {
     defer allocator.free(config);
 
     // Create a file without staging it (makes repo dirty)
-    try tmp.dir.writeFile(.{ .sub_path = "test.txt", .data = "hello" });
+    try tmp.dir.writeFile(io, .{ .sub_path = "test.txt", .data = "hello" });
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "only_if_clean" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // File should NOT exist (task was skipped because repo is dirty)
-    tmp.dir.access("marker", .{}) catch |err| {
+    tmp.dir.access(io, "marker", .{}) catch |err| {
         if (err == error.FileNotFound) {
             // Expected - test passes
         } else {
@@ -190,7 +192,7 @@ test "886: git.branch predicate matches current branch" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Initialize git repo with main as default branch
@@ -199,9 +201,9 @@ test "886: git.branch predicate matches current branch" {
     try runGitCommand(allocator, &.{"git", "config", "user.email", "test@example.com"}, tmp_path);
 
     // Create initial commit
-    try tmp.dir.writeFile(.{ .sub_path = "README.md", .data = "# Test\n" });
-    try runGitCommand(allocator, &.{"git", "add", "README.md"}, tmp_path);
-    try runGitCommand(allocator, &.{"git", "commit", "-m", "initial"}, tmp_path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "README.md", .data = "# Test\n" });
+    try runGitCommand(allocator, &.{ "git", "add", "README.md" }, tmp_path);
+    try runGitCommand(allocator, &.{ "git", "commit", "-m", "initial" }, tmp_path);
 
     const config_content = try std.fmt.allocPrint(
         allocator,
@@ -222,7 +224,7 @@ test "886: git.branch predicate matches current branch" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // File SHOULD exist (we're on main branch)
-    try tmp.dir.access("marker", .{});
+    try tmp.dir.access(io, "marker", .{});
 }
 
 // Test git.tag predicate
@@ -231,7 +233,7 @@ test "887: git.tag predicate matches current tag" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     // Initialize git repo with main as default branch
@@ -240,9 +242,9 @@ test "887: git.tag predicate matches current tag" {
     try runGitCommand(allocator, &.{"git", "config", "user.email", "test@example.com"}, tmp_path);
 
     // Create initial commit
-    try tmp.dir.writeFile(.{ .sub_path = "README.md", .data = "# Test\n" });
-    try runGitCommand(allocator, &.{"git", "add", "README.md"}, tmp_path);
-    try runGitCommand(allocator, &.{"git", "commit", "-m", "initial"}, tmp_path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "README.md", .data = "# Test\n" });
+    try runGitCommand(allocator, &.{ "git", "add", "README.md" }, tmp_path);
+    try runGitCommand(allocator, &.{ "git", "commit", "-m", "initial" }, tmp_path);
 
     // Create a tag
     try runGitCommand(allocator, &.{"git", "tag", "v1.0.0"}, tmp_path);
@@ -266,7 +268,7 @@ test "887: git.tag predicate matches current tag" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
     // File SHOULD exist (we're on a v* tag)
-    try tmp.dir.access("marker", .{});
+    try tmp.dir.access(io, "marker", .{});
 }
 
 // Test output_if field
@@ -325,7 +327,7 @@ test "889: output_if with env.DEBUG condition" {
     try std.testing.expect(std.mem.indexOf(u8, result1.stdout, "Debug output") == null);
 
     // Test with DEBUG=true (output shown)
-    var env_map = std.process.EnvMap.init(allocator);
+    var env_map = std.process.Environ.Map.init(allocator);
     defer env_map.deinit();
     try env_map.put("DEBUG", "true");
 
@@ -341,7 +343,7 @@ test "890: combined skip_if and output_if behavior" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const tmp_path = try tmp.dir.realpathAlloc(allocator, ".");
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
     const config_content = try std.fmt.allocPrint(
@@ -364,16 +366,16 @@ test "890: combined skip_if and output_if behavior" {
         var result = try runZr(allocator, &.{ "--config", config, "run", "conditional" }, null);
         defer result.deinit();
         try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-        try tmp.dir.access("marker", .{});
+        try tmp.dir.access(io, "marker", .{});
         try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Running task") == null);
     }
 
     // Clean up marker
-    try tmp.dir.deleteFile("marker");
+    try tmp.dir.deleteFile(io, "marker");
 
     // Test 2: skipped, output doesn't matter
     {
-        var env_map = std.process.EnvMap.init(allocator);
+        var env_map = std.process.Environ.Map.init(allocator);
         defer env_map.deinit();
         try env_map.put("SKIP", "yes");
 
@@ -382,7 +384,7 @@ test "890: combined skip_if and output_if behavior" {
         try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
         // File should NOT exist (task was skipped)
-        tmp.dir.access("marker", .{}) catch |err| {
+        tmp.dir.access(io, "marker", .{}) catch |err| {
             if (err == error.FileNotFound) {
                 // Expected - test passes
             } else {

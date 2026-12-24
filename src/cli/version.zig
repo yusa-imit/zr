@@ -4,15 +4,15 @@ const versioning_types = @import("../versioning/types.zig");
 const bump = @import("../versioning/bump.zig");
 const config_loader = @import("../config/loader.zig");
 
-pub fn cmdVersion(allocator: std.mem.Allocator, args: []const []const u8) !void {
+pub fn cmdVersion(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8) !void {
     var out_buf: [4096]u8 = undefined;
-    const stdout_file = std.fs.File.stdout();
-    var stdout_writer = stdout_file.writer(&out_buf);
+    const stdout_file = std.Io.File.stdout();
+    var stdout_writer = stdout_file.writer(io, &out_buf);
     defer stdout_writer.interface.flush() catch {};
 
     var err_buf: [4096]u8 = undefined;
-    const stderr_file = std.fs.File.stderr();
-    var stderr_writer = stderr_file.writer(&err_buf);
+    const stderr_file = std.Io.File.stderr();
+    var stderr_writer = stderr_file.writer(io, &err_buf);
     defer stderr_writer.interface.flush() catch {};
 
     // Parse command-line arguments
@@ -64,7 +64,7 @@ pub fn cmdVersion(allocator: std.mem.Allocator, args: []const []const u8) !void 
     }
 
     // Load config
-    var config = config_loader.loadFromFile(allocator, config_path) catch |err| {
+    var config = config_loader.loadFromFile(io, allocator, config_path) catch |err| {
         try stderr_writer.interface.print("✗ [Version]: failed to load {s}: {}\n\n  Hint: Add a [versioning] section to your zr.toml\n", .{ config_path, err });
         try stderr_writer.interface.flush();
         std.process.exit(1);
@@ -85,7 +85,7 @@ pub fn cmdVersion(allocator: std.mem.Allocator, args: []const []const u8) !void 
     const pkg_path = package_path orelse "package.json";
 
     // Check if package.json exists
-    const pkg_file = std.fs.cwd().openFile(pkg_path, .{}) catch |err| {
+    const pkg_file = std.Io.Dir.cwd().openFile(io, pkg_path, .{}) catch |err| {
         if (err == error.FileNotFound) {
             try stderr_writer.interface.print("✗ [Version]: {s} not found\n\n  Hint: Use --package to specify a different file\n", .{pkg_path});
             try stderr_writer.interface.flush();
@@ -93,10 +93,10 @@ pub fn cmdVersion(allocator: std.mem.Allocator, args: []const []const u8) !void 
         }
         return err;
     };
-    pkg_file.close();
+    pkg_file.close(io);
 
     // Read current version
-    const current_version = try bump.readPackageJsonVersion(allocator, pkg_path);
+    const current_version = try bump.readPackageJsonVersion(io, allocator, pkg_path);
     defer allocator.free(current_version);
 
     if (bump_type == null) {
@@ -125,7 +125,7 @@ pub fn cmdVersion(allocator: std.mem.Allocator, args: []const []const u8) !void 
     defer allocator.free(new_version);
 
     // Write back to package.json
-    try bump.writePackageJsonVersion(allocator, pkg_path, new_version);
+    try bump.writePackageJsonVersion(io, allocator, pkg_path, new_version);
 
     try stdout_writer.interface.print("✓ Version bumped: {s} → {s}\n", .{ current_version, new_version });
     try stdout_writer.interface.print("  Updated: {s}\n", .{pkg_path});
@@ -154,12 +154,13 @@ fn printHelp(writer: anytype) !void {
 }
 
 test "cmdVersion help does not error" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
 
     const args = [_][]const u8{"--help"};
     // Verify --help flag is parsed and returns without error
     // This tests that the help path doesn't crash and exits cleanly
-    try cmdVersion(allocator, &args);
+    try cmdVersion(io, allocator, &args);
 
     // Note: Cannot easily test error paths like "--bump missing_value" or invalid bump types
     // because cmdVersion calls std.process.exit() directly, which terminates the test process.
@@ -168,11 +169,11 @@ test "cmdVersion help does not error" {
 
 test "printHelp writes expected output" {
     var buf: [4096]u8 = undefined;
-    var stream = std.io.fixedBufferStream(&buf);
-    const writer = stream.writer();
+    var stream: std.Io.Writer = .fixed(&buf);
+    const writer = &stream;
 
     try printHelp(writer);
-    const output = stream.getWritten();
+    const output = stream.buffered();
 
     // Verify help output contains key sections and information
     try std.testing.expect(output.len > 0);

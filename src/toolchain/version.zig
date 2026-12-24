@@ -1,4 +1,6 @@
 const std = @import("std");
+const subprocess = @import("../util/subprocess.zig");
+const fs_util = @import("../util/fs_util.zig");
 const semver = @import("../util/semver.zig");
 const constraint_mod = @import("../config/constraint.zig");
 
@@ -20,13 +22,17 @@ pub const VersionDetectionConfig = struct {
 /// tool name isn't found on PATH — e.g. many modern systems ship `python3`
 /// but not a bare `python`.
 /// Caller owns the returned Version
-pub fn detectVersion(allocator: std.mem.Allocator, config: VersionDetectionConfig) !Version {
-    return detectVersionExact(allocator, config) catch |err| {
+pub fn detectVersion(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: VersionDetectionConfig,
+) !Version {
+    return detectVersionExact(io, allocator, config) catch |err| {
         if (err != error.ToolNotFound) return err;
         for (aliasesFor(config.tool_name)) |alias| {
             var alt_config = config;
             alt_config.tool_name = alias;
-            return detectVersionExact(allocator, alt_config) catch continue;
+            return detectVersionExact(io, allocator, alt_config) catch continue;
         }
         return err;
     };
@@ -40,34 +46,26 @@ fn aliasesFor(tool_name: []const u8) []const []const u8 {
     return &[_][]const u8{};
 }
 
-fn detectVersionExact(allocator: std.mem.Allocator, config: VersionDetectionConfig) !Version {
-    var child_process = std.process.Child.init(
-        if (config.use_subcommand)
-            &[_][]const u8{ config.tool_name, config.version_command }
-        else
-            &[_][]const u8{ config.tool_name, config.version_command },
-        allocator,
-    );
-
-    child_process.stdout_behavior = .Pipe;
-    child_process.stderr_behavior = .Pipe;
-
-    child_process.spawn() catch |err| {
+fn detectVersionExact(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: VersionDetectionConfig,
+) !Version {
+    var child_process = subprocess.spawn(io, allocator, .{
+        .argv = &.{ config.tool_name, config.version_command },
+        .stdout = .pipe,
+        .stderr = .pipe,
+    }) catch |err| {
         return switch (err) {
             error.FileNotFound => error.ToolNotFound,
             else => err,
         };
     };
 
-    const stdout = try child_process.stdout.?.readToEndAlloc(allocator, 8192);
+    const stdout = try fs_util.readToEndAlloc(io, child_process.stdout.?, allocator, 8192);
     defer allocator.free(stdout);
 
-    _ = child_process.wait() catch |err| {
-        return switch (err) {
-            error.FileNotFound => error.ToolNotFound,
-            else => err,
-        };
-    };
+    _ = try child_process.wait(io);
 
     return parseVersionOutput(allocator, stdout);
 }
@@ -202,8 +200,8 @@ pub fn parseVersionOutput(allocator: std.mem.Allocator, output: []const u8) !Ver
 }
 
 /// Check if installed tool version satisfies constraint
-pub fn checkConstraint(allocator: std.mem.Allocator, config: VersionDetectionConfig, constraint_str: []const u8) !bool {
-    const version = try detectVersion(allocator, config);
+pub fn checkConstraint(io: std.Io, allocator: std.mem.Allocator, config: VersionDetectionConfig, constraint_str: []const u8) !bool {
+    const version = try detectVersion(io, allocator, config);
     var constraint = try constraint_mod.parseConstraint(allocator, constraint_str);
     defer constraint.deinit(allocator);
 
@@ -565,12 +563,13 @@ test "parseVersionOutput: kubernetes version" {
 }
 
 test "detectVersion: nonexistent tool returns error.ToolNotFound not error.NoVersionFound" {
+    const io = std.testing.io;
     const config = VersionDetectionConfig{
         .tool_name = "zr-definitely-nonexistent-binary-xyz123",
         .version_command = "--version",
     };
 
-    const result = detectVersion(std.testing.allocator, config);
+    const result = detectVersion(io, std.testing.allocator, config);
 
     try std.testing.expectError(error.ToolNotFound, result);
 }

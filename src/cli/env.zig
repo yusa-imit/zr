@@ -1,4 +1,5 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
 const color = @import("../output/color.zig");
 const platform = @import("../util/platform.zig");
 const loader = @import("../config/loader.zig");
@@ -7,6 +8,7 @@ const shell_hook = @import("shell_hook.zig");
 
 /// Display environment variables from the system
 pub fn cmdEnv(
+    io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
     config_path: []const u8,
@@ -78,7 +80,15 @@ pub fn cmdEnv(
         // Auto-detect shell if not specified
         const detected_shell = shell_type orelse try detectShell(allocator);
 
-        return try generateShellFunctions(allocator, config_path, detected_shell, w, ew, use_color);
+        return try generateShellFunctions(
+            io,
+            allocator,
+            config_path,
+            detected_shell,
+            w,
+            ew,
+            use_color,
+        );
     }
 
     // Handle --export flag (export for shell sourcing)
@@ -86,16 +96,25 @@ pub fn cmdEnv(
         // Auto-detect shell if not specified
         const detected_shell = shell_type orelse try detectShell(allocator);
 
-        return try exportEnv(allocator, config_path, task_name, detected_shell, w, ew, use_color);
+        return try exportEnv(
+            io,
+            allocator,
+            config_path,
+            task_name,
+            detected_shell,
+            w,
+            ew,
+            use_color,
+        );
     }
 
     // Get system environment
-    var env_map = try std.process.getEnvMap(allocator);
+    var env_map = try environ.createMap(allocator);
     defer env_map.deinit();
 
     // Handle --task flag (show task-specific environment)
     if (task_name) |task| {
-        return try displayTaskEnv(allocator, config_path, task, resolve_var, show_layers, w, ew, use_color);
+        return try displayTaskEnv(io, allocator, config_path, task, resolve_var, show_layers, w, ew, use_color);
     }
 
     // Handle --resolve flag (show single variable)
@@ -118,14 +137,14 @@ pub fn cmdEnv(
 
 fn displayEnv(
     allocator: std.mem.Allocator,
-    env_map: *std.process.EnvMap,
+    env_map: *std.process.Environ.Map,
     w: anytype,
     use_color: bool,
 ) !void {
     try color.printBold(w, use_color, "Environment:\n\n", .{});
 
     // Collect and sort keys
-    var keys = std.ArrayList([]const u8){};
+    var keys = std.ArrayList([]const u8).empty;
     defer keys.deinit(allocator);
 
     var it = env_map.iterator();
@@ -150,6 +169,7 @@ fn displayEnv(
 
 /// Display task-specific environment with layering
 fn displayTaskEnv(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     task_name: []const u8,
@@ -160,7 +180,7 @@ fn displayTaskEnv(
     use_color: bool,
 ) !u8 {
     // Load configuration
-    var config = loader.loadFromFile(allocator, config_path) catch |err| {
+    var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
         try color.printError(ew, use_color, "[Env]: failed to load config: {}\n\n  Hint: ensure zr.toml exists\n", .{err});
         return 1;
     };
@@ -173,22 +193,22 @@ fn displayTaskEnv(
     };
 
     // Get system environment
-    var system_env = try std.process.getEnvMap(allocator);
+    var system_env = try environ.createMap(allocator);
     defer system_env.deinit();
 
     // Build merged environment (system + task-specific)
-    var merged_env = std.StringArrayHashMap([]const u8).init(allocator);
-    defer merged_env.deinit();
+    var merged_env: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    defer merged_env.deinit(allocator);
 
     // Layer 1: System environment
     var sys_it = system_env.iterator();
     while (sys_it.next()) |entry| {
-        try merged_env.put(entry.key_ptr.*, entry.value_ptr.*);
+        try merged_env.put(allocator, entry.key_ptr.*, entry.value_ptr.*);
     }
 
     // Layer 2: Task-specific overrides
     for (task.env) |pair| {
-        try merged_env.put(pair[0], pair[1]);
+        try merged_env.put(allocator, pair[0], pair[1]);
     }
 
     // Handle --resolve flag for specific variable
@@ -242,7 +262,7 @@ fn displayTaskEnv(
     }
 
     // Collect and sort all keys
-    var keys = std.ArrayList([]const u8){};
+    var keys = std.ArrayList([]const u8).empty;
     defer keys.deinit(allocator);
 
     var merged_it = merged_env.iterator();
@@ -288,6 +308,7 @@ fn displayTaskEnv(
 
 /// Generate shell functions for all tasks
 fn generateShellFunctions(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     shell_type: shell_hook.ShellType,
@@ -296,7 +317,7 @@ fn generateShellFunctions(
     use_color: bool,
 ) !u8 {
     // Load configuration
-    var config = loader.loadFromFile(allocator, config_path) catch |err| {
+    var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
         try color.printError(ew, use_color, "[Env]: failed to load config: {}\n\n  Hint: ensure zr.toml exists\n", .{err});
         return 1;
     };
@@ -340,7 +361,7 @@ fn generateTaskFunction(
 
 /// Detect the current shell from SHELL environment variable
 fn detectShell(allocator: std.mem.Allocator) !shell_hook.ShellType {
-    var env_map = try std.process.getEnvMap(allocator);
+    var env_map = try environ.createMap(allocator);
     defer env_map.deinit();
 
     if (env_map.get("SHELL")) |shell_path| {
@@ -359,6 +380,7 @@ fn detectShell(allocator: std.mem.Allocator) !shell_hook.ShellType {
 
 /// Export environment variables in shell-specific format
 fn exportEnv(
+    io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
     task_name: ?[]const u8,
@@ -369,7 +391,7 @@ fn exportEnv(
 ) !u8 {
     // Load configuration if task name specified
     const task_env = if (task_name) |task| blk: {
-        var config = loader.loadFromFile(allocator, config_path) catch |err| {
+        var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
             try color.printError(ew, use_color, "[Env]: failed to load config: {}\n\n  Hint: ensure zr.toml exists\n", .{err});
             return 1;
         };
@@ -381,7 +403,7 @@ fn exportEnv(
         };
 
         // Copy task environment variables
-        var env_list = std.ArrayList([2][]const u8){};
+        var env_list = std.ArrayList([2][]const u8).empty;
         errdefer {
             for (env_list.items) |pair| {
                 allocator.free(pair[0]);
@@ -507,12 +529,13 @@ test "env command help" {
 }
 
 test "env task-specific display" {
+    const io = std.testing.io;
     const testing = std.testing;
 
     // Create a temporary zr.toml with task env
     const tmp_dir = testing.tmpDir(.{});
-    var dir = try tmp_dir.dir.makeOpenPath(".", .{});
-    defer dir.close();
+    var dir = try tmp_dir.dir.createDirPathOpen(io, ".", .{ .open_options = .{} });
+    defer dir.close(io);
 
     const config_content =
         \\[tasks.build]
@@ -525,16 +548,16 @@ test "env task-specific display" {
         \\
     ;
 
-    try dir.writeFile(.{ .sub_path = "zr.toml", .data = config_content });
+    try dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config_content });
 
     // Get the temp path
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const temp_path = try tmp_dir.dir.realpath(".", &path_buf);
+    const temp_path = path_buf[0..try tmp_dir.dir.realPathFile(io, ".", &path_buf)];
     const config_path = try std.fmt.allocPrint(testing.allocator, "{s}/zr.toml", .{temp_path});
     defer testing.allocator.free(config_path);
 
     // Test loading the config
-    var config = try loader.loadFromFile(testing.allocator, config_path);
+    var config = try loader.loadFromFile(io, testing.allocator, config_path);
     defer config.deinit();
 
     // Verify task env is loaded
@@ -553,12 +576,12 @@ test "env display with task overrides" {
     const testing = std.testing;
 
     // Create test environment map
-    var env_map = std.StringArrayHashMap([]const u8).init(testing.allocator);
-    defer env_map.deinit();
+    var env_map: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    defer env_map.deinit(testing.allocator);
 
-    try env_map.put("PATH", "/usr/bin");
-    try env_map.put("HOME", "/home/user");
-    try env_map.put("NODE_ENV", "development");
+    try env_map.put(testing.allocator, "PATH", "/usr/bin");
+    try env_map.put(testing.allocator, "HOME", "/home/user");
+    try env_map.put(testing.allocator, "NODE_ENV", "development");
 
     // Simulate task overrides
     const task_env = [_][2][]const u8{
@@ -567,18 +590,18 @@ test "env display with task overrides" {
     };
 
     // Build merged environment
-    var merged = std.StringArrayHashMap([]const u8).init(testing.allocator);
-    defer merged.deinit();
+    var merged: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
+    defer merged.deinit(testing.allocator);
 
     // Add system vars
     var it = env_map.iterator();
     while (it.next()) |entry| {
-        try merged.put(entry.key_ptr.*, entry.value_ptr.*);
+        try merged.put(testing.allocator, entry.key_ptr.*, entry.value_ptr.*);
     }
 
     // Apply task overrides
     for (task_env) |pair| {
-        try merged.put(pair[0], pair[1]);
+        try merged.put(testing.allocator, pair[0], pair[1]);
     }
 
     // Verify NODE_ENV was overridden

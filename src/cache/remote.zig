@@ -1,4 +1,7 @@
 const std = @import("std");
+const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
+const subprocess = @import("../util/subprocess.zig");
 const builtin = @import("builtin");
 const types = @import("../config/types.zig");
 
@@ -9,11 +12,11 @@ const CHUNK_SIZE: usize = 1024 * 1024;
 /// Returns platform-specific temp directory (TEMP/TMP on Windows, TMPDIR or /tmp on Unix).
 fn getTempDir(allocator: std.mem.Allocator) ![]const u8 {
     return switch (builtin.os.tag) {
-        .windows => std.process.getEnvVarOwned(allocator, "TEMP") catch
-                    std.process.getEnvVarOwned(allocator, "TMP") catch
-                    try allocator.dupe(u8, "C:\\Windows\\Temp"),
-        else => std.process.getEnvVarOwned(allocator, "TMPDIR") catch
-                try allocator.dupe(u8, "/tmp"),
+        .windows => environ.getOwned(allocator, "TEMP") catch
+            environ.getOwned(allocator, "TMP") catch
+            try allocator.dupe(u8, "C:\\Windows\\Temp"),
+        else => environ.getOwned(allocator, "TMPDIR") catch
+            try allocator.dupe(u8, "/tmp"),
     };
 }
 
@@ -38,71 +41,69 @@ pub const RemoteCache = struct {
 
     /// Compress data using gzip CLI. Caller owns returned memory.
     /// Uses external `gzip` command for maximum compatibility across platforms.
-    fn compress(self: *const RemoteCache, data: []const u8) ![]u8 {
+    fn compress(self: *const RemoteCache, io: std.Io, data: []const u8) ![]u8 {
         // Get system temp directory
         const tmp_dir_path = try getTempDir(self.allocator);
         defer self.allocator.free(tmp_dir_path);
 
         // Write data to temporary file (platform-agnostic)
-        const tmp_filename = try std.fmt.allocPrint(self.allocator, "zr-compress-in-{d}.tmp", .{std.time.timestamp()});
+        const tmp_filename = try std.fmt.allocPrint(self.allocator, "zr-compress-in-{d}.tmp", .{std.Io.Timestamp.now(io, .real).toSeconds()});
         defer self.allocator.free(tmp_filename);
 
         const tmp_in = try std.fs.path.join(self.allocator, &[_][]const u8{ tmp_dir_path, tmp_filename });
         defer self.allocator.free(tmp_in);
-        const in_file = try std.fs.cwd().createFile(tmp_in, .{});
-        defer in_file.close();
-        defer std.fs.cwd().deleteFile(tmp_in) catch {};
-        try in_file.writeAll(data);
+        const in_file = try std.Io.Dir.cwd().createFile(io, tmp_in, .{});
+        defer in_file.close(io);
+        defer std.Io.Dir.cwd().deleteFile(io, tmp_in) catch {};
+        try in_file.writeStreamingAll(io, data);
 
         // Compress with gzip
         const tmp_out = try std.fmt.allocPrint(self.allocator, "{s}.gz", .{tmp_in});
         defer self.allocator.free(tmp_out);
-        defer std.fs.cwd().deleteFile(tmp_out) catch {};
+        defer std.Io.Dir.cwd().deleteFile(io, tmp_out) catch {};
 
-        const result = try std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = try subprocess.run(io, self.allocator, .{
             .argv = &[_][]const u8{ "gzip", "-f", "-9", tmp_in }, // -f = force, -9 = best compression
         });
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
 
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             return error.CompressionFailed;
         }
 
         // Read compressed file
-        const out_file = try std.fs.cwd().openFile(tmp_out, .{});
-        defer out_file.close();
-        const compressed = try out_file.readToEndAlloc(self.allocator, 100 * 1024 * 1024); // 100MB max
+        const out_file = try std.Io.Dir.cwd().openFile(io, tmp_out, .{});
+        defer out_file.close(io);
+        const compressed = try fs_util.readToEndAlloc(io, out_file, self.allocator, 100 * 1024 * 1024); // 100MB max
 
         return compressed;
     }
 
     /// Decompress gzipped data using gzip CLI. Caller owns returned memory.
-    fn decompress(self: *const RemoteCache, compressed_data: []const u8) ![]u8 {
+    fn decompress(self: *const RemoteCache, io: std.Io, compressed_data: []const u8) ![]u8 {
         // Get system temp directory
         const tmp_dir_path = try getTempDir(self.allocator);
         defer self.allocator.free(tmp_dir_path);
 
         // Write compressed data to temporary file (platform-agnostic)
-        const tmp_filename = try std.fmt.allocPrint(self.allocator, "zr-decompress-in-{d}.tmp.gz", .{std.time.timestamp()});
+        const tmp_filename = try std.fmt.allocPrint(self.allocator, "zr-decompress-in-{d}.tmp.gz", .{std.Io.Timestamp.now(io, .real).toSeconds()});
         defer self.allocator.free(tmp_filename);
 
         const tmp_in = try std.fs.path.join(self.allocator, &[_][]const u8{ tmp_dir_path, tmp_filename });
         defer self.allocator.free(tmp_in);
-        const in_file = try std.fs.cwd().createFile(tmp_in, .{});
-        defer in_file.close();
-        defer std.fs.cwd().deleteFile(tmp_in) catch {};
-        try in_file.writeAll(compressed_data);
+        const in_file = try std.Io.Dir.cwd().createFile(io, tmp_in, .{});
+        defer in_file.close(io);
+        defer std.Io.Dir.cwd().deleteFile(io, tmp_in) catch {};
+        try in_file.writeStreamingAll(io, compressed_data);
 
         // Decompress with gunzip
-        const result = try std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = try subprocess.run(io, self.allocator, .{
             .argv = &[_][]const u8{ "gunzip", "-c", tmp_in }, // -c = write to stdout
         });
         defer self.allocator.free(result.stderr);
 
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             self.allocator.free(result.stdout);
             return error.DecompressionFailed;
         }
@@ -162,10 +163,10 @@ pub const RemoteCache = struct {
 
     /// Serialize manifest to JSON
     fn serializeManifest(self: *const RemoteCache, manifest: *const Manifest) ![]u8 {
-        var buf = std.ArrayList(u8){};
-        defer buf.deinit(self.allocator);
+        var buf: std.Io.Writer.Allocating = .init(self.allocator);
+        defer buf.deinit();
 
-        var writer = buf.writer(self.allocator);
+        const writer = &buf.writer;
         try writer.writeAll("{\"original_size\":");
         try writer.print("{d}", .{manifest.original_size});
         try writer.writeAll(",\"chunk_size\":");
@@ -182,7 +183,7 @@ pub const RemoteCache = struct {
         }
 
         try writer.writeAll("]}");
-        return try self.allocator.dupe(u8, buf.items);
+        return try self.allocator.dupe(u8, buf.written());
     }
 
     /// Deserialize manifest from JSON
@@ -221,16 +222,16 @@ pub const RemoteCache = struct {
     }
 
     /// Check if a chunk exists remotely (returns true if exists, false if not)
-    fn hasChunk(self: *const RemoteCache, chunk_hash: []const u8) !bool {
+    fn hasChunk(self: *const RemoteCache, io: std.Io, chunk_hash: []const u8) !bool {
         const key = try std.fmt.allocPrint(self.allocator, "chunks/{s}", .{chunk_hash});
         defer self.allocator.free(key);
 
         // Try to pull the chunk (HTTP HEAD would be better, but this works)
         const result = switch (self.config.type) {
-            .http => try self.pullHTTP(key),
-            .s3 => try self.pullS3(key),
-            .gcs => try self.pullGCS(key),
-            .azure => try self.pullAzure(key),
+            .http => try self.pullHTTP(io, key),
+            .s3 => try self.pullS3(io, key),
+            .gcs => try self.pullGCS(io, key),
+            .azure => try self.pullAzure(io, key),
         };
 
         if (result) |data| {
@@ -241,41 +242,46 @@ pub const RemoteCache = struct {
     }
 
     /// Upload a single chunk
-    fn pushChunk(self: *const RemoteCache, chunk_hash: []const u8, data: []const u8) !void {
+    fn pushChunk(
+        self: *const RemoteCache,
+        io: std.Io,
+        chunk_hash: []const u8,
+        data: []const u8,
+    ) !void {
         const key = try std.fmt.allocPrint(self.allocator, "chunks/{s}", .{chunk_hash});
         defer self.allocator.free(key);
 
         const to_push = if (self.config.compression)
-            try self.compress(data)
+            try self.compress(io, data)
         else
             data;
         defer if (self.config.compression) self.allocator.free(to_push);
 
         return switch (self.config.type) {
-            .http => try self.pushHTTP(key, to_push),
-            .s3 => try self.pushS3(key, to_push),
-            .gcs => try self.pushGCS(key, to_push),
-            .azure => try self.pushAzure(key, to_push),
+            .http => try self.pushHTTP(io, key, to_push),
+            .s3 => try self.pushS3(io, key, to_push),
+            .gcs => try self.pushGCS(io, key, to_push),
+            .azure => try self.pushAzure(io, key, to_push),
         };
     }
 
     /// Download a single chunk
-    fn pullChunk(self: *const RemoteCache, chunk_hash: []const u8) !?[]u8 {
+    fn pullChunk(self: *const RemoteCache, io: std.Io, chunk_hash: []const u8) !?[]u8 {
         const key = try std.fmt.allocPrint(self.allocator, "chunks/{s}", .{chunk_hash});
         defer self.allocator.free(key);
 
         const compressed = switch (self.config.type) {
-            .http => try self.pullHTTP(key),
-            .s3 => try self.pullS3(key),
-            .gcs => try self.pullGCS(key),
-            .azure => try self.pullAzure(key),
+            .http => try self.pullHTTP(io, key),
+            .s3 => try self.pullS3(io, key),
+            .gcs => try self.pullGCS(io, key),
+            .azure => try self.pullAzure(io, key),
         };
 
         if (compressed == null) return null;
         defer self.allocator.free(compressed.?);
 
         if (self.config.compression) {
-            return try self.decompress(compressed.?);
+            return try self.decompress(io, compressed.?);
         }
         return try self.allocator.dupe(u8, compressed.?);
     }
@@ -284,18 +290,18 @@ pub const RemoteCache = struct {
 
     /// Pull a cache entry from remote using incremental sync.
     /// Returns cached data or null if not found. Caller owns returned memory.
-    pub fn pull(self: *const RemoteCache, key: []const u8) !?[]u8 {
+    pub fn pull(self: *const RemoteCache, io: std.Io, key: []const u8) !?[]u8 {
         // Use incremental sync if enabled
         if (self.config.incremental_sync) {
-            return try self.pullIncremental(key);
+            return try self.pullIncremental(io, key);
         }
 
         // Fallback to monolithic pull
         const compressed = switch (self.config.type) {
-            .http => try self.pullHTTP(key),
-            .s3 => try self.pullS3(key),
-            .gcs => try self.pullGCS(key),
-            .azure => try self.pullAzure(key),
+            .http => try self.pullHTTP(io, key),
+            .s3 => try self.pullS3(io, key),
+            .gcs => try self.pullGCS(io, key),
+            .azure => try self.pullAzure(io, key),
         };
 
         if (compressed == null) return null;
@@ -303,23 +309,23 @@ pub const RemoteCache = struct {
 
         // Decompress if compression is enabled
         if (self.config.compression) {
-            return try self.decompress(compressed.?);
+            return try self.decompress(io, compressed.?);
         }
         // Return raw data if compression is disabled
         return try self.allocator.dupe(u8, compressed.?);
     }
 
     /// Pull using incremental sync (download manifest + chunks)
-    fn pullIncremental(self: *const RemoteCache, key: []const u8) !?[]u8 {
+    fn pullIncremental(self: *const RemoteCache, io: std.Io, key: []const u8) !?[]u8 {
         // Download manifest
         const manifest_key = try std.fmt.allocPrint(self.allocator, "{s}.manifest", .{key});
         defer self.allocator.free(manifest_key);
 
         const manifest_data = switch (self.config.type) {
-            .http => try self.pullHTTP(manifest_key),
-            .s3 => try self.pullS3(manifest_key),
-            .gcs => try self.pullGCS(manifest_key),
-            .azure => try self.pullAzure(manifest_key),
+            .http => try self.pullHTTP(io, manifest_key),
+            .s3 => try self.pullS3(io, manifest_key),
+            .gcs => try self.pullGCS(io, manifest_key),
+            .azure => try self.pullAzure(io, manifest_key),
         };
 
         if (manifest_data == null) return null; // Cache miss
@@ -335,7 +341,7 @@ pub const RemoteCache = struct {
         // Download and reassemble chunks
         var offset: usize = 0;
         for (manifest.chunks) |chunk_info| {
-            const chunk_data = try self.pullChunk(&chunk_info.hash) orelse return error.MissingChunk;
+            const chunk_data = try self.pullChunk(io, &chunk_info.hash) orelse return error.MissingChunk;
             defer self.allocator.free(chunk_data);
 
             if (chunk_data.len != chunk_info.size) return error.ChunkSizeMismatch;
@@ -348,29 +354,34 @@ pub const RemoteCache = struct {
     }
 
     /// Push a cache entry to remote using incremental sync.
-    pub fn push(self: *const RemoteCache, key: []const u8, data: []const u8) !void {
+    pub fn push(self: *const RemoteCache, io: std.Io, key: []const u8, data: []const u8) !void {
         // Use incremental sync if enabled
         if (self.config.incremental_sync) {
-            return try self.pushIncremental(key, data);
+            return try self.pushIncremental(io, key, data);
         }
 
         // Fallback to monolithic push
         const to_push = if (self.config.compression)
-            try self.compress(data)
+            try self.compress(io, data)
         else
             data;
         defer if (self.config.compression) self.allocator.free(to_push);
 
         return switch (self.config.type) {
-            .http => try self.pushHTTP(key, to_push),
-            .s3 => try self.pushS3(key, to_push),
-            .gcs => try self.pushGCS(key, to_push),
-            .azure => try self.pushAzure(key, to_push),
+            .http => try self.pushHTTP(io, key, to_push),
+            .s3 => try self.pushS3(io, key, to_push),
+            .gcs => try self.pushGCS(io, key, to_push),
+            .azure => try self.pushAzure(io, key, to_push),
         };
     }
 
     /// Push using incremental sync (upload only missing chunks + manifest)
-    fn pushIncremental(self: *const RemoteCache, key: []const u8, data: []const u8) !void {
+    fn pushIncremental(
+        self: *const RemoteCache,
+        io: std.Io,
+        key: []const u8,
+        data: []const u8,
+    ) !void {
         // Create manifest
         var manifest = try self.createManifest(data);
         defer manifest.deinit(self.allocator);
@@ -382,14 +393,14 @@ pub const RemoteCache = struct {
             const chunk_hash = chunk_info.hash[0..];
 
             // Check if chunk already exists
-            const exists = try self.hasChunk(chunk_hash);
+            const exists = try self.hasChunk(io, chunk_hash);
             if (exists) continue; // Skip existing chunk
 
             // Upload missing chunk
             const start = i * CHUNK_SIZE;
             const end = @min(start + CHUNK_SIZE, data.len);
             const chunk_data = data[start..end];
-            try self.pushChunk(chunk_hash, chunk_data);
+            try self.pushChunk(io, chunk_hash, chunk_data);
         }
 
         // Upload manifest
@@ -400,28 +411,28 @@ pub const RemoteCache = struct {
         defer self.allocator.free(manifest_key);
 
         const to_push = if (self.config.compression)
-            try self.compress(manifest_json)
+            try self.compress(io, manifest_json)
         else
             manifest_json;
         defer if (self.config.compression) self.allocator.free(to_push);
 
         return switch (self.config.type) {
-            .http => try self.pushHTTP(manifest_key, to_push),
-            .s3 => try self.pushS3(manifest_key, to_push),
-            .gcs => try self.pushGCS(manifest_key, to_push),
-            .azure => try self.pushAzure(manifest_key, to_push),
+            .http => try self.pushHTTP(io, manifest_key, to_push),
+            .s3 => try self.pushS3(io, manifest_key, to_push),
+            .gcs => try self.pushGCS(io, manifest_key, to_push),
+            .azure => try self.pushAzure(io, manifest_key, to_push),
         };
     }
 
     // ─── HTTP Backend ───────────────────────────────────────────────────────
 
-    fn pullHTTP(self: *const RemoteCache, key: []const u8) !?[]u8 {
+    fn pullHTTP(self: *const RemoteCache, io: std.Io, key: []const u8) !?[]u8 {
         const url_base = self.config.url orelse return error.MissingURL;
         const url = try std.fmt.allocPrint(self.allocator, "{s}/{s}.cache", .{ url_base, key });
         defer self.allocator.free(url);
 
         // Use curl for HTTP GET (std.http.Client has limitations in Zig 0.15)
-        var argv = std.ArrayList([]const u8){};
+        var argv = std.ArrayList([]const u8).empty;
         defer argv.deinit(self.allocator);
         try argv.append(self.allocator, "curl");
         try argv.append(self.allocator, "-s"); // silent
@@ -434,14 +445,13 @@ pub const RemoteCache = struct {
         }
         try argv.append(self.allocator, url);
 
-        const result = std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = subprocess.run(io, self.allocator, .{
             .argv = argv.items,
         }) catch return null;
         defer self.allocator.free(result.stderr);
 
         // exit 22 = HTTP 404 (cache miss)
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             self.allocator.free(result.stdout);
             return null;
         }
@@ -449,7 +459,7 @@ pub const RemoteCache = struct {
         return result.stdout; // Caller owns
     }
 
-    fn pushHTTP(self: *const RemoteCache, key: []const u8, data: []const u8) !void {
+    fn pushHTTP(self: *const RemoteCache, io: std.Io, key: []const u8, data: []const u8) !void {
         const url_base = self.config.url orelse return error.MissingURL;
         const url = try std.fmt.allocPrint(self.allocator, "{s}/{s}.cache", .{ url_base, key });
         defer self.allocator.free(url);
@@ -464,13 +474,13 @@ pub const RemoteCache = struct {
 
         const tmp_path = try std.fs.path.join(self.allocator, &[_][]const u8{ tmp_dir_path, tmp_filename });
         defer self.allocator.free(tmp_path);
-        const file = try std.fs.cwd().createFile(tmp_path, .{});
-        defer file.close();
-        defer std.fs.cwd().deleteFile(tmp_path) catch {};
-        try file.writeAll(data);
+        const file = try std.Io.Dir.cwd().createFile(io, tmp_path, .{});
+        defer file.close(io);
+        defer std.Io.Dir.cwd().deleteFile(io, tmp_path) catch {};
+        try file.writeStreamingAll(io, data);
 
         // Use curl for HTTP PUT
-        var argv = std.ArrayList([]const u8){};
+        var argv = std.ArrayList([]const u8).empty;
         defer argv.deinit(self.allocator);
         try argv.append(self.allocator, "curl");
         try argv.append(self.allocator, "-s"); // silent
@@ -491,14 +501,13 @@ pub const RemoteCache = struct {
         try argv.append(self.allocator, data_arg);
         try argv.append(self.allocator, url);
 
-        const result = try std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = try subprocess.run(io, self.allocator, .{
             .argv = argv.items,
         });
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
 
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             return error.RemoteCacheFailed;
         }
     }
@@ -611,7 +620,7 @@ pub const RemoteCache = struct {
         }
     }
 
-    fn pullS3(self: *const RemoteCache, key: []const u8) !?[]u8 {
+    fn pullS3(self: *const RemoteCache, io: std.Io, key: []const u8) !?[]u8 {
         const bucket = self.config.bucket orelse return error.MissingBucket;
         const region = self.config.region orelse "us-east-1";
         const prefix = self.config.prefix orelse "";
@@ -624,7 +633,7 @@ pub const RemoteCache = struct {
         defer self.allocator.free(object_key);
 
         // Generate timestamp
-        const now = std.time.timestamp();
+        const now = std.Io.Timestamp.now(io, .real).toSeconds();
         const date_iso = try self.formatISO8601(now);
         defer self.allocator.free(date_iso);
         const date_stamp = try self.formatDateStamp(now);
@@ -648,7 +657,7 @@ pub const RemoteCache = struct {
         defer self.allocator.free(url);
 
         // Use curl for S3 GET
-        var argv = std.ArrayList([]const u8){};
+        var argv = std.ArrayList([]const u8).empty;
         defer argv.deinit(self.allocator);
         try argv.append(self.allocator, "curl");
         try argv.append(self.allocator, "-s");
@@ -661,14 +670,13 @@ pub const RemoteCache = struct {
         try argv.append(self.allocator, try std.fmt.allocPrint(self.allocator, "x-amz-date: {s}", .{date_iso}));
         try argv.append(self.allocator, url);
 
-        const result = std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = subprocess.run(io, self.allocator, .{
             .argv = argv.items,
         }) catch return null;
         defer self.allocator.free(result.stderr);
 
         // exit 22 = HTTP 404 (cache miss)
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             self.allocator.free(result.stdout);
             return null;
         }
@@ -676,7 +684,7 @@ pub const RemoteCache = struct {
         return result.stdout; // Caller owns
     }
 
-    fn pushS3(self: *const RemoteCache, key: []const u8, data: []const u8) !void {
+    fn pushS3(self: *const RemoteCache, io: std.Io, key: []const u8, data: []const u8) !void {
         const bucket = self.config.bucket orelse return error.MissingBucket;
         const region = self.config.region orelse "us-east-1";
         const prefix = self.config.prefix orelse "";
@@ -689,7 +697,7 @@ pub const RemoteCache = struct {
         defer self.allocator.free(object_key);
 
         // Generate timestamp
-        const now = std.time.timestamp();
+        const now = std.Io.Timestamp.now(io, .real).toSeconds();
         const date_iso = try self.formatISO8601(now);
         defer self.allocator.free(date_iso);
         const date_stamp = try self.formatDateStamp(now);
@@ -726,13 +734,13 @@ pub const RemoteCache = struct {
 
         const tmp_path = try std.fs.path.join(self.allocator, &[_][]const u8{ tmp_dir_path, tmp_filename });
         defer self.allocator.free(tmp_path);
-        const file = try std.fs.cwd().createFile(tmp_path, .{});
-        defer file.close();
-        defer std.fs.cwd().deleteFile(tmp_path) catch {};
-        try file.writeAll(data);
+        const file = try std.Io.Dir.cwd().createFile(io, tmp_path, .{});
+        defer file.close(io);
+        defer std.Io.Dir.cwd().deleteFile(io, tmp_path) catch {};
+        try file.writeStreamingAll(io, data);
 
         // Use curl for S3 PUT
-        var argv = std.ArrayList([]const u8){};
+        var argv = std.ArrayList([]const u8).empty;
         defer argv.deinit(self.allocator);
         try argv.append(self.allocator, "curl");
         try argv.append(self.allocator, "-s");
@@ -753,14 +761,13 @@ pub const RemoteCache = struct {
         try argv.append(self.allocator, data_arg);
         try argv.append(self.allocator, url);
 
-        const result = try std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = try subprocess.run(io, self.allocator, .{
             .argv = argv.items,
         });
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
 
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             return error.RemoteCacheFailed;
         }
     }
@@ -812,7 +819,7 @@ pub const RemoteCache = struct {
     /// Authentication methods:
     /// 1. Service account key via GOOGLE_APPLICATION_CREDENTIALS env var (JSON file path)
     /// 2. Access token via GOOGLE_ACCESS_TOKEN env var (for pre-authenticated scenarios)
-    fn pullGCS(self: *const RemoteCache, key: []const u8) !?[]u8 {
+    fn pullGCS(self: *const RemoteCache, io: std.Io, key: []const u8) !?[]u8 {
         const bucket = self.config.bucket orelse return error.MissingBucket;
         const prefix = self.config.prefix orelse "";
 
@@ -824,7 +831,7 @@ pub const RemoteCache = struct {
         defer self.allocator.free(object_key);
 
         // Get access token
-        const access_token = try self.getGCSAccessToken();
+        const access_token = try self.getGCSAccessToken(io);
         defer self.allocator.free(access_token);
 
         // Build GCS URL (using JSON API for simplicity, supports alt=media for raw download)
@@ -836,7 +843,7 @@ pub const RemoteCache = struct {
         defer self.allocator.free(url);
 
         // Use curl for GCS GET
-        var argv = std.ArrayList([]const u8){};
+        var argv = std.ArrayList([]const u8).empty;
         defer argv.deinit(self.allocator);
         try argv.append(self.allocator, "curl");
         try argv.append(self.allocator, "-s");
@@ -845,14 +852,13 @@ pub const RemoteCache = struct {
         try argv.append(self.allocator, try std.fmt.allocPrint(self.allocator, "Authorization: Bearer {s}", .{access_token}));
         try argv.append(self.allocator, url);
 
-        const result = std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = subprocess.run(io, self.allocator, .{
             .argv = argv.items,
         }) catch return null;
         defer self.allocator.free(result.stderr);
 
         // exit 22 = HTTP 404 (cache miss)
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             self.allocator.free(result.stdout);
             return null;
         }
@@ -860,7 +866,7 @@ pub const RemoteCache = struct {
         return result.stdout; // Caller owns
     }
 
-    fn pushGCS(self: *const RemoteCache, key: []const u8, data: []const u8) !void {
+    fn pushGCS(self: *const RemoteCache, io: std.Io, key: []const u8, data: []const u8) !void {
         const bucket = self.config.bucket orelse return error.MissingBucket;
         const prefix = self.config.prefix orelse "";
 
@@ -872,7 +878,7 @@ pub const RemoteCache = struct {
         defer self.allocator.free(object_key);
 
         // Get access token
-        const access_token = try self.getGCSAccessToken();
+        const access_token = try self.getGCSAccessToken(io);
         defer self.allocator.free(access_token);
 
         // Get system temp directory
@@ -885,10 +891,10 @@ pub const RemoteCache = struct {
 
         const tmp_path = try std.fs.path.join(self.allocator, &[_][]const u8{ tmp_dir_path, tmp_filename });
         defer self.allocator.free(tmp_path);
-        const file = try std.fs.cwd().createFile(tmp_path, .{});
-        defer file.close();
-        defer std.fs.cwd().deleteFile(tmp_path) catch {};
-        try file.writeAll(data);
+        const file = try std.Io.Dir.cwd().createFile(io, tmp_path, .{});
+        defer file.close(io);
+        defer std.Io.Dir.cwd().deleteFile(io, tmp_path) catch {};
+        try file.writeStreamingAll(io, data);
 
         // Build GCS upload URL (using JSON API with uploadType=media)
         const url = try std.fmt.allocPrint(
@@ -899,7 +905,7 @@ pub const RemoteCache = struct {
         defer self.allocator.free(url);
 
         // Use curl for GCS POST
-        var argv = std.ArrayList([]const u8){};
+        var argv = std.ArrayList([]const u8).empty;
         defer argv.deinit(self.allocator);
         try argv.append(self.allocator, "curl");
         try argv.append(self.allocator, "-s");
@@ -916,14 +922,13 @@ pub const RemoteCache = struct {
         try argv.append(self.allocator, data_arg);
         try argv.append(self.allocator, url);
 
-        const result = try std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = try subprocess.run(io, self.allocator, .{
             .argv = argv.items,
         });
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
 
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             return error.RemoteCacheFailed;
         }
     }
@@ -932,7 +937,7 @@ pub const RemoteCache = struct {
     /// Supports two methods:
     /// 1. GOOGLE_ACCESS_TOKEN - pre-authenticated bearer token
     /// 2. GOOGLE_APPLICATION_CREDENTIALS - path to service account JSON key file
-    fn getGCSAccessToken(self: *const RemoteCache) ![]u8 {
+    fn getGCSAccessToken(self: *const RemoteCache, io: std.Io) ![]u8 {
         const platform = @import("../util/platform.zig");
 
         // Method 1: Direct access token
@@ -942,7 +947,7 @@ pub const RemoteCache = struct {
 
         // Method 2: Service account key file
         if (platform.getenv("GOOGLE_APPLICATION_CREDENTIALS")) |creds_path| {
-            return try self.getGCSAccessTokenFromServiceAccount(creds_path);
+            return try self.getGCSAccessTokenFromServiceAccount(io, creds_path);
         }
 
         return error.MissingGCPCredentials;
@@ -951,11 +956,20 @@ pub const RemoteCache = struct {
     /// Obtain OAuth2 access token from service account JSON key file.
     /// Uses Google's OAuth2 token endpoint with JWT assertion.
     /// Reference: https://developers.google.com/identity/protocols/oauth2/service-account
-    fn getGCSAccessTokenFromServiceAccount(self: *const RemoteCache, creds_path: []const u8) ![]u8 {
+    fn getGCSAccessTokenFromServiceAccount(
+        self: *const RemoteCache,
+        io: std.Io,
+        creds_path: []const u8,
+    ) ![]u8 {
         // Read service account JSON file
-        const file = try std.fs.cwd().openFile(creds_path, .{});
-        defer file.close();
-        const json_data = try file.readToEndAlloc(self.allocator, 1024 * 1024); // 1MB max
+        const file = try std.Io.Dir.cwd().openFile(io, creds_path, .{});
+        defer file.close(io);
+        const json_data = try fs_util.readToEndAlloc(
+            io,
+            file,
+            self.allocator,
+            1024 * 1024,
+        ); // 1MB max
         defer self.allocator.free(json_data);
 
         // Parse JSON to extract client_email and private_key
@@ -975,7 +989,7 @@ pub const RemoteCache = struct {
         const token_uri = service_account.token_uri orelse "https://oauth2.googleapis.com/token";
 
         // Create JWT assertion
-        const jwt = try self.createGCSJWT(service_account.client_email, service_account.private_key);
+        const jwt = try self.createGCSJWT(io, service_account.client_email, service_account.private_key);
         defer self.allocator.free(jwt);
 
         // Exchange JWT for access token via OAuth2 token endpoint
@@ -994,13 +1008,13 @@ pub const RemoteCache = struct {
         const tmp_filename = "zr-gcs-oauth-form.tmp";
         const tmp_path = try std.fs.path.join(self.allocator, &[_][]const u8{ tmp_dir_path, tmp_filename });
         defer self.allocator.free(tmp_path);
-        const tmp_file = try std.fs.cwd().createFile(tmp_path, .{});
-        defer tmp_file.close();
-        defer std.fs.cwd().deleteFile(tmp_path) catch {};
-        try tmp_file.writeAll(form_data);
+        const tmp_file = try std.Io.Dir.cwd().createFile(io, tmp_path, .{});
+        defer tmp_file.close(io);
+        defer std.Io.Dir.cwd().deleteFile(io, tmp_path) catch {};
+        try tmp_file.writeStreamingAll(io, form_data);
 
         // Use curl to POST to token endpoint
-        var argv = std.ArrayList([]const u8){};
+        var argv = std.ArrayList([]const u8).empty;
         defer argv.deinit(self.allocator);
         try argv.append(self.allocator, "curl");
         try argv.append(self.allocator, "-s");
@@ -1013,14 +1027,13 @@ pub const RemoteCache = struct {
         try argv.append(self.allocator, try std.fmt.allocPrint(self.allocator, "@{s}", .{tmp_path}));
         try argv.append(self.allocator, token_uri);
 
-        const result = try std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = try subprocess.run(io, self.allocator, .{
             .argv = argv.items,
         });
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
 
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             return error.GCSOAuth2Failed;
         }
 
@@ -1042,14 +1055,14 @@ pub const RemoteCache = struct {
 
     /// Create JWT assertion for GCS service account OAuth2.
     /// Reference: https://developers.google.com/identity/protocols/oauth2/service-account#authorizingrequests
-    fn createGCSJWT(self: *const RemoteCache, client_email: []const u8, private_key: []const u8) ![]u8 {
+    fn createGCSJWT(self: *const RemoteCache, io: std.Io, client_email: []const u8, private_key: []const u8) ![]u8 {
         // JWT Header (alg: RS256, typ: JWT)
         const header = "{\"alg\":\"RS256\",\"typ\":\"JWT\"}";
         const header_b64 = try self.base64UrlEncode(header);
         defer self.allocator.free(header_b64);
 
         // JWT Payload (iss, scope, aud, exp, iat)
-        const now = std.time.timestamp();
+        const now = std.Io.Timestamp.now(io, .real).toSeconds();
         const exp = now + 3600; // 1 hour expiration
         const payload = try std.fmt.allocPrint(
             self.allocator,
@@ -1071,7 +1084,7 @@ pub const RemoteCache = struct {
         // Sign with RS256 (RSA-SHA256) using private_key
         // NOTE: This is a simplified implementation using openssl command.
         // A production implementation should use a proper RSA signing library.
-        const signature = try self.signRS256(signing_input, private_key);
+        const signature = try self.signRS256(io, signing_input, private_key);
         defer self.allocator.free(signature);
 
         // Construct final JWT: header.payload.signature
@@ -1093,7 +1106,12 @@ pub const RemoteCache = struct {
 
     /// Sign data with RS256 (RSA-SHA256) using private key.
     /// Uses openssl command for RSA signing (Zig 0.15 lacks RSA in std.crypto).
-    fn signRS256(self: *const RemoteCache, data: []const u8, private_key: []const u8) ![]u8 {
+    fn signRS256(
+        self: *const RemoteCache,
+        io: std.Io,
+        data: []const u8,
+        private_key: []const u8,
+    ) ![]u8 {
         // Get system temp directory
         const tmp_dir_path = try getTempDir(self.allocator);
         defer self.allocator.free(tmp_dir_path);
@@ -1102,27 +1120,27 @@ pub const RemoteCache = struct {
         const key_filename = "zr-gcs-privkey.pem";
         const key_path = try std.fs.path.join(self.allocator, &[_][]const u8{ tmp_dir_path, key_filename });
         defer self.allocator.free(key_path);
-        const key_file = try std.fs.cwd().createFile(key_path, .{});
-        defer key_file.close();
-        defer std.fs.cwd().deleteFile(key_path) catch {};
-        try key_file.writeAll(private_key);
+        const key_file = try std.Io.Dir.cwd().createFile(io, key_path, .{});
+        defer key_file.close(io);
+        defer std.Io.Dir.cwd().deleteFile(io, key_path) catch {};
+        try key_file.writeStreamingAll(io, private_key);
 
         // Write data to temp file
         const data_filename = "zr-gcs-data.tmp";
         const data_path = try std.fs.path.join(self.allocator, &[_][]const u8{ tmp_dir_path, data_filename });
         defer self.allocator.free(data_path);
-        const data_file = try std.fs.cwd().createFile(data_path, .{});
-        defer data_file.close();
-        defer std.fs.cwd().deleteFile(data_path) catch {};
-        try data_file.writeAll(data);
+        const data_file = try std.Io.Dir.cwd().createFile(io, data_path, .{});
+        defer data_file.close(io);
+        defer std.Io.Dir.cwd().deleteFile(io, data_path) catch {};
+        try data_file.writeStreamingAll(io, data);
 
         // Sign using openssl
         const sig_filename = "zr-gcs-sig.bin";
         const sig_path = try std.fs.path.join(self.allocator, &[_][]const u8{ tmp_dir_path, sig_filename });
         defer self.allocator.free(sig_path);
-        defer std.fs.cwd().deleteFile(sig_path) catch {};
+        defer std.Io.Dir.cwd().deleteFile(io, sig_path) catch {};
 
-        var argv = std.ArrayList([]const u8){};
+        var argv = std.ArrayList([]const u8).empty;
         defer argv.deinit(self.allocator);
         try argv.append(self.allocator, "openssl");
         try argv.append(self.allocator, "dgst");
@@ -1133,21 +1151,20 @@ pub const RemoteCache = struct {
         try argv.append(self.allocator, sig_path);
         try argv.append(self.allocator, data_path);
 
-        const result = try std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = try subprocess.run(io, self.allocator, .{
             .argv = argv.items,
         });
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
 
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             return error.RSASigningFailed;
         }
 
         // Read signature binary
-        const sig_file = try std.fs.cwd().openFile(sig_path, .{});
-        defer sig_file.close();
-        const sig_binary = try sig_file.readToEndAlloc(self.allocator, 4096);
+        const sig_file = try std.Io.Dir.cwd().openFile(io, sig_path, .{});
+        defer sig_file.close(io);
+        const sig_binary = try fs_util.readToEndAlloc(io, sig_file, self.allocator, 4096);
         defer self.allocator.free(sig_binary);
 
         // Base64 URL-safe encode signature
@@ -1159,7 +1176,7 @@ pub const RemoteCache = struct {
     /// Azure Blob Storage backend using Shared Key authentication.
     /// Reference: https://learn.microsoft.com/en-us/rest/api/storageservices/authorize-with-shared-key
     /// Requires AZURE_STORAGE_ACCOUNT and AZURE_STORAGE_KEY environment variables.
-    fn pullAzure(self: *const RemoteCache, key: []const u8) !?[]u8 {
+    fn pullAzure(self: *const RemoteCache, io: std.Io, key: []const u8) !?[]u8 {
         const bucket = self.config.bucket orelse return error.MissingBucket; // Container name
         const prefix = self.config.prefix orelse "";
 
@@ -1176,7 +1193,7 @@ pub const RemoteCache = struct {
         const access_key = platform.getenv("AZURE_STORAGE_KEY") orelse return error.MissingAzureCredentials;
 
         // Generate timestamp (RFC1123 format)
-        const date = try self.formatRFC1123(std.time.timestamp());
+        const date = try self.formatRFC1123(std.Io.Timestamp.now(io, .real).toSeconds());
         defer self.allocator.free(date);
 
         // Construct URL: https://{account}.blob.core.windows.net/{container}/{blob}
@@ -1208,7 +1225,7 @@ pub const RemoteCache = struct {
         defer self.allocator.free(auth_header);
 
         // Use curl for Azure GET
-        var argv = std.ArrayList([]const u8){};
+        var argv = std.ArrayList([]const u8).empty;
         defer argv.deinit(self.allocator);
         try argv.append(self.allocator, "curl");
         try argv.append(self.allocator, "-s");
@@ -1221,14 +1238,13 @@ pub const RemoteCache = struct {
         try argv.append(self.allocator, try std.fmt.allocPrint(self.allocator, "Authorization: {s}", .{auth_header}));
         try argv.append(self.allocator, url);
 
-        const result = std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = subprocess.run(io, self.allocator, .{
             .argv = argv.items,
         }) catch return null;
         defer self.allocator.free(result.stderr);
 
         // exit 22 = HTTP 404 (cache miss)
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             self.allocator.free(result.stdout);
             return null;
         }
@@ -1236,7 +1252,7 @@ pub const RemoteCache = struct {
         return result.stdout; // Caller owns
     }
 
-    fn pushAzure(self: *const RemoteCache, key: []const u8, data: []const u8) !void {
+    fn pushAzure(self: *const RemoteCache, io: std.Io, key: []const u8, data: []const u8) !void {
         const bucket = self.config.bucket orelse return error.MissingBucket; // Container name
         const prefix = self.config.prefix orelse "";
 
@@ -1253,7 +1269,7 @@ pub const RemoteCache = struct {
         const access_key = platform.getenv("AZURE_STORAGE_KEY") orelse return error.MissingAzureCredentials;
 
         // Generate timestamp (RFC1123 format)
-        const date = try self.formatRFC1123(std.time.timestamp());
+        const date = try self.formatRFC1123(std.Io.Timestamp.now(io, .real).toSeconds());
         defer self.allocator.free(date);
 
         // Construct URL: https://{account}.blob.core.windows.net/{container}/{blob}
@@ -1298,13 +1314,13 @@ pub const RemoteCache = struct {
 
         const tmp_path = try std.fs.path.join(self.allocator, &[_][]const u8{ tmp_dir_path, tmp_filename });
         defer self.allocator.free(tmp_path);
-        const file = try std.fs.cwd().createFile(tmp_path, .{});
-        defer file.close();
-        defer std.fs.cwd().deleteFile(tmp_path) catch {};
-        try file.writeAll(data);
+        const file = try std.Io.Dir.cwd().createFile(io, tmp_path, .{});
+        defer file.close(io);
+        defer std.Io.Dir.cwd().deleteFile(io, tmp_path) catch {};
+        try file.writeStreamingAll(io, data);
 
         // Use curl for Azure PUT
-        var argv = std.ArrayList([]const u8){};
+        var argv = std.ArrayList([]const u8).empty;
         defer argv.deinit(self.allocator);
         try argv.append(self.allocator, "curl");
         try argv.append(self.allocator, "-s");
@@ -1329,14 +1345,13 @@ pub const RemoteCache = struct {
         try argv.append(self.allocator, data_arg);
         try argv.append(self.allocator, url);
 
-        const result = try std.process.Child.run(.{
-            .allocator = self.allocator,
+        const result = try subprocess.run(io, self.allocator, .{
             .argv = argv.items,
         });
         defer self.allocator.free(result.stdout);
         defer self.allocator.free(result.stderr);
 
-        if (result.term.Exited != 0) {
+        if (result.term.exited != 0) {
             return error.RemoteCacheFailed;
         }
     }
@@ -1503,6 +1518,7 @@ test "hmacSha256" {
 }
 
 test "S3 backend missing credentials" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = types.RemoteCacheConfig{
         .type = .s3,
@@ -1513,7 +1529,7 @@ test "S3 backend missing credentials" {
 
     // S3 operations should fail without AWS credentials
     // (unless they happen to be set in the environment)
-    const result = cache.pullS3("test-key") catch |err| {
+    const result = cache.pullS3(io, "test-key") catch |err| {
         // Expected to fail with MissingAWSCredentials
         try std.testing.expect(err == error.MissingAWSCredentials);
         return;
@@ -1526,6 +1542,7 @@ test "S3 backend missing credentials" {
 }
 
 test "GCS backend missing credentials" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = types.RemoteCacheConfig{
         .type = .gcs,
@@ -1535,7 +1552,7 @@ test "GCS backend missing credentials" {
 
     // GCS operations should fail without credentials
     // (unless they happen to be set in the environment)
-    const result = cache.pullGCS("test-key") catch |err| {
+    const result = cache.pullGCS(io, "test-key") catch |err| {
         // Expected to fail with MissingGCPCredentials
         try std.testing.expect(err == error.MissingGCPCredentials);
         return;
@@ -1581,6 +1598,7 @@ test "GCS JWT header and payload format" {
 }
 
 test "Azure backend missing credentials" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = types.RemoteCacheConfig{
         .type = .azure,
@@ -1590,7 +1608,7 @@ test "Azure backend missing credentials" {
 
     // Azure operations should fail without credentials
     // (unless they happen to be set in the environment)
-    const result = cache.pullAzure("test-key") catch |err| {
+    const result = cache.pullAzure(io, "test-key") catch |err| {
         // Expected to fail with MissingAzureCredentials
         try std.testing.expect(err == error.MissingAzureCredentials);
         return;
@@ -1650,6 +1668,7 @@ test "Azure signature generation" {
 // ─── Compression Tests (v1.5.0) ─────────────────────────────────────────────
 
 test "compression: roundtrip small data" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = types.RemoteCacheConfig{
         .type = .http,
@@ -1660,19 +1679,20 @@ test "compression: roundtrip small data" {
 
     const original = "Hello, World! This is a test of gzip compression.";
 
-    const compressed = try cache.compress(original);
+    const compressed = try cache.compress(io, original);
     defer allocator.free(compressed);
 
     // Compressed data should be smaller or roughly the same for small data
     try std.testing.expect(compressed.len > 0);
 
-    const decompressed = try cache.decompress(compressed);
+    const decompressed = try cache.decompress(io, compressed);
     defer allocator.free(decompressed);
 
     try std.testing.expectEqualStrings(original, decompressed);
 }
 
 test "compression: roundtrip large repeating data" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = types.RemoteCacheConfig{
         .type = .http,
@@ -1682,7 +1702,7 @@ test "compression: roundtrip large repeating data" {
     const cache = RemoteCache.init(allocator, config);
 
     // Create highly compressible data (repeating pattern)
-    var original = std.ArrayList(u8){};
+    var original = std.ArrayList(u8).empty;
     defer original.deinit(allocator);
 
     var i: usize = 0;
@@ -1690,19 +1710,20 @@ test "compression: roundtrip large repeating data" {
         try original.appendSlice(allocator, "AAAAAAAAAA");
     }
 
-    const compressed = try cache.compress(original.items);
+    const compressed = try cache.compress(io, original.items);
     defer allocator.free(compressed);
 
     // Compressed should be significantly smaller than original
     try std.testing.expect(compressed.len < original.items.len / 10);
 
-    const decompressed = try cache.decompress(compressed);
+    const decompressed = try cache.decompress(io, compressed);
     defer allocator.free(decompressed);
 
     try std.testing.expectEqualSlices(u8, original.items, decompressed);
 }
 
 test "compression: binary data" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = types.RemoteCacheConfig{
         .type = .http,
@@ -1717,16 +1738,17 @@ test "compression: binary data" {
         byte.* = @as(u8, @truncate(idx));
     }
 
-    const compressed = try cache.compress(&original);
+    const compressed = try cache.compress(io, &original);
     defer allocator.free(compressed);
 
-    const decompressed = try cache.decompress(compressed);
+    const decompressed = try cache.decompress(io, compressed);
     defer allocator.free(decompressed);
 
     try std.testing.expectEqualSlices(u8, &original, decompressed);
 }
 
 test "compression: empty data" {
+    const io = std.testing.io;
     const allocator = std.testing.allocator;
     const config = types.RemoteCacheConfig{
         .type = .http,
@@ -1737,13 +1759,13 @@ test "compression: empty data" {
 
     const original = "";
 
-    const compressed = try cache.compress(original);
+    const compressed = try cache.compress(io, original);
     defer allocator.free(compressed);
 
     // Even empty data should have gzip header/footer
     try std.testing.expect(compressed.len >= 20);
 
-    const decompressed = try cache.decompress(compressed);
+    const decompressed = try cache.decompress(io, compressed);
     defer allocator.free(decompressed);
 
     try std.testing.expectEqualStrings(original, decompressed);
@@ -1779,7 +1801,7 @@ test "createManifest: multiple chunks" {
     const cache = RemoteCache.init(allocator, config);
 
     // Create data > 2MB (3 chunks)
-    var data = std.ArrayList(u8){};
+    var data = std.ArrayList(u8).empty;
     defer data.deinit(allocator);
 
     var i: usize = 0;

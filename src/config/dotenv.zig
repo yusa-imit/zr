@@ -100,7 +100,7 @@ fn parseValue(allocator: Allocator, value_part: []const u8) ![]const u8 {
 
 /// Unescape escape sequences in a string
 fn unescapeString(allocator: Allocator, escaped: []const u8) ![]const u8 {
-    var result = std.ArrayList(u8){};
+    var result = std.ArrayList(u8).empty;
     defer result.deinit(allocator);
     errdefer {
         // Already deinitialized by defer

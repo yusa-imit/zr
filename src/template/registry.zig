@@ -34,7 +34,7 @@ pub const Registry = struct {
 
     /// Get templates by category
     pub fn getByCategory(self: Registry, allocator: std.mem.Allocator, category: Category) ![]const Template {
-        var result = std.ArrayList(Template){};
+        var result = std.ArrayList(Template).empty;
         errdefer result.deinit(allocator);
 
         for (self.templates) |template| {
