@@ -27,6 +27,27 @@ pub const FILE_ACTION_MODIFIED: DWORD = 3;
 pub const FILE_ACTION_RENAMED_OLD_NAME: DWORD = 4;
 pub const FILE_ACTION_RENAMED_NEW_NAME: DWORD = 5;
 
+pub extern "kernel32" fn CreateFileW(
+    file_name: [*:0]const u16,
+    desired_access: DWORD,
+    share_mode: DWORD,
+    security_attributes: ?*anyopaque,
+    creation_disposition: DWORD,
+    flags_and_attributes: DWORD,
+    template_file: ?HANDLE,
+) callconv(.winapi) HANDLE;
+
+pub extern "kernel32" fn ReadDirectoryChangesW(
+    directory: HANDLE,
+    buffer: [*]align(@alignOf(FILE_NOTIFY_INFORMATION)) u8,
+    buffer_length: DWORD,
+    watch_subtree: BOOL,
+    notify_filter: DWORD,
+    bytes_returned: ?*DWORD,
+    overlapped: ?*anyopaque,
+    completion_routine: ?*const anyopaque,
+) callconv(.winapi) BOOL;
+
 /// Followed in memory by `FileNameLength` bytes of UTF-16LE.
 pub const FILE_NOTIFY_INFORMATION = extern struct {
     NextEntryOffset: DWORD,
@@ -50,27 +71,6 @@ pub const INPUT_RECORD = extern struct {
     /// The other members of the union are not larger than the key event.
     Event: extern union { KeyEvent: KEY_EVENT_RECORD },
 };
-
-pub extern "kernel32" fn CreateFileW(
-    file_name: [*:0]const u16,
-    desired_access: DWORD,
-    share_mode: DWORD,
-    security_attributes: ?*anyopaque,
-    creation_disposition: DWORD,
-    flags_and_attributes: DWORD,
-    template_file: ?HANDLE,
-) callconv(.winapi) HANDLE;
-
-pub extern "kernel32" fn ReadDirectoryChangesW(
-    directory: HANDLE,
-    buffer: [*]align(@alignOf(FILE_NOTIFY_INFORMATION)) u8,
-    buffer_length: DWORD,
-    watch_subtree: BOOL,
-    notify_filter: DWORD,
-    bytes_returned: ?*DWORD,
-    overlapped: ?*anyopaque,
-    completion_routine: ?*const anyopaque,
-) callconv(.winapi) BOOL;
 
 pub extern "kernel32" fn TerminateProcess(
     process: HANDLE,
