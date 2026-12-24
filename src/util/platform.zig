@@ -65,6 +65,15 @@ pub fn getenv(key: []const u8) ?[:0]const u8 {
     return environ.get(key);
 }
 
+/// Creates ~/.zr, which installing a plugin or a toolchain expects to find. Tests that install
+/// something call this first, so that they do not depend on another test having run before.
+pub fn createZrHomeForTest(io: std.Io) !void {
+    comptime std.debug.assert(builtin.is_test);
+    var buffer: [std.Io.Dir.max_path_bytes]u8 = undefined;
+    const path = try std.fmt.bufPrint(&buffer, "{s}/.zr", .{getHome()});
+    try std.Io.Dir.cwd().createDirPath(io, path);
+}
+
 // Tests
 test "getHome returns valid path" {
     const home = getHome();

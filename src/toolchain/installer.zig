@@ -249,6 +249,7 @@ test "isInstalled returns false for non-existent tool" {
 
 test "install and uninstall creates/removes directory" {
     const io = std.testing.io;
+    try platform.createZrHomeForTest(io);
     // Skipping actual install test since it requires network access
     // The install function is tested via integration tests with actual downloads
     // Here we just verify the directory creation logic via uninstall

@@ -822,6 +822,7 @@ test "plugin update: not-installed plugin returns error (no-path form)" {
 
 test "plugin update: local plugin without git_url returns NotAGitPlugin error" {
     const io = std.testing.io;
+    try platform.createZrHomeForTest(io);
     const allocator = std.testing.allocator;
     const plugin_name = "zr-test-plugin-gitupdate-local-77777";
 
@@ -885,6 +886,7 @@ test "plugin search: query with no matches returns empty message" {
 
 test "plugin search: installed plugin appears in results" {
     const io = std.testing.io;
+    try platform.createZrHomeForTest(io);
     const allocator = std.testing.allocator;
     const plugin_name = "zr-test-search-99991";
 
