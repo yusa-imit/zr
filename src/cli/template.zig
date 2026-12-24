@@ -394,7 +394,7 @@ const FixedSource = struct {
     data: []const u8,
     position: usize = 0,
 
-    pub fn read(self: *FixedSource, out: []u8) error{NotOpenForReading}!usize {
+    pub fn read(self: *FixedSource, out: []u8) error{ NotOpenForReading, InputOutput }!usize {
         if (self.position >= self.data.len) return 0;
         out[0] = self.data[self.position];
         self.position += 1;

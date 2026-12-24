@@ -304,7 +304,7 @@ const TestSource = struct {
     data: []const u8,
     position: usize = 0,
 
-    pub fn read(source: *TestSource, out: []u8) error{NotOpenForReading}!usize {
+    pub fn read(source: *TestSource, out: []u8) error{ NotOpenForReading, InputOutput }!usize {
         if (source.position >= source.data.len) return 0;
         out[0] = source.data[source.position];
         source.position += 1;

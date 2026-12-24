@@ -36,7 +36,7 @@ pub const Line = union(enum) {
 };
 
 /// Reads one line from `source`, a pointer to any value with `read([]u8) !usize` whose error set
-/// contains `NotOpenForReading` (a `std.fs.File` qualifies); a closed source reads as `.eof`.
+/// contains `NotOpenForReading` (a `fs_util.Source` qualifies); a closed source reads as `.eof`.
 /// `buffer.len` is the line limit in bytes and must be non-zero. Carriage returns are dropped
 /// and do not count against the limit. At most `buffer.len + discard_bytes_max` bytes are
 /// consumed per call, so a source that never sends a newline cannot hang the caller.

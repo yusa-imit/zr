@@ -2554,6 +2554,7 @@ var diag = expr_diagnostics.DiagContext.init(allocator);
 defer diag.deinit();
 
 const result = evalConditionWithDiag(
+    io,
     allocator,
     "platform.is_linux && file.exists('data.json')",
     null, // task_env
@@ -2561,7 +2562,8 @@ const result = evalConditionWithDiag(
     &diag, // diagnostic context
 ) catch |err| {
     std.debug.print("Error: {}\n", .{err});
-    try diag.formatStackTrace(std.io.getStdErr().writer());
+    var stderr = std.Io.File.stderr().writer(io, &.{});
+    try diag.formatStackTrace(&stderr.interface);
     return err;
 };
 ```

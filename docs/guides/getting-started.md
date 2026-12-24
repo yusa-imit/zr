@@ -31,7 +31,7 @@ sudo mv zr /usr/local/bin/
 
 ### Build from Source
 
-Requires [Zig 0.15.2](https://ziglang.org/download/):
+Requires [Zig 0.17.1](https://ziglang.org/download/):
 
 ```bash
 git clone https://github.com/yusa-imit/zr.git

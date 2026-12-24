@@ -91,12 +91,12 @@ sudo mv zr-x86_64-linux /usr/local/bin/zr
 
 **Solution**:
 ```bash
-# Check Zig version (must be 0.15.2)
+# Check Zig version (must be 0.17.1)
 zig version
 
-# Install Zig 0.15.2
-curl -fsSL https://ziglang.org/download/0.15.2/zig-linux-x86_64-0.15.2.tar.xz | tar -xJ
-export PATH="$PWD/zig-linux-x86_64-0.15.2:$PATH"
+# Install Zig 0.17.1
+curl -fsSL https://ziglang.org/download/0.17.1/zig-x86_64-linux-0.17.1.tar.xz | tar -xJ
+export PATH="$PWD/zig-x86_64-linux-0.17.1:$PATH"
 
 # Clean and rebuild
 rm -rf zig-cache zig-out
@@ -797,7 +797,7 @@ Yes, three ways:
 
 **1. Run zr inside Docker**:
 ```dockerfile
-FROM zig:0.15.2 as builder
+FROM zig:0.17.1 as builder
 COPY . .
 RUN zig build -Doptimize=ReleaseSmall
 

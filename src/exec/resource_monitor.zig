@@ -355,7 +355,8 @@ fn collectLinuxMetrics(io: std.Io, allocator: Allocator, pid: std.posix.pid_t, n
                 const cpu_time_ticks = cpu_times.utime + cpu_times.stime;
 
                 // Convert ticks to nanoseconds (typically 100 ticks/second on Linux)
-                const ticks_per_sec = std.posix.sysconf(std.posix.SC.CLK_TCK);
+                const sc_clk_tck: c_int = 2; // _SC_CLK_TCK of glibc and musl, which std does not name.
+                const ticks_per_sec = std.c.sysconf(sc_clk_tck);
                 const ticks_per_sec_u64: u64 = if (ticks_per_sec > 0) @intCast(ticks_per_sec) else 100;
                 const cpu_time_ns = (cpu_time_ticks * 1_000_000_000) / ticks_per_sec_u64;
 

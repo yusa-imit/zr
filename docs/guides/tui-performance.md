@@ -84,7 +84,7 @@ Use `TuiProfiler` to collect detailed metrics:
 const tui_profiler = @import("../util/tui_profiler.zig");
 
 pub fn renderInteractiveTui() !void {
-    var profiler = tui_profiler.TuiProfiler.init(allocator);
+    var profiler = tui_profiler.TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     while (true) {
@@ -110,9 +110,10 @@ pub fn renderInteractiveTui() !void {
 
     // Generate report
     const report = try profiler.generateReport();
-    try std.io.getStdErr().writer().print(
+    var stderr = std.Io.File.stderr().writer(io, &.{});
+    try stderr.interface.print(
         "Avg frame time: {d:.2}ms\n",
-        .{report.render_metrics.avg_frame_time_ms}
+        .{report.render_metrics.avg_frame_time_ms},
     );
 }
 ```
@@ -126,9 +127,9 @@ const flame_json = try profiler.exportFlameGraph();
 defer allocator.free(flame_json);
 
 // Save to file
-const file = try std.fs.cwd().createFile("profile.json", .{});
-defer file.close();
-try file.writeAll(flame_json);
+const file = try std.Io.Dir.cwd().createFile(io, "profile.json", .{});
+defer file.close(io);
+try file.writeStreamingAll(io, flame_json);
 ```
 
 View in [Speedscope](https://www.speedscope.app/) or Chrome DevTools.
@@ -309,15 +310,15 @@ const EventBatcher = struct {
         try self.pending_events.append(event);
     }
 
-    pub fn shouldProcess(self: *EventBatcher) bool {
-        const now = std.time.milliTimestamp();
+    pub fn shouldProcess(self: *EventBatcher, io: std.Io) bool {
+        const now = std.Io.Timestamp.now(io, .awake).toMilliseconds();
         return now - self.last_process_time >= self.batch_interval_ms;
     }
 
-    pub fn processBatch(self: *EventBatcher) !void {
+    pub fn processBatch(self: *EventBatcher, io: std.Io) !void {
         defer {
             self.pending_events.clearRetainingCapacity();
-            self.last_process_time = std.time.milliTimestamp();
+            self.last_process_time = std.Io.Timestamp.now(io, .awake).toMilliseconds();
         }
 
         // Process all queued events in one frame
@@ -411,7 +412,7 @@ Before starting optimization:
 const tui_profiler = @import("../util/tui_profiler.zig");
 
 // Initialize profiler
-var profiler = tui_profiler.TuiProfiler.init(allocator);
+var profiler = tui_profiler.TuiProfiler.init(io, allocator);
 defer profiler.deinit();
 
 // Custom thresholds (default: 16ms frame, 5ms event)
@@ -456,7 +457,7 @@ profiler.disable();    // Pause profiling
 test "my custom benchmark" {
     // Setup
     const allocator = std.testing.allocator;
-    var profiler = tui_profiler.TuiProfiler.init(allocator);
+    var profiler = tui_profiler.TuiProfiler.init(io, allocator);
     defer profiler.deinit();
 
     // Benchmark loop
