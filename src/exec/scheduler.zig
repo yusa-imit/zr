@@ -1711,7 +1711,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 }
 
                 if (delay_ms > 0) {
-                    io.sleep(.fromNanoseconds(delay_ms * std.time.ns_per_ms), .awake) catch return;
+                    io.sleep(.fromNanoseconds(delay_ms * std.time.ns_per_ms), .awake) catch break;
                 }
                 proc_result = process.run(io, task_allocator, .{
                     .cmd = effective_cmd,
