@@ -282,10 +282,11 @@ pub fn cmdPlugin(
 
         // Resolve to absolute path.
         var abs_buf: [std.fs.max_path_bytes]u8 = undefined;
-        const abs_src = std.fs.realpath(src_path, &abs_buf) catch {
+        const abs_len = std.Io.Dir.cwd().realPathFile(io, src_path, &abs_buf) catch {
             try color.printError(ew, use_color, "plugin update: path not found: {s}\n", .{src_path});
             return 1;
         };
+        const abs_src = abs_buf[0..abs_len];
 
         const dest = plugin_loader.updateLocalPlugin(io, allocator, plugin_name, abs_src) catch |err| switch (err) {
             error.PluginNotFound => {

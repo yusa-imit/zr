@@ -309,11 +309,12 @@ pub const TuiProfiler = struct {
     pub fn reset(self: *Self) void {
         // Profiler.reset() only clears profiles and current_frame, not root_scopes
         // We need to deinit and re-init to clear root_scopes completely
+        const io = self.render_profiler.io;
         self.render_profiler.deinit();
-        // sailor v2.99.0's Profiler.init (src/profiler.zig:107) declares `!Self` but its body
-        // only assigns fields, three of them empty-initialized containers (`.{}`) — it performs
+        // sailor v4.0.0's Profiler.init (src/profiler.zig:118) declares `!Self` but its body
+        // only assigns fields, four of them empty containers (`.empty`) — it performs
         // no fallible operation and can never actually return an error.
-        self.render_profiler = sailor.profiler.Profiler.init(self.allocator, self.render_threshold_ms) catch unreachable;
+        self.render_profiler = sailor.profiler.Profiler.init(self.allocator, io, self.render_threshold_ms) catch unreachable;
 
         self.memory_tracker.reset();
         self.event_profiler.reset();

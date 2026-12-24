@@ -1508,6 +1508,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
 
         // Build a temporary Task struct for remote execution
         // We need to combine local env + remote_env
+        const no_env: []const [2][]const u8 = &.{};
         const combined_env = if (ctx.remote_env) |remote_env| blk2: {
             const local_env = proc_env orelse &[_][2][]const u8{};
             const total_len = local_env.len + remote_env.len;
@@ -1522,8 +1523,8 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 combined[local_env.len + i] = pair;
             }
             break :blk2 combined;
-        } else proc_env orelse &[_][2][]const u8{};
-        defer if (ctx.remote_env != null and combined_env.ptr != (proc_env orelse &[_][2][]const u8{}).ptr) {
+        } else proc_env orelse no_env;
+        defer if (ctx.remote_env != null and combined_env.ptr != (proc_env orelse no_env).ptr) {
             task_allocator.free(combined_env);
         };
 

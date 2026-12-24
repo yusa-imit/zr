@@ -53,8 +53,8 @@ pub fn listTemplates(writer: anytype, category: ?Category) !void {
         try writer.print("Available templates ({d} total):\n\n", .{registry.count()});
 
         // Group by category
-        inline for (@typeInfo(Category).@"enum".fields) |field| {
-            const cat = @field(Category, field.name);
+        inline for (@typeInfo(Category).@"enum".field_names) |field_name| {
+            const cat = @field(Category, field_name);
             try writer.print("[{s}]\n", .{cat.toString()});
 
             var found = false;

@@ -582,7 +582,7 @@ test "cache plugin: onInit with clear_on_start removes entries" {
     const store = &handle.state.cache.store;
     const key = try cache_store.CacheStore.computeKey(allocator, "zr-cache-plugin-clear-test", null);
     defer allocator.free(key);
-    try std.testing.expect(!store.hasHit(key));
+    try std.testing.expect(!store.hasHit(io, key));
 }
 
 test "cache plugin: onBeforeTask with no max_age is a no-op" {

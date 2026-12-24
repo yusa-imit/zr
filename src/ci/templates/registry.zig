@@ -16,7 +16,7 @@ pub const Registry = struct {
     pub fn init(allocator: Allocator) Registry {
         return .{
             .allocator = allocator,
-            .templates = .{},
+            .templates = .empty,
         };
     }
 

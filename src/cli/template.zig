@@ -362,8 +362,8 @@ test "template commands: listTemplates with no templates" {
     const old_cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
     defer allocator.free(old_cwd);
 
-    try std.posix.chdir(cwd);
-    defer std.posix.chdir(old_cwd) catch {};
+    try std.process.setCurrentPath(io, cwd);
+    defer std.process.setCurrentPath(io, old_cwd) catch {};
 
     const exit_code = try listTemplates(io, allocator, &[_][]const u8{});
     try std.testing.expectEqual(@as(u8, 0), exit_code);
@@ -383,8 +383,8 @@ test "template commands: showTemplate with non-existent template" {
     const old_cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
     defer allocator.free(old_cwd);
 
-    try std.posix.chdir(cwd);
-    defer std.posix.chdir(old_cwd) catch {};
+    try std.process.setCurrentPath(io, cwd);
+    defer std.process.setCurrentPath(io, old_cwd) catch {};
 
     const exit_code = try showTemplate(io, allocator, &[_][]const u8{"nonexistent"});
     try std.testing.expectEqual(@as(u8, 1), exit_code);

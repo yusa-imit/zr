@@ -17,10 +17,11 @@ pub fn cmdCd(
 ) !u8 {
     // Load config to get workspace members
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const config_path = dir.realpath(common.CONFIG_FILE, &path_buf) catch |err| {
+    const config_path_len = dir.realPathFile(io, common.CONFIG_FILE, &path_buf) catch |err| {
         try color.printError(err_writer, use_color, "[CD]: Failed to find {s}: {s}\n\n  Hint: Run this command from a directory with {s}\n", .{ common.CONFIG_FILE, @errorName(err), common.CONFIG_FILE });
         return 1;
     };
+    const config_path = path_buf[0..config_path_len];
 
     var cfg = loader.loadFromFile(io, allocator, config_path) catch |err| {
         try color.printError(err_writer, use_color, "[CD]: Failed to load config: {s}\n\n  Hint: Check {s} for syntax errors\n", .{ @errorName(err), common.CONFIG_FILE });

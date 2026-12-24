@@ -144,10 +144,10 @@ pub const Watcher = struct {
             // Get next raw event from underlying watcher
             const raw_event = switch (self.impl) {
                 .native => |*wrapper| blk: {
-                    const event = try wrapper.watcher.waitForEvent();
+                    const event = try wrapper.watcher.waitForEvent(io);
                     break :blk WatchEvent{ .path = event.path };
                 },
-                .polling => |*watcher| try watcher.waitForChange(),
+                .polling => |*watcher| try watcher.waitForChange(io),
             };
 
             // Apply pattern filtering
@@ -435,7 +435,7 @@ test "watcher polling mode detects file change" {
     try tmp_dir.dir.writeFile(io, .{ .sub_path = "test.txt", .data = "world" });
 
     // checkPath should detect the change (internal polling watcher)
-    const changed = try watcher.impl.polling.checkPath(tmp_path);
+    const changed = try watcher.impl.polling.checkPath(io, tmp_path);
     try std.testing.expect(changed != null);
 }
 
@@ -459,7 +459,7 @@ test "watcher detects new file" {
     // Add a new file — watcher should see it as changed.
     try tmp_dir.dir.writeFile(io, .{ .sub_path = "b.txt", .data = "b" });
 
-    const changed = try watcher.impl.polling.checkPath(tmp_path);
+    const changed = try watcher.impl.polling.checkPath(io, tmp_path);
     try std.testing.expect(changed != null);
 }
 
@@ -480,7 +480,7 @@ test "watcher no change" {
     defer watcher.deinit();
 
     // No modification — should return null.
-    const changed = try watcher.impl.polling.checkPath(tmp_path);
+    const changed = try watcher.impl.polling.checkPath(io, tmp_path);
     try std.testing.expect(changed == null);
 }
 

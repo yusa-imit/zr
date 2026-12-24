@@ -203,7 +203,7 @@ test "ErrorDetail print without colors" {
         .hint = "Run 'zr list' to see all tasks",
     };
 
-    try err.print(&writer, false);
+    try err.print(writer, false);
     const output = stream.buffered();
 
     try testing.expect(std.mem.indexOf(u8, output, "E100") != null);
@@ -226,7 +226,7 @@ test "ErrorDetail print with location" {
         .hint = "Add '=' between the key and value",
     };
 
-    try err.print(&writer, false);
+    try err.print(writer, false);
     const output = stream.buffered();
 
     try testing.expect(std.mem.indexOf(u8, output, "zr.toml:42:10") != null);
