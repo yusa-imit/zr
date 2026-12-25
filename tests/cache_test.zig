@@ -492,12 +492,11 @@ test "414: cache clear with --dry-run flag shows what would be cleared" {
     var run_result = try runZr(allocator, &.{ "run", "build" }, tmp_path);
     defer run_result.deinit();
 
+    // `cache clear` has no preview, so it must refuse the flag instead of clearing the cache.
     var result = try runZr(allocator, &.{ "cache", "clear", "--dry-run" }, tmp_path);
     defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should show cache clear preview without actually clearing
-    try std.testing.expect(output.len > 0);
+    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "has no preview") != null);
 }
 
 test "416: cache with remote HTTP backend configuration parses correctly" {

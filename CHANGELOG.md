@@ -58,6 +58,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   directories in the project.
 
 ### Fixed
+- **`--dry-run` did the real work in many commands**: the global parser used the flag up, so the
+  command never saw it. `zr clean --all --dry-run` deleted toolchains and plugins, `zr publish
+  --dry-run` changed `package.json` and created the git tag, `zr codeowners generate --dry-run`
+  overwrote the file and `zr repo run <task> --dry-run` ran the task in every repository. These four
+  now show their preview, wherever the flag stands. A command that has no preview (`version --bump`,
+  `alias`, `plugin`, `deps`, `cache clear`, `repo sync`, `workspace sync`, `watch`, `upgrade` and
+  others) refuses the flag with exit code 1 instead of ignoring it.
+- **Flags given with an alias or an abbreviation were dropped**: `zr <alias> --dry-run` ran the
+  task. All flags now reach the command behind the alias.
+- **`zr repo run <task> --affected <ref>` and `--config <file>` were ignored**: the task ran in every
+  repository of `zr-repos.toml`. `--affected` also works without a ref (`origin/main`), and never
+  takes the flag after it for one.
+- **`zr clean --all --dry-run` stopped at the first missing target**, and so did not list the
+  toolchains and plugins when there was no history file.
+- **`-n` of `zr bench` and `zr analytics`** is the number of iterations or entries again.
 - **Live-reload server closed a client socket twice**: when sending to a browser that had gone
   away failed, `trigger` closed a socket its handler thread was still using. It now shuts the
   socket down and the handler closes it.
