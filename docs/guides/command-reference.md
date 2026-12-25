@@ -477,9 +477,6 @@ zr setup [options]
 ```bash
 # Install all toolchains and run setup tasks
 zr setup
-
-# Dry-run (show what would be installed)
-zr setup --dry-run
 ```
 
 **What it does**:

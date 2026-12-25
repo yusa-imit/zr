@@ -46,8 +46,12 @@ jobs:
       - name: Install Zig
         uses: mlugg/setup-zig@v2
 
+      # The cleanup below removes .zig-cache/tmp before the cache is saved. Zig 0.17.1 can fail with
+      # "configuration failed: FileNotFound" when a restored cache lacks it.
       - name: Integration Test
-        run: zig build integration-test
+        run: |
+          mkdir -p .zig-cache/tmp
+          zig build integration-test
 
       - name: Cleanup test artifacts
         if: always()

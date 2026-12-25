@@ -453,6 +453,91 @@ fn isGlobalFlag(arg: []const u8) ?GlobalFlagInfo {
     return null;
 }
 
+/// Whether `command`, written before `flag`, reads that flag itself. The global scan must then hand
+/// the flag over: if it used the flag up, the command would run without it.
+fn isCommandFlag(command: []const u8, flag: []const u8) bool {
+    const eql = std.mem.eql;
+    if (eql(u8, flag, "-n")) { // A number of runs or entries there, not --dry-run.
+        return eql(u8, command, "bench") or eql(u8, command, "analytics");
+    }
+    if (eql(u8, flag, "--affected") or eql(u8, flag, "--config")) {
+        return eql(u8, command, "repo"); // `--affected [ref]`, and the path of a zr-repos.toml.
+    }
+    return false;
+}
+
+/// What a command does with the global --dry-run.
+const DryRunSupport = enum {
+    /// It shows a preview, or it only reads.
+    global,
+    /// It shows a preview, and reads `--dry-run` from its own arguments.
+    own_flag,
+    /// It would do the real work, so it must not start.
+    none,
+};
+
+/// A command that is missing here refuses --dry-run: better no preview than one that does the work.
+fn dryRunSupport(command: []const u8, subcommand: []const u8) DryRunSupport {
+    const own_flag = [_][]const u8{ "clean", "publish" };
+    const global = [_][]const u8{
+        "run",      "workflow", "affected", "init",
+        "list",     "graph",    "validate", "show",
+        "explain",  "which",    "status",   "tags",
+        "estimate", "help",     "man",      "doctor",
+        "lint",     "env",      "export",   "context",
+    };
+    for (own_flag) |name| if (std.mem.eql(u8, command, name)) return .own_flag;
+    for (global) |name| if (std.mem.eql(u8, command, name)) return .global;
+    if (std.mem.eql(u8, command, "codeowners")) {
+        return if (std.mem.eql(u8, subcommand, "generate")) .own_flag else .none;
+    }
+    const is_run = std.mem.eql(u8, subcommand, "run");
+    if (std.mem.eql(u8, command, "repo")) return if (is_run) .own_flag else .none;
+    if (std.mem.eql(u8, command, "workspace")) {
+        return if (is_run or std.mem.eql(u8, subcommand, "list")) .global else .none;
+    }
+    return .none;
+}
+
+/// Gives --dry-run and --affected back to a command that reads them from its own arguments. They go
+/// in front of its other options: at the end, an option whose value is missing would take the flag
+/// for its value. Returns what the command does with --dry-run.
+fn returnCommandFlags(
+    allocator: std.mem.Allocator,
+    args: *std.ArrayListUnmanaged([]const u8),
+    dry_run: bool,
+    affected_base: ?[]const u8,
+) !DryRunSupport {
+    if (args.items.len < 2) return .global;
+    const command = args.items[1];
+    const subcommand = if (args.items.len > 2) args.items[2] else "";
+    const support = dryRunSupport(command, subcommand);
+    const is_repo = std.mem.eql(u8, command, "repo") and subcommand.len > 0;
+    const index: usize = if (is_repo or std.mem.eql(u8, command, "codeowners")) 3 else 2;
+    if (dry_run and support == .own_flag) try args.insert(allocator, index, "--dry-run");
+    if (affected_base) |base| if (is_repo) {
+        try args.insertSlice(allocator, index, &.{ "--affected", base });
+    };
+    return support;
+}
+
+/// Returns `args` with the element at `index` replaced by `words`. The arguments around it stay
+/// where they are, so a flag given with an alias reaches the command behind the alias. The caller
+/// owns the slice, not its elements.
+fn replaceArg(
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    index: usize,
+    words: []const []const u8,
+    dry_run: bool,
+) ![]const []const u8 {
+    std.debug.assert(index < args.len);
+    // Repeated in front, because `words` can hold a `--` that would hand the flag to the task.
+    const front: []const []const u8 = if (dry_run) &.{"--dry-run"} else &.{};
+    const parts = [_][]const []const u8{ args[0..index], front, words, args[index + 1 ..] };
+    return std.mem.concat(allocator, []const u8, &parts);
+}
+
 /// Custom error hints for missing-value global flags.
 fn globalFlagHint(long_name: []const u8) []const u8 {
     if (std.mem.eql(u8, long_name, "--profile")) return "--profile: missing profile name\n\n  Hint: zr --profile <name> run <task>";
@@ -592,6 +677,19 @@ fn run(
         break :blk "";
     };
 
+    // Defensive normalization for joined-argv pattern (macOS arm64 / issue #100):
+    // When the command contains spaces and is not a flag, the process may have received
+    // multiple arguments pre-joined as one string. Split it before looking for flags in it.
+    if (std.mem.indexOfScalar(u8, top_level_cmd, ' ') != null and top_level_cmd[0] != '-') {
+        var words: std.ArrayList([]const u8) = .empty;
+        defer words.deinit(allocator);
+        var tok = std.mem.tokenizeAny(u8, top_level_cmd, " \t");
+        while (tok.next()) |word| try words.append(allocator, word);
+        const split = try replaceArg(allocator, args, top_level_cmd_idx, words.items, false);
+        defer allocator.free(split);
+        return try run(io, allocator, split, w, ew, use_color);
+    }
+
     {
         var i: usize = 0;
         while (i < args.len) : (i += 1) {
@@ -607,7 +705,11 @@ fn run(
                 break;
             }
             if (isGlobalFlag(arg)) |flag_info| {
-                if (flag_info.takes_value) {
+                const flag = if (flag_info.takes_value) flag_info.long_name else arg;
+                if (i > top_level_cmd_idx and isCommandFlag(top_level_cmd, flag)) {
+                    try remaining_args.append(allocator, flag);
+                    if (flag_info.inline_value) |value| try remaining_args.append(allocator, value);
+                } else if (flag_info.takes_value) {
                     if (flag_info.inline_value) |value| {
                         // `--flag=value` form — value is embedded in this single token.
                         if ((std.mem.eql(u8, flag_info.long_name, "--format") and
@@ -706,6 +808,9 @@ fn run(
     };
     const affected_base: ?[]const u8 = if (flag_parser.get("affected")) |v| (v.asString() catch null) else null;
 
+    const dry_run_support =
+        try returnCommandFlags(allocator, &remaining_args, dry_run, affected_base);
+
     // Output filtering flags
     const filter_options = filter_mod.FilterOptions{
         .grep_pattern = if (flag_parser.get("grep")) |v| (v.asString() catch null) else null,
@@ -769,27 +874,7 @@ fn run(
         break :blk w;
     };
 
-    // Defensive normalization for joined-argv pattern (macOS arm64 / issue #100):
-    // When argv[1] contains spaces and is not a flag, the process may have received
-    // multiple arguments pre-joined as one string. Split transparently before dispatch.
-    var joined_argv_buf: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer joined_argv_buf.deinit(allocator);
-    const effective_args: []const []const u8 = blk: {
-        const raw = remaining_args.items;
-        if (raw.len >= 2 and
-            !std.mem.startsWith(u8, raw[1], "-") and
-            std.mem.indexOfScalar(u8, raw[1], ' ') != null)
-        {
-            try joined_argv_buf.append(allocator, raw[0]);
-            var tok = std.mem.tokenizeAny(u8, raw[1], " \t");
-            while (tok.next()) |token| {
-                try joined_argv_buf.append(allocator, token);
-            }
-            for (raw[2..]) |a| try joined_argv_buf.append(allocator, a);
-            break :blk joined_argv_buf.items;
-        }
-        break :blk raw;
-    };
+    const effective_args: []const []const u8 = remaining_args.items;
     if (effective_args.len < 2) {
         try printHelp(effective_w, effective_color);
         return 0;
@@ -946,21 +1031,12 @@ fn run(
                         expanded.deinit(allocator);
                     }
 
-                    // Build new args with abbreviation expansion
-                    var new_args: std.ArrayListUnmanaged([]const u8) = .empty;
-                    defer new_args.deinit(allocator);
-
-                    try new_args.append(allocator, effective_args[0]); // "zr"
-                    for (expanded.items) |item| {
-                        try new_args.append(allocator, item);
-                    }
-                    // Append remaining args after abbreviation
-                    for (effective_args[2..]) |arg| {
-                        try new_args.append(allocator, arg);
-                    }
-
-                    // Recursively call run with expanded args
-                    return try run(io, allocator, new_args.items, w, ew, use_color);
+                    // Recursively call run with the abbreviation expanded in place
+                    const words = expanded.items;
+                    const new_args =
+                        try replaceArg(allocator, args, top_level_cmd_idx, words, dry_run);
+                    defer allocator.free(new_args);
+                    return try run(io, allocator, new_args, w, ew, use_color);
                 }
             }
         }
@@ -977,33 +1053,36 @@ fn run(
         defer alias_config.deinit();
 
         if (alias_config.get(cmd)) |alias_command| {
-            // Expand the alias: split alias_command by spaces and prepend "zr"
+            // Expand the alias: split alias_command by spaces
             // Example: alias_command = "run build && run test"
             // We need to tokenize this properly, handling quoted strings
-            var expanded_args: std.ArrayListUnmanaged([]const u8) = .empty;
-            defer expanded_args.deinit(allocator);
-
-            try expanded_args.append(allocator, effective_args[0]); // preserve "zr" binary path
+            var words: std.ArrayListUnmanaged([]const u8) = .empty;
+            defer words.deinit(allocator);
 
             // Simple tokenization (split by spaces, no quote handling for MVP)
             // This is sufficient for most alias use cases
             var tokens = std.mem.tokenizeScalar(u8, alias_command, ' ');
             while (tokens.next()) |token| {
-                try expanded_args.append(allocator, token);
+                try words.append(allocator, token);
             }
 
-            // Append remaining args after the alias name
-            for (effective_args[2..]) |arg| {
-                try expanded_args.append(allocator, arg);
-            }
-
-            // Recursively call run with expanded args
-            return try run(io, allocator, expanded_args.items, w, ew, use_color);
+            // Recursively call run with the alias expanded in place
+            const new_args =
+                try replaceArg(allocator, args, top_level_cmd_idx, words.items, dry_run);
+            defer allocator.free(new_args);
+            return try run(io, allocator, new_args, w, ew, use_color);
         } else {
             // Not a builtin and not an alias
             try printUnknownCommandError(allocator, cmd, &known_commands, ew, effective_color);
             return 1;
         }
+    }
+
+    if (dry_run and dry_run_support == .none) {
+        try color.printError(ew, effective_color,
+            "{s}: this command has no preview for --dry-run, so nothing was run or changed\n\n" ++
+                "  Hint: Run it without --dry-run to do it for real\n", .{cmd});
+        return 1;
     }
 
     if (std.mem.eql(u8, cmd, "run")) {
@@ -2976,7 +3055,7 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  --help, -h            Show this help message\n", .{});
     try w.print("  --version             Show version information\n", .{});
     try w.print("  --profile, -p <name>  Activate a named profile (overrides env/task settings)\n", .{});
-    try w.print("  --dry-run, -n         Show what would run without executing (run/workflow only)\n", .{});
+    try w.print("  --dry-run, -n         Show what a command would do; one without a preview refuses\n", .{});
     try w.print("  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n", .{});
     try w.print("  --no-color            Disable color output\n", .{});
     try w.print("  --quiet, -q           Suppress non-error output\n", .{});

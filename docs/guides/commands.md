@@ -1458,7 +1458,7 @@ These options work with all commands:
 | `--help` | `-h` | Show help message |
 | `--version` | | Show version information |
 | `--profile <name>` | `-p` | Activate a named profile |
-| `--dry-run` | `-n` | Show plan without executing (run/workflow) |
+| `--dry-run` | `-n` | Show what a command would do. A command without a preview refuses the flag |
 | `--jobs <N>` | `-j` | Max parallel tasks (default: CPU count) |
 | `--no-color` | | Disable color output |
 | `--quiet` | `-q` | Suppress non-error output |

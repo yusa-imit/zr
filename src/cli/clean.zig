@@ -80,7 +80,7 @@ pub fn cmdClean(
         try color.printBold(w, use_color, "Cleaning cache...\n", .{});
 
         if (opts.dry_run) {
-            var store = cache_store.CacheStore.init(io, allocator) catch |err| {
+            var store = cacheForPreview(allocator) catch |err| {
                 try color.printError(ew, use_color, "clean: Failed to access cache: {}\n", .{err});
                 return 1;
             };
@@ -126,10 +126,10 @@ pub fn cmdClean(
         const history_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zr_history" });
         defer allocator.free(history_path);
 
-        if (opts.dry_run) {
+        if (opts.dry_run) preview: {
             std.Io.Dir.cwd().access(io, history_path, .{}) catch {
                 try color.printDim(w, use_color, "  No history file found\n", .{});
-                return 0;
+                break :preview;
             };
 
             const file = try std.Io.Dir.cwd().openFile(io, history_path, .{});
@@ -168,10 +168,10 @@ pub fn cmdClean(
         const toolchains_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zr", "toolchains" });
         defer allocator.free(toolchains_path);
 
-        if (opts.dry_run) {
+        if (opts.dry_run) preview: {
             var dir = std.Io.Dir.cwd().openDir(io, toolchains_path, .{ .iterate = true }) catch {
                 try color.printDim(w, use_color, "  No toolchains directory found\n", .{});
-                return 0;
+                break :preview;
             };
             defer dir.close(io);
 
@@ -212,10 +212,10 @@ pub fn cmdClean(
         const plugins_path = try std.fs.path.join(allocator, &[_][]const u8{ home, ".zr", "plugins" });
         defer allocator.free(plugins_path);
 
-        if (opts.dry_run) {
+        if (opts.dry_run) preview: {
             var dir = std.Io.Dir.cwd().openDir(io, plugins_path, .{ .iterate = true }) catch {
                 try color.printDim(w, use_color, "  No plugins directory found\n", .{});
-                return 0;
+                break :preview;
             };
             defer dir.close(io);
 
@@ -279,6 +279,15 @@ pub fn cmdClean(
     }
 
     return 0;
+}
+
+/// The cache that `clean` would clear. Does not create a missing directory, as `CacheStore.init`
+/// does. The caller calls `deinit` on the result.
+fn cacheForPreview(allocator: std.mem.Allocator) !cache_store.CacheStore {
+    const home = platform.getenv("HOME") orelse platform.getenv("USERPROFILE") orelse
+        return error.HomeDirectoryNotFound;
+    const dir_path = try std.fs.path.join(allocator, &.{ home, ".zr", "cache" });
+    return .{ .dir_path = dir_path, .allocator = allocator };
 }
 
 fn estimateDirSize(io: std.Io, dir: std.Io.Dir) !usize {

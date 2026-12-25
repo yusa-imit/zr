@@ -29,6 +29,7 @@ comptime {
     _ = @import("conformance_test.zig");
     _ = @import("context_test.zig");
     _ = @import("doctor_test.zig");
+    _ = @import("dry_run_test.zig");
     _ = @import("edit_test.zig");
     _ = @import("explain_test.zig");
     _ = @import("enhanced_discovery_test.zig");
