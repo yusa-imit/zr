@@ -350,6 +350,42 @@ test "932: template apply creates task with parameter substitution" {
     try std.testing.expect(std.mem.indexOf(u8, content, "params = { port = \"3000\" }") != null);
 }
 
+test "template apply keeps the existing zr.toml and adds the task after it" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+
+    const config =
+        \\# A comment and tasks that must survive.
+        \\[templates.server]
+        \\params = ["port"]
+        \\cmd = "echo port={{port}}"
+        \\
+        \\[tasks.example]
+        \\cmd = "echo test"
+        \\
+    ;
+    const config_path = try writeTmpConfig(allocator, tmp.dir, config);
+    defer allocator.free(config_path);
+
+    const apply = [_][]const u8{ "template", "apply", "server", "dev-server" };
+    var result = try runZrWithStdin(allocator, tmp.dir, &apply, "3000\ny\n");
+    defer result.deinit();
+    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
+
+    const content = try tmp.dir.readFileAlloc(io, "zr.toml", allocator, .limited(10000));
+    defer allocator.free(content);
+    const added =
+        \\
+        \\[[tasks]]
+        \\name = "dev-server"
+        \\template = "server"
+        \\params = { port = "3000" }
+        \\
+    ;
+    try std.testing.expectEqualStrings(config ++ added, content);
+}
+
 test "template --help: exits 0 and shows usage" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

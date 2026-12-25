@@ -321,9 +321,9 @@ pub fn applyTemplate(io: std.Io, allocator: std.mem.Allocator, args: []const []c
     defer file.close(io);
 
     try fs_util.seekToEnd(io, file);
-
+    // `file.writer` would ignore that position and write from the start of the file.
     var file_buf: [4096]u8 = undefined;
-    var file_w = file.writer(io, &file_buf);
+    var file_w = file.writerStreaming(io, &file_buf);
 
     try file_w.interface.print("\n[[tasks]]\n", .{});
     try file_w.interface.print("name = \"{s}\"\n", .{task_name});
