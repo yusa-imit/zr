@@ -146,8 +146,10 @@ pub fn cmdAffected(
         }
     }
 
-    // Expand affected projects to include dependents if requested
-    if (include_dependents) {
+    // Those that changed, before the ones that depend on them join them.
+    var changed = try affected_result.projects.clone();
+    defer changed.deinit();
+    if (include_dependents or exclude_self) {
         try affected_util.expandWithDependents(allocator, &affected_result, dep_map);
     }
 
@@ -157,63 +159,21 @@ pub fn cmdAffected(
         for (final_projects.items) |p| allocator.free(p);
         final_projects.deinit(allocator);
     }
-
-    if (exclude_self) {
-        // Only include dependents, not the directly affected projects
-        for (members) |m| {
-            if (affected_result.contains(m)) {
-                // Check if this was in the original affected set
-                var is_original = false;
-                var it = affected_result.projects.iterator();
-                while (it.next()) |entry| {
-                    if (std.mem.eql(u8, entry.key_ptr.*, m)) {
-                        is_original = true;
-                        break;
-                    }
-                }
-                // Only include if it's a dependent (added by expansion), not original
-                if (!is_original) {
-                    try final_projects.append(allocator, try allocator.dupe(u8, m));
-                }
-            }
-        }
-    } else {
-        // Include all affected (original + dependents if expanded)
-        for (members) |m| {
-            if (affected_result.contains(m)) {
-                try final_projects.append(allocator, try allocator.dupe(u8, m));
-            }
-        }
+    for (members) |member| {
+        if (!affected_result.contains(member)) continue;
+        if (exclude_self and changed.contains(member)) continue;
+        try final_projects.append(allocator, try allocator.dupe(u8, member));
     }
 
-    // Handle --include-dependencies: add dependencies of affected projects
-    if (include_dependencies) {
-        var deps_to_add = std.ArrayList([]const u8).empty;
-        defer {
-            for (deps_to_add.items) |d| allocator.free(d);
-            deps_to_add.deinit(allocator);
-        }
-
-        for (final_projects.items) |proj| {
-            if (dep_map.get(proj)) |deps| {
-                for (deps) |dep| {
-                    // Check if already in final_projects
-                    var already_added = false;
-                    for (final_projects.items) |fp| {
-                        if (std.mem.eql(u8, fp, dep)) {
-                            already_added = true;
-                            break;
-                        }
-                    }
-                    if (!already_added) {
-                        try deps_to_add.append(allocator, try allocator.dupe(u8, dep));
-                    }
-                }
-            }
-        }
-
-        for (deps_to_add.items) |dep| {
-            try final_projects.append(allocator, try allocator.dupe(u8, dep));
+    // The list grows while its members bring what they depend on.
+    var index: usize = 0;
+    while (include_dependencies and index < final_projects.items.len) : (index += 1) {
+        for (dep_map.get(final_projects.items[index]) orelse &.{}) |dependency| {
+            const is_in = for (final_projects.items) |member| {
+                if (std.mem.eql(u8, member, dependency)) break true;
+            } else false;
+            if (is_in) continue;
+            try final_projects.append(allocator, try allocator.dupe(u8, dependency));
         }
     }
 
@@ -257,21 +217,15 @@ pub fn cmdAffected(
         try color.printHeader(w, use_color, "Running task '{s}' on {d} affected project(s)...\n\n", .{ task_name.?, final_projects.items.len });
     }
 
-    // Delegate to workspace run with filtered members
-    return workspace_mod.cmdWorkspaceRunFiltered(
-        io,
-        allocator,
-        task_name.?,
-        final_projects.items,
-        profile_name,
-        dry_run,
-        max_jobs,
-        config_path,
-        json_output,
-        w,
-        ew,
-        use_color,
-    );
+    return workspace_mod.runInMembers(io, allocator, .{
+        .task = task_name.?,
+        .members = final_projects.items,
+        .workspace = &cfg,
+        .max_jobs = max_jobs,
+        .is_dry = dry_run,
+        .as_json = json_output,
+        .use_color = use_color,
+    }, w, ew);
 }
 
 fn printHelp(w: *std.Io.Writer, use_color: bool) !void {

@@ -19,7 +19,7 @@ src/cache/store.zig:line-length:8
 src/cli/abbreviations.zig:ban-list:1
 src/cli/abbreviations.zig:doc-header:1
 src/cli/abbreviations.zig:line-length:1
-src/cli/affected.zig:cmdAffected:256
+src/cli/affected.zig:cmdAffected:210
 src/cli/affected.zig:doc-header:1
 src/cli/affected.zig:line-length:16
 src/cli/alias.zig:doc-header:1
@@ -115,12 +115,10 @@ src/cli/validate.zig:cmdValidate:451
 src/cli/validate.zig:doc-header:1
 src/cli/validate.zig:line-length:26
 src/cli/which.zig:line-length:1
-src/cli/workspace.zig:ban-list:2
 src/cli/workspace.zig:cmdWorkspaceList:90
-src/cli/workspace.zig:cmdWorkspaceRun:333
-src/cli/workspace.zig:cmdWorkspaceRunFiltered:159
+src/cli/workspace.zig:cmdWorkspaceRun:158
 src/cli/workspace.zig:doc-header:1
-src/cli/workspace.zig:line-length:25
+src/cli/workspace.zig:line-length:22
 src/config/aliases.zig:ban-list:2
 src/config/aliases.zig:doc-header:1
 src/config/aliases.zig:line-length:3
@@ -169,10 +167,10 @@ src/exec/retry_strategy.zig:line-length:4
 src/exec/scheduler.zig:ban-list:37
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:interpolateParams:83
-src/exec/scheduler.zig:line-length:65
-src/exec/scheduler.zig:loadAndMergeEnvFiles:171
+src/exec/scheduler.zig:line-length:62
+src/exec/scheduler.zig:loadAndMergeEnvFiles:168
 src/exec/scheduler.zig:run:367
-src/exec/scheduler.zig:workerFn:809
+src/exec/scheduler.zig:workerFn:807
 src/graph/ascii.zig:doc-header:1
 src/graph/ascii.zig:line-length:1
 src/graph/ascii.zig:renderGraph:74

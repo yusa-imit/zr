@@ -84,6 +84,13 @@ has all that is gone.
 - `zr init` writes names and texts with special characters in a way that zr can read. A `Makefile` or a
   `justfile` with variables in its commands became a file with the same table twice.
 - A `PATH` in the `env` of a task was ignored: the one of zr came after it.
+- `zr workspace run` and `zr affected` ran the tasks of a member in the folder of the workspace. They run in
+  the one of the member now, and its `cwd`, `env_file`, `sources` and hooks count from there. The `.env` of
+  the member comes first, then the one of the workspace. A member that names its `dependencies` could not use
+  the templates and mixins of the workspace.
+- `zr --affected REF workspace run` ended with an error if there was a member to run. `zr affected
+  --exclude-self` named nobody. New files that git does not know yet count as a change, and
+  `--include-dependencies` takes what the dependencies need too.
 - zr started in a folder below the one of `zr.toml` did other things than in that folder. A `cwd` such as
   `web` was looked for below, so the task failed. `.env` and `env_file` were not found, `zr list --status`
   ended with an error, the workspace had no members, and the history was a different one. zr goes to the
