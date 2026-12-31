@@ -119,6 +119,7 @@ has all that is gone.
 - `zr env --functions` printed commands that no shell understands for a task with a blank in its name. It
   leaves these out and says so, and the others are in the order of their names.
 - `--env =VALUE` ended zr in the middle of a run.
+- `zr run --dry-run` and `zr explain` left out the estimated time if the tasks had taken less than 1 ms.
 - `zr run build -nv` ran the task, because options that share a dash were no options for zr and went
   without a word.
 - **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they
