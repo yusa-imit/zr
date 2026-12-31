@@ -92,6 +92,9 @@ has all that is gone.
   a word that no parameter takes, so `zr run lint build` ran only `lint`. Both are an error now, and
   nothing runs. With `--tag`, `--exclude-tag` or `--dir` it ran all tasks that fit, whatever task was
   named. Options can stand before the task, and `--retry-failed --dry-run` keeps the list to retry.
+- `zr clean --history` deleted the history of a project in the home folder, and not the one of the project
+  that it ran in. The preview named one of the two folders of the cache and not `.zr/history`. zr names
+  each file and folder that it deletes now, and the preview names the same ones.
 - `zr repo run` never ended if a task printed more than 64 KB, showed nothing of what the tasks print, and
   ran only the command of the task itself: no `deps`, hooks, `cwd`, parameters or `--jobs`. It runs a task
   as `zr run` does now, in one repository after the other. A repository that does not have the task is

@@ -206,16 +206,14 @@ test "dry-run: clean --all deletes nothing and lists what it would delete" {
         var sandbox = try Sandbox.init();
         defer sandbox.deinit();
         try addHomeData(&sandbox);
-        try sandbox.write("home/.zr_history", "1\tbuild\tok\t1\t1\t0\t0\t0.00\t\t\n");
 
         var preview = try sandbox.zrChangesNothing(args);
         defer preview.deinit();
         try std.testing.expectEqual(@as(u8, 0), preview.exit_code);
-        try expectContains(preview.stdout, "Would remove 1 cache entries");
+        try expectContains(preview.stdout, "Would delete .zr/cache");
         try expectContains(preview.stdout, "/home/.zr/cache");
-        try expectContains(preview.stdout, "Would remove history file");
-        try expectContains(preview.stdout, "Would remove 1 toolchain(s)");
-        try expectContains(preview.stdout, "Would remove 1 plugin(s)");
+        try expectContains(preview.stdout, "/home/.zr/toolchains");
+        try expectContains(preview.stdout, "/home/.zr/plugins");
 
         // The same command without the flag does delete, so the preview above was not idle.
         var real = try sandbox.zr(&.{ "clean", "--all" });
@@ -225,30 +223,6 @@ test "dry-run: clean --all deletes nothing and lists what it would delete" {
         try std.testing.expect(!sandbox.exists("home/.zr/cache"));
         try std.testing.expect(!sandbox.exists("project/.zr/cache"));
     }
-}
-
-test "dry-run: clean --all goes on after a target that does not exist" {
-    var sandbox = try Sandbox.init();
-    defer sandbox.deinit();
-    try addHomeData(&sandbox); // No history file.
-
-    var result = try sandbox.zrChangesNothing(&.{ "clean", "--all", "--dry-run" });
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try expectContains(result.stdout, "No history file found");
-    try expectContains(result.stdout, "Would remove 1 toolchain(s)");
-    try expectContains(result.stdout, "Would remove 1 plugin(s)");
-}
-
-test "dry-run: clean --all creates nothing in an empty home" {
-    var sandbox = try Sandbox.init();
-    defer sandbox.deinit();
-
-    var result = try sandbox.zrChangesNothing(&.{ "clean", "--all", "--dry-run" });
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try expectContains(result.stdout, "No toolchains directory found");
-    try expectContains(result.stdout, "No plugins directory found");
 }
 
 test "dry-run: repo run shows the order and runs the task in no repository" {

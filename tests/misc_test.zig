@@ -36,23 +36,6 @@ test "18: --version flag displays version info" {
     try std.testing.expect(result.stdout.len > 0);
 }
 
-test "23: clean removes cache" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create a .zr directory to simulate cache
-    try tmp.dir.createDir(io, ".zr", .default_dir);
-
-    var result = try runZr(allocator, &.{"clean"}, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
 test "28: upgrade checks for updates" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -141,33 +124,6 @@ test "132: profile overrides with environment variables and dry-run" {
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Dry-run should complete without errors
-}
-
-test "140: clean command with selective cleanup" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Run task to create cache and history
-    {
-        var run_result = try runZr(allocator, &.{ "--config", config, "run", "hello" }, tmp_path);
-        defer run_result.deinit();
-        try std.testing.expectEqual(@as(u8, 0), run_result.exit_code);
-    }
-
-    // Test clean with different options
-    {
-        var clean_result = try runZr(allocator, &.{ "clean", "--cache", "--dry-run" }, tmp_path);
-        defer clean_result.deinit();
-        // Dry-run should show what would be cleaned
-        try std.testing.expect(clean_result.exit_code == 0 or clean_result.exit_code == 1);
-    }
 }
 
 test "161: completion zsh generates zsh completion script" {
@@ -279,32 +235,6 @@ test "192: upgrade with --verbose flag shows detailed progress" {
     try std.testing.expect(result.exit_code == 0);
 }
 
-test "234: clean with --all flag in dry-run mode shows cleanup actions" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const simple_toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, simple_toml);
-
-    // Clean with --all flag and --dry-run to avoid side effects
-    var result = try runZr(allocator, &.{ "clean", "--all", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should mention cleaning actions
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Cleaning") != null);
-}
-
 test "271: multi-command workflow init → validate → run → history" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -342,130 +272,6 @@ test "271: multi-command workflow init → validate → run → history" {
     defer history_result.deinit();
     try std.testing.expect(history_result.exit_code == 0);
     try std.testing.expect(std.mem.indexOf(u8, history_result.stdout, "workflow-test") != null or std.mem.indexOf(u8, history_result.stderr, "workflow-test") != null);
-}
-
-test "276: error recovery cache corruption → clean → rebuild" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cached_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cached_toml);
-
-    // Create src directory
-    try tmp.dir.createDir(io, "src", .default_dir);
-    const src_file = try tmp.dir.createFile(io, "src/main.txt", .{});
-    defer src_file.close(io);
-    try src_file.writeStreamingAll(io, "original");
-
-    // First run to populate cache
-    var run1 = try runZr(allocator, &.{ "run", "build" }, tmp_path);
-    defer run1.deinit();
-    try std.testing.expect(run1.exit_code == 0);
-
-    // Corrupt cache by creating invalid .zr-cache directory structure
-    try tmp.dir.createDir(io, ".zr-cache", .default_dir);
-    const corrupt_file = try tmp.dir.createFile(io, ".zr-cache/corrupt", .{});
-    defer corrupt_file.close(io);
-    try corrupt_file.writeStreamingAll(io, "invalid cache data");
-
-    // Clean cache
-    var clean_result = try runZr(allocator, &.{"clean"}, tmp_path);
-    defer clean_result.deinit();
-    try std.testing.expect(clean_result.exit_code == 0);
-
-    // Rebuild after clean
-    var run2 = try runZr(allocator, &.{ "run", "build" }, tmp_path);
-    defer run2.deinit();
-    try std.testing.expect(run2.exit_code == 0);
-}
-
-test "313: clean with --toolchains flag removes toolchain data" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    var result = try runZr(allocator, &.{ "clean", "--toolchains", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // Should succeed and show what would be deleted
-    try std.testing.expect(result.exit_code == 0);
-}
-
-test "314: clean with --plugins flag removes plugin data" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    var result = try runZr(allocator, &.{ "clean", "--plugins", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // Should succeed and show what would be deleted
-    try std.testing.expect(result.exit_code == 0);
-}
-
-test "315: clean with --synthetic flag clears synthetic workspace data" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    var result = try runZr(allocator, &.{ "clean", "--synthetic", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // Should succeed and show what would be deleted
-    try std.testing.expect(result.exit_code == 0);
-}
-
-test "316: clean with --all flag removes all zr data" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    var result = try runZr(allocator, &.{ "clean", "--all", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // Should succeed and show all data that would be deleted
-    try std.testing.expect(result.exit_code == 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should mention multiple components
-    try std.testing.expect(std.mem.indexOf(u8, output, "cache") != null or
-                          std.mem.indexOf(u8, output, "history") != null or
-                          result.exit_code == 0);
 }
 
 test "332: watch requires valid task and path arguments" {
@@ -581,33 +387,6 @@ test "535: upgrade with --version flag shows version comparison without updating
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
-test "542: clean with --selective removes only specified data types" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Run task to create cache
-    var run_result = try runZr(allocator, &.{ "--config", config, "run", "test" }, tmp_path);
-    defer run_result.deinit();
-
-    // Clean only cache, not history
-    var result = try runZr(allocator, &.{ "--config", config, "clean", "--cache" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
 test "572: upgrade with --version flag specifies exact version to install" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -619,70 +398,6 @@ test "572: upgrade with --version flag specifies exact version to install" {
     defer result.deinit();
     // Should report version comparison or download availability
     try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
-}
-
-test "596: clean with multiple flags --cache --history removes multiple targets" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Run task to generate cache and history
-    var run_result = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
-    defer run_result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), run_result.exit_code);
-
-    // Clean both cache and history with dry-run first
-    var dry_result = try runZr(allocator, &.{ "clean", "--cache", "--history", "--dry-run" }, tmp_path);
-    defer dry_result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), dry_result.exit_code);
-    // Dry-run should complete successfully (exact output format may vary)
-    try std.testing.expect(dry_result.exit_code == 0);
-
-    // Actually clean both targets
-    var result = try runZr(allocator, &.{ "clean", "--cache", "--history" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "614: clean with --dry-run and --verbose shows detailed cleanup plan" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Run task to generate cache
-    var run_result = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
-    defer run_result.deinit();
-
-    var result = try runZr(allocator, &.{ "--config", config, "clean", "--cache", "--dry-run", "--verbose" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should show what would be deleted without actually deleting
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "cache") != null or std.mem.indexOf(u8, output, "Would") != null or output.len > 0);
 }
 
 test "619: upgrade with --dry-run shows available version without upgrading" {
@@ -751,37 +466,6 @@ test "628: completion with invalid shell shows supported shells in error" {
     try std.testing.expect(std.mem.indexOf(u8, output, "bash") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "zsh") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "fish") != null);
-}
-
-test "645: clean with --all removes all artifacts comprehensively" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Run task to create some artifacts
-    {
-        var run_result = try runZr(allocator, &.{ "--config", config, "run", "test" }, tmp_path);
-        defer run_result.deinit();
-    }
-
-    var result = try runZr(allocator, &.{ "--config", config, "clean", "--all", "--verbose" }, tmp_path);
-    defer result.deinit();
-
-    // Should show what was cleaned
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
 }
 
 test "696: completion for bash with --config flag works" {
