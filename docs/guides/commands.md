@@ -152,7 +152,7 @@ Examples:
 
 ```text
 Usage: zr env [options]
-       zr env --export [bash|zsh|fish]
+       zr env --task <name> --export [bash|zsh|fish]
        zr env --functions [bash|zsh|fish]
 
 Shows the environment that a task gets.

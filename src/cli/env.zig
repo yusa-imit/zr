@@ -1,17 +1,25 @@
+//! `zr env`: the variables of a task, for people and for a shell.
+
 const std = @import("std");
-const environ = @import("../util/environ.zig");
-const options = @import("options.zig");
 const color = @import("../output/color.zig");
-const platform = @import("../util/platform.zig");
+const common = @import("common.zig");
+const environ = @import("../util/environ.zig");
 const loader = @import("../config/loader.zig");
-const types = @import("../config/types.zig");
-const shell_hook = @import("shell_hook.zig");
+const options = @import("options.zig");
+const shell_text = @import("shell_text.zig");
+const task_env = @import("../config/task_env.zig");
+const task_output = @import("../exec/task_output.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
+const TaskContext = @import("../exec/task_context.zig");
+
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
 
 pub const SYNTAX: options.Syntax = .{
     .command = "env",
     .help =
     \\Usage: zr env [options]
-    \\       zr env --export [bash|zsh|fish]
+    \\       zr env --task <name> --export [bash|zsh|fish]
     \\       zr env --functions [bash|zsh|fish]
     \\
     \\Shows the environment that a task gets.
@@ -43,534 +51,239 @@ pub const SYNTAX: options.Syntax = .{
     .optional = 1,
 };
 
-/// Display environment variables from the system
-pub fn cmdEnv(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    args: []const []const u8,
+/// What `cmdEnv` and `cmdExport` work with.
+pub const Command = struct {
+    io: Io,
+    gpa: Allocator,
     config_path: []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
+    profile: ?[]const u8,
+    w: *Io.Writer,
+    ew: *Io.Writer,
     use_color: bool,
-) !u8 {
-    var given: options.Args(SYNTAX) = .init(allocator);
+
+    pub fn of(
+        io: Io,
+        gpa: Allocator,
+        settings: *const RunOptions,
+        w: *Io.Writer,
+        ew: *Io.Writer,
+    ) Command {
+        return .{
+            .io = io,
+            .gpa = gpa,
+            .config_path = settings.config_path,
+            .profile = settings.profile,
+            .w = w,
+            .ew = ew,
+            .use_color = settings.use_color,
+        };
+    }
+};
+
+pub fn cmdEnv(command: Command, args: []const []const u8) !u8 {
+    var arena_state: std.heap.ArenaAllocator = .init(command.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const w = command.w;
+    const ew = command.ew;
+    const use_color = command.use_color;
+    var given: options.Args(SYNTAX) = .init(command.gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
-    const resolve_var = given.text("resolve");
-    const task_name = given.text("task");
-    const show_layers = given.has("layers");
-    const export_mode = given.has("export");
-    const functions_mode = given.has("functions");
-    const shell_type: ?shell_hook.ShellType = if (given.word(0)) |word| shell: {
-        if (!export_mode and !functions_mode) {
+
+    var shell = try shell_text.current(arena);
+    if (given.word(0)) |word| {
+        if (!given.has("export") and !given.has("functions")) {
             const text = "env: unexpected argument '{s}'\n\n  Hint: zr env --help\n";
             try color.printError(ew, use_color, text, .{word});
             return 1;
         }
-        break :shell shell_hook.parseShellType(word) orelse {
+        shell = std.meta.stringToEnum(shell_text.Shell, word) orelse .powershell;
+        if (shell == .powershell) {
             const text = "env: unknown shell '{s}'\n\n  Hint: bash, zsh or fish\n";
             try color.printError(ew, use_color, text, .{word});
             return 1;
-        };
-    } else null;
-
-    // Handle --functions flag (generate shell functions)
-    if (functions_mode) {
-        // Auto-detect shell if not specified
-        const detected_shell = shell_type orelse try detectShell(allocator);
-
-        return try generateShellFunctions(
-            io,
-            allocator,
-            config_path,
-            detected_shell,
-            w,
-            ew,
-            use_color,
-        );
+        }
     }
-
-    // Handle --export flag (export for shell sourcing)
-    if (export_mode) {
-        // Auto-detect shell if not specified
-        const detected_shell = shell_type orelse try detectShell(allocator);
-
-        return try exportEnv(
-            io,
-            allocator,
-            config_path,
-            task_name,
-            detected_shell,
-            w,
-            ew,
-            use_color,
-        );
-    }
-
-    // Get system environment
-    var env_map = try environ.createMap(allocator);
-    defer env_map.deinit();
-
-    // Handle --task flag (show task-specific environment)
-    if (task_name) |task| {
-        return try displayTaskEnv(io, allocator, config_path, task, resolve_var, show_layers, w, ew, use_color);
-    }
-
-    // Handle --resolve flag (show single variable)
-    if (resolve_var) |var_name| {
-        if (env_map.get(var_name)) |value| {
-            try color.printBold(w, use_color, "{s}", .{var_name});
-            try w.writeAll("=");
-            try color.printSuccess(w, use_color, "{s}\n", .{value});
-        } else {
-            try color.printError(ew, use_color, "Variable '{s}' not found in environment\n", .{var_name});
+    if (given.has("functions")) return printFunctions(command, shell);
+    const name = given.text("task") orelse {
+        if (given.has("export")) {
+            const text = "env: --export needs --task\n\n  Hint: zr export prints all variables\n";
+            try color.printError(ew, use_color, text, .{});
             return 1;
+        }
+        return printShell(command, arena, given.text("resolve"));
+    };
+
+    var config = try common.loadConfig(
+        command.io,
+        command.gpa,
+        command.config_path,
+        command.profile,
+        ew,
+        use_color,
+    ) orelse return 1;
+    defer config.deinit();
+    const context = try contextOf(command, arena, &config, name) orelse return 1;
+    if (given.text("resolve")) |wanted| {
+        return printOne(command, arena, &context, wanted, given.has("layers"));
+    }
+    if (given.has("export")) {
+        const variables = try variablesOf(command, arena, &context) orelse return 1;
+        for (variables.keys(), variables.values()) |key, variable| {
+            try shell_text.writeVariable(w, shell, key, variable.value);
         }
         return 0;
     }
+    return if (try printTask(command, arena, &context, given.has("layers"))) 0 else 1;
+}
 
-    // Display all environment variables
-    try displayEnv(allocator, &env_map, w, use_color);
+/// What the task called `name` runs with. Says so if there is none.
+pub fn contextOf(
+    command: Command,
+    arena: Allocator,
+    config: *const loader.Config,
+    name: []const u8,
+) !?TaskContext {
+    const task = config.tasks.getPtr(name) orelse {
+        const text = "task '{s}' not found\n\n  Hint: use 'zr list' to see available tasks\n";
+        try color.printError(command.ew, command.use_color, text, .{name});
+        return null;
+    };
+    const root = std.fs.path.dirname(command.config_path) orelse ".";
+    return try TaskContext.withDefaults(arena, config, task, root);
+}
+
+/// The variables of the task, without those of zr. Says what is wrong with them, and returns null
+/// if the task can't run with them.
+pub fn variablesOf(
+    command: Command,
+    arena: Allocator,
+    context: *const TaskContext,
+) !?task_env.Variables {
+    var problem: task_env.Problem = .{};
+    const variables = context.variables(command.io, arena, &problem) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        error.CircularReference => null,
+    };
+    try command.ew.print("{f}", .{&problem});
+    return variables;
+}
+
+/// Prints all variables that the task gets, without its secrets, by their names or by the places
+/// that they come from. False if the task can't run with them.
+pub fn printTask(
+    command: Command,
+    arena: Allocator,
+    context: *const TaskContext,
+    is_by_place: bool,
+) !bool {
+    const w = command.w;
+    const use_color = command.use_color;
+    const variables = try variablesOf(command, arena, context) orelse return false;
+    const secrets = try context.secrets(arena, &variables);
+    const shell = try environ.createMap(arena);
+    var names: std.ArrayList([]const u8) = .empty;
+    try names.appendSlice(arena, shell.keys());
+    for (variables.keys()) |name| if (!shell.contains(name)) try names.append(arena, name);
+    std.mem.sort([]const u8, names.items, {}, isBefore);
+
+    try color.printBold(w, use_color, "Environment for task '{s}':\n", .{context.task.name});
+    const places = [_]?task_env.Source{ null, .dotenv, .env_file, .task, .run };
+    for (if (is_by_place) &places else places[0..1]) |place| {
+        var has_title = !is_by_place;
+        for (names.items) |name| {
+            const variable = variables.get(name);
+            const source = if (variable) |one| one.source else null;
+            if (is_by_place and source != place) continue;
+            if (!has_title) try color.printBold(w, use_color, "\n{s}:\n", .{labelOf(place)});
+            has_title = true;
+            const value = if (variable) |one| one.value else shell.get(name).?;
+            try w.print("  {s}={s}", .{ name, try task_output.hidden(arena, value, secrets) });
+            if (source != null and !is_by_place) {
+                try color.printDim(w, use_color, " ({s})", .{labelOf(source)});
+            }
+            try w.writeByte('\n');
+        }
+    }
+    return true;
+}
+
+fn labelOf(place: ?task_env.Source) []const u8 {
+    return switch (place orelse return "shell") {
+        .dotenv => ".env",
+        .env_file => "env_file",
+        .task => "env",
+        .run => "this run",
+    };
+}
+
+pub fn isBefore(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.lessThan(u8, a, b);
+}
+
+/// Prints the variable called `name` as the task gets it.
+fn printOne(
+    command: Command,
+    arena: Allocator,
+    context: *const TaskContext,
+    name: []const u8,
+    with_place: bool,
+) !u8 {
+    const variables = try variablesOf(command, arena, context) orelse return 1;
+    const shell = try environ.createMap(arena);
+    const variable = variables.get(name);
+    const value = if (variable) |one| one.value else shell.get(name) orelse {
+        const text = "Variable '{s}' not found in task '{s}' environment\n";
+        try color.printError(command.ew, command.use_color, text, .{ name, context.task.name });
+        return 1;
+    };
+    try command.w.print("{s}={s}\n", .{ name, value });
+    if (with_place) {
+        const label = labelOf(if (variable) |one| one.source else null);
+        try color.printDim(command.w, command.use_color, "  (from: {s})\n", .{label});
+    }
     return 0;
 }
 
-fn displayEnv(
-    allocator: std.mem.Allocator,
-    env_map: *std.process.Environ.Map,
-    w: anytype,
-    use_color: bool,
-) !void {
-    try color.printBold(w, use_color, "Environment:\n\n", .{});
-
-    // Collect and sort keys
-    var keys = std.ArrayList([]const u8).empty;
-    defer keys.deinit(allocator);
-
-    var it = env_map.iterator();
-    while (it.next()) |entry| {
-        try keys.append(allocator, entry.key_ptr.*);
-    }
-
-    std.mem.sort([]const u8, keys.items, {}, struct {
-        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
-        }
-    }.lessThan);
-
-    // Print variables
-    for (keys.items) |key| {
-        const value = env_map.get(key).?;
-        try color.printSuccess(w, use_color, "  {s}", .{key});
-        try w.writeAll("=");
-        try color.printDim(w, use_color, "{s}\n", .{value});
-    }
-}
-
-/// Display task-specific environment with layering
-fn displayTaskEnv(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    config_path: []const u8,
-    task_name: []const u8,
-    resolve_var: ?[]const u8,
-    show_layers: bool,
-    w: anytype,
-    ew: anytype,
-    use_color: bool,
-) !u8 {
-    // Load configuration
-    var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
-        try color.printError(ew, use_color, "[Env]: failed to load config: {}\n\n  Hint: ensure zr.toml exists\n", .{err});
-        return 1;
-    };
-    defer config.deinit();
-
-    // Find the task
-    const task = config.tasks.get(task_name) orelse {
-        try color.printError(ew, use_color, "[Env]: task '{s}' not found\n\n  Hint: use 'zr list' to see available tasks\n", .{task_name});
-        return 1;
-    };
-
-    // Get system environment
-    var system_env = try environ.createMap(allocator);
-    defer system_env.deinit();
-
-    // Build merged environment (system + task-specific)
-    var merged_env: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
-    defer merged_env.deinit(allocator);
-
-    // Layer 1: System environment
-    var sys_it = system_env.iterator();
-    while (sys_it.next()) |entry| {
-        try merged_env.put(allocator, entry.key_ptr.*, entry.value_ptr.*);
-    }
-
-    // Layer 2: Task-specific overrides
-    for (task.env) |pair| {
-        try merged_env.put(allocator, pair[0], pair[1]);
-    }
-
-    // Handle --resolve flag for specific variable
-    if (resolve_var) |var_name| {
-        if (merged_env.get(var_name)) |value| {
-            try color.printBold(w, use_color, "{s}", .{var_name});
-            try w.writeAll("=");
-            try color.printSuccess(w, use_color, "{s}\n", .{value});
-
-            // Show source layer if requested
-            if (show_layers) {
-                const from_task = blk: {
-                    for (task.env) |pair| {
-                        if (std.mem.eql(u8, pair[0], var_name)) break :blk true;
-                    }
-                    break :blk false;
-                };
-                try color.printDim(w, use_color, "  (from: {s})\n", .{if (from_task) "task" else "system"});
-            }
-        } else {
-            try color.printError(ew, use_color, "Variable '{s}' not found in task '{s}' environment\n", .{ var_name, task_name });
+/// Prints the variables of zr itself, or the one called `wanted`.
+fn printShell(command: Command, arena: Allocator, wanted: ?[]const u8) !u8 {
+    const w = command.w;
+    const shell = try environ.createMap(arena);
+    if (wanted) |name| {
+        const value = shell.get(name) orelse {
+            const text = "Variable '{s}' not found in environment\n";
+            try color.printError(command.ew, command.use_color, text, .{name});
             return 1;
-        }
+        };
+        try w.print("{s}={s}\n", .{ name, value });
         return 0;
     }
-
-    // Display layered environment for task
-    if (show_layers) {
-        try color.printBold(w, use_color, "Environment for task '{s}' (layered):\n\n", .{task_name});
-
-        // Show system layer
-        try color.printDim(w, use_color, "Layer 1: System Environment ({} variables)\n", .{system_env.count()});
-
-        // Show task layer
-        if (task.env.len > 0) {
-            try color.printDim(w, use_color, "Layer 2: Task Overrides ({} variables)\n\n", .{task.env.len});
-
-            try color.printBold(w, use_color, "Task-specific variables:\n", .{});
-            for (task.env) |pair| {
-                try w.writeAll("  ");
-                try color.printSuccess(w, use_color, "{s}", .{pair[0]});
-                try w.writeAll("=");
-                try color.printDim(w, use_color, "{s}\n", .{pair[1]});
-            }
-            try w.writeAll("\n");
-        } else {
-            try color.printDim(w, use_color, "Layer 2: Task Overrides (none)\n\n", .{});
-        }
-    } else {
-        try color.printBold(w, use_color, "Environment for task '{s}':\n\n", .{task_name});
-    }
-
-    // Collect and sort all keys
-    var keys = std.ArrayList([]const u8).empty;
-    defer keys.deinit(allocator);
-
-    var merged_it = merged_env.iterator();
-    while (merged_it.next()) |entry| {
-        try keys.append(allocator, entry.key_ptr.*);
-    }
-
-    std.mem.sort([]const u8, keys.items, {}, struct {
-        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
-        }
-    }.lessThan);
-
-    // Print merged environment
-    if (!show_layers) {
-        for (keys.items) |key| {
-            const value = merged_env.get(key).?;
-
-            // Highlight task-specific overrides
-            const is_override = blk: {
-                for (task.env) |pair| {
-                    if (std.mem.eql(u8, pair[0], key)) break :blk true;
-                }
-                break :blk false;
-            };
-
-            try w.writeAll("  ");
-            if (is_override) {
-                try color.printSuccess(w, use_color, "{s}", .{key});
-                try w.writeAll("=");
-                try color.printBold(w, use_color, "{s}", .{value});
-                try color.printDim(w, use_color, " (task)\n", .{});
-            } else {
-                try color.printDim(w, use_color, "{s}", .{key});
-                try w.writeAll("=");
-                try color.printDim(w, use_color, "{s}\n", .{value});
-            }
-        }
-    }
-
+    const names = try arena.dupe([]const u8, shell.keys());
+    std.mem.sort([]const u8, names, {}, isBefore);
+    try color.printBold(w, command.use_color, "Environment:\n\n", .{});
+    for (names) |name| try w.print("  {s}={s}\n", .{ name, shell.get(name).? });
     return 0;
 }
 
-/// Generate shell functions for all tasks
-fn generateShellFunctions(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    config_path: []const u8,
-    shell_type: shell_hook.ShellType,
-    w: anytype,
-    ew: anytype,
-    use_color: bool,
-) !u8 {
-    // Load configuration
-    var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
-        try color.printError(ew, use_color, "[Env]: failed to load config: {}\n\n  Hint: ensure zr.toml exists\n", .{err});
-        return 1;
-    };
+/// Prints a function `zr_NAME` for each task.
+fn printFunctions(command: Command, shell: shell_text.Shell) !u8 {
+    var config = try common.loadConfig(
+        command.io,
+        command.gpa,
+        command.config_path,
+        command.profile,
+        command.ew,
+        command.use_color,
+    ) orelse return 1;
     defer config.deinit();
-
-    // Generate function for each task
-    var task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        const task_name = entry.key_ptr.*;
-        try generateTaskFunction(shell_type, task_name, w);
-    }
-
-    return 0;
-}
-
-/// Generate a shell function for a specific task
-fn generateTaskFunction(
-    shell_type: shell_hook.ShellType,
-    task_name: []const u8,
-    w: anytype,
-) !void {
-    switch (shell_type) {
-        .bash, .zsh => {
-            // Bash/Zsh function: zr_build() { zr run build "$@"; }
-            try w.writeAll("zr_");
-            try w.writeAll(task_name);
-            try w.writeAll("() { zr run ");
-            try w.writeAll(task_name);
-            try w.writeAll(" \"$@\"; }\n");
-        },
+    var tasks = config.tasks.keyIterator();
+    while (tasks.next()) |name| switch (shell) {
         .fish => {
-            // Fish function: function zr_build; zr run build $argv; end
-            try w.writeAll("function zr_");
-            try w.writeAll(task_name);
-            try w.writeAll("; zr run ");
-            try w.writeAll(task_name);
-            try w.writeAll(" $argv; end\n");
+            const text = "function zr_{0s}; zr run {0s} $argv; end\n";
+            try command.w.print(text, .{name.*});
         },
-    }
-}
-
-/// Detect the current shell from SHELL environment variable
-fn detectShell(allocator: std.mem.Allocator) !shell_hook.ShellType {
-    var env_map = try environ.createMap(allocator);
-    defer env_map.deinit();
-
-    if (env_map.get("SHELL")) |shell_path| {
-        // Extract shell name from path (e.g., /bin/bash -> bash)
-        if (std.mem.lastIndexOf(u8, shell_path, "/")) |last_slash| {
-            const shell_name = shell_path[last_slash + 1 ..];
-            if (std.mem.eql(u8, shell_name, "bash")) return .bash;
-            if (std.mem.eql(u8, shell_name, "zsh")) return .zsh;
-            if (std.mem.eql(u8, shell_name, "fish")) return .fish;
-        }
-    }
-
-    // Default to bash if detection fails
-    return .bash;
-}
-
-/// Export environment variables in shell-specific format
-fn exportEnv(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    config_path: []const u8,
-    task_name: ?[]const u8,
-    shell_type: shell_hook.ShellType,
-    w: anytype,
-    ew: anytype,
-    use_color: bool,
-) !u8 {
-    // Load configuration if task name specified
-    const task_env = if (task_name) |task| blk: {
-        var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
-            try color.printError(ew, use_color, "[Env]: failed to load config: {}\n\n  Hint: ensure zr.toml exists\n", .{err});
-            return 1;
-        };
-        defer config.deinit();
-
-        const found_task = config.tasks.get(task) orelse {
-            try color.printError(ew, use_color, "env: task '{s}' not found\n\n  Hint: use 'zr list' to see available tasks\n", .{task});
-            return 1;
-        };
-
-        // Copy task environment variables
-        var env_list = std.ArrayList([2][]const u8).empty;
-        errdefer {
-            for (env_list.items) |pair| {
-                allocator.free(pair[0]);
-                allocator.free(pair[1]);
-            }
-            env_list.deinit(allocator);
-        }
-
-        for (found_task.env) |pair| {
-            const key_copy = try allocator.dupe(u8, pair[0]);
-            errdefer allocator.free(key_copy);
-            const val_copy = try allocator.dupe(u8, pair[1]);
-            errdefer allocator.free(val_copy);
-            try env_list.append(allocator, .{ key_copy, val_copy });
-        }
-        break :blk try env_list.toOwnedSlice(allocator);
-    } else null;
-
-    defer if (task_env) |env| {
-        for (env) |pair| {
-            allocator.free(pair[0]);
-            allocator.free(pair[1]);
-        }
-        allocator.free(env);
+        else => try command.w.print("zr_{0s}() {{ zr run {0s} \"$@\"; }}\n", .{name.*}),
     };
-
-    // Export variables based on shell type
-    if (task_env) |env| {
-        for (env) |pair| {
-            try formatExport(shell_type, pair[0], pair[1], w);
-        }
-    }
-
     return 0;
-}
-
-/// Format environment variable export for specific shell
-fn formatExport(
-    shell_type: shell_hook.ShellType,
-    key: []const u8,
-    value: []const u8,
-    w: anytype,
-) !void {
-    switch (shell_type) {
-        .bash, .zsh => {
-            // Bash/Zsh: export KEY="value"
-            try w.writeAll("export ");
-            try w.writeAll(key);
-            try w.writeAll("=\"");
-            try writeEscaped(value, w, .bash);
-            try w.writeAll("\"\n");
-        },
-        .fish => {
-            // Fish: set -x KEY "value"
-            try w.writeAll("set -x ");
-            try w.writeAll(key);
-            try w.writeAll(" \"");
-            try writeEscaped(value, w, .fish);
-            try w.writeAll("\"\n");
-        },
-    }
-}
-
-/// Write value with shell-specific escaping
-fn writeEscaped(value: []const u8, w: anytype, shell_type: shell_hook.ShellType) !void {
-    for (value) |c| {
-        switch (shell_type) {
-            .bash, .zsh => {
-                // Escape double quotes, backslashes, and dollar signs
-                if (c == '"' or c == '\\' or c == '$') {
-                    try w.writeByte('\\');
-                }
-                try w.writeByte(c);
-            },
-            .fish => {
-                // Escape double quotes and backslashes
-                if (c == '"' or c == '\\') {
-                    try w.writeByte('\\');
-                }
-                try w.writeByte(c);
-            },
-        }
-    }
-}
-
-test "env task-specific display" {
-    const io = std.testing.io;
-    const testing = std.testing;
-
-    // Create a temporary zr.toml with task env
-    const tmp_dir = testing.tmpDir(.{});
-    var dir = try tmp_dir.dir.createDirPathOpen(io, ".", .{ .open_options = .{} });
-    defer dir.close(io);
-
-    const config_content =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\env = [["NODE_ENV", "production"], ["DEBUG", "true"]]
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\env = [["NODE_ENV", "test"]]
-        \\
-    ;
-
-    try dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config_content });
-
-    // Get the temp path
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const temp_path = path_buf[0..try tmp_dir.dir.realPathFile(io, ".", &path_buf)];
-    const config_path = try std.fmt.allocPrint(testing.allocator, "{s}/zr.toml", .{temp_path});
-    defer testing.allocator.free(config_path);
-
-    // Test loading the config
-    var config = try loader.loadFromFile(io, testing.allocator, config_path);
-    defer config.deinit();
-
-    // Verify task env is loaded
-    const build_task = config.tasks.get("build").?;
-    try testing.expectEqual(@as(usize, 2), build_task.env.len);
-    try testing.expectEqualStrings("NODE_ENV", build_task.env[0][0]);
-    try testing.expectEqualStrings("production", build_task.env[0][1]);
-
-    const test_task = config.tasks.get("test").?;
-    try testing.expectEqual(@as(usize, 1), test_task.env.len);
-    try testing.expectEqualStrings("NODE_ENV", test_task.env[0][0]);
-    try testing.expectEqualStrings("test", test_task.env[0][1]);
-}
-
-test "env display with task overrides" {
-    const testing = std.testing;
-
-    // Create test environment map
-    var env_map: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
-    defer env_map.deinit(testing.allocator);
-
-    try env_map.put(testing.allocator, "PATH", "/usr/bin");
-    try env_map.put(testing.allocator, "HOME", "/home/user");
-    try env_map.put(testing.allocator, "NODE_ENV", "development");
-
-    // Simulate task overrides
-    const task_env = [_][2][]const u8{
-        .{ "NODE_ENV", "production" },
-        .{ "DEBUG", "true" },
-    };
-
-    // Build merged environment
-    var merged: std.StringArrayHashMapUnmanaged([]const u8) = .empty;
-    defer merged.deinit(testing.allocator);
-
-    // Add system vars
-    var it = env_map.iterator();
-    while (it.next()) |entry| {
-        try merged.put(testing.allocator, entry.key_ptr.*, entry.value_ptr.*);
-    }
-
-    // Apply task overrides
-    for (task_env) |pair| {
-        try merged.put(testing.allocator, pair[0], pair[1]);
-    }
-
-    // Verify NODE_ENV was overridden
-    try testing.expectEqualStrings("production", merged.get("NODE_ENV").?);
-
-    // Verify DEBUG was added
-    try testing.expectEqualStrings("true", merged.get("DEBUG").?);
-
-    // Verify system vars still present
-    try testing.expectEqualStrings("/usr/bin", merged.get("PATH").?);
-    try testing.expectEqualStrings("/home/user", merged.get("HOME").?);
 }

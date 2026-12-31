@@ -15,7 +15,8 @@ const TaskOutput = task_output.TaskOutput;
 const retry_strategy = @import("retry_strategy.zig");
 const filter_mod = @import("../output/filter.zig");
 const uptodate = @import("uptodate.zig");
-const env_loader = @import("../config/env_loader.zig");
+const task_env = @import("../config/task_env.zig");
+const TaskContext = @import("task_context.zig");
 const cache = @import("cache.zig");
 const notification = @import("notification.zig");
 
@@ -148,140 +149,6 @@ fn evalTaskCondition(
     return expr.evalConditionWithState(io, gpa, condition, env, &state);
 }
 
-/// Interpolate runtime parameters in a string (v1.75.0).
-/// Replaces {{param_name}} with the corresponding value from runtime_params, falling back to config_vars.
-/// Also handles {{output.task-name}} syntax for captured task outputs (v1.87.0).
-/// Returns an allocated string that the caller must free.
-fn interpolateParams(
-    allocator: std.mem.Allocator,
-    input: []const u8,
-    runtime_params: ?*const std.StringHashMap([]const u8),
-    config_vars: ?*const std.StringHashMap([]const u8),
-    task_outputs: ?*const std.StringHashMap([]const u8),
-) ![]const u8 {
-    if (input.len == 0) {
-        return try allocator.dupe(u8, input);
-    }
-
-    var result = std.ArrayList(u8).empty;
-    defer result.deinit(allocator);
-
-    var i: usize = 0;
-    while (i < input.len) {
-        if (i + 1 < input.len and input[i] == '{' and input[i + 1] == '{') {
-            // Find closing }}
-            const start = i + 2;
-            var end: ?usize = null;
-            var j = start;
-            while (j + 1 < input.len) : (j += 1) {
-                if (input[j] == '}' and input[j + 1] == '}') {
-                    end = j;
-                    break;
-                }
-            }
-
-            if (end) |e| {
-                const param_name = input[start..e];
-
-                // Check for {{output.task-name}} syntax first (v1.87.0)
-                if (std.mem.startsWith(u8, param_name, "output.")) {
-                    const output_task = param_name["output.".len..];
-                    if (task_outputs) |to| {
-                        if (to.get(output_task)) |output_val| {
-                            try result.appendSlice(allocator, output_val);
-                        } else {
-                            // Output not found - leave placeholder as-is
-                            try result.appendSlice(allocator, input[i .. e + 2]);
-                        }
-                    } else {
-                        try result.appendSlice(allocator, input[i .. e + 2]);
-                    }
-                } else if (runtime_params) |rp| {
-                    if (rp.get(param_name)) |value| {
-                        try result.appendSlice(allocator, value);
-                    } else if (config_vars) |cv| {
-                        if (cv.get(param_name)) |var_val| {
-                            try result.appendSlice(allocator, var_val);
-                        } else {
-                            // Param not found - leave placeholder as-is
-                            try result.appendSlice(allocator, input[i .. e + 2]);
-                        }
-                    } else {
-                        // No config vars, param not found - leave placeholder as-is
-                        try result.appendSlice(allocator, input[i .. e + 2]);
-                    }
-                } else if (config_vars) |cv| {
-                    if (cv.get(param_name)) |var_val| {
-                        try result.appendSlice(allocator, var_val);
-                    } else {
-                        // Param not found - leave placeholder as-is
-                        try result.appendSlice(allocator, input[i .. e + 2]);
-                    }
-                } else {
-                    // No runtime params or config vars - leave placeholder as-is
-                    try result.appendSlice(allocator, input[i .. e + 2]);
-                }
-                i = e + 2;
-            } else {
-                // No closing }} - just append {{
-                try result.append(allocator, input[i]);
-                i += 1;
-            }
-        } else {
-            try result.append(allocator, input[i]);
-            i += 1;
-        }
-    }
-
-    return try result.toOwnedSlice(allocator);
-}
-
-/// Substitute `${matrix.KEY}` placeholders in `input` with the corresponding
-/// `MATRIX_KEY` value from extra_env (workflow matrix combination variables,
-/// see cmdWorkflow in cli/run.zig). Unresolved placeholders are left as-is.
-/// Returns an allocated string; caller must free.
-pub fn interpolateMatrixEnv(allocator: std.mem.Allocator, input: []const u8, extra_env: ?[]const [2][]const u8) ![]const u8 {
-    stdx.maybe(input.len == 0); // An empty command string is legitimate input.
-    if (extra_env == null or std.mem.indexOf(u8, input, "${matrix.") == null) {
-        const copy = try allocator.dupe(u8, input);
-        assert(copy.len == input.len); // No-op path: exact copy of the input.
-        return copy;
-    }
-    const extra = extra_env.?;
-
-    var result: std.ArrayList(u8) = .empty;
-    errdefer result.deinit(allocator);
-
-    var i: usize = 0;
-    while (i < input.len) {
-        if (std.mem.startsWith(u8, input[i..], "${matrix.")) {
-            const start = i + "${matrix.".len;
-            if (std.mem.indexOfScalarPos(u8, input, start, '}')) |close| {
-                const key = input[start..close];
-                var found = false;
-                for (extra) |pair| {
-                    if (pair[0].len > "MATRIX_".len and
-                        std.mem.startsWith(u8, pair[0], "MATRIX_") and
-                        std.mem.eql(u8, pair[0]["MATRIX_".len..], key))
-                    {
-                        try result.appendSlice(allocator, pair[1]);
-                        found = true;
-                        break;
-                    }
-                }
-                if (!found) try result.appendSlice(allocator, input[i .. close + 1]);
-                i = close + 1;
-                continue;
-            }
-        }
-        try result.append(allocator, input[i]);
-        i += 1;
-    }
-
-    assert(i == input.len); // The scan consumed the entire input exactly once.
-    return result.toOwnedSlice(allocator);
-}
-
 /// Retry budget tracker for workflows (v1.30.0).
 /// Prevents retry storms by limiting total retries across all tasks.
 const RetryBudgetTracker = struct {
@@ -399,14 +266,8 @@ const OutputMode = enum { stream, buffer, discard };
 const WorkerCtx = struct {
     allocator: std.mem.Allocator,
     task_name: []const u8,
-    cmd: []const u8,
-    /// The folder that the task names. It counts from `project_root`, as all its paths do.
-    cwd: ?[]const u8,
-    project_root: ?[]const u8,
-    /// Optional env var overrides from the task definition.
-    env: ?[]const [2][]const u8,
-    /// Extra environment variables (e.g., workflow matrix variables).
-    extra_env: ?[]const [2][]const u8,
+    /// Without the output of other tasks, which `workerFn` adds.
+    context: TaskContext,
     inherit_stdio: bool,
     timeout_ms: ?u64,
     allow_failure: bool,
@@ -430,8 +291,6 @@ const WorkerCtx = struct {
     failed: *std.atomic.Value(bool),
     /// Whether the result of the task is kept, and taken from there if nothing has changed.
     cache: bool,
-    /// For the tasks before this one.
-    config: *const loader.Config,
     /// Whether to use color in what a task prints.
     use_color: bool,
     /// Conditional output expression (v1.18.0) — if specified and evaluates to false, suppress task output.
@@ -460,281 +319,73 @@ const WorkerCtx = struct {
     /// Shared map tracking which tasks actually executed (not skipped).
     /// Protected by results_mutex. Used for dependency propagation.
     executed_tasks: *std.StringHashMap(void),
-    /// .env file paths for this task (v1.78.0).
-    env_file: []const []const u8,
-    /// Number of env vars explicitly set in TOML (before auto-dotenv merge, v1.114.0).
-    /// Used to give env_file correct priority over auto-dotenv vars.
-    env_explicit_count: usize = 0,
     /// Whether to send desktop notification after task completion (v1.83.1).
     notify: bool,
     /// Notification trigger condition (v1.83.1).
     notify_on: ?[]const u8,
     /// Custom notification title (v1.83.1).
     notify_title: ?[]const u8,
-    /// Required environment variable names (v1.84.0).
-    required_env: []const []const u8,
-    /// Secret environment variable names (v1.98.0).
-    secrets: []const []const u8 = &[_][]const u8{},
-    /// Runtime params for {{param}} interpolation (v1.75.0).
-    runtime_params: ?*const std.StringHashMap([]const u8) = null,
-    /// Config vars for {{var}} interpolation from [vars] section (v1.84.0).
-    config_vars: ?*const std.StringHashMap([]const u8) = null,
     /// Whether to capture this task's stdout for downstream use (v1.87.0).
     share_output: bool = false,
     /// Shared map for captured task outputs (v1.87.0). Protected by results_mutex.
     task_outputs: ?*std.StringHashMap([]const u8) = null,
-    /// Env var names whose values should be redacted from output (v1.89.0).
-    redact_names: []const []const u8 = &[_][]const u8{},
     /// When true, buffer output and only show it if the task fails (v1.108.0).
     output_on_failure: bool = false,
     /// See `SchedulerConfig.ran_before`.
     ran_before: ?*const expr.RuntimeState = null,
 };
 
-/// The variables of the task and then `extra_env`, which wins. Null when there are none, or no memory.
-fn joinEnv(
-    gpa: std.mem.Allocator,
-    task_env: ?[]const [2][]const u8,
-    extra_env: ?[]const [2][]const u8,
-) ?[][2][]u8 {
-    if (task_env == null and extra_env == null) return null;
-    var env: std.ArrayList([2][]u8) = .empty;
-    for ([_][]const [2][]const u8{ task_env orelse &.{}, extra_env orelse &.{} }) |pairs| {
-        for (pairs) |pair| {
-            appendPair(gpa, &env, pair) catch {
-                for (env.items) |done| freePair(gpa, done);
-                env.deinit(gpa);
-                return null;
-            };
-        }
-    }
-    return env.toOwnedSlice(gpa) catch {
-        for (env.items) |pair| freePair(gpa, pair);
-        env.deinit(gpa);
-        return null;
-    };
-}
-
-fn appendPair(
-    gpa: std.mem.Allocator,
-    env: *std.ArrayList([2][]u8),
-    pair: [2][]const u8,
-) error{OutOfMemory}!void {
-    const name = try gpa.dupe(u8, pair[0]);
-    errdefer gpa.free(name);
-    const value = try gpa.dupe(u8, pair[1]);
-    errdefer gpa.free(value);
-    try env.append(gpa, .{ name, value });
-}
-
-fn freePair(gpa: std.mem.Allocator, pair: [2][]u8) void {
-    for (pair) |text| gpa.free(text);
-}
-
-/// Frees what `joinEnv` and `loadAndMergeEnvFiles` return.
-fn freeEnv(gpa: std.mem.Allocator, env: [][2][]u8) void {
-    for (env) |pair| freePair(gpa, pair);
-    gpa.free(env);
-}
-
-/// Load environment variables from .env files and merge with task env.
-/// Priority order (highest to lowest): explicit_task_env > env_file > auto_dotenv > base_env
-/// task_env[0..explicit_count] = explicit task env (TOML [env] section)
-/// task_env[explicit_count..] = auto-dotenv merged vars (lower priority than env_file)
-/// Returns owned array (caller must free with freeEnv if non-null).
-fn loadAndMergeEnvFiles(
+/// The context of the task with what the tasks before it have printed for it.
+fn withOutputs(
     io: std.Io,
-    allocator: std.mem.Allocator,
-    env_file_paths: []const []const u8,
-    task_env: ?[]const [2][]const u8,
-    task_env_explicit_count: usize,
-    base_env: ?[]const [2][]const u8,
-    had_circular_ref: *bool,
-) ?[][2][]u8 {
-    // If no env files, return null (caller will use original env)
-    if (env_file_paths.len == 0) {
-        return null;
+    arena: std.mem.Allocator,
+    ctx: *const WorkerCtx,
+) error{OutOfMemory}!TaskContext {
+    var context = ctx.context;
+    const shared = ctx.task_outputs orelse return context;
+    const outputs = try arena.create(std.StringHashMap([]const u8));
+    outputs.* = .init(arena);
+    var run_env: std.ArrayList([2][]const u8) = .empty;
+    try run_env.appendSlice(arena, context.run_env);
+    // Another task may add its own meanwhile.
+    ctx.results_mutex.lockUncancelable(io);
+    defer ctx.results_mutex.unlock(io);
+    var each = shared.iterator();
+    while (each.next()) |output| {
+        const text = try arena.dupe(u8, output.value_ptr.*);
+        try outputs.put(try arena.dupe(u8, output.key_ptr.*), text);
+        const name = try sanitizeTaskNameForEnv(arena, output.key_ptr.*);
+        const variable = try std.mem.concat(arena, u8, &.{ "ZR_OUTPUT_", name });
+        try run_env.append(arena, .{ variable, text });
     }
+    context.values.outputs = outputs;
+    context.run_env = run_env.items;
+    return context;
+}
 
-    // Check for missing env files and warn (v1.114.0)
-    for (env_file_paths) |env_path| {
-        const is_abs = std.fs.path.isAbsolute(env_path);
-        const exists = if (is_abs)
-            if (std.Io.Dir.openFileAbsolute(io, env_path, .{})) |f| blk: {
-                f.close(io);
-                break :blk true;
-            } else |_| false
-        else if (std.Io.Dir.cwd().openFile(io, env_path, .{})) |f| blk: {
-            f.close(io);
-            break :blk true;
-        } else |_| false;
-        if (!exists) {
-            std.debug.print("✗ [env_file]: file not found: {s}\n", .{env_path});
-        }
-    }
-
-    // Load all .env files and merge with override semantics (later files override earlier)
-    var file_env_map = env_loader.loadEnvFiles(io, allocator, env_file_paths) catch {
-        // If loading fails, fall back to null
-        return null;
+/// The variables of the task. Says what is wrong with them.
+fn variablesOf(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    context: *const TaskContext,
+) (task_env.Error || error{Missing})!task_env.Variables {
+    const task = context.task;
+    var problem: task_env.Problem = .{};
+    defer std.debug.print("{f}", .{&problem});
+    const variables = try context.variables(io, arena, &problem);
+    const required = [_]struct { []const u8, ?[]const []const u8 }{
+        .{ "environment variables", task.required_env },
+        .{ "secrets", task.secrets },
     };
-    defer {
-        var it = file_env_map.iterator();
-        while (it.next()) |entry| {
-            allocator.free(entry.key_ptr.*);
-            allocator.free(entry.value_ptr.*);
-        }
-        file_env_map.deinit();
+    for (required) |kind| {
+        const names = try TaskContext.missing(arena, kind[1] orelse continue, &variables);
+        if (names.len == 0) continue;
+        std.debug.print("\n✗ [{s}]: Missing required {s}:\n", .{ task.name, kind[0] });
+        for (names) |name| std.debug.print("  - {s}\n", .{name});
+        std.debug.print("\n  Hint: Set them in your shell or add to .env file\n\n", .{});
+        return error.Missing;
     }
-
-    // Start with base_env (system env or other defaults)
-    const start_env = base_env orelse &[_][2][]u8{};
-
-    // Determine explicit vs auto-dotenv portions of task_env
-    const explicit_count = if (task_env) |te| @min(task_env_explicit_count, te.len) else 0;
-    const explicit_env: []const [2][]const u8 = if (task_env) |te| te[0..explicit_count] else &.{};
-    const dotenv_env: []const [2][]const u8 = if (task_env) |te| te[explicit_count..] else &.{};
-
-    // Build map of env vars with correct priority:
-    // base → dotenv → env_file → explicit_task_env
-    var merged_map = std.StringHashMap([]const u8).init(allocator);
-    defer {
-        var it = merged_map.iterator();
-        while (it.next()) |entry| {
-            // Don't free keys/values here — they'll be duped when building array
-            _ = entry;
-        }
-        merged_map.deinit();
-    }
-
-    // 1. Add base_env vars (lowest priority)
-    for (start_env) |pair| {
-        _ = merged_map.put(pair[0], pair[1]) catch {};
-    }
-
-    // 2. Add auto-dotenv vars (override base, but lower priority than env_file)
-    for (dotenv_env) |pair| {
-        _ = merged_map.put(pair[0], pair[1]) catch {};
-    }
-
-    // 3. Add .env file vars (override dotenv)
-    var it = file_env_map.iterator();
-    while (it.next()) |entry| {
-        _ = merged_map.put(entry.key_ptr.*, entry.value_ptr.*) catch {};
-    }
-
-    // 4. Add explicit task env vars (highest priority, override everything)
-    for (explicit_env) |pair| {
-        _ = merged_map.put(pair[0], pair[1]) catch {};
-    }
-
-    // If no vars at all, return null
-    if (merged_map.count() == 0) {
-        return null;
-    }
-
-    // Interpolate variable references in all values (v1.78.0)
-    // Create a new map with interpolated values
-    var interpolated_map = std.StringHashMap([]const u8).init(allocator);
-    defer {
-        var interp_it = interpolated_map.iterator();
-        while (interp_it.next()) |entry| {
-            allocator.free(entry.key_ptr.*);
-            allocator.free(entry.value_ptr.*);
-        }
-        interpolated_map.deinit();
-    }
-
-    // Interpolate each value using the merged map as context
-    var merge_iter = merged_map.iterator();
-    while (merge_iter.next()) |entry| {
-        const key = entry.key_ptr.*;
-        const value = entry.value_ptr.*;
-
-        // Try to interpolate the value
-        const interpolated_value = env_loader.interpolateEnvValue(allocator, value, merged_map) catch |err| blk: {
-            // If interpolation fails (e.g., circular reference), use original value
-            if (err == error.CircularReference) {
-                // Circular reference is an unrecoverable config error — signal
-                // the caller to fail the task rather than silently dropping the var.
-                had_circular_ref.* = true;
-                continue;
-            }
-            break :blk allocator.dupe(u8, value) catch continue;
-        };
-
-        // Store interpolated value
-        const key_copy = allocator.dupe(u8, key) catch {
-            allocator.free(interpolated_value);
-            continue;
-        };
-        _ = interpolated_map.put(key_copy, interpolated_value) catch {
-            allocator.free(key_copy);
-            allocator.free(interpolated_value);
-            continue;
-        };
-    }
-
-    // If interpolation completely failed, fall back to merged_map
-    const use_map = if (interpolated_map.count() > 0) &interpolated_map else &merged_map;
-
-    // Allocate final env array
-    const final_env = allocator.alloc([2][]u8, use_map.count()) catch {
-        return null;
-    };
-
-    // Populate array with duped strings (ownership transfers to final_env)
-    var i: usize = 0;
-    var iter = use_map.iterator();
-    while (iter.next()) |entry| : (i += 1) {
-        final_env[i][0] = allocator.dupe(u8, entry.key_ptr.*) catch {
-            // On error, free what we've allocated so far
-            for (final_env[0..i]) |p| {
-                allocator.free(p[0]);
-                allocator.free(p[1]);
-            }
-            allocator.free(final_env);
-            return null;
-        };
-        final_env[i][1] = allocator.dupe(u8, entry.value_ptr.*) catch {
-            // On error, free what we've allocated
-            allocator.free(final_env[i][0]);
-            for (final_env[0..i]) |p| {
-                allocator.free(p[0]);
-                allocator.free(p[1]);
-            }
-            allocator.free(final_env);
-            return null;
-        };
-    }
-
-    return final_env;
-}
-
-/// `path`, which counts from `folder`, the one of the settings that have it.
-fn pathIn(arena: std.mem.Allocator, folder: ?[]const u8, path: []const u8) ![]const u8 {
-    const root = folder orelse return path;
-    if (std.fs.path.isAbsolute(path)) return path;
-    return std.fs.path.join(arena, &.{ root, path });
-}
-
-/// The folder that a task with `path` as its `cwd` runs in.
-fn folderOf(arena: std.mem.Allocator, ctx: *const WorkerCtx, path: ?[]const u8) ![]const u8 {
-    const given = path orelse return ctx.project_root orelse ".";
-    const cwd = try interpolateParams(
-        arena,
-        given,
-        ctx.runtime_params,
-        ctx.config_vars,
-        ctx.task_outputs,
-    );
-    return pathIn(arena, ctx.project_root, cwd);
-}
-
-fn envFilesOf(arena: std.mem.Allocator, ctx: *const WorkerCtx) ![]const []const u8 {
-    const paths = try arena.alloc([]const u8, ctx.env_file.len);
-    for (paths, ctx.env_file) |*path, given| path.* = try pathIn(arena, ctx.project_root, given);
-    return paths;
+    return variables;
 }
 
 fn workerFn(io: std.Io, ctx: WorkerCtx) void {
@@ -744,9 +395,10 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     }
 
     const task_allocator = ctx.allocator;
-    var arena: std.heap.ArenaAllocator = .init(ctx.allocator);
-    defer arena.deinit();
-    const env_files = envFilesOf(arena.allocator(), &ctx) catch return;
+    var arena_state: std.heap.ArenaAllocator = .init(ctx.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const context = withOutputs(io, arena, &ctx) catch return recordFailure(io, &ctx, 1);
 
     // Execute "before" hooks (v1.24.0)
     const before_ctx = hooks.HookContext{
@@ -755,184 +407,15 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         .duration_ms = null,
         .error_message = null,
     };
-    if (!executeHooks(io, arena.allocator(), ctx, .before, before_ctx)) {
+    if (!executeHooks(io, arena, ctx, .before, before_ctx)) {
         // Before hook failed with abort_task strategy
         return recordFailure(io, &ctx, 255);
     }
 
-    // Load .env files and merge with task env (v1.78.0)
-    var had_circular_env_ref = false;
-    const env_with_files = loadAndMergeEnvFiles(
-        io,
-        task_allocator,
-        env_files,
-        ctx.env,
-        ctx.env_explicit_count,
-        null,
-        &had_circular_env_ref,
-    );
-    defer if (env_with_files) |env| freeEnv(task_allocator, env);
-
-    // Circular .env variable reference is an unrecoverable config error (v2.x)
-    if (had_circular_env_ref) {
-        std.debug.print("✗ [env_file]: circular variable reference detected in task '{s}'\n", .{ctx.task_name});
-        return recordFailure(io, &ctx, 255);
-    }
-
-    // Check required environment variables (v1.84.0)
-    if (ctx.required_env.len > 0) {
-        var missing = std.ArrayList([]const u8).empty;
-        defer missing.deinit(task_allocator);
-
-        for (ctx.required_env) |var_name| {
-            const found_in_task = blk: {
-                // Check task env (including env_file merged vars)
-                if (env_with_files) |env| {
-                    for (env) |kv| {
-                        if (std.mem.eql(u8, kv[0], var_name)) break :blk true;
-                    }
-                } else {
-                    for (ctx.env orelse &.{}) |kv| {
-                        if (std.mem.eql(u8, kv[0], var_name)) break :blk true;
-                    }
-                }
-                // v1.102.0: Check extra_env (CLI --env or workflow matrix vars)
-                if (ctx.extra_env) |extra| {
-                    for (extra) |kv| {
-                        if (std.mem.eql(u8, kv[0], var_name)) break :blk true;
-                    }
-                }
-                // Check system env
-                if (environ.getOwned(task_allocator, var_name)) |val| {
-                    task_allocator.free(val);
-                    break :blk true;
-                } else |_| {}
-                break :blk false;
-            };
-            if (!found_in_task) {
-                missing.append(task_allocator, var_name) catch {};
-            }
-        }
-
-        if (missing.items.len > 0) {
-            std.debug.print("\n✗ [{s}]: Missing required environment variables:\n", .{ctx.task_name});
-            for (missing.items) |var_name| {
-                std.debug.print("  - {s}\n", .{var_name});
-            }
-            std.debug.print("\n  Hint: Set them in your shell or add to .env file\n\n", .{});
-
-            return recordFailure(io, &ctx, 1);
-        }
-    }
-
-    // Check secrets environment variables (v1.98.0) — same validation as required_env
-    if (ctx.secrets.len > 0) {
-        var missing = std.ArrayList([]const u8).empty;
-        defer missing.deinit(task_allocator);
-
-        for (ctx.secrets) |var_name| {
-            const found_in_task = blk: {
-                // Check task env (including env_file merged vars)
-                if (env_with_files) |env| {
-                    for (env) |kv| {
-                        if (std.mem.eql(u8, kv[0], var_name)) break :blk true;
-                    }
-                } else {
-                    for (ctx.env orelse &.{}) |kv| {
-                        if (std.mem.eql(u8, kv[0], var_name)) break :blk true;
-                    }
-                }
-                // v1.102.0: Check extra_env (CLI --env or workflow matrix vars)
-                if (ctx.extra_env) |extra| {
-                    for (extra) |kv| {
-                        if (std.mem.eql(u8, kv[0], var_name)) break :blk true;
-                    }
-                }
-                // Check system env
-                if (environ.getOwned(task_allocator, var_name)) |val| {
-                    task_allocator.free(val);
-                    break :blk true;
-                } else |_| {}
-                break :blk false;
-            };
-            if (!found_in_task) {
-                missing.append(task_allocator, var_name) catch {};
-            }
-        }
-
-        if (missing.items.len > 0) {
-            std.debug.print("\n✗ [{s}]: Missing required secrets:\n", .{ctx.task_name});
-            for (missing.items) |var_name| {
-                std.debug.print("  - {s}\n", .{var_name});
-            }
-            std.debug.print("\n  Hint: Set them in your shell or add to .env file\n\n", .{});
-
-            return recordFailure(io, &ctx, 1);
-        }
-    }
-
-    // Build combined extra_env: workflow matrix vars + ZR_OUTPUT_* captured task outputs (v1.87.0)
-    var combined_extra_env_list: std.ArrayList([2][]u8) = .empty;
-    var combined_extra_env_used = false;
-    defer if (combined_extra_env_used) {
-        for (combined_extra_env_list.items) |pair| {
-            task_allocator.free(pair[0]);
-            task_allocator.free(pair[1]);
-        }
-        combined_extra_env_list.deinit(task_allocator);
-    };
-    const effective_extra_env: ?[]const [2][]const u8 = blk: {
-        if (ctx.task_outputs) |outputs| {
-            if (outputs.count() > 0) {
-                // Copy existing extra_env entries
-                if (ctx.extra_env) |extra| {
-                    for (extra) |pair| {
-                        const k = task_allocator.dupe(u8, pair[0]) catch break :blk ctx.extra_env;
-                        const v = task_allocator.dupe(u8, pair[1]) catch {
-                            task_allocator.free(k);
-                            break :blk ctx.extra_env;
-                        };
-                        combined_extra_env_list.append(task_allocator, .{ k, v }) catch {
-                            task_allocator.free(k);
-                            task_allocator.free(v);
-                            break :blk ctx.extra_env;
-                        };
-                    }
-                }
-                // Add ZR_OUTPUT_* entries
-                var it = outputs.iterator();
-                while (it.next()) |entry| {
-                    const sanitized = sanitizeTaskNameForEnv(task_allocator, entry.key_ptr.*) catch continue;
-                    const key = std.fmt.allocPrint(task_allocator, "ZR_OUTPUT_{s}", .{sanitized}) catch {
-                        task_allocator.free(sanitized);
-                        continue;
-                    };
-                    task_allocator.free(sanitized);
-                    const val = task_allocator.dupe(u8, entry.value_ptr.*) catch {
-                        task_allocator.free(key);
-                        continue;
-                    };
-                    combined_extra_env_list.append(task_allocator, .{ key, val }) catch {
-                        task_allocator.free(key);
-                        task_allocator.free(val);
-                        continue;
-                    };
-                }
-                combined_extra_env_used = true;
-                break :blk @as(?[]const [2][]const u8, combined_extra_env_list.items);
-            }
-        }
-        break :blk ctx.extra_env;
-    };
-
-    // The variables of the task and extra_env
-    // Use env_with_files (merged .env + task env) if available, otherwise fall back to task env.
-    // Without env_file, env_with_files is null, so we fall back to ctx.env to ensure task
-    // env vars from TOML reach the subprocess.
-    const merged_env = joinEnv(task_allocator, env_with_files orelse ctx.env, effective_extra_env);
-    defer if (merged_env) |env| freeEnv(task_allocator, env);
-
-    const cwd = folderOf(arena.allocator(), &ctx, ctx.cwd) catch return;
+    const variables = variablesOf(io, arena, &context) catch |err|
+        return recordFailure(io, &ctx, if (err == error.CircularReference) 255 else 1);
+    const env = task_env.pairsOf(arena, &variables) catch return recordFailure(io, &ctx, 1);
+    const cwd = context.folder(arena) catch return recordFailure(io, &ctx, 1);
 
     // Check if task is up-to-date (v1.74.0) — skip if generates are newer than sources
     // AND no dependencies were executed (dependency propagation). The cache looks at the contents.
@@ -964,41 +447,8 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         }
     }
 
-    const proc_env: ?[]const [2][]const u8 = if (merged_env) |env| env else null;
-
-    // Interpolate {{param}}/{{var}} placeholders in cmd (v1.84.0)
-    const cmd_after_params = if (ctx.runtime_params != null or ctx.config_vars != null or ctx.task_outputs != null) blk: {
-        break :blk interpolateParams(task_allocator, ctx.cmd, ctx.runtime_params, ctx.config_vars, ctx.task_outputs) catch ctx.cmd;
-    } else ctx.cmd;
-    defer if (cmd_after_params.ptr != ctx.cmd.ptr) task_allocator.free(cmd_after_params);
-
-    // Interpolate ${matrix.KEY} placeholders using workflow matrix combination vars (v1.30.0 matrix)
-    const effective_cmd = interpolateMatrixEnv(task_allocator, cmd_after_params, ctx.extra_env) catch cmd_after_params;
-    defer if (effective_cmd.ptr != cmd_after_params.ptr) task_allocator.free(effective_cmd);
-
-    // Interpolate env values (not keys)
-    var interp_env_list = std.ArrayList([2][]const u8).empty;
-    defer {
-        for (interp_env_list.items) |pair| {
-            task_allocator.free(pair[0]);
-            task_allocator.free(pair[1]);
-        }
-        interp_env_list.deinit(task_allocator);
-    }
-    if ((ctx.runtime_params != null or ctx.config_vars != null or ctx.task_outputs != null) and proc_env != null) {
-        for (proc_env.?) |pair| {
-            const k = task_allocator.dupe(u8, pair[0]) catch continue;
-            const v = interpolateParams(task_allocator, pair[1], ctx.runtime_params, ctx.config_vars, ctx.task_outputs) catch task_allocator.dupe(u8, pair[1]) catch pair[1];
-            interp_env_list.append(task_allocator, .{ k, v }) catch {
-                task_allocator.free(k);
-                if (v.ptr != pair[1].ptr) task_allocator.free(v);
-            };
-        }
-    }
-    const effective_env: ?[]const [2][]const u8 = if (interp_env_list.items.len > 0) interp_env_list.items else proc_env;
-
     // Handle dependency-only tasks (tasks without cmd)
-    if (ctx.cmd.len == 0) {
+    if (context.task.cmd.len == 0) {
         // Skip execution for cmd-less tasks - they only run their dependencies
         const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
         ctx.results_mutex.lockUncancelable(io);
@@ -1015,14 +465,16 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     // Evaluate output_if condition to determine whether to show task output
     var should_show_output = ctx.inherit_stdio;
     if (ctx.output_if) |output_cond| {
-        const show_output = evalTaskCondition(io, task_allocator, output_cond, ctx.env, ctx.ran_before, ctx.results, ctx.results_mutex) catch true;
+        const show_output = evalTaskCondition(io, task_allocator, output_cond, env, ctx.ran_before, ctx.results, ctx.results_mutex) catch true;
         if (!show_output) {
             should_show_output = false;
         }
     }
 
-    const output_options =
-        outputOptions(arena.allocator(), &ctx, effective_env, should_show_output) catch return;
+    const cmd = context.command(arena) catch return recordFailure(io, &ctx, 1);
+    const secrets = context.secrets(arena, &variables) catch return recordFailure(io, &ctx, 1);
+    const output_options = outputOptions(arena, &ctx, secrets, should_show_output) catch
+        return recordFailure(io, &ctx, 1);
     var output: ?TaskOutput = null;
     if (output_options) |options| {
         output = TaskOutput.init(io, task_allocator, options) catch |err| {
@@ -1032,10 +484,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         };
     }
     defer if (output) |*one| one.deinit();
-    const slot = if (ctx.cache)
-        slotOf(io, arena.allocator(), &ctx, effective_cmd, effective_env orelse &.{}, cwd)
-    else
-        null;
+    const slot = if (ctx.cache) slotOf(io, arena, &context, &variables) else null;
     if (!ctx.force_run) if (slot) |*one| {
         const hit = one.restore(&output.?) catch return;
         if (hit) |result| {
@@ -1045,9 +494,9 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         }
     };
     const process_config: process.ProcessConfig = .{
-        .cmd = effective_cmd,
+        .cmd = cmd,
         .cwd = cwd,
-        .env = effective_env,
+        .env = env,
         .inherit_stdio = output == null and should_show_output,
         .timeout_ms = ctx.timeout_ms,
         .output_callback = if (output != null) TaskOutput.callback else null,
@@ -1112,15 +561,15 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     };
 
     // Execute "after" hooks (always run)
-    _ = executeHooks(io, arena.allocator(), ctx, .after, after_ctx);
+    _ = executeHooks(io, arena, ctx, .after, after_ctx);
 
     // Execute specific hooks based on result
     if (was_timeout) {
-        _ = executeHooks(io, arena.allocator(), ctx, .timeout, after_ctx);
+        _ = executeHooks(io, arena, ctx, .timeout, after_ctx);
     } else if (proc_result.success) {
-        _ = executeHooks(io, arena.allocator(), ctx, .success, after_ctx);
+        _ = executeHooks(io, arena, ctx, .success, after_ctx);
     } else {
-        _ = executeHooks(io, arena.allocator(), ctx, .failure, after_ctx);
+        _ = executeHooks(io, arena, ctx, .failure, after_ctx);
     }
 
     // Send desktop notification if configured (v1.83.1)
@@ -1228,9 +677,9 @@ fn executeHooks(
             .point = task_hook.point,
             .failure_strategy = task_hook.failure_strategy,
             .working_dir = if (task_hook.working_dir) |folder|
-                pathIn(allocator, ctx.project_root, folder) catch return false
+                ctx.context.path(allocator, folder) catch return false
             else
-                ctx.project_root,
+                ctx.context.root,
             .env = env_map,
         };
 
@@ -1265,12 +714,11 @@ fn executeHooks(
 fn outputOptions(
     arena: std.mem.Allocator,
     ctx: *const WorkerCtx,
-    env: ?[]const [2][]const u8,
+    secrets: []const []const u8,
     is_visible: bool,
 ) !?task_output.Options {
     const is_quiet = ctx.silent or ctx.output_on_failure;
     const keeps = ctx.share_output or ctx.cache or is_quiet or ctx.retry_on_patterns.len > 0;
-    const secrets = try secretsOf(arena, ctx, env);
     const has_filter = ctx.filter_options.isEnabled();
     if (ctx.output_mode == null and !keeps and !has_filter and secrets.len == 0) return null;
     const file = if (ctx.output_mode == .stream) ctx.output_file else null;
@@ -1278,40 +726,10 @@ fn outputOptions(
         .is_shown = is_visible and !is_quiet and ctx.output_mode == null,
         .filter = ctx.filter_options,
         .use_color = ctx.use_color,
-        .file = if (file) |path| try pathIn(arena, ctx.project_root, path) else null,
+        .file = if (file) |path| try ctx.context.path(arena, path) else null,
         .keeps = keeps,
         .secrets = secrets,
     };
-}
-
-/// The values of the variables that `secrets` and `redact` name, in the task and in the shell, and
-/// the answers to the secret questions of all tasks.
-fn secretsOf(
-    arena: std.mem.Allocator,
-    ctx: *const WorkerCtx,
-    env: ?[]const [2][]const u8,
-) error{OutOfMemory}![]const []const u8 {
-    var values: std.ArrayList([]const u8) = .empty;
-    for ([_][]const []const u8{ ctx.secrets, ctx.redact_names }) |names| {
-        for (names) |name| {
-            for (env orelse &.{}) |pair| {
-                if (std.mem.eql(u8, pair[0], name)) try values.append(arena, pair[1]);
-            }
-            const value = environ.getOwned(arena, name) catch |err| switch (err) {
-                error.OutOfMemory => |e| return e,
-                else => continue,
-            };
-            try values.append(arena, value);
-        }
-    }
-    if (ctx.runtime_params) |params| {
-        var iterator = params.iterator();
-        while (iterator.next()) |param| {
-            const is_secret = ctx.config.isSecretInput(param.key_ptr.*);
-            if (is_secret) try values.append(arena, param.value_ptr.*);
-        }
-    }
-    return task_output.secretsOf(arena, values.items);
 }
 
 fn shouldRetry(
@@ -1349,18 +767,17 @@ fn shareOutput(io: std.Io, ctx: *const WorkerCtx, output: *TaskOutput) error{Out
 fn slotOf(
     io: std.Io,
     arena: std.mem.Allocator,
-    ctx: *const WorkerCtx,
-    cmd: []const u8,
-    env: []const [2][]const u8,
-    folder: []const u8,
+    context: *const TaskContext,
+    variables: *const task_env.Variables,
 ) ?cache.Slot {
-    const slot = findSlot(io, arena, ctx, cmd, env, folder) catch |err| {
-        std.debug.print("⚠ [{s}]: a source can't be read: {t}\n", .{ ctx.task_name, err });
+    const slot = findSlot(io, arena, context, variables) catch |err| {
+        const text = "⚠ [{s}]: a source can't be read: {t}\n";
+        std.debug.print(text, .{ context.task.name, err });
         return null;
     };
     if (slot == null) {
         const text = "⚠ [{s}]: `cache` has no effect, because `sources` names no file\n";
-        std.debug.print(text, .{ctx.task_name});
+        std.debug.print(text, .{context.task.name});
     }
     return slot;
 }
@@ -1368,40 +785,10 @@ fn slotOf(
 fn findSlot(
     io: std.Io,
     arena: std.mem.Allocator,
-    ctx: *const WorkerCtx,
-    cmd: []const u8,
-    env: []const [2][]const u8,
-    folder: []const u8,
+    context: *const TaskContext,
+    variables: *const task_env.Variables,
 ) !?cache.Slot {
-    var variables: std.ArrayList([2][]const u8) = .empty;
-    try variables.appendSlice(arena, env);
-    // What the task needs of the shell: the settings say so, or the command names it.
-    const in_cmd = try cache.variablesIn(arena, cmd);
-    for ([_][]const []const u8{ ctx.required_env, ctx.secrets, ctx.redact_names, in_cmd }) |names| {
-        for (names) |name| {
-            const value = environ.getOwned(arena, name) catch |err| switch (err) {
-                error.OutOfMemory => |e| return e,
-                else => continue,
-            };
-            try variables.append(arena, .{ name, value });
-        }
-    }
-    const tasks = try task_graph.withDependencies(io, arena, ctx.config, ctx.task_deps);
-    const before = try arena.alloc(cache.Files, tasks.len);
-    for (before, tasks) |*files, task| files.* = .{
-        .folder = try folderOf(arena, ctx, task.cwd),
-        .patterns = task.generates,
-    };
-    return cache.Slot.init(io, arena, .{
-        .project = ctx.project_root orelse ".",
-        .task = ctx.task_name,
-        .folder = folder,
-        .cmd = cmd,
-        .env = variables.items,
-        .sources = ctx.sources,
-        .generates = ctx.generates,
-        .before = before,
-    });
+    return cache.Slot.init(io, arena, try context.cacheRequest(io, arena, variables));
 }
 
 /// Records that the task has changed something, so that the tasks after it run too.
@@ -1599,7 +986,7 @@ const Run = struct {
 
     /// Starts `task` once there is a slot for it. Null if there is nothing to wait for.
     fn start(self: *Run, step: usize, task: *const types.Task) SchedulerError!?std.Thread {
-        if (try self.isLeftOut(task)) {
+        if (try self.isLeftOut(step, task)) {
             try self.note(.{ .task_name = task.name, .success = true, .skipped = true });
             return null;
         }
@@ -1634,26 +1021,37 @@ const Run = struct {
     }
 
     /// Whether `task` is not to run, by an option or by a condition of its own.
-    fn isLeftOut(self: *Run, task: *const types.Task) error{OutOfMemory}!bool {
+    fn isLeftOut(
+        self: *Run,
+        step: usize,
+        task: *const types.Task,
+    ) error{OutOfMemory}!bool {
         for (self.options.skip_tasks) |name| if (std.mem.eql(u8, name, task.name)) return true;
         if (task.condition) |condition| {
-            if (!(try self.isTrue(condition, task) orelse true)) return true;
+            if (!(try self.isTrue(condition, step, task) orelse true)) return true;
         }
         const condition = task.skip_if orelse return false;
-        return try self.isTrue(condition, task) orelse false;
+        return try self.isTrue(condition, step, task) orelse false;
     }
 
     /// Null if nobody can say.
     fn isTrue(
         self: *Run,
         condition: []const u8,
+        step: usize,
         task: *const types.Task,
     ) error{OutOfMemory}!?bool {
+        var problem: task_env.Problem = .{};
+        const context = self.taskContext(step, task);
+        const variables = context.variables(self.io, self.arena, &problem) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            error.CircularReference => return null,
+        };
         return evalTaskCondition(
             self.io,
             self.gpa,
             condition,
-            task.env,
+            try task_env.pairsOf(self.arena, &variables),
             self.options.ran_before,
             self.results,
             &self.mutex,
@@ -1695,6 +1093,16 @@ const Run = struct {
         return entry.value_ptr.*;
     }
 
+    fn taskContext(self: *Run, step: usize, task: *const types.Task) TaskContext {
+        return .{
+            .config = self.config,
+            .task = task,
+            .root = self.options.project_root orelse ".",
+            .values = .{ .params = self.turns.steps[step].params, .vars = &self.config.vars },
+            .run_env = self.options.extra_env orelse &.{},
+        };
+    }
+
     fn contextOf(
         self: *Run,
         step: usize,
@@ -1705,7 +1113,7 @@ const Run = struct {
         const options = self.options;
         return .{
             .allocator = self.gpa,
-            .config = self.config,
+            .context = self.taskContext(step, task),
             .results = self.results,
             .results_mutex = &self.mutex,
             .failed = &self.has_failed,
@@ -1714,11 +1122,7 @@ const Run = struct {
             .semaphore = slots,
             .task_semaphore = own_slots,
             .task_deps = try task_graph.dependencies(self.io, self.arena, self.config, task),
-            .runtime_params = self.turns.steps[step].params,
-            .config_vars = if (self.config.vars.count() > 0) &self.config.vars else null,
 
-            .project_root = options.project_root,
-            .extra_env = options.extra_env,
             .inherit_stdio = options.inherit_stdio,
             .use_color = options.use_color,
             .filter_options = options.filter_options,
@@ -1731,14 +1135,6 @@ const Run = struct {
             .notify = options.notify_override or task.notify,
 
             .task_name = task.name,
-            .cmd = task.cmd,
-            .cwd = task.cwd,
-            .env = if (task.env.len > 0) task.env else null,
-            .env_file = task.env_file orelse &.{},
-            .env_explicit_count = task.env_explicit_count,
-            .required_env = task.required_env orelse &.{},
-            .secrets = task.secrets orelse &.{},
-            .redact_names = task.redact,
             .allow_failure = task.allow_failure,
             .retry_max = task.retry_max,
             .retry_delay_ms = task.retry_delay_ms,

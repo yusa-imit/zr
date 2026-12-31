@@ -86,12 +86,16 @@ comptime {
     _ = parser;
     _ = @import("config/parser_test.zig");
     _ = @import("migrate/toml.zig");
+    _ = @import("config/env_file.zig");
     _ = @import("config/file.zig");
     _ = @import("config/file_values.zig");
     _ = expr;
     _ = expr_diagnostics;
     _ = matrix;
     _ = @import("config/owned.zig");
+    _ = @import("config/placeholders.zig");
+    _ = @import("config/task_env.zig");
+    _ = @import("cli/shell_text.zig");
     _ = dag_mod;
     _ = topo_sort;
     _ = @import("graph/task_graph.zig");
@@ -821,9 +825,9 @@ fn runAfter(
     } else if (eql(u8, cmd, "shell-hook")) {
         return shell_hook_cmd.cmdShellHook(allocator, words, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "env")) {
-        return env_cmd.cmdEnv(io, allocator, words, config_path, effective_w, ew, effective_color);
+        return env_cmd.cmdEnv(.of(io, allocator, &run_settings, effective_w, ew), words);
     } else if (eql(u8, cmd, "export")) {
-        return export_cmd.cmdExport(io, allocator, words, config_path, effective_w, ew, effective_color);
+        return export_cmd.cmdExport(.of(io, allocator, &run_settings, effective_w, ew), words);
     } else if (eql(u8, cmd, "affected")) {
         return affected_cmd.cmdAffected(io, allocator, words, profile_name, dry_run, max_jobs, config_path, json_output, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "clean")) {

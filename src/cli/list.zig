@@ -16,6 +16,9 @@ const history_stats = @import("../history/stats.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const uptodate = @import("../exec/uptodate.zig");
 const types = @import("../config/types.zig");
+const env_cmd = @import("env.zig");
+const task_env = @import("../config/task_env.zig");
+const TaskContext = @import("../exec/task_context.zig");
 
 /// Get task status: up-to-date (✓), stale (✗), or unknown (?)
 fn getTaskStatus(
@@ -37,31 +40,35 @@ fn getCacheStatus(
     allocator: std.mem.Allocator,
     task: *const types.Task,
     config: *const loader.Config,
+    config_path: []const u8,
 ) !?[]const u8 {
     if (!task.cache or !config.cache.enabled) return null;
-    var arena: std.heap.ArenaAllocator = .init(allocator);
-    defer arena.deinit();
-    const a = arena.allocator();
-    const direct = try task_graph.dependencies(io, a, config, task);
-    const tasks = try task_graph.withDependencies(io, a, config, direct);
-    const before = try a.alloc(cache.Files, tasks.len);
-    for (before, tasks) |*files, one| {
-        files.* = .{ .folder = one.cwd orelse ".", .patterns = one.generates };
-    }
-    const has_result = cache.hasResult(io, a, .{
-        .project = ".",
-        .task = task.name,
-        .folder = task.cwd orelse ".",
-        .cmd = task.cmd,
-        .env = task.env,
-        .sources = task.sources,
-        .generates = task.generates,
-        .before = before,
-    }) catch |err| switch (err) {
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const root = std.fs.path.dirname(config_path) orelse ".";
+    const context: TaskContext = try .withDefaults(arena, config, task, root);
+    var problem: task_env.Problem = .{};
+    const variables = context.variables(io, arena, &problem) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        error.CircularReference => return null,
+    };
+    const request = try context.cacheRequest(io, arena, &variables);
+    const has_result = cache.hasResult(io, arena, request) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => return null,
     };
     return if (has_result) "cached" else null;
+}
+
+/// Prints the variables of the task called `name`. False if it can't run with them.
+fn showEnv(command: env_cmd.Command, config: *const loader.Config, name: []const u8) !bool {
+    var arena_state: std.heap.ArenaAllocator = .init(command.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const context = try env_cmd.contextOf(command, arena, config, name) orelse return false;
+    try command.w.writeByte('\n');
+    return env_cmd.printTask(command, arena, &context, false);
 }
 
 /// Print verbose metadata for a task (examples, params, deps, outputs)
@@ -957,7 +964,7 @@ fn cmdList(
 
                 // Show cache status if --show-cache flag is enabled
                 if (list.show_cache) {
-                    if (try getCacheStatus(io, allocator, &task, &config)) |_| {
+                    if (try getCacheStatus(io, allocator, &task, &config, config_path)) |_| {
                         try color.printDim(w, use_color, "  [cached]", .{});
                     }
                 }
@@ -1033,7 +1040,7 @@ fn cmdList(
 
                 // Show cache status if --show-cache flag is enabled
                 if (list.show_cache) {
-                    if (try getCacheStatus(io, allocator, &task, &config)) |_| {
+                    if (try getCacheStatus(io, allocator, &task, &config, config_path)) |_| {
                         try color.printDim(w, use_color, "  [cached]", .{});
                     }
                 }
@@ -1143,7 +1150,7 @@ fn cmdList(
 
             // Show cache status if --show-cache flag is enabled
             if (list.show_cache) {
-                if (try getCacheStatus(io, allocator, &task, &config)) |_| {
+                if (try getCacheStatus(io, allocator, &task, &config, config_path)) |_| {
                     try color.printDim(w, use_color, "  [cached]", .{});
                 }
             }
@@ -1212,16 +1219,16 @@ fn cmdList(
             try color.printError(err_writer, use_color, "No tasks found to show environment for\n\n  Hint: Use filters to select a specific task\n", .{});
             return 1;
         } else if (names.items.len == 1) {
-            // Single task - show its environment
-            const task_name = names.items[0];
-            const task = config.tasks.get(task_name).?;
-            try w.print("\n", .{});
-
-            // Import and use the printTaskEnvironment function from run.zig
-            const run_mod = @import("run.zig");
-            var empty_params = std.StringHashMap([]const u8).init(allocator);
-            defer empty_params.deinit();
-            try run_mod.printTaskEnvironment(io, allocator, w, err_writer, use_color, &config, &task, task_name, &empty_params);
+            const command: env_cmd.Command = .{
+                .io = io,
+                .gpa = allocator,
+                .config_path = config_path,
+                .profile = null,
+                .w = w,
+                .ew = err_writer,
+                .use_color = use_color,
+            };
+            if (!try showEnv(command, &config, names.items[0])) return 1;
         } else {
             // Multiple tasks - show hint
             try w.print("\n", .{});

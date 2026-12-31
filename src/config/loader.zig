@@ -4,6 +4,7 @@
 const std = @import("std");
 const owned = @import("owned.zig");
 const fs_util = @import("../util/fs_util.zig");
+const task_env = @import("task_env.zig");
 pub const types = @import("types.zig");
 pub const Config = types.Config;
 pub const Task = types.Task;
@@ -74,7 +75,7 @@ pub fn load(
         // What a member does not say, its workspace can.
         if (above.sources.items.len > 0) try loadDotenvIntoConfig(io, gpa, &config, above.folder);
     }
-    try applyVariableSubstitution(gpa, &config);
+    try applyVariableSubstitution(gpa, &config, path);
     try validateTaskAliases(gpa, &config);
     return config;
 }
@@ -274,28 +275,29 @@ fn loadDotenvIntoConfig(
     }
 }
 
-/// Puts the values of variables in place of `${VAR}` in the `cwd` and the values of `env` of each
-/// task: those of its own `env` or else of the environment of zr. The shell does it in `cmd`, where a
-/// variable can be one of the command itself.
-fn applyVariableSubstitution(gpa: std.mem.Allocator, config: *Config) !void {
-    const substitute = @import("varsubst.zig").substitute;
+/// Puts the values of variables in place of `${NAME}` in the `cwd` and the `env` of each task. The
+/// shell does it in `cmd`, where a variable can be one of the command itself.
+fn applyVariableSubstitution(gpa: std.mem.Allocator, config: *Config, path: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-
     var tasks = config.tasks.valueIterator();
     while (tasks.next()) |task| {
-        var variables: std.StringHashMap([]const u8) = .init(arena.allocator());
-        for (task.env) |pair| try variables.put(pair[0], pair[1]);
-
-        if (task.cwd) |old| {
-            const cwd = try substitute(gpa, old, &variables);
-            gpa.free(old);
-            task.cwd = cwd;
-        }
-        // `variables` has the old values until all are done.
-        const pairs = try arena.allocator().dupe([2][]const u8, task.env);
-        for (pairs) |*pair| pair[1] = try substitute(arena.allocator(), pair[1], &variables);
-        const env = try owned.copy(gpa, @as([]const [2][]const u8, pairs));
+        var problem: task_env.Problem = .{};
+        const settled = task_env.settle(arena.allocator(), task, &problem) catch |err| {
+            const text = "{s}: tasks.{s}: the value of {s} needs itself";
+            switch (err) {
+                error.OutOfMemory => {},
+                error.CircularReference => {
+                    std.log.err(text, .{ path, task.name, problem.variable });
+                },
+            }
+            return err;
+        };
+        const cwd = try owned.copy(gpa, settled.cwd);
+        errdefer owned.free(gpa, cwd);
+        const env = try owned.copy(gpa, settled.env);
+        owned.free(gpa, task.cwd);
+        task.cwd = cwd;
         owned.free(gpa, task.env);
         task.env = env;
     }
