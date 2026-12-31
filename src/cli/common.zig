@@ -4,6 +4,7 @@ const fs_util = @import("../util/fs_util.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
 const dag_mod = @import("../graph/dag.zig");
+const task_graph = @import("../graph/task_graph.zig");
 const color = @import("../output/color.zig");
 
 pub const CONFIG_FILE = "zr.toml";
@@ -176,42 +177,24 @@ pub fn loadConfig(
     return config;
 }
 
-/// Construct a DAG from all tasks in the config.
+/// All tasks, each with an edge to what it needs. A dependency that is no task is in it too.
 pub fn buildDag(
     io: std.Io,
     allocator: std.mem.Allocator,
     config: *const loader.Config,
 ) !dag_mod.DAG {
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
     var dag = dag_mod.DAG.init(allocator);
     errdefer dag.deinit();
 
-    var it = config.tasks.iterator();
-    while (it.next()) |entry| {
-        const task = entry.value_ptr;
+    var tasks = config.tasks.valueIterator();
+    while (tasks.next()) |task| {
         try dag.addNode(task.name);
-
-        // Add regular dependencies
-        for (task.deps) |dep| {
-            try dag.addEdge(task.name, dep);
-        }
-
-        // Add conditional dependencies (only if condition evaluates to true)
-        const expr = @import("../config/expr.zig");
-        for (task.deps_if) |dep_if| {
-            const condition_met = expr.evalCondition(io, allocator, dep_if.condition, task.env) catch false;
-            if (condition_met) {
-                try dag.addEdge(task.name, dep_if.task);
-            }
-        }
-
-        // Add optional dependencies (only if task exists)
-        for (task.deps_optional) |dep| {
-            if (config.tasks.contains(dep)) {
-                try dag.addEdge(task.name, dep);
-            }
+        for (try task_graph.dependencies(io, arena.allocator(), config, task)) |name| {
+            try dag.addEdge(task.name, name);
         }
     }
-
     return dag;
 }
 
@@ -390,7 +373,6 @@ test "buildDag with mixed dependency types" {
     try config.addTask("install", "echo install", null, null, &[_][]const u8{});
     try config.addTask("generate", "echo generate", null, null, &[_][]const u8{});
 
-    // Add task with parallel deps only (deps_serial are handled by scheduler, not DAG)
     try config.addTask("build", "echo build", null, null, &[_][]const u8{ "install", "generate" });
 
     var dag = try buildDag(io, allocator, &config);
