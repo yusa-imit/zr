@@ -205,8 +205,13 @@ test "writeTotal: a task that took no time has a time too" {
         .{ .tasks = &.{ "fast", "new" } },
         .{ .tasks = &.{"slow"} },
     } };
-    const fast: history.Record =
-        .{ .timestamp = 0, .task_name = "fast", .success = true, .duration_ms = 0, .task_count = 1 };
+    const fast: history.Record = .{
+        .timestamp = 0,
+        .task_name = "fast",
+        .success = true,
+        .duration_ms = 0,
+        .task_count = 1,
+    };
     var slow = fast;
     slow.task_name = "slow";
     slow.duration_ms = 5;
