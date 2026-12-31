@@ -309,10 +309,18 @@ test "493: repo status with --format json outputs structured git status" {
     defer repos_file.close(io);
     try repos_file.writeStreamingAll(io, repos_toml);
 
+    // A repository of its own, or git would tell about the one that zr itself is in.
+    const git = try std.process.run(allocator, io, .{
+        .argv = &.{ "git", "init", "--quiet", tmp_path },
+    });
+    defer allocator.free(git.stdout);
+    defer allocator.free(git.stderr);
+
     var result = try runZr(allocator, &.{ "repo", "status", "--format", "json" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(1, result.exit_code);
     try std.testing.expect(std.mem.find(u8, result.stdout, "main") != null);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "1 untracked") != null);
 }
 
 test "533: repo graph with --format json shows structured dependency graph" {
