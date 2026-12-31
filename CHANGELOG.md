@@ -176,6 +176,9 @@ has all that is gone.
   `output_mode = "buffer"` the output of a task that failed was lost. It is shown then, as with `silent`.
 - A wrong word in `output_mode`, `notify_on` or the `type` of a parameter or question was ignored. It is an
   error that names the right ones, and so are `"stream"` without an `output_file` and `"discard"` with one.
+- `zr list | head -1` could end in a stack trace. A closed pipe ends zr without a word, with the exit code 141,
+  and an output that is lost for another reason, such as a full disk, is an error now. It was none, and the
+  exit code was 0. All other errors are one line too.
 - `zr show` left most settings of a task out. It prints all that are set, also those from a template or mixin, in
   the form of a `zr.toml`, and `***` for the variables in `secrets`.
 - `zr show --output --follow` showed nothing, because nobody emptied its buffer, and `--tail 0` ended in a stack

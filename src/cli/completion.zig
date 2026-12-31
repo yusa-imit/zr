@@ -409,6 +409,24 @@ fn install(
         else => |e| return e,
     };
     defer gpa.free(home);
+    if (shell == .powershell) {
+        const text = "completion --install: only for bash, zsh and fish\n\n" ++
+            "  Hint: zr completion powershell >> $PROFILE\n";
+        try color.printError(ew, use_color, text, .{});
+        return 1;
+    }
+    installIn(io, gpa, home, shell, w) catch |err| switch (err) {
+        error.OutOfMemory, error.WriteFailed => |e| return e,
+        else => {
+            const text = "completion --install: {s}: {t}\n";
+            try color.printError(ew, use_color, text, .{ home, err });
+            return 1;
+        },
+    };
+    return 0;
+}
+
+fn installIn(io: Io, gpa: Allocator, home: []const u8, shell: Shell, w: *Io.Writer) !void {
     var dir = try Io.Dir.cwd().openDir(io, home, .{});
     defer dir.close(io);
     switch (shell) {
@@ -420,14 +438,8 @@ fn install(
             try dir.writeFile(io, .{ .sub_path = path, .data = FISH });
             try w.print("Installed fish completion to ~/{s}\n", .{path});
         },
-        .powershell => {
-            const text = "completion --install: only for bash, zsh and fish\n\n" ++
-                "  Hint: zr completion powershell >> $PROFILE\n";
-            try color.printError(ew, use_color, text, .{});
-            return 1;
-        },
+        .powershell => unreachable, // proof: `install` has refused it.
     }
-    return 0;
 }
 
 /// Adds the line that loads the script to a file in the home folder, unless it is there already.
