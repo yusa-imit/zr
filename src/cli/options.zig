@@ -4,6 +4,18 @@ const std = @import("std");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 
+/// The commands of zr.
+pub const commands = [_][]const u8{
+    "run",     "watch",      "workflow", "list",     "graph",      "history",   "init",
+    "cache",   "completion", "validate", "repo",     "version",    "workspace", "cd",
+    "env",     "shell-hook", "affected", "clean",    "upgrade",    "alias",     "show",
+    "explain", "export",     "which",    "tags",     "status",     "help",      "man",
+};
+
+pub fn isHelp(word: []const u8) bool {
+    return std.mem.eql(u8, word, "--help") or std.mem.eql(u8, word, "-h");
+}
+
 /// The options that every command has. main.zig reads them before the command gets its own.
 pub const global_flags = [_]sailor.arg.FlagDef{
     .{ .name = "profile", .short = 'p', .type = .string },

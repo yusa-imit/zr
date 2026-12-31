@@ -1,312 +1,160 @@
+//! Short names for commands: those of `zr alias add`, in `~/.zr/aliases.toml`, and those that the
+//! user writes into the table `alias` of `~/.zrconfig`.
+
 const std = @import("std");
-const fs_util = @import("../util/fs_util.zig");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const sigil = @import("sigil");
 const environ = @import("../util/environ.zig");
-const mem = std.mem;
-const Allocator = mem.Allocator;
+const Tables = @import("file.zig").Tables;
 
-/// Represents a user-defined command alias
-pub const Alias = struct {
-    name: []const u8,
-    command: []const u8,
+const file_size_max = 1 << 20;
 
-    pub fn deinit(self: *Alias, allocator: Allocator) void {
-        allocator.free(self.name);
-        allocator.free(self.command);
+/// Names, each with its command.
+pub const Table = Tables([]const u8);
+
+pub const Aliases = struct {
+    /// Of `~/.zrconfig`. They come first.
+    written: Table = .empty,
+    /// Of `~/.zr/aliases.toml`.
+    added: Table = .empty,
+
+    pub fn get(self: *const Aliases, name: []const u8) ?[]const u8 {
+        return self.written.get(name) orelse self.added.get(name);
     }
 };
 
-/// Alias configuration stored in ~/.zr/aliases.toml
-pub const AliasConfig = struct {
-    aliases: std.StringHashMap([]const u8),
-    allocator: Allocator,
+/// What zr reads in a `.zrconfig`. Other tables may be there for others.
+const Config = struct {
+    alias: Table = .empty,
 
-    pub fn init(allocator: Allocator) AliasConfig {
-        return .{
-            .aliases = std.StringHashMap([]const u8).init(allocator),
-            .allocator = allocator,
-        };
-    }
-
-    pub fn deinit(self: *AliasConfig) void {
-        var it = self.aliases.iterator();
-        while (it.next()) |entry| {
-            self.allocator.free(entry.key_ptr.*);
-            self.allocator.free(entry.value_ptr.*);
-        }
-        self.aliases.deinit();
-    }
-
-    /// Load aliases from ~/.zr/aliases.toml
-    pub fn load(io: std.Io, allocator: Allocator) !AliasConfig {
-        var config = AliasConfig.init(allocator);
-        errdefer config.deinit();
-
-        const path = try getAliasFilePath(allocator);
-        defer allocator.free(path);
-
-        const file = std.Io.Dir.openFileAbsolute(io, path, .{}) catch |err| {
-            if (err == error.FileNotFound) {
-                // No aliases file yet, return empty config
-                return config;
-            }
-            return err;
-        };
-        defer file.close(io);
-
-        const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024);
-        defer allocator.free(content);
-
-        try parseAliasToml(&config, content);
-        return config;
-    }
-
-    /// Save aliases to ~/.zr/aliases.toml
-    pub fn save(self: *AliasConfig, io: std.Io) !void {
-        const path = try getAliasFilePath(self.allocator);
-        defer self.allocator.free(path);
-
-        // Ensure ~/.zr/ directory exists
-        const home = try getHomeDir(self.allocator);
-        defer self.allocator.free(home);
-        const zr_dir = try std.fs.path.join(self.allocator, &[_][]const u8{ home, ".zr" });
-        defer self.allocator.free(zr_dir);
-        std.Io.Dir.createDirAbsolute(io, zr_dir, .default_dir) catch |err| {
-            if (err != error.PathAlreadyExists) return err;
-        };
-
-        const file = try std.Io.Dir.createFileAbsolute(io, path, .{});
-        defer file.close(io);
-
-        try file.writeStreamingAll(io, "# zr aliases - auto-generated\n");
-        try file.writeStreamingAll(io, "# Format: name = \"command\"\n\n");
-
-        var it = self.aliases.iterator();
-        while (it.next()) |entry| {
-            const line = try std.fmt.allocPrint(self.allocator, "{s} = \"{s}\"\n", .{ entry.key_ptr.*, entry.value_ptr.* });
-            defer self.allocator.free(line);
-            try file.writeStreamingAll(io, line);
-        }
-    }
-
-    /// Add or update an alias
-    pub fn set(self: *AliasConfig, name: []const u8, command: []const u8) !void {
-        // Remove existing alias if present
-        if (self.aliases.fetchRemove(name)) |kv| {
-            self.allocator.free(kv.key);
-            self.allocator.free(kv.value);
-        }
-
-        const name_owned = try self.allocator.dupe(u8, name);
-        errdefer self.allocator.free(name_owned);
-        const cmd_owned = try self.allocator.dupe(u8, command);
-        errdefer self.allocator.free(cmd_owned);
-
-        try self.aliases.put(name_owned, cmd_owned);
-    }
-
-    /// Remove an alias
-    pub fn remove(self: *AliasConfig, name: []const u8) bool {
-        if (self.aliases.fetchRemove(name)) |kv| {
-            self.allocator.free(kv.key);
-            self.allocator.free(kv.value);
-            return true;
-        }
-        return false;
-    }
-
-    /// Get an alias command by name
-    pub fn get(self: *AliasConfig, name: []const u8) ?[]const u8 {
-        return self.aliases.get(name);
-    }
-
-    /// Expand an alias into a list of arguments
-    /// Returns null if the alias is not found
-    /// Caller owns the returned ArrayList
-    pub fn expand(self: *AliasConfig, allocator: Allocator, name: []const u8) !?std.ArrayList([]const u8) {
-        const alias_command = self.aliases.get(name) orelse return null;
-
-        var args = std.ArrayList([]const u8).empty;
-        errdefer {
-            for (args.items) |arg| allocator.free(arg);
-            args.deinit(allocator);
-        }
-
-        // Simple tokenization by spaces
-        var tokens = mem.tokenizeScalar(u8, alias_command, ' ');
-        while (tokens.next()) |token| {
-            try args.append(allocator, try allocator.dupe(u8, token));
-        }
-
-        return args;
-    }
+    pub const sigil_options = .{ .deny_unknown_fields = false };
 };
 
-/// Get the path to the aliases file (~/.zr/aliases.toml)
-fn getAliasFilePath(allocator: Allocator) ![]const u8 {
-    const home = try getHomeDir(allocator);
-    defer allocator.free(home);
-    return std.fs.path.join(allocator, &[_][]const u8{ home, ".zr", "aliases.toml" });
+/// Loads both files, as far as they are there. Logs what is wrong with one, and where. The result
+/// lives as long as `arena`.
+pub fn load(io: Io, arena: Allocator) !Aliases {
+    const home = try homeOf(arena) orelse return .{};
+    const path = try std.fs.path.join(arena, &.{ home, ".zrconfig" });
+    const config = try read(Config, io, arena, path);
+    const added = try read(Table, io, arena, try pathOfAdded(arena, home));
+    return .{ .written = if (config) |one| one.alias else .empty, .added = added orelse .empty };
 }
 
-/// Get the user's home directory
-fn getHomeDir(allocator: Allocator) ![]const u8 {
-    if (environ.getOwned(allocator, "HOME")) |home| {
-        return home;
-    } else |_| {}
+/// Writes `added` in place of what is there.
+pub fn save(io: Io, arena: Allocator, added: *const Table) !void {
+    const home = try homeOf(arena) orelse return error.HomeNotFound;
+    const path = try pathOfAdded(arena, home);
+    try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(path).?);
 
-    // Windows fallback
-    if (environ.getOwned(allocator, "USERPROFILE")) |profile| {
-        return profile;
-    } else |_| {}
-
-    return error.HomeNotFound;
+    var text: Io.Writer.Allocating = .init(arena);
+    try text.writer.writeAll("# Written by `zr alias`\n");
+    var tree: sigil.core.ValueTree = undefined; // `init` sets it.
+    tree.init(arena);
+    defer tree.deinit();
+    var problem: sigil.core.Diagnostics = undefined;
+    const limits: sigil.toml.StringifyOptions = .{ .depth_max = 2 };
+    try sigil.toml.stringify(Table, &tree, &text.writer, added.*, limits, &problem);
+    try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text.written() });
 }
 
-/// Parse the aliases.toml file (simple format: name = "command")
-fn parseAliasToml(config: *AliasConfig, content: []const u8) !void {
-    var lines = std.mem.splitSequence(u8, content, "\n");
-    while (lines.next()) |line| {
-        const trimmed = mem.trim(u8, line, " \t\r");
-        if (trimmed.len == 0 or trimmed[0] == '#') continue;
+fn homeOf(arena: Allocator) error{OutOfMemory}!?[]const u8 {
+    for ([_][]const u8{ "HOME", "USERPROFILE" }) |name| {
+        return environ.getOwned(arena, name) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            else => continue,
+        };
+    }
+    return null;
+}
 
-        // Find the '=' separator
-        const eq_idx = mem.indexOf(u8, trimmed, "=") orelse continue;
-        const name = mem.trim(u8, trimmed[0..eq_idx], " \t");
-        const value_part = mem.trim(u8, trimmed[eq_idx + 1 ..], " \t");
+fn pathOfAdded(arena: Allocator, home: []const u8) error{OutOfMemory}![]const u8 {
+    return std.fs.path.join(arena, &.{ home, ".zr", "aliases.toml" });
+}
 
-        // Remove quotes from value
-        const value = if (value_part.len >= 2 and value_part[0] == '"' and value_part[value_part.len - 1] == '"')
-            value_part[1 .. value_part.len - 1]
-        else
-            value_part;
+fn read(comptime T: type, io: Io, arena: Allocator, path: []const u8) !?T {
+    const limit: Io.Limit = .limited(file_size_max);
+    const text = Io.Dir.cwd().readFileAlloc(io, path, arena, limit) catch |err| switch (err) {
+        error.FileNotFound => return null,
+        else => |e| return e,
+    };
+    const tree = try arena.create(sigil.core.ValueTree);
+    tree.init(arena);
+    var problem: sigil.core.Diagnostics = undefined;
+    const limits: sigil.toml.ParseOptions = .{ .depth_max = 16, .bytes_max = file_size_max };
+    return sigil.toml.parse(T, arena, tree, text, limits, &problem) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        else => |e| {
+            std.log.err("{s}:{f}", .{ path, problem });
+            return e;
+        },
+    };
+}
 
-        if (name.len > 0 and value.len > 0) {
-            try config.set(name, value);
+pub const SplitError = error{ OutOfMemory, UnclosedQuote, EmptyCommand };
+
+/// The commands in `text`, which has a `&&` between them, and their words. As in a shell, quotes
+/// keep words together, and a backslash takes away what the next character means.
+pub fn split(arena: Allocator, text: []const u8) SplitError![]const []const []const u8 {
+    var commands: std.ArrayList([]const []const u8) = .empty;
+    var words: std.ArrayList([]const u8) = .empty;
+    var rest = std.mem.trimStart(u8, text, " \t");
+    while (rest.len > 0) : (rest = std.mem.trimStart(u8, rest, " \t")) {
+        const start = rest;
+        const word = try cutWord(arena, &rest);
+        if (!std.mem.eql(u8, start[0 .. start.len - rest.len], "&&")) {
+            try words.append(arena, word);
+            continue;
+        }
+        if (words.items.len == 0) return error.EmptyCommand;
+        try commands.append(arena, try words.toOwnedSlice(arena));
+    }
+    if (words.items.len == 0) return error.EmptyCommand;
+    try commands.append(arena, words.items);
+    return commands.items;
+}
+
+/// Cuts the first word off `rest`.
+fn cutWord(arena: Allocator, rest: *[]const u8) SplitError![]const u8 {
+    var word: std.ArrayList(u8) = .empty;
+    var quote: ?u8 = null;
+    var index: usize = 0;
+    while (index < rest.len) : (index += 1) {
+        const byte = rest.*[index];
+        if (quote == byte) {
+            quote = null;
+        } else if (byte == '\\' and quote != '\'' and index + 1 < rest.len) {
+            index += 1;
+            try word.append(arena, rest.*[index]);
+        } else if (quote != null) {
+            try word.append(arena, byte);
+        } else switch (byte) {
+            '\'', '"' => quote = byte,
+            ' ', '\t' => break,
+            else => try word.append(arena, byte),
         }
     }
+    if (quote != null) return error.UnclosedQuote;
+    rest.* = rest.*[index..];
+    return word.items;
 }
 
-// Tests
-test "AliasConfig init/deinit" {
-    const allocator = std.testing.allocator;
-    var config = AliasConfig.init(allocator);
-    defer config.deinit();
-    try std.testing.expect(config.aliases.count() == 0);
-}
-
-test "AliasConfig set/get" {
-    const allocator = std.testing.allocator;
-    var config = AliasConfig.init(allocator);
-    defer config.deinit();
-
-    try config.set("dev", "run build && run test");
-    const cmd = config.get("dev");
-    try std.testing.expect(cmd != null);
-    try std.testing.expectEqualStrings("run build && run test", cmd.?);
-}
-
-test "AliasConfig set overwrites existing" {
-    const allocator = std.testing.allocator;
-    var config = AliasConfig.init(allocator);
-    defer config.deinit();
-
-    try config.set("dev", "run build");
-    try config.set("dev", "run test");
-    const cmd = config.get("dev");
-    try std.testing.expect(cmd != null);
-    try std.testing.expectEqualStrings("run test", cmd.?);
-    try std.testing.expect(config.aliases.count() == 1);
-}
-
-test "AliasConfig remove" {
-    const allocator = std.testing.allocator;
-    var config = AliasConfig.init(allocator);
-    defer config.deinit();
-
-    try config.set("dev", "run build");
-    try std.testing.expect(config.remove("dev") == true);
-    try std.testing.expect(config.get("dev") == null);
-    try std.testing.expect(config.remove("nonexistent") == false);
-}
-
-test "parseAliasToml" {
-    const allocator = std.testing.allocator;
-    var config = AliasConfig.init(allocator);
-    defer config.deinit();
-
-    const content =
-        \\# Comment
-        \\dev = "run build && run test"
-        \\prod = "run build --profile=production"
-        \\
-        \\# Another comment
-        \\check = "run lint && run fmt"
-    ;
-
-    try parseAliasToml(&config, content);
-    try std.testing.expect(config.aliases.count() == 3);
-    try std.testing.expectEqualStrings("run build && run test", config.get("dev").?);
-    try std.testing.expectEqualStrings("run build --profile=production", config.get("prod").?);
-    try std.testing.expectEqualStrings("run lint && run fmt", config.get("check").?);
-}
-
-test "AliasConfig expand - simple command" {
-    const allocator = std.testing.allocator;
-    var config = AliasConfig.init(allocator);
-    defer config.deinit();
-
-    try config.set("dev", "run build");
-    var args = (try config.expand(allocator, "dev")).?;
-    defer {
-        for (args.items) |arg| allocator.free(arg);
-        args.deinit(allocator);
+test "split" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const cases = [_]struct { []const u8, []const []const []const u8 }{
+        .{ "run build", &.{&.{ "run", "build" }} },
+        .{ " a  'b  c'\t\"d 'e'\" ", &.{&.{ "a", "b  c", "d 'e'" }} },
+        .{ "a x\\ y \"\\\"z\\\"\" '\\' ''", &.{&.{ "a", "x y", "\"z\"", "\\", "" }} },
+        .{ "a && b c&&d && '&&'", &.{ &.{"a"}, &.{ "b", "c&&d" }, &.{"&&"} } },
+    };
+    for (cases) |case| {
+        const text, const expected = case;
+        try std.testing.expectEqualDeep(expected, try split(arena, text));
     }
-
-    try std.testing.expect(args.items.len == 2);
-    try std.testing.expectEqualStrings("run", args.items[0]);
-    try std.testing.expectEqualStrings("build", args.items[1]);
-}
-
-test "AliasConfig expand - command with flags" {
-    const allocator = std.testing.allocator;
-    var config = AliasConfig.init(allocator);
-    defer config.deinit();
-
-    try config.set("prod", "run build --profile=production");
-    var args = (try config.expand(allocator, "prod")).?;
-    defer {
-        for (args.items) |arg| allocator.free(arg);
-        args.deinit(allocator);
+    for ([_][]const u8{ "", " ", "&& a", "a &&", "a && && b" }) |text| {
+        try std.testing.expectError(error.EmptyCommand, split(arena, text));
     }
-
-    try std.testing.expect(args.items.len == 3);
-    try std.testing.expectEqualStrings("run", args.items[0]);
-    try std.testing.expectEqualStrings("build", args.items[1]);
-    try std.testing.expectEqualStrings("--profile=production", args.items[2]);
-}
-
-test "AliasConfig expand - complex command" {
-    const allocator = std.testing.allocator;
-    var config = AliasConfig.init(allocator);
-    defer config.deinit();
-
-    try config.set("check", "list --tree");
-    var args = (try config.expand(allocator, "check")).?;
-    defer {
-        for (args.items) |arg| allocator.free(arg);
-        args.deinit(allocator);
-    }
-
-    try std.testing.expect(args.items.len == 2);
-    try std.testing.expectEqualStrings("list", args.items[0]);
-    try std.testing.expectEqualStrings("--tree", args.items[1]);
-}
-
-test "AliasConfig expand - nonexistent alias" {
-    const allocator = std.testing.allocator;
-    var config = AliasConfig.init(allocator);
-    defer config.deinit();
-
-    const result = try config.expand(allocator, "nonexistent");
-    try std.testing.expect(result == null);
+    try std.testing.expectError(error.UnclosedQuote, split(arena, "a 'b"));
 }
