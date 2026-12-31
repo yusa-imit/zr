@@ -2,12 +2,12 @@
 //! and the commands for a workspace take them as its members.
 
 const std = @import("std");
+const environ = @import("../util/environ.zig");
 const fs_util = @import("../util/fs_util.zig");
 const types = @import("../config/types.zig");
 const loader = @import("../config/loader.zig");
 const repos_mod = @import("../config/repos.zig");
 const sync_mod = @import("sync.zig");
-const platform = @import("../util/platform.zig");
 const owned = @import("../config/owned.zig");
 
 /// Where the file is, below the home of the user.
@@ -112,13 +112,14 @@ pub fn buildSyntheticWorkspace(
     };
 }
 
-/// Save synthetic workspace metadata to cache.
+/// Writes it into `home`, where `loadSyntheticWorkspace` finds it.
 pub fn saveSyntheticWorkspace(
     io: std.Io,
     allocator: std.mem.Allocator,
+    home: []const u8,
     workspace: *const SyntheticWorkspace,
 ) !void {
-    const folder = try std.fs.path.join(allocator, &.{ platform.getHome(), FOLDER });
+    const folder = try std.fs.path.join(allocator, &.{ home, FOLDER });
     defer allocator.free(folder);
     var dir = try std.Io.Dir.cwd().createDirPathOpen(io, folder, .{});
     defer dir.close(io);
@@ -141,8 +142,10 @@ const Metadata = struct {
 /// Load synthetic workspace metadata from cache. There is one file for all projects, so this is
 /// null unless zr works in the folder where it was made.
 pub fn loadSyntheticWorkspace(io: std.Io, allocator: std.mem.Allocator) !?SyntheticWorkspace {
-    const path = try std.fs.path.join(allocator, &.{ platform.getHome(), FOLDER, FILE });
-    defer allocator.free(path);
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const home = try environ.home(arena.allocator()) orelse return null;
+    const path = try std.fs.path.join(arena.allocator(), &.{ home, FOLDER, FILE });
     const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| switch (err) {
         error.FileNotFound => return null,
         else => return err,

@@ -363,6 +363,9 @@ has all that is gone.
   word. Scripts of npm ran twice, and did not find the programs in `node_modules/.bin`. All four are new.
   Every task works now: what zr has nothing for calls the other tool, and `zr init` says which and why.
 - `zr init` made its file in the folder where it was started, whatever `--config` said.
+- On Windows `zr workspace sync` kept what it found in `.zr` below the folder where it ran, and not in the home
+  folder. Without `HOME`, `zr clean` and `zr alias add` stopped with the name of an error. They say what is
+  missing now, and `zr clean` deletes what is in the project.
 
 ## [1.114.0] - 2026-09-05
 

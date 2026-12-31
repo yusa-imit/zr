@@ -6,6 +6,7 @@ const Io = std.Io;
 const aliases = @import("../config/aliases.zig");
 const Aliases = aliases.Aliases;
 const color = @import("../output/color.zig");
+const environ = @import("../util/environ.zig");
 const commands = @import("commands.zig");
 const options = @import("options.zig");
 
@@ -148,7 +149,10 @@ fn add(
 
     const entry = try all.added.getOrPut(arena, name);
     entry.value_ptr.* = command;
-    try aliases.save(context.io, arena, &all.added);
+    aliases.save(context.io, arena, &all.added) catch |err| switch (err) {
+        error.HomeNotFound => return context.fail(environ.no_home, .{}),
+        else => |e| return e,
+    };
     const verb = if (entry.found_existing) "Updated" else "Created";
     try color.printSuccess(context.w, context.use_color, "{s} alias ", .{verb});
     try print(context, name, command);

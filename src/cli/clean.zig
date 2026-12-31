@@ -85,11 +85,12 @@ pub fn cmdClean(
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const home = environ.getOwned(arena, "HOME") catch try environ.getOwned(arena, "USERPROFILE");
+    const home = try environ.home(arena);
     const is_dry = given.has("dry-run");
     var count: usize = 0;
     for (PLACES) |place| if (kinds.contains(place.kind)) {
-        const base = if (place.base == .home) home else "";
+        // zr has kept nothing in a home that is not there.
+        const base = if (place.base == .home) home orelse continue else "";
         const path = try std.fs.path.join(arena, &.{ base, place.path });
         const size = try sizeOf(io, gpa, path) orelse continue;
         count += 1;
