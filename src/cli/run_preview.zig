@@ -6,6 +6,7 @@ const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
 const history = @import("../history/store.zig");
 const scheduler = @import("../exec/scheduler.zig");
+const stdx = @import("../stdx.zig");
 const types = @import("../config/types.zig");
 const Duration = @import("../history/stats.zig").Duration;
 const Times = @import("../history/stats.zig").Times;
@@ -59,10 +60,9 @@ pub fn print(
         try preview.list(task.name, "", secrets);
     }
     preview.start();
-    var env = options.env.iterator();
-    while (env.next()) |variable| {
+    for (try stdx.sortedKeys(arena, options.env)) |name| {
         try preview.title("CLI env overrides:\n");
-        try w.print("  {s}={s}\n", .{ variable.key_ptr.*, variable.value_ptr.* });
+        try w.print("  {s}={s}\n", .{ name, options.env.get(name).? });
     }
     preview.start();
     inline for (.{ "before_all", "after_all", "on_success", "on_error" }) |name| {
@@ -113,17 +113,19 @@ pub fn writeTotal(
     use_color: bool,
     w: *Io.Writer,
 ) !void {
+    var is_known = false;
     var total_ms: u64 = 0;
     for (plan.levels) |level| {
         // Those of a level run at the same time.
         var longest_ms: u64 = 0;
         for (level.tasks) |name| {
             const times = try Times.of(arena, records, name) orelse continue;
+            is_known = true;
             longest_ms = @max(longest_ms, times.avg_ms);
         }
         total_ms += longest_ms;
     }
-    if (total_ms == 0) return;
+    if (!is_known) return;
     try color.printDim(w, use_color, "\nEstimated total time: ", .{});
     try color.printInfo(w, use_color, "{f}\n", .{Duration{ .ms = total_ms }});
 }
@@ -194,4 +196,32 @@ fn printConfirm(task: *const types.Task, w: *Io.Writer) error{WriteFailed}!void 
     if (text.len > 0) try w.writeAll(text) else try w.print("Run task '{s}'?", .{task.name});
     if (task.confirm_if) |condition| try w.print(" (if {s})", .{condition});
     try w.writeByte('\n');
+}
+
+test "writeTotal: a task that took no time has a time too" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const plan: scheduler.DryRunPlan = .{ .levels = &.{
+        .{ .tasks = &.{ "fast", "new" } },
+        .{ .tasks = &.{"slow"} },
+    } };
+    const fast: history.Record = .{
+        .timestamp = 0,
+        .task_name = "fast",
+        .success = true,
+        .duration_ms = 0,
+        .task_count = 1,
+    };
+    var slow = fast;
+    slow.task_name = "slow";
+    slow.duration_ms = 5;
+    for ([_]struct { []const history.Record, []const u8 }{
+        .{ &.{}, "" },
+        .{ &.{fast}, "\nEstimated total time: → 0ms\n" },
+        .{ &.{ slow, fast }, "\nEstimated total time: → 5ms\n" },
+    }) |case| {
+        var w: Io.Writer.Allocating = .init(arena.allocator());
+        try writeTotal(arena.allocator(), plan, case[0], false, &w.writer);
+        try std.testing.expectEqualStrings(case[1], w.written());
+    }
 }

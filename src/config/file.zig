@@ -14,6 +14,7 @@ const Context = values.Context;
 const Duration = values.Duration;
 const Matrix = values.Matrix;
 const Pairs = values.Pairs;
+const Variables = values.Variables;
 const ParseError = values.ParseError;
 const Scalar = values.Scalar;
 const Value = values.Value;
@@ -54,14 +55,14 @@ pub const Workspace = struct {
 
 pub const Profile = struct {
     description: ?Text = null,
-    env: Pairs = .{},
+    env: Variables = .{},
     vars: Pairs = .{},
     tasks: Named(Override) = .{},
 
     pub const Override = struct {
         cmd: ?Text = null,
         cwd: ?Text = null,
-        env: Pairs = .{},
+        env: Variables = .{},
 
         const tables = [_]Text{"env"};
     };
@@ -96,7 +97,7 @@ pub const Template = struct {
     allow_failure: bool = false,
     deps: Texts = &.{},
     deps_serial: Texts = &.{},
-    env: Pairs = .{},
+    env: Variables = .{},
     retry: Retry = .{},
     max_concurrent: u32 = 0,
     cache: bool = false,
@@ -104,7 +105,7 @@ pub const Template = struct {
 };
 
 pub const Mixin = struct {
-    env: Pairs = .{},
+    env: Variables = .{},
     cmd: ?Text = null,
     cwd: ?Text = null,
     description: ?Text = null,
@@ -143,7 +144,7 @@ pub const Task = struct {
     deps_serial: Texts = &.{},
     deps_if: []types.ConditionalDep = &.{},
     deps_optional: Texts = &.{},
-    env: Pairs = .{},
+    env: Variables = .{},
     env_file: values.OneOrMore = .{},
     required_env: Texts = &.{},
     secrets: Texts = &.{},
@@ -223,7 +224,7 @@ pub const Hook = struct {
     point: values.OneOf(types.HookPoint),
     failure_strategy: values.OneOf(types.HookFailureStrategy) = .{ .is = .continue_task },
     working_dir: ?Text = null,
-    env: Pairs = .{},
+    env: Variables = .{},
 };
 
 pub const Prompt = struct {

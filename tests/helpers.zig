@@ -204,40 +204,36 @@ pub fn runZrWithStdin(
     args: []const []const u8,
     stdin_content: []const u8,
 ) !ZrResult {
-    // Get directory path for cwd
-    const cwd_path = try dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(cwd_path);
+    const path = try dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(path);
+    var env = try testEnviron(allocator);
+    defer env.deinit();
+    return runZrWith(allocator, path, args, stdin_content, &env);
+}
 
-    // Resolve binary to absolute path
-    const resolved_bin = try std.Io.Dir.cwd().realPathFileAlloc(io, ZR_BIN, allocator);
-    defer allocator.free(resolved_bin);
-
-    var argv = std.ArrayList([]const u8).empty;
-    defer argv.deinit(allocator);
-    try argv.append(allocator, resolved_bin);
-    for (args) |arg| {
-        try argv.append(allocator, arg);
-    }
-
-    var env_map = try testEnviron(allocator);
-    defer env_map.deinit();
-
+/// Runs zr in the folder at `path` with these variables, and with `input` on its stdin.
+pub fn runZrWith(
+    allocator: std.mem.Allocator,
+    path: []const u8,
+    args: []const []const u8,
+    input: []const u8,
+    env: *const std.process.Environ.Map,
+) !ZrResult {
+    const zr = try std.Io.Dir.cwd().realPathFileAlloc(io, ZR_BIN, allocator);
+    defer allocator.free(zr);
+    const argv = try std.mem.concat(allocator, []const u8, &.{ &.{zr}, args });
+    defer allocator.free(argv);
     var child = try std.process.spawn(io, .{
-        .argv = argv.items,
+        .argv = argv,
         .stdout = .pipe,
         .stderr = .pipe,
         .stdin = .pipe,
-        .cwd = .{ .path = cwd_path },
-        .environ_map = &env_map,
+        .cwd = .{ .path = path },
+        .environ_map = env,
     });
-
-    // Write stdin content
-    if (child.stdin) |stdin_pipe| {
-        _ = try stdin_pipe.writeStreamingAll(io, stdin_content);
-        stdin_pipe.close(io);
-        child.stdin = null; // Mark as closed
-    }
-
+    try child.stdin.?.writeStreamingAll(io, input);
+    child.stdin.?.close(io);
+    child.stdin = null;
     return collectAndWait(allocator, &child);
 }
 

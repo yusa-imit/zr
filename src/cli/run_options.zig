@@ -206,11 +206,12 @@ fn keep(
         .{ "param", &result.params }, .{ "input", &result.inputs }, .{ "env", &result.env },
     };
     inline for (pairs) |entry| if (parser.get(entry[0])) |value| {
-        const at = std.mem.findScalar(u8, value.string, '=') orelse {
+        const at = std.mem.findScalar(u8, value.string, '=') orelse 0;
+        if (at == 0) {
             const text = "run: --" ++ entry[0] ++ " needs name=value, not '{s}'\n";
             try color.printError(ew, result.use_color, text, .{value.string});
             return false;
-        };
+        }
         try entry[1].put(arena, value.string[0..at], value.string[at + 1 ..]);
     };
     return true;

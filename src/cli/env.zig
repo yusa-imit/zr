@@ -111,8 +111,13 @@ fn print(command: Command, args: []const []const u8) !u8 {
             return 1;
         }
     }
-    if (given.has("functions")) return printFunctions(command, shell);
+    if (given.has("functions")) return printFunctions(command, arena, shell);
     const name = given.text("task") orelse {
+        if (given.has("layers")) {
+            const text = "env: --layers needs --task\n\n  Hint: zr env --help\n";
+            try color.printError(ew, use_color, text, .{});
+            return 1;
+        }
         if (given.has("export")) {
             const text = "env: --export needs --task\n\n  Hint: zr export prints all variables\n";
             try color.printError(ew, use_color, text, .{});
@@ -262,17 +267,32 @@ fn printShell(command: Command, arena: Allocator, wanted: ?[]const u8) !u8 {
     return 0;
 }
 
-/// Prints a function `zr_NAME` for each task.
-fn printFunctions(command: Command, shell: shell_text.Shell) !u8 {
+/// Prints a function `zr_NAME` for each task whose name can be in one.
+fn printFunctions(command: Command, arena: Allocator, shell: shell_text.Shell) !u8 {
     var config = try command.loadConfig() orelse return 1;
     defer config.deinit();
-    var tasks = config.tasks.keyIterator();
-    while (tasks.next()) |name| switch (shell) {
-        .fish => {
-            const text = "function zr_{0s}; zr run {0s} $argv; end\n";
-            try command.w.print(text, .{name.*});
-        },
-        else => try command.w.print("zr_{0s}() {{ zr run {0s} \"$@\"; }}\n", .{name.*}),
-    };
+    for (try stdx.sortedKeys(arena, config.tasks)) |name| {
+        if (!isWord(name)) {
+            const text = "env: a function can't have the name of the task '{s}'\n";
+            try color.printWarning(command.ew, command.settings.use_color, text, .{name});
+            continue;
+        }
+        switch (shell) {
+            .fish => {
+                const text = "function zr_{0s}; zr run {0s} $argv; end\n";
+                try command.w.print(text, .{name});
+            },
+            else => try command.w.print("zr_{0s}() {{ zr run {0s} \"$@\"; }}\n", .{name}),
+        }
+    }
     return 0;
+}
+
+/// Whether no shell sees more in `name` than a word.
+fn isWord(name: []const u8) bool {
+    for (name) |byte| {
+        const is_plain = std.ascii.isAlphanumeric(byte) or !std.ascii.isAscii(byte);
+        if (!is_plain and std.mem.findScalar(u8, "_-.:", byte) == null) return false;
+    }
+    return true;
 }

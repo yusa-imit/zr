@@ -172,8 +172,9 @@ pub fn cacheRequest(
             try pairs.append(arena, .{ name, try valueInShell(arena, name) orelse continue });
         }
     }
-    const direct = try task_graph.dependencies(io, arena, self.config, task, self.facts(&.{}));
-    const tasks = try task_graph.withDependencies(io, arena, self.config, direct, self.facts(&.{}));
+    const known = self.facts(self.run_env);
+    const direct = try task_graph.dependencies(io, arena, self.config, task, known);
+    const tasks = try task_graph.withDependencies(io, arena, self.config, direct, known);
     const before = try arena.alloc(cache.Files, tasks.len);
     for (before, tasks) |*files, one| {
         files.* = .{ .folder = try self.folderOf(arena, one), .patterns = one.generates };

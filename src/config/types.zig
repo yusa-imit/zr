@@ -324,7 +324,8 @@ pub const Config = struct {
         result.deps = try std.mem.concat(arena, []const u8, &.{ task.deps, template.deps });
         const serial = [_][]const []const u8{ task.deps_serial, template.deps_serial };
         result.deps_serial = try std.mem.concat(arena, []const u8, &serial);
-        result.env = try joinPairs(arena, template.env, task.env);
+        const env = [_][]const [2][]const u8{ template.env, task.env };
+        result.env = try std.mem.concat(arena, [2][]const u8, &env);
         return result;
     }
 
@@ -360,20 +361,6 @@ fn takeRetries(task: *Task, template: *const TaskTemplate) void {
     task.max_backoff_ms = task.max_backoff_ms orelse template.max_backoff_ms;
     if (task.retry_on_codes.len == 0) task.retry_on_codes = template.retry_on_codes;
     if (task.retry_on_patterns.len == 0) task.retry_on_patterns = template.retry_on_patterns;
-}
-
-/// `pairs`, and before them those of `defaults` whose keys are not in them.
-pub fn joinPairs(
-    arena: std.mem.Allocator,
-    defaults: []const [2][]const u8,
-    pairs: []const [2][]const u8,
-) error{OutOfMemory}![]const [2][]const u8 {
-    var result: std.ArrayList([2][]const u8) = .empty;
-    for (defaults) |pair| {
-        if (!hasKey(pairs, pair[0])) try result.append(arena, pair);
-    }
-    try result.appendSlice(arena, pairs);
-    return result.items;
 }
 
 fn hasKey(pairs: []const [2][]const u8, key: []const u8) bool {
@@ -760,9 +747,8 @@ pub const Task = struct {
     /// Default 0. Positive = higher priority (runs first), negative = lower priority (runs last).
     /// With --jobs 1, determines strict execution order within a level.
     priority: i32 = 0,
-    /// Number of env vars explicitly set in TOML (before auto-dotenv merge, v1.114.0).
-    /// Used to separate explicit task env from auto-dotenv vars when resolving env priority.
-    env_explicit_count: usize = 0,
+    /// What the `.env` beside the settings says, and before that the one of the workspace.
+    dotenv: []const [2][]const u8 = &.{},
 
     pub fn deinit(self: *Task, allocator: std.mem.Allocator) void {
         owned.free(allocator, self.*);
@@ -1208,7 +1194,8 @@ test "withTemplate: what the task says itself counts" {
     try testing.expectEqualStrings("jest", task.cmd);
     try testing.expectEqual(120_000, task.timeout_ms);
     try testing.expectEqualDeep(&[_][]const u8{ "lint", "build" }, task.deps);
-    const env = [_][2][]const u8{ .{ "CI", "1" }, .{ "LEVEL", "task" } };
+    // The last value of a name counts, and can name the one before.
+    const env = [_][2][]const u8{ .{ "CI", "1" }, .{ "LEVEL", "template" }, .{ "LEVEL", "task" } };
     try testing.expectEqualDeep(&env, task.env);
     try testing.expectEqual(5, task.retry_max);
     try testing.expectEqualSlices(u8, &.{75}, task.retry_on_codes);

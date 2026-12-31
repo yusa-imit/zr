@@ -95,7 +95,9 @@ fn stepsOf(
     const steps = try arena.alloc(scheduler.Step, groups.len);
     for (steps, groups) |*step, group| step.* = .{ .names = group.names };
     // A task can be explained without the values that it needs.
-    if (options.params.count() == 0 and options.values.items.len == 0) return steps;
+    const has_env = options.env.count() > 0 or options.env_files.items.len > 0;
+    const has_values = options.params.count() > 0 or options.values.items.len > 0;
+    if (!has_values and !has_env) return steps;
     const wanted = try arena.alloc(run_answers.Group, groups.len);
     for (wanted, groups) |*one, group| one.* = .{ .names = group.names };
     var dry = options.*;

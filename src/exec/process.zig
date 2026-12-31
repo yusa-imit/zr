@@ -184,7 +184,11 @@ pub fn run(
 
     var env_map = environ.createMap(allocator) catch return error.EnvSetupFailed;
     defer env_map.deinit();
-    for (config.env orelse &.{}) |pair| try env_map.put(pair[0], pair[1]);
+    for (config.env orelse &.{}) |pair| {
+        // The matrix of a workflow can have a name that no variable can have.
+        if (!std.process.Environ.Map.validateKeyForPut(pair[0])) continue;
+        try env_map.put(pair[0], pair[1]);
+    }
 
     // A pipe that nobody reads would hold up the command once it is full.
     const output: std.process.SpawnOptions.StdIo = if (config.inherit_stdio)

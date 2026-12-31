@@ -104,8 +104,22 @@ has all that is gone.
 - `zr --help` shows all commands in groups, and all options that every command has. An unknown command has no
   code such as `[E100]` in front any more, and the names that zr suggests have at least half of it in common.
 - `--verbose` prints no line `[verbose mode]`.
+- `zr show` and the JSON of `zr graph` have `env` as it stands in `zr.toml`, with `${NAME}` in it, and without
+  what is only in `.env`. `zr env --task NAME` shows the values.
+- A name that no variable can have, such as an empty one or `A=B`, is an error in `env`.
 
 ### Fixed
+- **`zr show` and `zr graph --format=json` showed values that `secrets` hides**, if another variable has them
+  in its value, as in `URL = "https://me:${TOKEN}@example.com"`.
+- `zr run --env NAME=VALUE` had no effect on the variables whose values name this one, unless the task had an
+  `env_file`. It has now, also for `confirm_if` and `deps_if`.
+- `${NAME}` in a file of `--env-file` stayed as it was.
+- `${NAME}` in the value of `NAME` itself stands for the one of the mixin, the template, the group or `.env`
+  now, as the guide says. It was the one of the shell.
+- `zr env --functions` printed commands that no shell understands for a task with a blank in its name. It
+  leaves these out and says so, and the others are in the order of their names.
+- `--env =VALUE` ended zr in the middle of a run.
+- `zr run --dry-run` and `zr explain` left out the estimated time if the tasks had taken less than 1 ms.
 - `zr run build -nv` ran the task, because options that share a dash were no options for zr and went
   without a word.
 - **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they

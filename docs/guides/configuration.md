@@ -91,7 +91,7 @@ secrets = ["API_KEY"]
 | `secrets` | As `required_env`, and their values are `***` in all that zr shows or keeps of the output |
 | `redact` | The values of these are `***` too, but they need not be set |
 
-If a variable is in several places, the first of these wins: the `env` of the
+If a variable is in several places, the first of these wins: `zr run --env`, `--env-file`, the `env` of the
 [profile](#profiles) that counts, the one of the task, `env_file`, the file `.env` beside `zr.toml`,
 the one of the [workspace](#workspaces), and the environment of zr. `load_dotenv = false` on top of the
 file leaves `.env` out. `zr env --task server` shows what a task gets, and from where.
@@ -106,11 +106,13 @@ env = { PATH = "node_modules/.bin:${PATH}", REPORT = "http://${LINT_HOST}/report
 ```
 
 `${NAME}` is the value that the task gets for `NAME`, or nothing if it gets none. In the value of the
-same variable it is the one that the task would get otherwise, so `PATH` keeps what it has. A backslash
-before the `$` keeps the text. In `cwd` it can name what is in `env`, in `.env` and in the environment
-of zr.
+same variable it is the one that the task would get otherwise, so `PATH` keeps what it has, and what a
+mixin puts in front. A backslash before the `$` keeps the text. In `cwd` it can name what is in `env`, in
+`.env` and in the environment of zr.
 
-In an `env_file`, `$NAME` does the same, `$$` is a `$`, and the text stays if there is no such variable.
+In a file of `env_file` or `--env-file`, `$NAME` does the same, `$$` is a `$`, and the text stays if there
+is no such variable. What `--env-file` gives is the same for all tasks, so its values can only name others
+of this file, those of `--env` and the environment of zr.
 In `cmd` zr changes nothing: the shell puts the values in, also those of variables that the command sets
 itself.
 
