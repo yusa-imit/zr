@@ -81,11 +81,6 @@ pub fn loadConfig(
                     "  Hint: Run 'zr init' to create a new configuration file\n";
                 try color.printError(ew, use_color, text, .{path});
             },
-            error.CircularImport => {
-                const text = "Config: circular import detected while loading {s}\n\n" ++
-                    "  Hint: Check the [imports] chains for a cycle\n";
-                try color.printError(ew, use_color, text, .{path});
-            },
             else => {
                 const text = "Config: Failed to load {s}: {t}\n";
                 try color.printError(ew, use_color, text, .{ path, err });

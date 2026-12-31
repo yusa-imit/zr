@@ -25,7 +25,7 @@ src/config/expr.zig:line-length:6
 src/config/loader.zig:ban-list:2
 src/config/loader.zig:line-length:4
 src/config/types.zig:doc-header:1
-src/config/types.zig:line-length:11
+src/config/types.zig:line-length:10
 src/exec/process.zig:doc-header:1
 src/exec/retry_strategy.zig:doc-header:1
 src/exec/retry_strategy.zig:line-length:4
@@ -45,10 +45,8 @@ src/util/glob.zig:line-length:5
 tests/21000_settings_test.zig:line-length:3
 tests/22000_settings_jobs_test.zig:line-length:1
 tests/23000_groups_test.zig:line-length:2
-tests/24000_group_defaults_test.zig:line-length:1
 tests/26000_completion_install_test.zig:ban-list:4
 tests/26000_completion_install_test.zig:line-length:8
-tests/28000_includes_test.zig:line-length:2
 tests/32000_cli_env_test.zig:line-length:14
 tests/33000_add_tag_test.zig:line-length:17
 tests/34000_priority_test.zig:line-length:4
@@ -71,7 +69,6 @@ tests/integration_path.zig:line-length:1
 tests/integration_path_separator.zig:line-length:27
 tests/integration_windows_paths.zig:ban-list:4
 tests/integration_windows_paths.zig:line-length:4
-tests/mixin_test.zig:line-length:2
 tests/output_capture_test.zig:line-length:12
 tests/output_filtering_test.zig:line-length:17
 tests/repo_test.zig:line-length:3
@@ -91,4 +88,3 @@ tests/uptodate_test.zig:line-length:26
 tests/vars_test.zig:line-length:2
 tests/watch_test.zig:line-length:1
 tests/workflow_test.zig:line-length:1
-tests/workspace_inheritance_test.zig:line-length:2

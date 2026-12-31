@@ -27,8 +27,8 @@ pub const Options = struct {
     noun: []const u8 = "member(s)",
     /// What to say about a member that has no settings.
     hint: []const u8 = "",
-    /// The settings above the members, for the tasks that they share.
-    workspace: ?*const loader.Config = null,
+    /// Whose members they are, for the tasks that these share.
+    workspace: ?*const loader.Workspace = null,
     /// Its path of the settings does not count.
     settings: run_options.RunOptions,
 };
@@ -154,9 +154,7 @@ const Group = struct {
             try std.fs.path.join(self.arena, &.{ member.folder, common.CONFIG_FILE });
         var config = try self.load(settings.config_path);
         defer config.deinit();
-        if (self.options.workspace) |above| {
-            try loader.inheritWorkspaceSharedTasks(gpa, &config, above);
-        }
+        if (self.options.workspace) |above| try loader.takeSharedTasks(&config, above);
         if (!config.tasks.contains(task)) return .absent;
 
         if (settings.is_dry) {

@@ -24,19 +24,18 @@ comptime {
     _ = @import("fail_fast_test.zig");
     _ = @import("global_options_test.zig");
     _ = @import("graph_test.zig");
+    _ = @import("inherited_test.zig");
     _ = @import("history_test.zig");
     _ = @import("home_test.zig");
     _ = @import("json_test.zig");
     _ = @import("hooks_test.zig");
     _ = @import("init_test.zig");
     _ = @import("20000_internal_tasks_test.zig");
-    _ = @import("integration_imports.zig");
     _ = @import("integration_path.zig");
     _ = @import("integration_path_separator.zig");
     _ = @import("integration_windows.zig");
     _ = @import("integration_windows_paths.zig");
     _ = @import("list_test.zig");
-    _ = @import("mixin_test.zig");
     _ = @import("closed_output_test.zig");
     _ = @import("notification_test.zig");
     _ = @import("run_report_test.zig");
@@ -46,10 +45,8 @@ comptime {
     _ = @import("21000_settings_test.zig");
     _ = @import("22000_settings_jobs_test.zig");
     _ = @import("23000_groups_test.zig");
-    _ = @import("24000_group_defaults_test.zig");
     _ = @import("26000_completion_install_test.zig");
     _ = @import("27000_secrets_test.zig");
-    _ = @import("28000_includes_test.zig");
     _ = @import("29000_lifecycle_hooks_test.zig");
     _ = @import("30000_multi_task_run_test.zig");
     _ = @import("31000_cmd_vars_test.zig");
@@ -99,5 +96,4 @@ comptime {
     _ = @import("watch_test.zig");
     _ = @import("workflow_test.zig");
     _ = @import("members_test.zig");
-    _ = @import("workspace_inheritance_test.zig");
 }

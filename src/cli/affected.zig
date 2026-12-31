@@ -139,7 +139,7 @@ pub fn runTask(
     return members_run.run(io, gpa, .{
         .task = name,
         .members = folders.items,
-        .workspace = if (workspace.config) |*config| config else null,
+        .workspace = workspace.settings(),
         .settings = settings.*,
     }, w, ew);
 }

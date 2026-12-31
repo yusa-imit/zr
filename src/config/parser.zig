@@ -396,20 +396,16 @@ const Builder = struct {
     fn tasksOf(self: Builder, name: Text, source: *const file.Task) Error![]const types.Task {
         var task = try self.taskOf(name, source);
         try self.takeMixins(&task);
-        const template = task.template orelse "";
-        task = self.config.withTemplate(self.arena, task) catch |err| switch (err) {
-            error.OutOfMemory => |e| return e,
-            error.TemplateNotFound => |e| return self.fail(
-                e,
-                "tasks.{s}: there is no template \"{s}\"",
-                .{ name, template },
-            ),
-            error.MissingTemplateParameter => |e| return self.fail(
-                e,
-                "tasks.{s}: a parameter of the template \"{s}\" has no value",
-                .{ name, template },
-            ),
+        const gap = self.config.findGap(&task) catch |err| {
+            const text = "tasks.{s}: there is no template \"{s}\"";
+            return self.fail(err, text, .{ name, task.template.? });
         };
+        if (gap) |parameter| {
+            const text = "tasks.{s}: the parameter \"{s}\" of the template \"{s}\" has no value";
+            const names = .{ name, parameter, task.template.? };
+            return self.fail(error.MissingTemplateParameter, text, names);
+        }
+        task = try self.config.withTemplate(self.arena, task);
         try self.takeGroup(&task);
         const tasks = try matrix.variants(self.arena, task, &source.matrix);
         for (tasks) |*variant| {
