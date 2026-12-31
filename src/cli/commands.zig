@@ -7,7 +7,7 @@ const help = @import("help.zig");
 const options = @import("options.zig");
 const repo = @import("repo.zig");
 const history = @import("history.zig");
-const run = @import("run.zig");
+const workflow = @import("workflow.zig");
 const run_command = @import("run_command.zig");
 const run_options = @import("run_options.zig");
 const workspace = @import("workspace.zig");
@@ -58,7 +58,7 @@ pub const all = [_]Syntax{
     .{ .command = "version", .help = "Usage: zr version\n\nShows the version of zr.\n" },
     @import("watch.zig").SYNTAX,
     @import("which.zig").SYNTAX,
-    run.WORKFLOW,
+    workflow.SYNTAX,
     .{ .command = "workspace", .help = workspace.HELP },
     workspace.LIST,
     workspace.RUN,

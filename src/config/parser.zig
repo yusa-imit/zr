@@ -255,13 +255,10 @@ const Builder = struct {
         for (stages, sources, 1..) |*stage, *source, number| {
             const position = try std.fmt.allocPrint(self.arena, "stage-{d}", .{number});
             const tasks = try self.arena.alloc(Text, source.tasks.len);
-            var params: std.ArrayList([2]Text) = .empty;
-            for (tasks, source.tasks) |*task, *item| {
+            const params = try self.arena.alloc([]const [2]Text, source.tasks.len);
+            for (tasks, params, source.tasks) |*task, *own, *item| {
                 task.* = item.name;
-                for (item.params.items) |pair| {
-                    const setting = try std.mem.concat(self.arena, u8, &.{ pair[0], "=", pair[1] });
-                    try params.append(self.arena, .{ item.name, setting });
-                }
+                own.* = item.params.items;
             }
             const place = .{ name, source.name orelse position };
             try self.checkCondition("workflows.{s}, stage {s}: condition", place, source.condition);
@@ -273,7 +270,7 @@ const Builder = struct {
                 .condition = source.condition,
                 .approval = source.approval,
                 .on_failure = source.on_failure,
-                .task_params = params.items,
+                .params = params,
             };
         }
         return .{
@@ -281,17 +278,8 @@ const Builder = struct {
             .description = workflow.description,
             .stages = stages,
             .retry_budget = workflow.retry_budget,
-            .matrix = try self.matrixOf(&workflow.matrix),
+            .combinations = try matrix.combinations(self.arena, &workflow.matrix),
         };
-    }
-
-    fn matrixOf(self: Builder, source: *const values.Matrix) Error!?types.MatrixConfig {
-        if (source.dimensions.len == 0) return null;
-        const exclude = try self.arena.alloc(types.MatrixExclusion, source.exclude.len);
-        for (exclude, source.exclude) |*exclusion, pairs| {
-            exclusion.* = .{ .conditions = try self.mapOf(pairs) };
-        }
-        return .{ .dimensions = source.dimensions, .exclude = exclude };
     }
 
     fn mapOf(self: Builder, pairs: values.Pairs) Error!std.StringHashMap(Text) {

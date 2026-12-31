@@ -489,14 +489,22 @@ on_failure = "tell-everyone"
 |---|---|
 | `tasks` | Names, or tables with a `name` and the `params` for it |
 | `name` | `stage-1` and so on if there is none |
-| `parallel` | `false` runs the tasks one after another |
-| `fail_fast` | `true` ends the stage as soon as one of them fails |
+| `parallel` | `false` runs the tasks one after another, in the order of `tasks` |
+| `fail_fast` | `true` ends the workflow if the stage fails. Otherwise the next stage runs |
 | `condition` | The stage is skipped if this [expression](#expressions) is false. A stage that was skipped has not succeeded |
 | `approval` | `true` asks before the stage runs. Without an answer it is skipped |
 | `on_failure` | A task that runs if the stage fails |
 
-`retry_budget` is how many retries all tasks of the workflow have together. A workflow can have a
-`matrix` as a [task](#matrix) can.
+`retry_budget` is how many retries all tasks of the workflow have together, in all stages. The
+`params` are for that task and for what it needs, so two tasks of a stage can have different values for
+one name. They run one after another then.
+
+Tasks ask their [questions](#questions) in a workflow too, before their stage starts, and an answer
+counts for all stages. `zr workflow release --yes` says yes to them and to `approval`, and with
+`--non-interactive` whatever needs a yes is left out.
+
+A workflow can have a `matrix` as a [task](#matrix) can. Its stages run once for each combination, one
+combination after another. A task has the values as `${matrix.NAME}` and in the variables `MATRIX_NAME`.
 
 ## Workspaces
 

@@ -593,6 +593,9 @@ Runs a workflow of the settings.
 Options:
   --matrix-show          Show the combinations of the matrix, and run nothing
   -n, --dry-run          Show what would run, and run nothing
+  --yes                  Say yes to all that ask first: tasks and stages
+  --non-interactive      Ask nothing. What needs a yes is left out
+  --input <name=value>   Answer a question of a task beforehand
   -j, --jobs <n>         Run at most n tasks at once
   -p, --profile <name>   Use a profile
   -h, --help             Show this help

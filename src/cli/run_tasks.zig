@@ -19,7 +19,7 @@ const TaskContext = @import("../exec/task_context.zig");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Names = []const []const u8;
-const Outputs = std.StringHashMap([]const u8);
+const Outputs = scheduler.Outputs;
 
 /// Tasks that start together, and what `zr run` calls them.
 pub const Group = struct { word: []const u8, names: Names };
@@ -43,22 +43,32 @@ pub fn run(
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const names = try arena.alloc(Names, groups.len);
+    const wanted = try arena.alloc(run_answers.Group, groups.len);
     const words = try arena.alloc([]const u8, groups.len);
-    for (groups, names, words) |group, *of_group, *word| {
-        of_group.* = group.names;
+    var names: std.ArrayList([]const u8) = .empty;
+    for (groups, wanted, words) |group, *of_group, *word| {
+        of_group.* = .{ .names = group.names };
         word.* = group.word;
+        try names.appendSlice(arena, group.names);
     }
     const asks_on = if (options.as_json) ew else w;
-    const answers =
-        try run_answers.collect(io, arena, config, names, options, asks_on, ew) orelse return 1;
+    const answers = try run_answers.collect(
+        io,
+        arena,
+        config,
+        wanted,
+        options,
+        "run",
+        asks_on,
+        ew,
+    ) orelse return 1;
     var one: Run = .{
         .io = io,
         .gpa = gpa,
         .arena = arena,
         .config = config,
         .options = options,
-        .names = try std.mem.concat(arena, []const u8, names),
+        .names = names.items,
         .title = try std.mem.join(arena, ",", words),
         .answers = &answers,
         .w = w,
@@ -91,14 +101,7 @@ const Run = struct {
         if (!try self.runHook("before_all", self.config.settings.before_all)) return 1;
 
         var outputs: Outputs = .init(self.gpa);
-        defer {
-            var each = outputs.iterator();
-            while (each.next()) |output| {
-                self.gpa.free(output.key_ptr.*);
-                self.gpa.free(output.value_ptr.*);
-            }
-            outputs.deinit();
-        }
+        defer scheduler.freeOutputs(&outputs);
         const skipped = [_]Names{ options.skip.items, self.answers.refused };
         const start = Io.Timestamp.now(self.io, .real);
         try common.showSoFar(self.w, self.ew);
@@ -220,7 +223,7 @@ const Run = struct {
                 .config = config,
                 .task = config.tasks.getPtr(name).?,
                 .root = common.folderOf(self.options.config_path),
-                .values = .{ .params = step.params, .vars = &config.vars },
+                .values = .{ .params = step.params, .vars = &config.vars, .env = run_env },
                 .run_env = run_env,
             };
             if (!try env_cmd.printTask(command, self.arena, &context, false)) return false;

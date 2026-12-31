@@ -24,8 +24,8 @@ const common = @import("cli/common.zig");
 const completion = @import("cli/completion.zig");
 const init = @import("cli/init.zig");
 const workspace = @import("cli/workspace.zig");
-const run_cmd = @import("cli/run.zig");
 const history_cmd = @import("cli/history.zig");
+const workflow_cmd = @import("cli/workflow.zig");
 const run_command = @import("cli/run_command.zig");
 const run_options = @import("cli/run_options.zig");
 const commands = @import("cli/commands.zig");
@@ -119,7 +119,7 @@ comptime {
     _ = completion;
     _ = init;
     _ = workspace;
-    _ = run_cmd;
+    _ = workflow_cmd;
     _ = list_cmd;
     _ = validate_cmd;
     _ = graph_cmd;
@@ -793,7 +793,7 @@ fn runAfter(
         const more = effective_args[2..];
         const words = try std.mem.concat(arena.allocator(), []const u8, &.{ &.{cmd[2..]}, more });
         const args_of_it = if (cmd.len == 2) more else words;
-        return run_cmd.cmdWorkflow(io, allocator, args_of_it, &run_settings, effective_w, ew);
+        return workflow_cmd.run(io, allocator, args_of_it, &run_settings, effective_w, ew);
     }
     if (std.mem.startsWith(u8, cmd, "!")) {
         const more = effective_args[2..];
@@ -819,7 +819,7 @@ fn runAfter(
     } else if (eql(u8, cmd, "watch")) {
         return watch_cmd.run(io, allocator, words, &run_settings, effective_w, ew);
     } else if (eql(u8, cmd, "workflow")) {
-        return run_cmd.cmdWorkflow(io, allocator, words, &run_settings, effective_w, ew);
+        return workflow_cmd.run(io, allocator, words, &run_settings, effective_w, ew);
     } else if (eql(u8, cmd, "list")) {
         return list_cmd.run(io, allocator, words, &run_settings, verbose, effective_w, ew);
     } else if (eql(u8, cmd, "help")) {

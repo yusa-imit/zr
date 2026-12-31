@@ -77,6 +77,19 @@ pub const SchedulerConfig = struct {
     keep_going: bool = false,
 };
 
+/// What the tasks with `share_output` have printed, by their names. Both are of the allocator that
+/// `runSteps` gets, and of the map.
+pub const Outputs = std.StringHashMap([]const u8);
+
+pub fn freeOutputs(outputs: *Outputs) void {
+    var each = outputs.iterator();
+    while (each.next()) |output| {
+        outputs.allocator.free(output.key_ptr.*);
+        outputs.allocator.free(output.value_ptr.*);
+    }
+    outputs.deinit();
+}
+
 /// Tasks that are asked for together.
 pub const Step = struct {
     names: []const []const u8,
@@ -430,12 +443,14 @@ const Run = struct {
     }
 
     fn contextOf(self: *Run, step: usize, task: *const types.Task) TaskContext {
+        const env = self.shared.options.extra_env orelse &.{};
+        const params = self.turns.steps[step].params;
         return .{
             .config = self.config,
             .task = task,
             .root = self.shared.options.project_root orelse ".",
-            .values = .{ .params = self.turns.steps[step].params, .vars = &self.config.vars },
-            .run_env = self.shared.options.extra_env orelse &.{},
+            .values = .{ .params = params, .vars = &self.config.vars, .env = env },
+            .run_env = env,
         };
     }
 };

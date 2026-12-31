@@ -4,11 +4,14 @@ const std = @import("std");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
+const history = @import("../history/store.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const types = @import("../config/types.zig");
-const printDryRunPlan = @import("run.zig").printDryRunPlan;
+const Duration = @import("../history/stats.zig").Duration;
+const Times = @import("../history/stats.zig").Times;
 const Answers = @import("run_answers.zig").Answers;
 const RunOptions = @import("run_options.zig").RunOptions;
+const TaskContext = @import("../exec/task_context.zig");
 
 const Io = std.Io;
 
@@ -20,13 +23,22 @@ pub fn print(
     options: *const RunOptions,
     w: *Io.Writer,
 ) !void {
-    const root = common.folderOf(options.config_path);
-    const plan = try scheduler.planDryRun(io, arena, config, answers.steps, options.only, root);
-    if (options.only) {
+    const place: Place = .{
+        .io = io,
+        .arena = arena,
+        .config = config,
+        .root = common.folderOf(options.config_path),
+        .use_color = options.use_color,
+    };
+    const only = options.only;
+    const plan = try scheduler.planDryRun(io, arena, config, answers.steps, only, place.root);
+    if (only) {
         const text = "(--only mode: dependencies skipped)\n";
         try color.printDim(w, options.use_color, text, .{});
     }
-    try printDryRunPlan(io, arena, w, options.use_color, plan, config);
+    try color.printBold(w, options.use_color, "Dry run — execution plan:\n", .{});
+    try writePlan(place, plan, w);
+    try color.printDim(w, options.use_color, "\nNo tasks were executed.\n", .{});
 
     var preview: Preview = .{ .w = w, .use_color = options.use_color };
     for (answers.tasks) |task| for (task.input_prompts) |*question| {
@@ -65,6 +77,53 @@ pub fn print(
         try preview.title("Runtime tags:\n");
         try preview.list("each task", "+", options.tags_added.items);
     }
+}
+
+pub const Place = struct {
+    io: Io,
+    arena: std.mem.Allocator,
+    config: *const types.Config,
+    root: []const u8,
+    use_color: bool,
+};
+
+/// What runs, level by level, with how long it took before.
+pub fn writePlan(place: Place, plan: scheduler.DryRunPlan, w: *Io.Writer) !void {
+    const use_color = place.use_color;
+    if (plan.levels.len == 0) return color.printDim(w, use_color, "  (no tasks to run)\n", .{});
+    // One can plan without a history
+    const records = history.readLast(place.io, place.arena, 1000) catch &.{};
+    var total_ms: u64 = 0;
+    for (plan.levels, 0..) |level, index| {
+        try color.printDim(w, use_color, "  Level {d}  ", .{index});
+        const is_alone = level.tasks.len == 1;
+        if (!is_alone) try color.printDim(w, use_color, "[parallel]\n", .{});
+        // Those of a level run at the same time.
+        var longest_ms: u64 = 0;
+        for (level.tasks) |name| {
+            if (!is_alone) try w.writeAll("    ");
+            const times = try Times.of(place.arena, records, name);
+            try writeTask(place, name, times, w);
+            if (times) |all| longest_ms = @max(longest_ms, all.avg_ms);
+        }
+        total_ms += longest_ms;
+    }
+    if (total_ms == 0) return;
+    try color.printDim(w, use_color, "\nEstimated total time: ", .{});
+    try color.printInfo(w, use_color, "{f}\n", .{Duration{ .ms = total_ms }});
+}
+
+fn writeTask(place: Place, name: []const u8, times: ?Times, w: *Io.Writer) !void {
+    const task = place.config.tasks.getPtr(name).?;
+    const context: TaskContext = try .withDefaults(place.arena, place.config, task, place.root);
+    if (try context.isUpToDate(place.io, place.arena)) |is_done| {
+        try w.writeAll(if (is_done) "[✓] " else "[✗] ");
+    } else {
+        try w.writeAll("[?] ");
+    }
+    try color.printInfo(w, place.use_color, "{s}", .{name});
+    if (times) |all| try color.printDim(w, place.use_color, "  [{f}]", .{all});
+    try w.writeByte('\n');
 }
 
 const Preview = struct {

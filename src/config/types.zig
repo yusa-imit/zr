@@ -840,10 +840,8 @@ pub const Stage = struct {
     approval: bool = false,
     /// Task to run on stage failure (e.g., "notify-slack").
     on_failure: ?[]const u8 = null,
-    /// Per-task param overrides, aggregated across all task entries in this stage.
-    /// Each pair is [task_name, param_key=param_value] format.
-    /// Populated from inline-table `{ name = "...", params = {...} }` syntax in `tasks = [...]`.
-    task_params: []const [2][]const u8 = &.{},
+    /// The parameters that the stage gives each of `tasks`, in the same order.
+    params: []const []const [2][]const u8 = &.{},
 
     pub fn deinit(self: *Stage, allocator: std.mem.Allocator) void {
         owned.free(allocator, self.*);
@@ -858,9 +856,9 @@ pub const Workflow = struct {
     /// This prevents retry storms where many tasks fail and retry simultaneously.
     /// v1.30.0 feature for enhanced error recovery.
     retry_budget: ?u32 = null,
-    /// Matrix execution strategy: generate N×M task combinations from matrix dimensions.
-    /// Each combination runs in parallel with matrix variables accessible via {{ matrix.var }}.
-    matrix: ?MatrixConfig = null,
+    /// The workflow runs once with the variables of each. Without a matrix there is one without
+    /// any, and with one that leaves everything out there is none.
+    combinations: []const []const [2][]const u8 = &.{&.{}},
 
     pub fn deinit(self: *Workflow, allocator: std.mem.Allocator) void {
         owned.free(allocator, self.*);
@@ -904,30 +902,6 @@ pub const MatrixDim = struct {
     values: []const []const u8,
 
     pub fn deinit(self: *MatrixDim, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
-};
-
-/// Matrix exclusion rule: specify variable combinations to skip during expansion.
-/// Example: {os = "macos", version = "1.0"} excludes macos+1.0 combination.
-pub const MatrixExclusion = struct {
-    /// Key-value pairs that must ALL match for exclusion to apply.
-    conditions: std.StringHashMap([]const u8),
-
-    pub fn deinit(self: *MatrixExclusion, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
-};
-
-/// Matrix configuration for workflow execution strategy.
-/// Generates N×M task combinations from matrix dimensions.
-pub const MatrixConfig = struct {
-    /// Matrix dimensions: each dimension is a variable with multiple values.
-    dimensions: []const MatrixDim,
-    /// Exclusion rules: combinations to skip during expansion.
-    exclude: []const MatrixExclusion,
-
-    pub fn deinit(self: *MatrixConfig, allocator: std.mem.Allocator) void {
         owned.free(allocator, self.*);
     }
 };

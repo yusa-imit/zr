@@ -441,8 +441,9 @@ const Reader = struct {
         const end = std.mem.findScalarPos(u8, left, 1, left[0]) orelse
             return self.fail("{s} has no end", .{left});
         self.pos += end + 1;
-        const text = try placeholders.fillMatrix(self.arena, left[1..end], self.facts.env);
-        return try placeholders.fill(self.arena, text, self.facts.values);
+        var values = self.facts.values;
+        values.env = self.facts.env;
+        return try placeholders.fill(self.arena, left[1..end], values);
     }
 };
 

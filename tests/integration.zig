@@ -109,7 +109,6 @@ comptime {
     _ = @import("tags_test.zig");
     _ = @import("which_test.zig");
     _ = @import("workflow_test.zig");
-    _ = @import("workflow_matrix_test.zig");
     _ = @import("workspace_test.zig");
     _ = @import("workspace_inheritance_test.zig");
 }

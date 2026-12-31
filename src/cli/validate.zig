@@ -174,13 +174,24 @@ const Check = struct {
             const place = .{ workflow.name, stage.name };
             for (stage.tasks, 0..) |name, index| {
                 try self.expectTask(name, format, place);
-                for (stage.tasks[0..index]) |other| if (std.mem.eql(u8, name, other)) {
+                for (stage.tasks[0..index], 0..) |other, before| {
+                    if (!std.mem.eql(u8, name, other)) continue;
+                    // With other parameters it runs again.
+                    if (!haveSame(stage.params[before], stage.params[index])) continue;
                     const text = format ++ ": \"{s}\" is there twice, and runs once";
                     try self.warn(text, place ++ .{name});
-                };
+                }
             }
             if (stage.on_failure) |name| try self.expectTask(name, format, place);
         }
+    }
+
+    fn haveSame(a: []const [2][]const u8, b: []const [2][]const u8) bool {
+        if (a.len != b.len) return false;
+        return for (a, b) |own, other| {
+            if (!std.mem.eql(u8, own[0], other[0])) break false;
+            if (!std.mem.eql(u8, own[1], other[1])) break false;
+        } else true;
     }
 
     /// `format` and `place` say where the task called `name` is wanted.

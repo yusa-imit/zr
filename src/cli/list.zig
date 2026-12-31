@@ -12,7 +12,6 @@ const levenshtein = @import("../util/levenshtein.zig");
 const options = @import("options.zig");
 const task_env = @import("../config/task_env.zig");
 const types = @import("../config/types.zig");
-const uptodate = @import("../exec/uptodate.zig");
 const workspace_cmd = @import("workspace.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
 const TaskContext = @import("../exec/task_context.zig");
@@ -461,7 +460,8 @@ const List = struct {
         const task = self.config.tasks.getPtr(name).?;
         try w.writeAll(indent);
         if (self.given.has("status")) {
-            const is_done = try self.isUpToDate(task) orelse {
+            const context = try self.contextOf(task);
+            const is_done = try context.isUpToDate(self.io, self.arena) orelse {
                 try self.dim("? ", .{});
                 return self.writeRest(name, task, records);
             };
@@ -607,14 +607,6 @@ const List = struct {
         const more_count = texts.len - shown.len + others_count;
         if (more_count > 0) try self.dim(" (+{d} more)", .{more_count});
         try self.w.writeByte('\n');
-    }
-
-    /// Null if the task does not say what it makes.
-    fn isUpToDate(self: *const List, task: *const types.Task) !?bool {
-        if (task.generates.len == 0) return null;
-        const context = try self.contextOf(task);
-        const folder = try context.folder(self.arena);
-        return try uptodate.isUpToDate(self.io, self.arena, task.sources, task.generates, folder);
     }
 
     /// Whether there is a result of the task for its sources as they are now.

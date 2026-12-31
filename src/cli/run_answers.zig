@@ -15,8 +15,25 @@ const RunOptions = @import("run_options.zig").RunOptions;
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const Names = []const []const u8;
+const Pairs = []const [2][]const u8;
 const Tasks = []const *const types.Task;
 const Values = std.StringHashMap([]const u8);
+
+/// Tasks that start together, unless they want different values for the same name.
+pub const Group = struct {
+    names: Names,
+    /// Values that only the task of the same place in `names` gets, and what it needs.
+    params: []const Pairs = &.{},
+    /// Whether each task waits for the one before it.
+    is_serial: bool = false,
+
+    fn wanted(group: *const Group, index: usize) Wanted {
+        const own = if (group.params.len > 0) group.params[index] else &.{};
+        return .{ .name = group.names[index], .own = own };
+    }
+};
+
+const Wanted = struct { name: []const u8, own: Pairs };
 
 pub const Answers = struct {
     steps: []const scheduler.Step,
@@ -28,14 +45,15 @@ pub const Answers = struct {
     refused: Names,
 };
 
-/// Finds out what the tasks of `groups` need. Those of a group start together, unless they want
-/// different values for the same name. If something is wrong, says what and returns null.
+/// Finds out what the tasks of `groups` need. If something is wrong, says what and returns null.
+/// `command` comes before that.
 pub fn collect(
     io: Io,
     arena: Allocator,
     config: *const loader.Config,
-    groups: []const Names,
+    groups: []const Group,
     options: *const RunOptions,
+    command: []const u8,
     w: *Io.Writer,
     ew: *Io.Writer,
 ) !?Answers {
@@ -44,6 +62,7 @@ pub fn collect(
         .arena = arena,
         .config = config,
         .options = options,
+        .command = command,
         .w = w,
         .ew = ew,
         .given = .init(arena),
@@ -59,19 +78,30 @@ const Collector = struct {
     arena: Allocator,
     config: *const loader.Config,
     options: *const RunOptions,
+    command: []const u8,
     w: *Io.Writer,
     ew: *Io.Writer,
     given: Values,
 
-    fn collect(self: *Collector, groups: []const Names) !Answers {
-        const names = try std.mem.concat(self.arena, []const u8, groups);
+    fn collect(self: *Collector, groups: []const Group) !Answers {
+        var all: std.ArrayList(Wanted) = .empty;
+        for (groups) |*group| for (0..group.names.len) |index| {
+            try all.append(self.arena, group.wanted(index));
+        };
+        const names = try self.arena.alloc([]const u8, all.items.len);
+        for (names, all.items) |*name, wanted| name.* = wanted.name;
         var params = self.options.params.iterator();
         while (params.next()) |param| try self.given.put(param.key_ptr.*, param.value_ptr.*);
-        try self.refuseUnknown(names);
+        try self.refuseUnknown(names, &self.given);
+        for (all.items) |wanted| {
+            var own: Values = .init(self.arena);
+            for (wanted.own) |pair| try own.put(pair[0], pair[1]);
+            try self.refuseUnknown(&.{wanted.name}, &own);
+        }
         try self.takeWords(names);
-        const tasks = try self.askQuestions(names);
+        const tasks = try self.askQuestions(all.items);
         var steps: std.ArrayList(scheduler.Step) = .empty;
-        for (groups) |group| try self.addSteps(group, &steps);
+        for (groups) |*group| try self.addSteps(group, &steps);
         return .{
             .steps = steps.items,
             .tasks = tasks,
@@ -81,7 +111,8 @@ const Collector = struct {
     }
 
     fn refuse(self: *Collector, comptime text: []const u8, args: anytype) !noreturn {
-        try color.printError(self.ew, self.options.use_color, "run: " ++ text ++ "\n", args);
+        const all = .{self.command} ++ args;
+        try color.printError(self.ew, self.options.use_color, "{s}: " ++ text ++ "\n", all);
         return error.Refused;
     }
 
@@ -105,12 +136,12 @@ const Collector = struct {
         return false;
     }
 
-    /// One of the tasks that may run or `[vars]` has to know each parameter that is given by name.
-    fn refuseUnknown(self: *Collector, names: Names) !void {
+    /// One of the tasks that may run or `[vars]` has to know each of the parameters `given`.
+    fn refuseUnknown(self: *Collector, names: Names, given: *const Values) !void {
         const tasks =
             try task_graph.withDependencies(self.io, self.arena, self.config, names, null);
-        var given = self.given.keyIterator();
-        while (given.next()) |key| {
+        var keys = given.keyIterator();
+        while (keys.next()) |key| {
             const name = key.*;
             if (knows(tasks, name) or self.config.vars.contains(name)) continue;
             const list = try std.mem.join(self.arena, ",", names);
@@ -160,15 +191,16 @@ const Collector = struct {
     /// Adds the tasks of `group` to `steps`, each with a value for all that it has a parameter for.
     fn addSteps(
         self: *Collector,
-        group: Names,
+        group: *const Group,
         steps: *std.ArrayList(scheduler.Step),
     ) !void {
         var names: std.ArrayList([]const u8) = .empty;
         var all: Values = .init(self.arena);
-        for (group) |name| {
-            const values = try self.valuesFor(name);
+        for (group.names, 0..) |name, index| {
+            const values = try self.valuesFor(group.wanted(index));
             const step: scheduler.Step = .{ .names = names.items, .params = &all };
-            if (step.contradicts(.{ .names = &.{}, .params = &values })) {
+            const is_other = step.contradicts(.{ .names = &.{}, .params = &values });
+            if (names.items.len > 0 and (group.is_serial or is_other)) {
                 const params = try self.keep(all);
                 try steps.append(self.arena, .{ .names = names.items, .params = params });
                 names = .empty;
@@ -187,11 +219,19 @@ const Collector = struct {
         return kept;
     }
 
-    /// The values for the task `name` and what it needs. Its own default comes before the one of
-    /// something that it needs.
-    fn valuesFor(self: *Collector, name: []const u8) !Values {
+    /// The values that are no defaults for a task and what it needs.
+    fn givenTo(self: *Collector, wanted: Wanted) error{OutOfMemory}!Values {
         var values = try self.given.clone();
-        for (try self.withDependencies(&.{name}, &self.given)) |task| {
+        for (wanted.own) |pair| try values.put(pair[0], pair[1]);
+        return values;
+    }
+
+    /// The values for a task and what it needs. Its own default comes before the one of something
+    /// that it needs.
+    fn valuesFor(self: *Collector, wanted: Wanted) !Values {
+        const given = try self.givenTo(wanted);
+        var values = try given.clone();
+        for (try self.withDependencies(&.{wanted.name}, &given)) |task| {
             if (self.isSkipped(task)) continue;
             for (task.task_params) |param| {
                 if (values.contains(param.name)) continue;
@@ -206,23 +246,31 @@ const Collector = struct {
         return values;
     }
 
-    /// Asks what the tasks called `names` and those that they need ask for, and returns these
+    /// Asks what the tasks that are wanted and those that they need ask for, and returns these
     /// tasks. An answer can decide on what else they need.
-    fn askQuestions(self: *Collector, names: Names) !Tasks {
+    fn askQuestions(self: *Collector, all: []const Wanted) !Tasks {
         // Ends once no answer is new.
         while (true) {
             const count = self.given.count();
             var tasks: std.array_hash_map.String(*const types.Task) = .empty;
-            for (names) |name| for (try self.withDependencies(&.{name}, &self.given)) |task| {
-                try tasks.put(self.arena, task.name, task);
-            };
-            for (tasks.values()) |task| for (task.task_params) |*param| {
-                if (self.given.get(param.name)) |value| try self.checkParam(param, value);
-            };
-            for (tasks.values()) |task| {
-                if (self.isSkipped(task)) continue;
-                for (task.input_prompts) |*question| try self.answer(question, tasks.values());
+            var questions: std.ArrayList(*const types.InputPrompt) = .empty;
+            for (all) |wanted| {
+                const given = try self.givenTo(wanted);
+                for (try self.withDependencies(&.{wanted.name}, &given)) |task| {
+                    for (task.task_params) |*param| {
+                        if (given.get(param.name)) |value| try self.checkParam(param, value);
+                    }
+                    try tasks.put(self.arena, task.name, task);
+                    if (self.isSkipped(task)) continue;
+                    for (task.input_prompts) |*question| {
+                        const is_answered = for (wanted.own) |pair| {
+                            if (std.mem.eql(u8, pair[0], question.name)) break true;
+                        } else false;
+                        if (!is_answered) try questions.append(self.arena, question);
+                    }
+                }
             }
+            for (questions.items) |question| try self.answer(question, tasks.values());
             if (self.given.count() == count) return tasks.values();
         }
     }
@@ -293,8 +341,9 @@ const Collector = struct {
 
     fn isAllowed(self: *Collector, task: *const types.Task) !bool {
         if (self.options.non_interactive) {
-            const text = "'{s}' is left out, because it needs a yes\n\n  Hint: --yes\n";
-            try color.printWarning(self.ew, self.options.use_color, "run: " ++ text, .{task.name});
+            const text = "{s}: '{s}' is left out, because it needs a yes\n\n  Hint: --yes\n";
+            const names = .{ self.command, task.name };
+            try color.printWarning(self.ew, self.options.use_color, text, names);
             return false;
         }
         const own = task.confirm orelse "";

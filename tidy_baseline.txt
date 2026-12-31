@@ -33,11 +33,6 @@ src/cli/graph.zig:renderTasksJson:92
 src/cli/help.zig:cmdHelp:101
 src/cli/help.zig:line-length:2
 src/cli/repo.zig:line-length:1
-src/cli/run.zig:ban-list:2
-src/cli/run.zig:cmdWorkflow:332
-src/cli/run.zig:doc-header:1
-src/cli/run.zig:line-length:28
-src/cli/run.zig:printDryRunPlan:89
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:8
 src/cli/show.zig:line-length:1
@@ -59,11 +54,10 @@ src/config/loader.zig:line-length:4
 src/config/types.zig:applyProfile:94
 src/config/types.zig:doc-header:1
 src/config/types.zig:line-length:11
-src/exec/matrix.zig:doc-header:1
 src/exec/process.zig:doc-header:1
 src/exec/retry_strategy.zig:doc-header:1
 src/exec/retry_strategy.zig:line-length:4
-src/exec/scheduler.zig:ban-list:37
+src/exec/scheduler.zig:ban-list:1
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:line-length:17
 src/graph/ascii.zig:doc-header:1
@@ -152,7 +146,6 @@ tests/upgrade_test.zig:line-length:1
 tests/uptodate_test.zig:line-length:26
 tests/vars_test.zig:line-length:2
 tests/watch_test.zig:line-length:1
-tests/workflow_matrix_test.zig:line-length:8
 tests/workflow_test.zig:line-length:11
 tests/workspace_inheritance_test.zig:line-length:2
 tests/workspace_test.zig:line-length:43

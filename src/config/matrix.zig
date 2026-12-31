@@ -1,5 +1,5 @@
 //! A task with a matrix is a task for each combination of the values in it, and one with its own
-//! name that needs all of them.
+//! name that needs all of them. A workflow with a matrix runs once for each combination.
 
 const std = @import("std");
 const owned = @import("owned.zig");
@@ -46,6 +46,34 @@ pub fn variants(
         .deps = names.items,
     });
     return tasks.items;
+}
+
+/// The variables of each combination, by name. The variable that stands last in the file has
+/// another value each time. Without a matrix there is one combination, with nothing in it.
+pub fn combinations(
+    arena: Allocator,
+    matrix: *const values.Matrix,
+) error{OutOfMemory}![]const []const [2][]const u8 {
+    const choices = try arena.alloc(usize, matrix.dimensions.len);
+    @memset(choices, 0);
+    const combination: Combination = .{ .dims = matrix.dimensions, .choices = choices };
+    var all: std.ArrayList([]const [2][]const u8) = .empty;
+    while (true) {
+        if (!combination.isOneOf(matrix.exclude)) {
+            const pairs = try arena.alloc([2][]const u8, choices.len);
+            for (pairs, matrix.dimensions, choices) |*pair, dim, choice| {
+                pair.* = .{ dim.key, dim.values[choice] };
+            }
+            std.mem.sort([2][]const u8, pairs, {}, isPairBefore);
+            try all.append(arena, pairs);
+        }
+        if (!combination.advance()) break;
+    }
+    return all.items;
+}
+
+fn isPairBefore(_: void, a: [2][]const u8, b: [2][]const u8) bool {
+    return std.mem.lessThan(u8, a[0], b[0]);
 }
 
 fn isBefore(_: void, a: MatrixDim, b: MatrixDim) bool {
@@ -241,4 +269,31 @@ test variants {
     // Only one task has the other name.
     try std.testing.expectEqual(0, macos.aliases.len);
     try std.testing.expectEqualStrings("p", tasks[3].aliases[0]);
+}
+
+test combinations {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var dims = [_]MatrixDim{
+        .{ .key = "os", .values = &.{ "linux", "macos" } },
+        .{ .key = "arch", .values = &.{ "arm", "x86" } },
+    };
+    var left_out = [_][2][]const u8{ .{ "os", "macos" }, .{ "arch", "x86" } };
+    var exclude = [_]values.Pairs{.{ .items = &left_out }};
+    const all = try combinations(arena, &.{ .dimensions = &dims, .exclude = &exclude });
+    const Pairs = []const [2][]const u8;
+    try std.testing.expectEqualDeep(&[_]Pairs{
+        &.{ .{ "arch", "arm" }, .{ "os", "linux" } },
+        &.{ .{ "arch", "x86" }, .{ "os", "linux" } },
+        &.{ .{ "arch", "arm" }, .{ "os", "macos" } },
+    }, all);
+
+    const none = try combinations(arena, &.{});
+    try std.testing.expectEqualDeep(&[_]Pairs{&.{}}, none);
+    var one = [_][2][]const u8{.{ "os", "linux" }};
+    exclude[0] = .{ .items = &one };
+    dims[0].values = &.{"linux"};
+    const nothing = try combinations(arena, &.{ .dimensions = &dims, .exclude = &exclude });
+    try std.testing.expectEqual(0, nothing.len);
 }
