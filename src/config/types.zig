@@ -131,6 +131,11 @@ pub const RepoWorkspaceConfig = struct {
     pub fn deinit(self: *RepoWorkspaceConfig, allocator: std.mem.Allocator) void {
         owned.free(allocator, self.*);
     }
+
+    pub fn find(self: *const RepoWorkspaceConfig, name: []const u8) ?*const RepoConfig {
+        for (self.repos) |*repo| if (std.mem.eql(u8, repo.name, name)) return repo;
+        return null;
+    }
 };
 
 /// Task mixin for composition and reusability (v1.67.0).

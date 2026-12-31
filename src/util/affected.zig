@@ -67,6 +67,21 @@ pub fn detectAffected(
     };
 }
 
+/// Whether a file below `cwd` is not as in `base_ref`.
+pub fn hasChanged(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    base_ref: []const u8,
+    cwd: []const u8,
+) !bool {
+    const files = try getChangedFiles(io, allocator, base_ref, cwd);
+    defer {
+        for (files) |file| allocator.free(file);
+        allocator.free(files);
+    }
+    return files.len > 0;
+}
+
 /// The files below `cwd` that are not as in `base_ref`, committed or not, and those that git does
 /// not know yet.
 fn getChangedFiles(
@@ -80,11 +95,18 @@ fn getChangedFiles(
         for (files.items) |f| allocator.free(f);
         files.deinit(allocator);
     }
-    // `BASE...HEAD` would leave out what is not committed.
-    const changed = [_][]const u8{
+    // `BASE...HEAD` would leave out what is not committed, and `BASE` alone would take what others
+    // have changed since. Without a common commit, as in a shallow clone, that is all there is.
+    const since = [_][]const u8{
+        "git", "diff", "--name-only", "--relative", "-z", "--merge-base", base_ref, "--",
+    };
+    const all = [_][]const u8{
         "git", "diff", "--name-only", "--relative", "-z", base_ref, "--",
     };
-    try appendFiles(io, allocator, &changed, cwd, &files);
+    appendFiles(io, allocator, &since, cwd, &files) catch |err| switch (err) {
+        error.GitDiffFailed => try appendFiles(io, allocator, &all, cwd, &files),
+        else => return err,
+    };
     const new = [_][]const u8{ "git", "ls-files", "--others", "--exclude-standard", "-z" };
     try appendFiles(io, allocator, &new, cwd, &files);
     return files.toOwnedSlice(allocator);

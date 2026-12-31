@@ -261,7 +261,8 @@ test "dry-run: repo run shows the order and runs the task in no repository" {
         var result = try sandbox.zrChangesNothing(args);
         defer result.deinit();
         try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-        try expectContains(result.stdout, "Execution order (2 repositories)");
+        try expectContains(result.stdout, "── alpha (dry-run)");
+        try expectContains(result.stdout, "── beta (dry-run)");
     }
 }
 
@@ -297,13 +298,18 @@ test "repo run --affected without a ref does not take the next flag as one" {
         var sandbox = try Sandbox.init();
         defer sandbox.deinit();
         try sandbox.addRepos();
+        // What it compares with if no other base is named.
+        for ([_][]const u8{ "project/repos/alpha", "project/repos/beta" }) |repo| {
+            const make_base = [_][]const u8{ "update-ref", "refs/remotes/origin/main", "HEAD" };
+            allocator.free(try sandbox.git(repo, &make_base));
+        }
         try sandbox.write("project/repos/alpha/zr.toml", "[tasks.build]\ncmd = \"true\"\n");
 
         var result = try sandbox.zrChangesNothing(args);
         defer result.deinit();
         try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-        try expectContains(result.stdout, "Execution order (1 repositories)");
-        try expectContains(result.stdout, "alpha");
+        try expectContains(result.stdout, "── alpha (dry-run)");
+        try std.testing.expect(std.mem.find(u8, result.stdout, "beta") == null);
     }
 }
 

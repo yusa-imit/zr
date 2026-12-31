@@ -3,6 +3,7 @@ const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 const loader = @import("../config/loader.zig");
 const common = @import("common.zig");
+const members_run = @import("members_run.zig");
 const color = @import("../output/color.zig");
 const run_cmd = @import("run.zig");
 const workspace_mod = @import("workspace.zig");
@@ -217,7 +218,7 @@ pub fn cmdAffected(
         try color.printHeader(w, use_color, "Running task '{s}' on {d} affected project(s)...\n\n", .{ task_name.?, final_projects.items.len });
     }
 
-    return workspace_mod.runInMembers(io, allocator, .{
+    return members_run.run(io, allocator, .{
         .task = task_name.?,
         .members = final_projects.items,
         .workspace = &cfg,

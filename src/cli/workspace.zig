@@ -4,6 +4,7 @@ const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
+const members_run = @import("members_run.zig");
 const loader = @import("../config/loader.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const glob = @import("../util/glob.zig");
@@ -267,7 +268,7 @@ pub fn cmdWorkspaceRun(
 
         if (filtered.items.len == 0) {
             if (json_output) {
-                try printOutcomes(task_name, &.{}, 0, true, w);
+                try members_run.printOutcomes(task_name, &.{}, 0, true, w);
             } else {
                 try color.printDim(w, use_color, "No affected members found (base: {s})\n", .{base_ref});
             }
@@ -287,7 +288,7 @@ pub fn cmdWorkspaceRun(
         filtered_members = members;
     }
 
-    return runInMembers(io, allocator, .{
+    return members_run.run(io, allocator, .{
         .task = task_name,
         .members = filtered_members,
         .workspace = if (root_config_opt) |*config| config else null,
@@ -296,144 +297,6 @@ pub fn cmdWorkspaceRun(
         .as_json = json_output,
         .use_color = use_color,
     }, w, ew);
-}
-
-/// A task to run in several members.
-pub const MembersRun = struct {
-    task: []const u8,
-    /// The folders of the members.
-    members: []const []const u8,
-    /// The settings above them, for the tasks that they share.
-    workspace: ?*const loader.Config,
-    max_jobs: u32,
-    is_dry: bool,
-    as_json: bool,
-    use_color: bool,
-};
-
-const Outcome = struct { path: []const u8, success: bool };
-
-/// Runs a task in one member after the other. Those that do not have it are left out.
-pub fn runInMembers(
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    options: MembersRun,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
-) !u8 {
-    var outcomes: std.ArrayList(Outcome) = .empty;
-    defer outcomes.deinit(gpa);
-    var skipped: usize = 0;
-    var success = true;
-    for (options.members) |folder| {
-        const outcome = runInMember(io, gpa, options, folder, w, ew) catch |err| switch (err) {
-            error.OutOfMemory, error.WriteFailed => |e| return e,
-            else => {
-                const failed = "workspace: {s}: failed: {s}\n";
-                try color.printError(ew, options.use_color, failed, .{ folder, @errorName(err) });
-                success = false;
-                continue;
-            },
-        };
-        const has_passed = outcome orelse {
-            skipped += 1;
-            continue;
-        };
-        try outcomes.append(gpa, .{ .path = folder, .success = has_passed });
-        success = success and has_passed;
-    }
-    // Something has to run, or the name of the task is wrong.
-    if (outcomes.items.len == 0 and !options.is_dry) success = false;
-
-    // A plan is always text.
-    if (options.as_json and !options.is_dry) {
-        try printOutcomes(options.task, outcomes.items, skipped, success, w);
-    } else if (outcomes.items.len == 0 and !options.is_dry) {
-        const nobody = "workspace: no members define task '{s}'\n";
-        try color.printError(ew, options.use_color, nobody, .{options.task});
-    } else {
-        try w.writeByte('\n');
-        const left_out = "  ({d} member(s) skipped — task '{s}' not defined)\n";
-        if (skipped > 0) {
-            try color.printDim(w, options.use_color, left_out, .{ skipped, options.task });
-        }
-        const all = "All {d} member(s) succeeded\n";
-        if (success) {
-            try color.printSuccess(w, options.use_color, all, .{outcomes.items.len});
-        } else {
-            try color.printError(ew, options.use_color, "workspace: one or more members failed\n", .{});
-        }
-    }
-    return if (success) 0 else 1;
-}
-
-/// Whether the task has passed in the member in `folder`. Null if the member does not have it.
-fn runInMember(
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    options: MembersRun,
-    folder: []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
-) !?bool {
-    const path = try std.fs.path.join(gpa, &.{ folder, common.CONFIG_FILE });
-    defer gpa.free(path);
-    var config = try loader.loadFromFile(io, gpa, path);
-    defer config.deinit();
-    if (options.workspace) |above| try loader.inheritWorkspaceSharedTasks(gpa, &config, above);
-    if (!config.tasks.contains(options.task)) return null;
-
-    if (options.is_dry) {
-        try color.printBold(w, options.use_color, "\n── {s} (dry-run) ──\n", .{folder});
-        var plan = try scheduler.planDryRun(io, gpa, &config, &.{options.task}, false);
-        defer plan.deinit();
-        for (plan.levels, 0..) |level, number| {
-            try w.print("  Level {d}: ", .{number});
-            for (level.tasks, 0..) |task, index| {
-                if (index > 0) try w.writeAll(", ");
-                try w.writeAll(task);
-            }
-            try w.writeByte('\n');
-        }
-        return true;
-    }
-
-    if (!options.as_json) try color.printBold(w, options.use_color, "\n── {s} ──\n", .{folder});
-    try common.showSoFar(w, ew);
-    var result = try scheduler.run(io, gpa, &config, &.{options.task}, .{
-        .max_jobs = options.max_jobs,
-        .inherit_stdio = true,
-        .project_root = folder,
-    });
-    defer result.deinit(gpa);
-    if (options.as_json) return result.total_success;
-    if (result.total_success) {
-        if (options.use_color) try w.writeAll(color.Code.bright_green);
-        try w.print("  ✓ {s}\n", .{folder});
-        if (options.use_color) try w.writeAll(color.Code.reset);
-    } else {
-        if (options.use_color) try ew.writeAll(color.Code.bright_red);
-        try ew.print("  ✗ {s}: task failed\n", .{folder});
-        if (options.use_color) try ew.writeAll(color.Code.reset);
-    }
-    return result.total_success;
-}
-
-fn printOutcomes(
-    task: []const u8,
-    members: []const Outcome,
-    skipped: usize,
-    success: bool,
-    w: *std.Io.Writer,
-) error{WriteFailed}!void {
-    const result = .{
-        .task = task,
-        .members = members,
-        .ran = members.len,
-        .skipped = skipped,
-        .success = success,
-    };
-    try w.print("{f}\n", .{std.json.fmt(result, .{})});
 }
 
 test "workspace: Workspace struct deinit is safe" {
