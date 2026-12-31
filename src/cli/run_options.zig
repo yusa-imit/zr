@@ -7,6 +7,7 @@ const color = @import("../output/color.zig");
 const FilterOptions = @import("../output/filter.zig").FilterOptions;
 const options = @import("options.zig");
 const project = @import("project.zig");
+const shell_words = @import("../util/shell_words.zig");
 
 const List = std.ArrayList([]const u8);
 const Pairs = std.StringHashMapUnmanaged([]const u8);
@@ -107,7 +108,7 @@ pub fn read(
     while (index < args.len) {
         const word = args[index];
         if (std.mem.eql(u8, word, "--")) {
-            try result.env.put(arena, "ZR_ARGS", try quote(arena, args[index + 1 ..]));
+            try result.env.put(arena, "ZR_ARGS", try shell_words.join(arena, args[index + 1 ..]));
             return true;
         }
         if (!isOption(word)) {
@@ -219,16 +220,6 @@ pub fn split(arena: Allocator, list: []const u8) error{OutOfMemory}![]const []co
     return names.items;
 }
 
-/// `words` as one text that a shell takes apart into the same words.
-fn quote(arena: Allocator, words: []const []const u8) error{OutOfMemory}![]const u8 {
-    const quoted = try arena.alloc([]const u8, words.len);
-    for (words, quoted) |word, *text| {
-        const inner = try std.mem.replaceOwned(u8, arena, word, "'", "'\\''");
-        text.* = try std.mem.concat(arena, u8, &.{ "'", inner, "'" });
-    }
-    return std.mem.join(arena, " ", quoted);
-}
-
 test "read: words, options and what is after --" {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
@@ -249,6 +240,6 @@ test "read: words, options and what is after --" {
     try std.testing.expectEqualStrings("1=2", result.params.get("x").?);
     try std.testing.expectEqualStrings("", result.params.get("y").?);
     try std.testing.expectEqualStrings("v=w", result.env.get("K").?);
-    try std.testing.expectEqualStrings("'--tag' 'it'\\''s'", result.env.get("ZR_ARGS").?);
+    try std.testing.expectEqualStrings("--tag 'it'\\''s'", result.env.get("ZR_ARGS").?);
     try std.testing.expect(result.only and !result.notify);
 }

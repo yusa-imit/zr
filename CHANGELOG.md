@@ -354,6 +354,8 @@ has all that is gone.
   What has no effect is a warning now, such as `cache` without `sources`, and with `--strict` an error.
 - `{{matrix.NAME}}` stayed as it is, where `${matrix.NAME}` was replaced. Both are the same now, as for the
   parameters of a template.
+- `ZR_ARGS` had quotes around every word: with `cmd = "jest $ZR_ARGS"`, `zr run test -- --watch` gave jest
+  `'--watch'`, with the quotes. Only a word that needs them has quotes now.
 
 ## [1.114.0] - 2026-09-05
 

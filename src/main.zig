@@ -100,6 +100,7 @@ comptime {
     _ = scheduler;
     _ = process;
     _ = @import("util/process_tree.zig");
+    _ = @import("util/shell_words.zig");
     _ = task_output;
     _ = color;
     _ = progress;

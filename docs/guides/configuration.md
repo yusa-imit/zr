@@ -353,7 +353,9 @@ params = [{ name = "name", default = "world", description = "Whom to greet" }]
   `--param name=you`.
 - What a task needs gets the values of the task too. A dependency of several tasks runs once, or once
   for each value that they have for its parameters.
-- What comes after `--` is in the variable `ZR_ARGS`: `zr run test -- --verbose`.
+- What comes after `--` is in the variable `ZR_ARGS`. With `cmd = "jest $ZR_ARGS"`, `zr run test -- --watch`
+  runs `jest --watch`. A word with a space in it, or another character that a shell knows, has quotes
+  around it, and `eval "jest $ZR_ARGS"` takes them away.
 
 ### Matrix
 
