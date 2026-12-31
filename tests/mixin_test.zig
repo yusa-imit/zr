@@ -753,3 +753,45 @@ test "8019: JSON output includes mixin info" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "task_tag") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "test") != null);
 }
+
+test "mixins: a later one counts more than an earlier one, and the task most" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings =
+        \\[mixins.base]
+        \\env = { LEVEL = "base", ONLY = "base", MINE = "base" }
+        \\timeout = "1s"
+        \\deps_serial = ["first"]
+        \\[mixins.nested]
+        \\env = { LEVEL = "nested", INNER = "nested", OUTER = "nested" }
+        \\deps_serial = ["second"]
+        \\[mixins.prod]
+        \\mixins = ["nested"]
+        \\env = { LEVEL = "prod", OUTER = "prod" }
+        \\deps_serial = ["third"]
+        \\template = "said"
+        \\[templates.said]
+        \\cmd = "echo $LEVEL $ONLY $INNER $OUTER $MINE $LAST"
+        \\env = { LEVEL = "template", LAST = "template" }
+        \\[tasks.show]
+        \\mixins = ["base", "prod"]
+        \\env = { MINE = "task" }
+        \\[tasks.first]
+        \\cmd = "echo ran-1"
+        \\[tasks.second]
+        \\cmd = "echo ran-2"
+        \\[tasks.third]
+        \\cmd = "echo ran-3"
+        \\
+    ;
+    const config = try writeTmpConfig(allocator, tmp.dir, settings);
+    defer allocator.free(config);
+    const path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(path);
+    var result = try runZr(allocator, &.{ "run", "show" }, path);
+    defer result.deinit();
+    errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
+    const expected = "ran-1\nran-2\nran-3\nprod base nested prod task template\n";
+    try std.testing.expect(std.mem.startsWith(u8, result.stdout, expected));
+}

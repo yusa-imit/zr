@@ -343,3 +343,171 @@ test "28007: --config compatibility - include paths resolved relative to --confi
     try std.testing.expectEqual(@as(u8, 0), result_local.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result_local.stdout, "local-task") != null);
 }
+
+const File = struct { []const u8, []const u8 };
+
+/// Writes `files` into a folder of their own and runs zr in its folder `cwd`.
+fn runWith(files: []const File, cwd: []const u8, args: []const []const u8) !helpers.ZrResult {
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for (files) |file| {
+        if (std.fs.path.dirname(file[0])) |folder| try tmp.dir.createDirPath(io, folder);
+        try tmp.dir.writeFile(io, .{ .sub_path = file[0], .data = file[1] });
+    }
+    const path = try tmp.dir.realPathFileAlloc(io, cwd, gpa);
+    defer gpa.free(path);
+    return runZr(gpa, args, path);
+}
+
+fn expectShown(result: *helpers.ZrResult, exit_code: u8, has: []const []const u8) !void {
+    defer result.deinit();
+    errdefer std.debug.print("stdout: {s}\nstderr: {s}\n", .{ result.stdout, result.stderr });
+    try std.testing.expectEqual(exit_code, result.exit_code);
+    for (has) |text| {
+        const is_there = std.mem.indexOf(u8, result.stdout, text) != null or
+            std.mem.indexOf(u8, result.stderr, text) != null;
+        errdefer std.debug.print("missing: {s}\n", .{text});
+        try std.testing.expect(is_there);
+    }
+}
+
+/// The task "all" uses a thing of each kind that stands in the file below.
+const USES_CI = File{
+    "zr.toml",
+    \\include = ["ci/tasks.toml"]
+    \\[templates.greet]
+    \\params = ["who"]
+    \\cmd = "echo greet-${who}"
+    \\[mixins.loud]
+    \\env = { LOUD = "from-main" }
+    \\[tasks.all]
+    \\cmd = "echo $LOUD $QUIET {{place}}"
+    \\mixins = ["quiet"]
+    \\deps = ["hello", "say", "db.seed"]
+    \\concurrency_group = "few"
+    \\[tasks.say]
+    \\template = "shout"
+    \\params = { what = "from-template" }
+    \\
+};
+const CI = File{
+    "ci/tasks.toml",
+    \\[vars]
+    \\place = "var-from-ci"
+    \\[templates.shout]
+    \\params = ["what"]
+    \\cmd = "echo shout-${what}"
+    \\[mixins.quiet]
+    \\env = { QUIET = "quiet-from-ci" }
+    \\mixins = ["loud"]
+    \\[tasks.hello]
+    \\template = "greet"
+    \\params = { who = "ci" }
+    \\[tasks.db]
+    \\env = { DB = "db-from-ci" }
+    \\[tasks.db.seed]
+    \\cmd = "echo seed-$DB"
+    \\[concurrency_groups.few]
+    \\max_workers = 1
+    \\
+};
+
+test "include: files share templates, mixins, groups and variables, also from a folder below" {
+    var result = try runWith(&.{ USES_CI, CI }, ".", &.{ "run", "all" });
+    try expectShown(&result, 0, &.{
+        "from-main quiet-from-ci var-from-ci",
+        "shout-from-template",
+        "greet-ci",
+        "seed-db-from-ci",
+    });
+}
+
+test "include: the settings of an included file count where the file itself says nothing" {
+    const main = File{
+        "zr.toml",
+        \\include = ["ci/tasks.toml"]
+        \\[settings]
+        \\jobs = 2
+        \\[tasks.show]
+        \\cmd = "echo stage-$STAGE"
+        \\[profiles.night]
+        \\env = { STAGE = "night" }
+        \\
+    };
+    const ci = File{ "ci/tasks.toml", "[settings]\ndefault_profile = \"night\"\n" };
+    var result = try runWith(&.{ main, ci }, ".", &.{ "run", "show" });
+    try expectShown(&result, 0, &.{"stage-night"});
+}
+
+test "include: the nearer file counts, and two files may include the same one" {
+    const files = [_]File{
+        .{
+            "zr.toml",
+            \\include = ["a.toml", "b.toml"]
+            \\[tasks.one]
+            \\cmd = "echo one-main"
+            \\
+        },
+        .{
+            "a.toml",
+            \\include = ["c.toml"]
+            \\[tasks.one]
+            \\cmd = "echo one-a"
+            \\[tasks.two]
+            \\cmd = "echo two-a"
+            \\
+        },
+        .{
+            "b.toml",
+            \\include = ["c.toml"]
+            \\[tasks.two]
+            \\cmd = "echo two-b"
+            \\
+        },
+        .{
+            "c.toml",
+            \\[tasks.two]
+            \\cmd = "echo two-c"
+            \\[tasks.three]
+            \\cmd = "echo three-c"
+            \\
+        },
+    };
+    var result = try runWith(&files, ".", &.{ "run", "one" });
+    try expectShown(&result, 0, &.{"one-main"});
+    result = try runWith(&files, ".", &.{ "run", "two" });
+    try expectShown(&result, 0, &.{"two-a"});
+    result = try runWith(&files, ".", &.{ "run", "three" });
+    try expectShown(&result, 0, &.{"three-c"});
+}
+
+test "include: a file that is not there is named" {
+    const main = File{ "zr.toml", "include = [\"ci/gone.toml\"]\n[tasks.a]\ncmd = \"echo a\"\n" };
+    var result = try runWith(&.{main}, ".", &.{"list"});
+    try expectShown(&result, 1, &.{"ci/gone.toml"});
+}
+
+test "a member has the templates and mixins of its workspace, with shared tasks or without" {
+    const root = File{
+        "zr.toml",
+        \\[workspace]
+        \\members = ["app"]
+        \\[templates.lint]
+        \\params = ["tool"]
+        \\cmd = "echo lint-${tool} $LEVEL"
+        \\[mixins.strict]
+        \\env = { LEVEL = "strict" }
+        \\
+    };
+    const member = File{
+        "app/zr.toml",
+        \\[tasks.check]
+        \\template = "lint"
+        \\params = { tool = "zig" }
+        \\mixins = ["strict"]
+        \\
+    };
+    var result = try runWith(&.{ root, member }, "app", &.{ "run", "check" });
+    try expectShown(&result, 0, &.{"lint-zig strict"});
+}

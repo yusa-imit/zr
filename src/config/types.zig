@@ -338,68 +338,6 @@ pub const Config = struct {
         }
     }
 
-    /// Apply group config defaults to tasks (v1.95.0).
-    /// For each task with name "group.subtask", look up "group" in group_configs
-    /// and apply env (merge, task wins), cwd (fallback), timeout_ms (fallback).
-    pub fn applyGroupDefaults(self: *Config) !void {
-        var it = self.tasks.iterator();
-        while (it.next()) |entry| {
-            const task = entry.value_ptr;
-            const dot_idx = std.mem.indexOf(u8, task.name, ".") orelse continue;
-            const group_name = task.name[0..dot_idx];
-            const gc = self.group_configs.get(group_name) orelse continue;
-
-            // Env: add group env vars not already in task env (task wins on collision)
-            if (gc.env.len > 0) {
-                var extra_count: usize = 0;
-                for (gc.env) |gpair| {
-                    const found = for (task.env) |tpair| {
-                        if (std.mem.eql(u8, tpair[0], gpair[0])) break true;
-                    } else false;
-                    if (!found) extra_count += 1;
-                }
-                if (extra_count > 0) {
-                    const new_env = try self.allocator.alloc([2][]const u8, extra_count + task.env.len);
-                    var idx: usize = 0;
-                    errdefer {
-                        for (new_env[0..idx]) |pair| {
-                            self.allocator.free(pair[0]);
-                            self.allocator.free(pair[1]);
-                        }
-                        self.allocator.free(new_env);
-                    }
-                    for (gc.env) |gpair| {
-                        const found = for (task.env) |tpair| {
-                            if (std.mem.eql(u8, tpair[0], gpair[0])) break true;
-                        } else false;
-                        if (!found) {
-                            const k = try self.allocator.dupe(u8, gpair[0]);
-                            errdefer self.allocator.free(k);
-                            const v = try self.allocator.dupe(u8, gpair[1]);
-                            new_env[idx] = .{ k, v };
-                            idx += 1;
-                        }
-                    }
-                    @memcpy(new_env[idx..], task.env);
-                    if (task.env.len > 0) self.allocator.free(task.env);
-                    task.env = new_env;
-                }
-            }
-
-            // Cwd: use group cwd if task has none
-            if (task.cwd == null) {
-                if (gc.cwd) |gcwd| {
-                    task.cwd = try self.allocator.dupe(u8, gcwd);
-                }
-            }
-
-            // Timeout: use group timeout if task has none
-            if (task.timeout_ms == null) {
-                task.timeout_ms = gc.timeout_ms;
-            }
-        }
-    }
-
     /// Adds a copy of `task`.
     pub fn putTask(self: *Config, task: Task) error{ OutOfMemory, DuplicateTask }!void {
         if (self.tasks.contains(task.name)) return error.DuplicateTask;
@@ -440,12 +378,7 @@ pub const Config = struct {
         result.deps = try std.mem.concat(arena, []const u8, &.{ task.deps, template.deps });
         const serial = [_][]const []const u8{ task.deps_serial, template.deps_serial };
         result.deps_serial = try std.mem.concat(arena, []const u8, &serial);
-        var env: std.ArrayList([2][]const u8) = .empty;
-        for (template.env) |pair| {
-            if (!hasKey(task.env, pair[0])) try env.append(arena, pair);
-        }
-        try env.appendSlice(arena, task.env);
-        result.env = env.items;
+        result.env = try joinPairs(arena, template.env, task.env);
         return result;
     }
 
@@ -481,6 +414,20 @@ fn takeRetries(task: *Task, template: *const TaskTemplate) void {
     task.max_backoff_ms = task.max_backoff_ms orelse template.max_backoff_ms;
     if (task.retry_on_codes.len == 0) task.retry_on_codes = template.retry_on_codes;
     if (task.retry_on_patterns.len == 0) task.retry_on_patterns = template.retry_on_patterns;
+}
+
+/// `pairs`, and before them those of `defaults` whose keys are not in them.
+pub fn joinPairs(
+    arena: std.mem.Allocator,
+    defaults: []const [2][]const u8,
+    pairs: []const [2][]const u8,
+) error{OutOfMemory}![]const [2][]const u8 {
+    var result: std.ArrayList([2][]const u8) = .empty;
+    for (defaults) |pair| {
+        if (!hasKey(pairs, pair[0])) try result.append(arena, pair);
+    }
+    try result.appendSlice(arena, pairs);
+    return result.items;
 }
 
 fn hasKey(pairs: []const [2][]const u8, key: []const u8) bool {

@@ -84,6 +84,14 @@ has all that is gone.
 - `zr init` writes names and texts with special characters in a way that zr can read. A `Makefile` or a
   `justfile` with variables in its commands became a file with the same table twice.
 - A `PATH` in the `env` of a task was ignored: the one of zr came after it.
+- `include` of a file in a folder below, such as `ci/tasks.toml`, ended every command with a crash. The
+  mixins, groups, concurrency groups and settings of an included file were lost, and a file could not use
+  the templates or mixins of another. Two files can include the same third one now, and an included file
+  that is not there is named.
+- Of two mixins that say the same, the earlier one counted, though the guide says the later one. Serial
+  dependencies and hooks of several mixins ran in the opposite order. The `template` of a mixin was never
+  applied, and what a mixin takes from a mixin of its own was lost, depending on the order in memory.
+- A member of a workspace could not use its templates, and had its mixins only if it has shared tasks.
 - The questions of `confirm`, `input_prompt` and `approval` were shown only after the answer, because zr
   kept what it writes until its end. `zr watch` showed nothing at all, not even an error in `zr.toml`, and
   `zr workflow` named its stages after the output of their tasks.
