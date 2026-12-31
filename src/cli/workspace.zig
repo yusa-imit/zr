@@ -478,12 +478,12 @@ pub fn cmdWorkspaceRun(
             .inherit_stdio = true,
             .dry_run = false,
         };
-        const task_names = [_][]const u8{task_name};
+        try common.showSoFar(w, ew);
         var result = scheduler.run(
             io,
             allocator,
             &member_config,
-            &task_names,
+            &.{task_name},
             sched_cfg,
         ) catch |err| {
             try color.printError(
@@ -650,12 +650,12 @@ pub fn cmdWorkspaceRunFiltered(
             .inherit_stdio = true,
             .dry_run = false,
         };
-        const task_names = [_][]const u8{task_name};
+        try common.showSoFar(w, ew);
         var result = scheduler.run(
             io,
             allocator,
             &member_config,
-            &task_names,
+            &.{task_name},
             sched_cfg,
         ) catch |err| {
             try color.printError(ew, use_color, "workspace: {s}: failed: {s}\n", .{ member_path, @errorName(err) });

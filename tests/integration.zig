@@ -95,6 +95,7 @@ comptime {
     _ = @import("uptodate_test.zig");
     _ = @import("validate_test.zig");
     _ = @import("vars_test.zig");
+    _ = @import("questions_test.zig");
     _ = @import("watch_test.zig");
     _ = @import("tags_test.zig");
     _ = @import("which_test.zig");
