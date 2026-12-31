@@ -278,7 +278,6 @@ test {
     _ = @import("cli/export.zig");
     _ = @import("cli/global_options.zig");
     _ = @import("cli/graph.zig");
-    _ = @import("cli/help.zig");
     _ = @import("cli/history.zig");
     _ = @import("cli/init.zig");
     _ = @import("cli/list.zig");

@@ -15,6 +15,7 @@ const explain = @import("explain.zig");
 const last_failures = @import("last_failures.zig");
 const run_answers = @import("run_answers.zig");
 const run_options = @import("run_options.zig");
+const Page = @import("../output/page.zig");
 const RunOptions = run_options.RunOptions;
 const run_tasks = @import("run_tasks.zig");
 const scheduler = @import("../exec/scheduler.zig");
@@ -359,8 +360,7 @@ pub fn findOne(
     try color.printError(ew, use_color, "{s}: Task '{s}' not found\n", .{ command, word });
     const all = try findAll(arena, config, "**");
     const has_any = try levenshtein.suggest(arena, ew, word, all, "");
-    const hint = "\n  Hint: Run 'zr list' to see available tasks\n";
-    try ew.writeAll(if (has_any) "\n" else hint);
+    if (!has_any) try ew.writeAll("\n  Hint: Run 'zr list' to see available tasks\n");
     return null;
 }
 
@@ -377,35 +377,19 @@ fn printHelp(
     w: *Io.Writer,
     ew: *Io.Writer,
 ) !u8 {
-    const name = options.target orelse {
+    const word = options.target orelse {
         try w.writeAll(HELP);
         return 0;
     };
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const use_color = options.use_color;
     var config = try common.loadConfig(io, gpa, options, ew) orelse return 1;
     defer config.deinit();
-    const task = config.tasks.get(name) orelse {
-        try color.printError(ew, options.use_color, "run: Unknown task '{s}'\n", .{name});
-        return 1;
-    };
-    try w.print("Usage: zr run {s} [PARAMS...]\n\n", .{name});
-    if (task.description) |description| try w.print("{s}\n\n", .{description.getShort()});
-    if (task.task_params.len == 0) {
-        try w.writeAll("(no declared params)\n");
-        return 0;
-    }
-    try color.printBold(w, options.use_color, "Params:\n", .{});
-    for (task.task_params) |param| {
-        try w.print("  {s}", .{param.name});
-        const has_type = param.type != .string;
-        if (has_type) try w.print(" ({t})", .{param.type});
-        if (param.default) |value| {
-            try w.print(" [default: {s}]", .{value});
-        } else {
-            try w.writeAll(" (required)");
-        }
-        if (param.description) |description| try w.print(" — {s}", .{description});
-        try w.writeByte('\n');
-    }
+    const name = try findOne(arena, &config, word, "run", use_color, ew) orelse return 1;
+    const page: Page = try .of(arena, config.tasks.getPtr(name).?);
+    try page.write(w, use_color);
     return 0;
 }
 

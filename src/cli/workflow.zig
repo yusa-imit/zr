@@ -104,8 +104,7 @@ fn explainMissing(
     try color.printError(ew, use_color, "workflow: '{s}' not found\n", .{name});
     const names = try stdx.sortedKeys(arena, &config.workflows);
     const has_any = try levenshtein.suggest(arena, ew, name, names, "");
-    const hint = "\n  Hint: Run 'zr list' to see available workflows\n";
-    try ew.writeAll(if (has_any) "\n" else hint);
+    if (!has_any) try ew.writeAll("\n  Hint: Run 'zr list' to see available workflows\n");
 }
 
 /// A run of all stages with the variables of one combination.

@@ -21,6 +21,7 @@ comptime {
     _ = @import("json_test.zig");
     _ = @import("choice_test.zig");
     _ = @import("failing_test.zig");
+    _ = @import("help_test.zig");
     _ = @import("hooks_test.zig");
     _ = @import("together_test.zig");
     _ = @import("init_test.zig");
@@ -50,8 +51,6 @@ comptime {
     _ = @import("members_ask_test.zig");
     _ = @import("project_folder_test.zig");
     _ = @import("file_patterns_test.zig");
-    _ = @import("task_documentation_test.zig");
-    _ = @import("task_documentation_parser_test.zig");
     _ = @import("upgrade_test.zig");
     _ = @import("uptodate_test.zig");
     _ = @import("validate_test.zig");

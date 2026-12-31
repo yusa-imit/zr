@@ -109,6 +109,9 @@ has all that is gone.
 - `zr show` and the JSON of `zr graph` have `env` as it stands in `zr.toml`, with `${NAME}` in it, and without
   what is only in `.env`. `zr env --task NAME` shows the values.
 - A task with a `matrix` no longer prints `Matrix task: NAME` after its variants.
+- `zr help TASK`, `zr run TASK --help` and `zr man TASK` tell the same about a task. They have the type and
+  the default value of each parameter now, the questions that the task asks, its other names, and all tasks
+  that run before it.
 - What is wrong with an alias is said as other mistakes in the file are: `zr.toml: tasks.b.aliases: …`.
 - `--fail-fast` names the tasks that it has left out, and `--retry-failed` runs them too. It leaves out
   those with `allow_failure`.
@@ -497,6 +500,9 @@ has all that is gone.
 - With a `.zr_history` of more than 10 MiB, `zr history` and `zr !!` stopped with `FileTooBig`, and `zr list` had
   no times. zr looks at the last 4 MiB of the file now.
 - When two runs ended at the same moment, one of them could be missing in the history.
+- `zr help`, `zr man` and `zr run TASK --help` found no task by its alias or by the start of its name, and did
+  not say which name was meant. They left out `deps_serial`, `deps_optional` and `deps_if`, and had the
+  `outputs` in another order each time.
 
 ## [1.114.0] - 2026-09-05
 

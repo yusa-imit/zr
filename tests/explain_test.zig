@@ -76,7 +76,6 @@ test "zr show" {
         \\  Did you mean?
         \\    dep
         \\
-        \\
         },
         .{ .args = &.{"show"}, .code = 1, .stderr =
         \\✗ show: missing task name
