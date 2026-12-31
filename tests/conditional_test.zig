@@ -192,7 +192,7 @@ test "an answer can bring in another task with a question" {
     try expectMarked(project.tmp.dir, &.{ "run", "a" }, "test\n", "a test");
     try expectMarked(project.tmp.dir, &.{ "run", "a" }, "prod\nfun\n", "b fun a prod");
     try expectMarked(project.tmp.dir, &.{ "run", "a" }, "prod\nwork\ny\n", "b work a prod");
-    try expectMarked(project.tmp.dir, &.{ "run", "a" }, "prod\nwork\nn\n", "a prod");
+    try expectMarked(project.tmp.dir, &.{ "run", "a" }, "prod\nwork\nn\n", "");
 }
 
 test "a wrong condition is refused before anything runs" {

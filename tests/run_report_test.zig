@@ -99,17 +99,16 @@ test "run report: why a task did not run" {
     const args = [_][]const u8{ "run", "all", "--non-interactive" };
     try project.expect(&args,
         \\kept
-        \\all
         \\- off (its condition is false)
         \\- over (its skip_if is true)
         \\- ask (left out)
         \\✓ made (Nms)
         \\✓ kept (Nms)
-        \\✓ all (Nms)
-        \\6 tasks  v 3 passed  - 3 skipped  (Nms)
+        \\- all (left out)
+        \\6 tasks  v 2 passed  - 4 skipped  (Nms)
         \\
     , NO_YES);
-    try project.expect(&.{ "run", "all", "--non-interactive", "--skip=off" },
+    try project.expect(&.{ "run", "all", "--non-interactive", "--skip=off,ask" },
         \\kept
         \\all
         \\- off (left out)
@@ -120,7 +119,7 @@ test "run report: why a task did not run" {
         \\✓ all (Nms)
         \\6 tasks  v 1 passed  - 5 skipped  (Nms)
         \\
-    , NO_YES);
+    , "");
     // One alone says it too.
     try project.expect(&.{ "run", "made" }, "- made (up to date)\n", "");
     try project.expect(&.{ "run", "made", "--quiet" }, "", "");

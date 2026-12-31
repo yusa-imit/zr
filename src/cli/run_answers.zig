@@ -36,6 +36,9 @@ pub const Group = struct {
 
 const Wanted = struct { name: []const u8, own: Pairs };
 
+/// Whether each task may run, as far as a yes goes.
+const Allowed = std.array_hash_map.String(bool);
+
 /// The options of a command with which someone answers beforehand.
 pub const flags = [_]command_options.Flag{
     .{ .name = "yes", .type = .bool },
@@ -56,6 +59,7 @@ pub fn takeFlags(
 ) !bool {
     options.yes = given.has("yes");
     options.non_interactive = given.has("non-interactive");
+    options.are_inputs_shared = true;
     const places = .{ .{ "--input", &options.inputs }, .{ "--param", &options.params } };
     inline for (places) |place| for (args, 0..) |arg, index| {
         const pair = std.mem.cutPrefix(u8, arg, place[0] ++ "=") orelse pair: {
@@ -159,12 +163,16 @@ const Collector = struct {
         const names = try self.arena.alloc([]const u8, all.items.len);
         for (names, all.items) |*name, wanted| name.* = wanted.name;
         var params = self.options.params.iterator();
-        while (params.next()) |param| try self.given.put(param.key_ptr.*, param.value_ptr.*);
-        try self.refuseUnknown(names, &self.given);
+        while (params.next()) |param| {
+            try self.refuseUnknown(names, "parameter", param.key_ptr.*);
+            try self.given.put(param.key_ptr.*, param.value_ptr.*);
+        }
+        var inputs = self.options.inputs.keyIterator();
+        while (inputs.next()) |name| {
+            if (!self.options.are_inputs_shared) try self.refuseUnknown(names, "input", name.*);
+        }
         for (all.items) |wanted| {
-            var own: Values = .init(self.arena);
-            for (wanted.own) |pair| try own.put(pair[0], pair[1]);
-            try self.refuseUnknown(&.{wanted.name}, &own);
+            for (wanted.own) |pair| try self.refuseUnknown(&.{wanted.name}, "parameter", pair[0]);
         }
         try self.takeWords(names);
         const tasks = try self.askQuestions(all.items);
@@ -204,17 +212,13 @@ const Collector = struct {
         return false;
     }
 
-    /// One of the tasks that may run or `[vars]` has to know each of the parameters `given`.
-    fn refuseUnknown(self: *Collector, names: Names, given: *const Values) !void {
+    /// One of the tasks that may run or `[vars]` has to know `name`, which stands for a `kind`.
+    fn refuseUnknown(self: *Collector, names: Names, kind: []const u8, name: []const u8) !void {
         const tasks =
             try task_graph.withDependencies(self.io, self.arena, self.config, names, null);
-        var keys = given.keyIterator();
-        while (keys.next()) |key| {
-            const name = key.*;
-            if (knows(tasks, name) or self.config.vars.contains(name)) continue;
-            const list = try std.mem.join(self.arena, ",", names);
-            try self.refuse("Unknown parameter '{s}' for task '{s}'", .{ name, list });
-        }
+        if (knows(tasks, name) or self.config.vars.contains(name)) return;
+        const list = try std.mem.join(self.arena, ",", names);
+        try self.refuse("Unknown {s} '{s}' for task '{s}'", .{ kind, name, list });
     }
 
     fn knows(tasks: Tasks, name: []const u8) bool {
@@ -362,9 +366,11 @@ const Collector = struct {
         }
         const default = question.default orelse "";
         const value = if (self.options.non_interactive) default else asked: {
-            try self.w.writeAll(question.prompt);
+            const prompt = std.mem.trimEnd(u8, question.prompt, ": ");
+            try self.w.writeAll(prompt);
             if (question.default) |text| try self.w.print(" [{s}]", .{text});
-            try self.w.writeAll(": ");
+            const is_whole = question.default == null and std.mem.endsWith(u8, prompt, "?");
+            try self.w.writeAll(if (is_whole) " " else ": ");
             const buffer = try self.arena.create([common.ANSWER_BYTES_MAX]u8);
             const text = try common.readAnswer(self.io, self.w, buffer);
             break :asked if (text.len > 0) text else default;
@@ -387,27 +393,46 @@ const Collector = struct {
         if (question.choices.len == 0) return;
         for (question.choices) |choice| if (std.mem.eql(u8, value, choice)) return;
         const choices = try std.mem.join(self.arena, " ", question.choices);
-        const text = "Input '{s}': invalid choice '{s}'\n" ++
+        const text = "Input '{s}': invalid choice '{s}'\n\n" ++
             "  Valid choices: {s}\n  Hint: Use --input {s}=<choice>";
         try self.refuse(text, .{ name, value, choices, name });
     }
 
-    /// Asks for a yes for each task that needs one, and returns those that get none.
+    /// Asks for a yes for each task that needs one. Returns those that get none, and the ones that
+    /// need them.
     fn askForYes(self: *Collector, steps: []const scheduler.Step) !Names {
-        if (self.options.yes) return &.{};
-        var seen: std.StringHashMap(void) = .init(self.arena);
-        var refused: std.ArrayList([]const u8) = .empty;
-        for (steps) |step| for (try self.withDependencies(step.names, step.params.?)) |task| {
-            if ((try seen.getOrPut(task.name)).found_existing or self.isSkipped(task)) continue;
-            if (!try self.needsYes(task, step.params.?)) continue;
-            if (self.options.is_dry or !try self.isAllowed(task)) {
-                try refused.append(self.arena, task.name);
-            }
+        if (self.options.yes or self.options.is_dry) return &.{};
+        var allowed: Allowed = .empty;
+        for (steps) |step| for (step.names) |name| {
+            _ = try self.isAllowed(name, step.params.?, &allowed);
         };
+        var refused: std.ArrayList([]const u8) = .empty;
+        for (allowed.keys(), allowed.values()) |name, is_allowed| {
+            if (!is_allowed) try refused.append(self.arena, name);
+        }
         return refused.items;
     }
 
-    fn isAllowed(self: *Collector, task: *const types.Task) !bool {
+    /// Whether the task called `name` may run. What it needs is asked for first, and no task twice.
+    fn isAllowed(self: *Collector, name: []const u8, params: *const Values, all: *Allowed) !bool {
+        const task = self.config.tasks.getPtr(name) orelse return true;
+        // While its own answer is open, it is no reason against one that it needs.
+        const place = try all.getOrPutValue(self.arena, task.name, true);
+        if (place.found_existing) return place.value_ptr.*;
+        const facts: expr.Facts = .{ .values = .{ .params = params }, .root = self.root() };
+        const needed = if (self.options.only)
+            &.{}
+        else
+            try task_graph.dependencies(self.io, self.arena, self.config, task, facts);
+        var is_allowed = true;
+        for (needed) |other| is_allowed = try self.isAllowed(other, params, all) and is_allowed;
+        if (self.isSkipped(task)) return true;
+        if (is_allowed and try self.needsYes(task, params)) is_allowed = try self.getsYes(task);
+        all.getPtr(task.name).?.* = is_allowed;
+        return is_allowed;
+    }
+
+    fn getsYes(self: *Collector, task: *const types.Task) !bool {
         if (self.options.non_interactive) {
             const text = "{s}: '{s}' is left out, because it needs a yes\n\n  Hint: --yes\n";
             const names = .{ self.command, task.name };

@@ -35,6 +35,8 @@ pub const RunOptions = struct {
     params: Pairs = .empty,
     /// The answers to the questions of the tasks.
     inputs: Pairs = .empty,
+    /// Whether some of `inputs` may be for other tasks, which run before or after these.
+    are_inputs_shared: bool = false,
     env: Pairs = .empty,
     env_files: List = .empty,
 

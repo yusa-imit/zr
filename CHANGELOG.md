@@ -102,6 +102,10 @@ has all that is gone.
 - **`zr workflow`, `zr workspace run`, `zr affected` and `zr repo run` ran a task with `confirm` without
   asking.** Every version from 1.90.0 to 1.114.0 does. They ask now, also for `input_prompt`, before the
   stage or the task in a folder starts.
+- **Without a yes for a task, `zr run` still ran the tasks that need it.** For `deploy`, which needs
+  `migrate`, a "no" to `migrate` left out only `migrate`. Now `deploy` is left out too, and doesn't ask.
+  The questions come in the order in which the tasks run.
+- `zr run --input NAME=VALUE` said nothing about a name that no question has, and went on with the default.
 - **`params` of a task in a stage of a workflow went to the other tasks of that stage too**, so of two
   tasks with a different `target` both got the last one. 1.113.1 and 1.114.0 do that. Each task has its own
   now, and the defaults of its parameters, which were not filled in.
