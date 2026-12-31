@@ -4,7 +4,7 @@
 //!
 //! Contract: writes the document to `w`; an unknown task name writes a hint to `ew` and returns
 //! `error.TaskNotFound`. `cmdHelp` ignores its color flag. Neither function stores the config
-//! or retains an allocation; `cmdMan` allocates only inside `formatManPage`.
+//! or retains an allocation.
 
 const std = @import("std");
 const sailor = @import("sailor");
@@ -50,7 +50,7 @@ pub fn run(
     const task_name = given.word(0).?;
     const result = switch (command) {
         .help => cmdHelp(&config, task_name, use_color, w, ew),
-        .man => cmdMan(io, allocator, &config, task_name, w, ew),
+        .man => cmdMan(&config, task_name, w, ew),
     };
     result catch |err| switch (err) {
         // It has said so.
@@ -163,21 +163,17 @@ pub fn cmdHelp(
 }
 
 pub fn cmdMan(
-    io: std.Io,
-    allocator: std.mem.Allocator,
     config: *const Config,
     task_name: []const u8,
     w: anytype,
     ew: anytype,
 ) !void {
     // Find the task
-    const task = config.tasks.get(task_name) orelse {
+    const task = config.tasks.getPtr(task_name) orelse {
         try ew.print("✗ [Help]: task '{s}' not found\n\n  Hint: Run 'zr list' to see available tasks\n", .{task_name});
         return error.TaskNotFound;
     };
-
-    // Generate man page
-    try man_gen.formatManPage(io, allocator, task, w);
+    try man_gen.writePage(w, task);
 }
 
 // Integration tests for help.zig exist in tests/task_documentation_test.zig
@@ -201,7 +197,6 @@ test "cmdHelp returns error for non-existent task" {
 }
 
 test "cmdMan returns error for non-existent task" {
-    const io = std.testing.io;
     const allocator = std.testing.allocator;
     var config = Config.init(allocator);
     defer config.deinit();
@@ -211,7 +206,7 @@ test "cmdMan returns error for non-existent task" {
     var err_buf: std.Io.Writer.Allocating = .init(allocator);
     defer err_buf.deinit();
 
-    const result = cmdMan(io, allocator, &config, "nonexistent", &buf.writer, &err_buf.writer);
+    const result = cmdMan(&config, "nonexistent", &buf.writer, &err_buf.writer);
     try std.testing.expectError(error.TaskNotFound, result);
 
     const err_output = err_buf.written();
