@@ -16,6 +16,7 @@ const Config = types.Config;
 pub const Diagnostics = sigil.core.Diagnostics;
 
 const Text = []const u8;
+const Item = file.Named(file.Task).Item;
 
 /// What a command for a variable may print.
 const output_size_max = 64 * 1024;
@@ -23,29 +24,76 @@ const output_size_max = 64 * 1024;
 const options: sigil.toml.ParseOptions = .{ .depth_max = 32, .bytes_max = 16 << 20 };
 
 pub const Error = sigil.toml.ParseError || error{
+    CircularMixin,
     DuplicateTask,
     MissingTemplateParameter,
     TemplateNotFound,
+    UndefinedMixin,
     VarCommandFailed,
 };
 
-/// The configuration in `text`. `problem` is set on an error, but for `OutOfMemory`.
-pub fn parse(io: std.Io, gpa: Allocator, text: Text, problem: *Diagnostics) Error!Config {
-    var tree: sigil.core.ValueTree = undefined; // `init` sets it.
-    tree.init(gpa);
-    defer tree.deinit();
-    const document = try sigil.toml.parse(file.Document, gpa, &tree, text, options, problem);
+/// What stands in one file.
+pub const Source = struct {
+    tree: sigil.core.ValueTree,
+    /// Its memory is in `tree`.
+    file: *const file.File,
+    /// The name to show beside the tasks of an included file.
+    name: ?Text = null,
+
+    /// Reads `text`. `problem` is set on an error, but for `OutOfMemory`.
+    pub fn init(
+        self: *Source,
+        gpa: Allocator,
+        text: Text,
+        problem: *Diagnostics,
+    ) sigil.toml.ParseError!void {
+        self.* = .{ .tree = undefined, .file = undefined }; // Both are set below.
+        self.tree.init(gpa);
+        errdefer self.tree.deinit();
+        const document =
+            try sigil.toml.parse(file.Document, gpa, &self.tree, text, options, problem);
+        const table = try self.tree.arena.allocator().create(file.File);
+        table.* = document.table;
+        self.file = table;
+    }
+
+    pub fn deinit(self: *Source) void {
+        self.tree.deinit();
+    }
+};
+
+/// The configuration in `own`: a file and those that it includes. Where several say something of
+/// the same name, the first counts. `workspace` are the files of the workspace that the first is
+/// in. Its shared tasks, mixins and templates are there too. `problem` is set on an error, but for
+/// `OutOfMemory`.
+pub fn build(
+    io: std.Io,
+    gpa: Allocator,
+    own: []const *Source,
+    workspace: []const *Source,
+    problem: *Diagnostics,
+) Error!Config {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
     var config: Config = .init(gpa);
     errdefer config.deinit();
     const builder: Builder = .{
         .io = io,
         .gpa = gpa,
-        .arena = tree.arena.allocator(),
+        .arena = arena.allocator(),
         .config = &config,
         .problem = problem,
     };
-    try builder.build(&document.table);
+    try builder.build(own, workspace);
     return config;
+}
+
+/// The configuration in `text`. `problem` is set on an error, but for `OutOfMemory`.
+pub fn parse(io: std.Io, gpa: Allocator, text: Text, problem: *Diagnostics) Error!Config {
+    var source: Source = undefined; // `init` sets it.
+    try source.init(gpa, text, problem);
+    defer source.deinit();
+    return build(io, gpa, &.{&source}, &.{}, problem);
 }
 
 /// `parse`, where the error is enough.
@@ -62,21 +110,58 @@ const Builder = struct {
     config: *Config,
     problem: *Diagnostics,
 
-    fn build(self: Builder, source: *const file.File) Error!void {
+    fn build(self: Builder, own: []const *Source, workspace: []const *Source) Error!void {
         const config = self.config;
-        config.load_dotenv = source.load_dotenv;
-        config.cache = try owned.copy(self.gpa, source.cache.table);
-        config.settings = try owned.copy(self.gpa, source.settings);
-        // 0 stands for no choice.
-        if (config.settings.jobs == 0) config.settings.jobs = null;
-        if (config.settings.default_timeout == 0) config.settings.default_timeout = null;
-        const imports = [_][]const Text{ source.include, source.imports.files };
+        const first = own[0].file;
+        config.load_dotenv = first.load_dotenv;
+        config.cache = try owned.copy(self.gpa, first.cache.table);
+        const imports = [_][]const Text{ first.include, first.imports.files };
         config.imports = try owned.copy(self.gpa, try std.mem.concat(self.arena, Text, &imports));
+        try self.addSettings(own);
+        for (own) |source| try self.addShared(source.file);
+        for (own) |source| try self.addParts(source.file);
+        for (workspace) |source| try self.addParts(source.file);
 
+        // Groups first, because the tasks take from them.
+        var groups: Names = .init(self.arena);
+        for (own) |source| try self.addGroups(source.file.tasks.items, &groups);
+        var tasks: Names = .init(self.arena);
+        for (own) |source| {
+            try self.addTasks(source.file.tasks.items, .{ .file = source.name }, &tasks);
+        }
+        for (workspace) |source| {
+            const table = source.file.workspace orelse continue;
+            try self.addTasks(table.shared_tasks.items, .workspace, &tasks);
+        }
+        for (own) |source| {
+            if (config.workspace != null) break;
+            if (source.file.workspace) |*table| try self.addWorkspace(table);
+        }
+    }
+
+    /// The settings of zr itself. Of each, the first that a file has counts.
+    fn addSettings(self: Builder, own: []const *Source) Error!void {
+        var settings: types.ProjectSettings = .{};
+        for (own) |source| {
+            inline for (@typeInfo(types.ProjectSettings).@"struct".field_names) |name| {
+                const value = &@field(settings, name);
+                value.* = value.* orelse @field(source.file.settings, name);
+            }
+        }
+        // 0 stands for no choice.
+        if (settings.jobs == 0) settings.jobs = null;
+        if (settings.default_timeout == 0) settings.default_timeout = null;
+        self.config.settings = try owned.copy(self.gpa, settings);
+    }
+
+    /// What a file says beside its tasks, where no file before it has said it.
+    fn addShared(self: Builder, source: *const file.File) Error!void {
+        const config = self.config;
         for (source.vars.keys(), source.vars.values()) |name, variable| {
-            try self.addVar(name, variable);
+            if (!config.vars.contains(name)) try self.addVar(name, variable);
         }
         for (source.concurrency_groups.keys(), source.concurrency_groups.values()) |name, group| {
+            if (config.concurrency_groups.contains(name)) continue;
             const limit = group.max_workers;
             try config.put("concurrency_groups", types.ConcurrencyGroup{
                 .name = name,
@@ -84,21 +169,26 @@ const Builder = struct {
             });
         }
         for (source.profiles.keys(), source.profiles.values()) |name, *profile| {
+            if (config.profiles.contains(name)) continue;
             try config.put("profiles", try self.profileOf(name, profile));
         }
         for (source.workflows.keys(), source.workflows.values()) |name, *workflow| {
+            if (config.workflows.contains(name)) continue;
             try config.put("workflows", try self.workflowOf(name, workflow));
         }
+    }
+
+    /// What tasks are made of, where no file before has it.
+    fn addParts(self: Builder, source: *const file.File) Error!void {
+        const config = self.config;
         for (source.mixins.keys(), source.mixins.values()) |name, *mixin| {
+            if (config.mixins.contains(name)) continue;
             try config.put("mixins", try self.mixinOf(name, mixin));
         }
-        // Before the tasks, which take from them.
         for (source.templates.keys(), source.templates.values()) |name, *template| {
+            if (config.templates.contains(name)) continue;
             try config.put("templates", templateOf(name, &template.table));
         }
-        for (source.tasks.items) |*item| try self.addTask(item.name, &item.table);
-        if (source.workspace) |*workspace| try self.addWorkspace(workspace);
-        try config.applyGroupDefaults();
     }
 
     fn fail(self: Builder, err: anytype, comptime format: Text, args: anytype) @TypeOf(err) {
@@ -244,21 +334,51 @@ const Builder = struct {
         return result;
     }
 
-    fn addTask(self: Builder, name: Text, source: *const file.Task) Error!void {
-        if (isGroup(name, source)) return self.config.put("group_configs", types.GroupConfig{
-            .name = name,
-            .env = source.env.items,
-            .cwd = source.cwd,
-            .timeout_ms = msOf(source.timeout, source.timeout_ms),
-        });
-        for (try self.tasksOf(name, source)) |task| {
-            self.config.putTask(task) catch |err| switch (err) {
-                error.OutOfMemory => |e| return e,
-                error.DuplicateTask => |e| return self.fail(e, "tasks: two are called \"{s}\"", .{
-                    task.name,
-                }),
-            };
+    /// The names of tasks and groups that a file has said something of.
+    const Names = std.StringHashMap(void);
+
+    /// The tables that only hold something for the tasks below them.
+    fn addGroups(self: Builder, tasks: []const Item, names: *Names) Error!void {
+        for (tasks) |*item| {
+            const source = &item.table;
+            if (names.contains(item.name) or !isGroup(item.name, source)) continue;
+            try self.config.put("group_configs", types.GroupConfig{
+                .name = item.name,
+                .env = source.env.items,
+                .cwd = source.cwd,
+                .timeout_ms = msOf(source.timeout, source.timeout_ms),
+            });
         }
+        for (tasks) |*item| try names.put(item.name, {});
+    }
+
+    /// The tasks of a file, but for those that a file before it has. `origin` says where they are
+    /// from, for who lists them.
+    fn addTasks(
+        self: Builder,
+        tasks: []const Item,
+        origin: union(enum) { file: ?Text, workspace },
+        names: *Names,
+    ) Error!void {
+        for (tasks) |*item| {
+            if (names.contains(item.name) or isGroup(item.name, &item.table)) continue;
+            for (try self.tasksOf(item.name, &item.table)) |variant| {
+                var task = variant;
+                switch (origin) {
+                    .file => |name| task.source_file = name,
+                    .workspace => task.inherited = true,
+                }
+                self.config.putTask(task) catch |err| switch (err) {
+                    error.OutOfMemory => |e| return e,
+                    error.DuplicateTask => |e| return self.fail(
+                        e,
+                        "tasks: two are called \"{s}\"",
+                        .{task.name},
+                    ),
+                };
+            }
+        }
+        for (tasks) |*item| try names.put(item.name, {});
     }
 
     fn addWorkspace(self: Builder, source: *const file.Workspace) Error!void {
@@ -282,24 +402,106 @@ const Builder = struct {
         }
     }
 
-    /// The tasks that one in the file stands for, with what its template has.
+    /// The tasks that one in the file stands for. What it does not say itself, its mixins say, or
+    /// else its template, or else its group.
     fn tasksOf(self: Builder, name: Text, source: *const file.Task) Error![]const types.Task {
-        const template = source.template orelse "";
-        const task = self.config.withTemplate(self.arena, try self.taskOf(name, source)) catch |err|
-            switch (err) {
-                error.OutOfMemory => |e| return e,
-                error.TemplateNotFound => |e| return self.fail(
-                    e,
-                    "tasks.{s}: there is no template \"{s}\"",
-                    .{ name, template },
-                ),
-                error.MissingTemplateParameter => |e| return self.fail(
-                    e,
-                    "tasks.{s}: a parameter of the template \"{s}\" has no value",
-                    .{ name, template },
-                ),
-            };
+        var task = try self.taskOf(name, source);
+        try self.takeMixins(&task);
+        const template = task.template orelse "";
+        task = self.config.withTemplate(self.arena, task) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            error.TemplateNotFound => |e| return self.fail(
+                e,
+                "tasks.{s}: there is no template \"{s}\"",
+                .{ name, template },
+            ),
+            error.MissingTemplateParameter => |e| return self.fail(
+                e,
+                "tasks.{s}: a parameter of the template \"{s}\" has no value",
+                .{ name, template },
+            ),
+        };
+        try self.takeGroup(&task);
         return matrix.variants(self.arena, task, &source.matrix);
+    }
+
+    fn takeGroup(self: Builder, task: *types.Task) Error!void {
+        const end = std.mem.findScalar(u8, task.name, '.') orelse return;
+        const group = self.config.group_configs.get(task.name[0..end]) orelse return;
+        task.env = try types.joinPairs(self.arena, group.env, task.env);
+        task.cwd = task.cwd orelse group.cwd;
+        task.timeout_ms = task.timeout_ms orelse group.timeout_ms;
+    }
+
+    /// Of two mixins that say the same, the later one counts. The lists of all are put together, in
+    /// the order of the mixins and with that of the task at the end.
+    fn takeMixins(self: Builder, task: *types.Task) Error!void {
+        var mixins: std.ArrayList(*const types.Mixin) = .empty;
+        try self.collectMixins(task.name, task.mixins, null, &mixins);
+        if (mixins.items.len == 0) return;
+
+        var index = mixins.items.len;
+        while (index > 0) {
+            index -= 1;
+            const mixin = mixins.items[index];
+            if (task.cmd.len == 0) task.cmd = mixin.cmd orelse "";
+            if (task.description == null) {
+                if (mixin.description) |text| task.description = .{ .string = text };
+            }
+            task.env = try types.joinPairs(self.arena, mixin.env, task.env);
+            if (task.retry_max == 0) task.retry_max = mixin.retry_max;
+            if (task.retry_delay_ms == 0) task.retry_delay_ms = mixin.retry_delay_ms;
+            task.retry_jitter = task.retry_jitter or mixin.retry_jitter;
+            inline for (.{
+                "cwd",                      "timeout_ms",     "template",
+                "retry_backoff_multiplier", "max_backoff_ms",
+            }) |name| {
+                @field(task, name) = @field(task, name) orelse @field(mixin, name);
+            }
+        }
+        inline for (.{
+            "deps", "deps_serial", "deps_optional", "deps_if", "hooks", "tags",
+        }) |name| {
+            const list = &@field(task, name);
+            var all: std.ArrayList(std.meta.Child(@TypeOf(list.*))) = .empty;
+            for (mixins.items) |mixin| try all.appendSlice(self.arena, @field(mixin, name));
+            try all.appendSlice(self.arena, list.*);
+            list.* = all.items;
+        }
+        task.tags = try unique(self.arena, task.tags);
+        task.deps = try unique(self.arena, task.deps);
+    }
+
+    /// A mixin on the way to one that is looked at.
+    const Step = struct { name: Text, before: ?*const Step };
+
+    /// Adds the mixins called `names` to `mixins`, each once and after the ones that it has itself.
+    fn collectMixins(
+        self: Builder,
+        task: Text,
+        names: []const Text,
+        before: ?*const Step,
+        mixins: *std.ArrayList(*const types.Mixin),
+    ) Error!void {
+        for (names) |name| {
+            const mixin = self.config.mixins.getPtr(name) orelse return self.fail(
+                error.UndefinedMixin,
+                "tasks.{s}: there is no mixin \"{s}\"",
+                .{ task, name },
+            );
+            if (std.mem.findScalar(*const types.Mixin, mixins.items, mixin) != null) continue;
+            var step = before;
+            while (step) |at| : (step = at.before) {
+                if (std.mem.eql(u8, at.name, name)) return self.fail(
+                    error.CircularMixin,
+                    "tasks.{s}: the mixin \"{s}\" is in a cycle",
+                    .{ task, name },
+                );
+            }
+            const here: Step = .{ .name = name, .before = before };
+            try self.collectMixins(task, mixin.mixins, &here, mixins);
+            try mixins.append(self.arena, mixin);
+        }
     }
 
     fn taskOf(self: Builder, name: Text, task: *const file.Task) Error!types.Task {
@@ -398,6 +600,17 @@ const Builder = struct {
         result.input_prompts = prompts;
     }
 };
+
+/// `texts` without those that are there before.
+fn unique(arena: Allocator, texts: []const Text) error{OutOfMemory}![]const Text {
+    var result: std.ArrayList(Text) = try .initCapacity(arena, texts.len);
+    for (texts) |text| {
+        for (result.items) |known| {
+            if (std.mem.eql(u8, known, text)) break;
+        } else result.appendAssumeCapacity(text);
+    }
+    return result.items;
+}
 
 /// Whether a table says something for the tasks below it, `[tasks.NAME.*]`, and is no task itself.
 fn isGroup(name: Text, task: *const file.Task) bool {

@@ -1,7 +1,9 @@
+//! Reads a zr.toml with the files that it includes and the workspace above it, and makes the
+//! configuration that the commands work with.
+
 const std = @import("std");
 const owned = @import("owned.zig");
 const fs_util = @import("../util/fs_util.zig");
-const stdx = @import("../stdx.zig");
 pub const types = @import("types.zig");
 pub const Config = types.Config;
 pub const Task = types.Task;
@@ -16,759 +18,151 @@ pub const TaskHook = types.TaskHook;
 pub const HookPoint = types.HookPoint;
 pub const HookFailureStrategy = types.HookFailureStrategy;
 pub const parseDurationMs = types.parseDurationMs;
-const parser_mod = @import("parser.zig");
-pub const parseToml = parser_mod.parseToml;
+const parser = @import("parser.zig");
+pub const parseToml = parser.parseToml;
 
-pub fn loadFromFile(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !Config {
-    var visited_files = std.StringHashMap(void).init(allocator);
-    defer {
-        var it = visited_files.keyIterator();
-        while (it.next()) |key| allocator.free(key.*);
-        visited_files.deinit();
-    }
+const file_size_max = 1024 * 1024;
 
-    return loadFromFileInternal(io, allocator, path, &visited_files);
-}
+/// The configuration in the file at `path` and in those that it includes, with what the workspace
+/// above it shares. Logs what is wrong with a file, and where.
+pub fn loadFromFile(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !Config {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
 
-/// Find parent workspace config and apply shared tasks, mixins, and templates (v1.114.0, v1.115.0).
-/// Walks up the directory tree from `config_dir` looking for a parent zr.toml
-/// with a [workspace] section. If found, inherits shared tasks, mixins, and templates.
-/// A missing, unreadable or non-workspace parent is not an error (the member simply inherits
-/// nothing); running out of memory is, because it would leave the inheritance half applied.
-fn findAndApplyParentWorkspace(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    member_config: *Config,
-    config_path: []const u8,
-) error{OutOfMemory}!void {
-    const config_dir = std.fs.path.dirname(config_path) orelse return;
+    var own: Reader = .{ .io = io, .gpa = gpa, .arena = arena.allocator() };
+    defer own.deinit();
+    const place = try fs_util.realpathAlloc(io, std.Io.Dir.cwd(), arena.allocator(), path);
+    try own.read(path, place, null, null);
 
-    var current = try allocator.dupe(u8, config_dir);
-    defer allocator.free(current);
+    var above: Reader = .{ .io = io, .gpa = gpa, .arena = arena.allocator() };
+    defer above.deinit();
+    const is_member = for (own.sources.items) |source| {
+        if (source.file.workspace != null) break false;
+    } else true;
+    if (is_member) try above.readWorkspaceAbove(place);
 
-    // Walk up directories. Each pass strictly shortens `current`, so the walk ends within
-    // `config_dir.len` passes; the `for` bound makes that limit explicit.
-    for (0..config_dir.len + 1) |_| {
-        const parent = std.fs.path.dirname(current) orelse break;
-        if (std.mem.eql(u8, parent, current)) break; // Reached root
-
-        const parent_owned = try allocator.dupe(u8, parent);
-        allocator.free(current);
-        current = parent_owned;
-
-        const parent_config_path = try std.fs.path.join(
-            allocator,
-            &[_][]const u8{ current, "zr.toml" },
-        );
-        defer allocator.free(parent_config_path);
-
-        // Check if zr.toml exists in parent
-        std.Io.Dir.cwd().access(io, parent_config_path, .{}) catch continue;
-
-        // Try to load parent config
-        var parent_config = loadFromFile(
-            io,
-            allocator,
-            parent_config_path,
-        ) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            else => continue,
-        };
-        defer parent_config.deinit();
-
-        // Only use it if it has a workspace section with shared tasks
-        if (parent_config.workspace == null) continue;
-        if (parent_config.workspace.?.shared_tasks.count() == 0) break; // Workspace root found but no shared tasks
-
-        // Apply shared tasks
-        try inheritWorkspaceSharedTasks(allocator, member_config, &parent_config);
-        // Apply workspace mixins and templates (v1.115.0)
-        try inheritWorkspaceMixinsAndTemplates(allocator, member_config, &parent_config);
-        break; // Only apply from immediate workspace root
-    }
-}
-
-/// The configuration in the text of a file. Logs what is wrong with it, and where.
-fn parseFile(io: std.Io, gpa: std.mem.Allocator, path: []const u8, text: []const u8) !Config {
-    var problem: parser_mod.Diagnostics = undefined;
-    return parser_mod.parse(io, gpa, text, &problem) catch |err| switch (err) {
-        error.OutOfMemory => |e| return e,
-        else => {
-            if (problem.line > 0) {
-                std.log.err("{s}:{f}", .{ path, problem });
-            } else std.log.err("{s}: {s}", .{ path, problem.message() });
-            return err;
-        },
-    };
-}
-
-fn loadFromFileInternal(io: std.Io, allocator: std.mem.Allocator, path: []const u8, visited: *std.StringHashMap(void)) !Config {
-    // Get absolute path for cycle detection
-    const abs_path = try fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, path);
-    defer allocator.free(abs_path);
-
-    // Check for circular imports
-    if (visited.contains(abs_path)) {
-        return error.CircularImport;
-    }
-    try visited.put(try allocator.dupe(u8, abs_path), {});
-
-    const file = try std.Io.Dir.cwd().openFile(io, path, .{});
-    defer file.close(io);
-
-    const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024);
-    defer allocator.free(content);
-
-    var config = try parseFile(io, allocator, path, content);
+    var problem: parser.Diagnostics = undefined;
+    const files = own.sources.items;
+    var config = parser.build(io, gpa, files, above.sources.items, &problem) catch |err|
+        return logged(err, path, &problem);
     errdefer config.deinit();
 
-    // Process imports first (imported configs are merged before main config)
-    if (config.imports.len > 0) {
-        var import_error: ?anyerror = null;
-        var loaded_imports = std.ArrayList(Config).empty;
-        defer {
-            for (loaded_imports.items) |*cfg| cfg.deinit();
-            loaded_imports.deinit(allocator);
-        }
-
-        // Get directory of main config file for resolving relative paths
-        const main_dir = std.fs.path.dirname(path) orelse ".";
-
-        // Load each imported file
-        for (config.imports) |import_rel_path| {
-            // Absolute import paths are used as-is; relative paths are resolved
-            // from the main config's directory. std.fs.path.join does not
-            // special-case an absolute second component, so joining an
-            // already-absolute import path with main_dir would silently
-            // produce a bogus, nonexistent double path.
-            const import_path = if (std.fs.path.isAbsolute(import_rel_path))
-                try allocator.dupe(u8, import_rel_path)
-            else
-                try std.fs.path.join(allocator, &[_][]const u8{ main_dir, import_rel_path });
-            defer allocator.free(import_path);
-
-            // Load imported config recursively
-            if (loadFromFileInternal(io, allocator, import_path, visited)) |imported_config| {
-                try loaded_imports.append(allocator, imported_config);
-            } else |err| {
-                import_error = err;
-                break;
-            }
-        }
-
-        if (import_error) |err| {
-            return err;
-        }
-
-        // Merge all loaded imports into main config (main config takes precedence)
-        for (loaded_imports.items, 0..) |*imported_config, idx| {
-            // Set source_file on tasks directly from this imported file (not from nested includes)
-            const import_rel_path = config.imports[idx];
-            const basename = std.fs.path.basename(import_rel_path);
-            var task_it = imported_config.tasks.iterator();
-            while (task_it.next()) |task_entry| {
-                if (task_entry.value_ptr.source_file == null) {
-                    task_entry.value_ptr.source_file = try allocator.dupe(u8, basename);
-                }
-            }
-            try mergeConfigs(allocator, &config, imported_config);
-        }
-    }
-
-    // Record explicit env count for each task before auto-dotenv merge (v1.114.0)
-    {
-        var count_it = config.tasks.valueIterator();
-        while (count_it.next()) |task| {
-            task.env_explicit_count = task.env.len;
-        }
-    }
-
-    // Auto-load .env file if enabled (v1.55.0)
-    if (config.load_dotenv) {
-        try loadDotenvIntoConfig(io, allocator, &config);
-    }
-
-    // Apply variable substitution to all task fields (v1.55.0)
-    try applyVariableSubstitution(allocator, &config);
-
-    // Inherit workspace shared tasks, mixins, and templates from parent workspace root (v1.114.0, v1.115.0)
-    // Call this BEFORE resolveMixins so that workspace mixins are available when resolving task mixins
-    if (config.workspace == null) {
-        try findAndApplyParentWorkspace(io, allocator, &config, abs_path);
-    }
-
-    // Resolve task mixins (v1.67.0) — apply mixin fields to tasks
-    try resolveMixins(allocator, &config);
-
-    // Validate task aliases (v1.72.0) — detect conflicts
-    try validateTaskAliases(allocator, &config);
-
+    var tasks = config.tasks.valueIterator();
+    while (tasks.next()) |task| task.env_explicit_count = task.env.len;
+    if (config.load_dotenv) try loadDotenvIntoConfig(io, gpa, &config);
+    try applyVariableSubstitution(gpa, &config);
+    try validateTaskAliases(gpa, &config);
     return config;
 }
 
-/// Apply task mixins - compose mixin fields into tasks (v1.67.0).
-/// Resolves nested mixins with DAG cycle detection.
-/// Call this after parseToml(), before inheritWorkspaceSharedTasks().
-pub fn resolveMixins(allocator: std.mem.Allocator, config: *Config) !void {
-    // First pass: resolve nested mixins within each mixin (v1.115.0)
-    // This ensures that when we apply a mixin to a task, all nested mixin fields are already included
-    try resolveNestedMixins(allocator, config);
+/// Logs what is wrong with the file at `path`, and returns `err`.
+fn logged(err: parser.Error, path: []const u8, problem: *const parser.Diagnostics) parser.Error {
+    switch (err) {
+        error.OutOfMemory => {},
+        else => if (problem.line > 0) {
+            std.log.err("{s}:{f}", .{ path, problem.* });
+        } else std.log.err("{s}: {s}", .{ path, problem.message() }),
+    }
+    return err;
+}
 
-    // Second pass: apply resolved mixins to tasks
-    var task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        const task_name = entry.key_ptr.*;
-        const task = entry.value_ptr;
+/// Reads a file and those that it includes.
+const Reader = struct {
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    /// For the sources and the paths.
+    arena: std.mem.Allocator,
+    /// Each file once, before those that it includes. The one that counts more is first.
+    sources: std.ArrayList(*parser.Source) = .empty,
+    /// The absolute paths of `sources`.
+    places: std.StringHashMapUnmanaged(void) = .empty,
 
-        if (task.mixins.len == 0) continue;
+    /// A file that is being read, and the one that includes it.
+    const Step = struct { place: []const u8, by: ?*const Step };
 
-        // Resolve mixins left-to-right
-        for (task.mixins) |mixin_name| {
-            // Validate mixin exists
-            var mixin_it = config.mixins.iterator();
-            var found_mixin: ?*types.Mixin = null;
-            while (mixin_it.next()) |mentry| {
-                if (std.mem.eql(u8, mentry.key_ptr.*, mixin_name)) {
-                    found_mixin = mentry.value_ptr;
-                    break;
+    fn deinit(self: *Reader) void {
+        for (self.sources.items) |source| source.deinit();
+    }
+
+    /// Reads the file at `path`. `place` is its absolute path, and `name` what to call it beside
+    /// its tasks.
+    fn read(
+        self: *Reader,
+        path: []const u8,
+        place: []const u8,
+        name: ?[]const u8,
+        by: ?*const Step,
+    ) !void {
+        var step = by;
+        while (step) |at| : (step = at.by) {
+            if (std.mem.eql(u8, at.place, place)) return error.CircularImport;
+        }
+        // Two files may include the same one.
+        if (self.places.contains(place)) return;
+        try self.places.put(self.arena, place, {});
+
+        const file = try std.Io.Dir.cwd().openFile(self.io, path, .{});
+        defer file.close(self.io);
+        const text = try fs_util.readToEndAlloc(self.io, file, self.arena, file_size_max);
+        const source = try self.arena.create(parser.Source);
+        try self.sources.ensureUnusedCapacity(self.arena, 1);
+        var problem: parser.Diagnostics = undefined;
+        source.init(self.gpa, text, &problem) catch |err| return logged(err, path, &problem);
+        source.name = name;
+        self.sources.appendAssumeCapacity(source);
+
+        const here: Step = .{ .place = place, .by = by };
+        for ([_][]const []const u8{ source.file.include, source.file.imports.files }) |includes| {
+            for (includes) |include| try self.readIncluded(path, include, &here);
+        }
+    }
+
+    /// Reads a file that the one at `path` includes. An `include` begins at the folder of `path`.
+    fn readIncluded(
+        self: *Reader,
+        path: []const u8,
+        include: []const u8,
+        by: *const Step,
+    ) anyerror!void {
+        const folder = std.fs.path.dirname(path) orelse ".";
+        const is_absolute = std.fs.path.isAbsolute(include);
+        const parts = [_][]const u8{ folder, include };
+        const target = try std.fs.path.join(self.arena, if (is_absolute) parts[1..] else &parts);
+        const cwd = std.Io.Dir.cwd();
+        const place = fs_util.realpathAlloc(self.io, cwd, self.arena, target) catch |err| switch (err) {
+            error.OutOfMemory => return error.OutOfMemory,
+            else => {
+                std.log.err("{s}: cannot include \"{s}\": {t}", .{ path, include, err });
+                return error.IncludeNotRead;
+            },
+        };
+        try self.read(target, place, std.fs.path.basename(include), by);
+    }
+
+    /// Reads the nearest zr.toml above the one at `place` that has a workspace. A file above that
+    /// cannot be read is no error, because it need not have to do with the one at `place`.
+    fn readWorkspaceAbove(self: *Reader, place: []const u8) error{OutOfMemory}!void {
+        var folder = std.fs.path.dirname(place) orelse return;
+        // Each pass makes `folder` shorter.
+        for (0..place.len) |_| {
+            folder = std.fs.path.dirname(folder) orelse return;
+            const path = try std.fs.path.join(self.arena, &.{ folder, "zr.toml" });
+            std.Io.Dir.cwd().access(self.io, path, .{}) catch continue;
+            const is_read = if (self.read(path, path, null, null)) true else |err| switch (err) {
+                error.OutOfMemory => return error.OutOfMemory,
+                else => false,
+            };
+            if (is_read) {
+                for (self.sources.items) |source| {
+                    if (source.file.workspace != null) return;
                 }
             }
-
-            if (found_mixin == null) {
-                std.debug.print("error: Mixin '{s}' referenced by task '{s}' not found\n", .{ mixin_name, task_name });
-                return error.UndefinedMixin;
-            }
-            const mixin = found_mixin.?;
-
-            // Check for circular dependencies (cycle detection)
-            var visited = std.StringHashMap(void).init(allocator);
-            defer {
-                var vit = visited.iterator();
-                while (vit.next()) |e| allocator.free(e.key_ptr.*);
-                visited.deinit();
-            }
-            if (try detectMixinCycle(allocator, config, mixin_name, &visited)) {
-                std.debug.print("error: Cyclic mixin reference detected involving '{s}'\n", .{mixin_name});
-                return error.CircularMixin;
-            }
-
-            // Apply mixin fields to task
-            try applyMixinToTask(allocator, task, mixin);
+            self.deinit();
+            self.sources.clearRetainingCapacity();
+            self.places.clearRetainingCapacity();
         }
     }
-}
-
-/// Resolve nested mixins within each mixin (v1.115.0).
-/// Applies nested mixin fields to parent mixins so that when a mixin is applied to a task,
-/// all accumulated fields from nested mixins are already included.
-fn resolveNestedMixins(allocator: std.mem.Allocator, config: *Config) !void {
-    var mixin_it = config.mixins.iterator();
-    while (mixin_it.next()) |entry| {
-        const mixin_name = entry.key_ptr.*;
-        const mixin = entry.value_ptr;
-
-        if (mixin.mixins.len == 0) continue;
-
-        // Apply nested mixins left-to-right
-        for (mixin.mixins) |nested_mixin_name| {
-            // Validate nested mixin exists
-            var nested_it = config.mixins.iterator();
-            var found_nested_mixin: ?*types.Mixin = null;
-            while (nested_it.next()) |nentry| {
-                if (std.mem.eql(u8, nentry.key_ptr.*, nested_mixin_name)) {
-                    found_nested_mixin = nentry.value_ptr;
-                    break;
-                }
-            }
-
-            if (found_nested_mixin == null) {
-                std.debug.print("error: Nested mixin '{s}' referenced by mixin '{s}' not found\n", .{ nested_mixin_name, mixin_name });
-                return error.UndefinedMixin;
-            }
-
-            const nested_mixin = found_nested_mixin.?;
-
-            // Check for circular dependencies
-            var visited = std.StringHashMap(void).init(allocator);
-            defer {
-                var vit = visited.iterator();
-                while (vit.next()) |e| allocator.free(e.key_ptr.*);
-                visited.deinit();
-            }
-            if (try detectMixinCycle(allocator, config, nested_mixin_name, &visited)) {
-                std.debug.print("error: Cyclic mixin reference detected involving '{s}'\n", .{nested_mixin_name});
-                return error.CircularMixin;
-            }
-
-            // Apply nested mixin fields to this mixin
-            try applyMixinToMixin(allocator, mixin, nested_mixin);
-        }
-    }
-}
-
-/// Detect cyclic mixin dependencies using DFS (v1.67.0).
-fn detectMixinCycle(
-    allocator: std.mem.Allocator,
-    config: *const Config,
-    mixin_name: []const u8,
-    visited: *std.StringHashMap(void),
-) !bool {
-    // Check if already visited (cycle detected)
-    if (visited.contains(mixin_name)) {
-        return true;
-    }
-
-    // Mark as visited. Ownership of the duped key belongs to `visited`;
-    // the caller (resolveMixins) frees all entries once the DFS completes.
-    try visited.put(try allocator.dupe(u8, mixin_name), {});
-
-    // Get the mixin
-    const mixin = config.mixins.get(mixin_name) orelse return false;
-
-    // Check nested mixins
-    for (mixin.mixins) |nested_name| {
-        if (try detectMixinCycle(allocator, config, nested_name, visited)) {
-            return true;
-        }
-    }
-
-    return false;
-}
-
-/// Apply a single mixin's fields to a task (v1.67.0).
-fn applyMixinToTask(allocator: std.mem.Allocator, task: *Task, mixin: *const types.Mixin) !void {
-    // Merge env: task overrides mixin
-    if (mixin.env.len > 0) {
-        var merged_env = std.StringHashMap([]const u8).init(allocator);
-        defer merged_env.deinit();
-
-        // First, add mixin env to map
-        for (mixin.env) |pair| {
-            try merged_env.put(pair[0], pair[1]);
-        }
-
-        // Then overlay task env (overriding mixin values)
-        for (task.env) |pair| {
-            try merged_env.put(pair[0], pair[1]);
-        }
-
-        // Rebuild task.env from merged map
-        if (merged_env.count() > task.env.len) {
-            const new_env = try allocator.alloc([2][]const u8, merged_env.count());
-            var idx: usize = 0;
-            var it = merged_env.iterator();
-            while (it.next()) |e| {
-                new_env[idx][0] = try allocator.dupe(u8, e.key_ptr.*);
-                new_env[idx][1] = try allocator.dupe(u8, e.value_ptr.*);
-                idx += 1;
-            }
-
-            // Free old env
-            for (task.env) |pair| {
-                allocator.free(pair[0]);
-                allocator.free(pair[1]);
-            }
-            if (task.env.len > 0) allocator.free(task.env);
-
-            task.env = new_env;
-        }
-    }
-
-    // Concatenate deps: mixin first, then task
-    if (mixin.deps.len > 0) {
-        const new_deps = try allocator.alloc([]const u8, mixin.deps.len + task.deps.len);
-        var idx: usize = 0;
-
-        for (mixin.deps) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-        for (task.deps) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-
-        // Free old deps
-        for (task.deps) |dep| {
-            allocator.free(dep);
-        }
-        if (task.deps.len > 0) allocator.free(task.deps);
-
-        task.deps = new_deps;
-    }
-
-    // Concatenate deps_serial
-    if (mixin.deps_serial.len > 0) {
-        const new_deps = try allocator.alloc([]const u8, mixin.deps_serial.len + task.deps_serial.len);
-        var idx: usize = 0;
-
-        for (mixin.deps_serial) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-        for (task.deps_serial) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-
-        // Free old deps_serial
-        for (task.deps_serial) |dep| {
-            allocator.free(dep);
-        }
-        if (task.deps_serial.len > 0) allocator.free(task.deps_serial);
-
-        task.deps_serial = new_deps;
-    }
-
-    // Concatenate deps_optional
-    if (mixin.deps_optional.len > 0) {
-        const new_deps = try allocator.alloc([]const u8, mixin.deps_optional.len + task.deps_optional.len);
-        var idx: usize = 0;
-
-        for (mixin.deps_optional) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-        for (task.deps_optional) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-
-        // Free old deps_optional
-        for (task.deps_optional) |dep| {
-            allocator.free(dep);
-        }
-        if (task.deps_optional.len > 0) allocator.free(task.deps_optional);
-
-        task.deps_optional = new_deps;
-    }
-
-    // Concatenate deps_if
-    if (mixin.deps_if.len > 0) {
-        const new_deps_if = try allocator.alloc(types.ConditionalDep, mixin.deps_if.len + task.deps_if.len);
-        var idx: usize = 0;
-
-        for (mixin.deps_if) |dep| {
-            new_deps_if[idx].task = try allocator.dupe(u8, dep.task);
-            new_deps_if[idx].condition = try allocator.dupe(u8, dep.condition);
-            idx += 1;
-        }
-        for (task.deps_if) |dep| {
-            new_deps_if[idx].task = try allocator.dupe(u8, dep.task);
-            new_deps_if[idx].condition = try allocator.dupe(u8, dep.condition);
-            idx += 1;
-        }
-
-        // Free old deps_if
-        owned.free(allocator, task.deps_if);
-
-        task.deps_if = new_deps_if;
-    }
-
-    // Union tags: combine and deduplicate
-    if (mixin.tags.len > 0) {
-        var tag_map = std.StringHashMap(void).init(allocator);
-        defer tag_map.deinit();
-
-        // Add mixin tags
-        for (mixin.tags) |tag| {
-            try tag_map.put(tag, {});
-        }
-        // Add task tags
-        for (task.tags) |tag| {
-            try tag_map.put(tag, {});
-        }
-
-        if (tag_map.count() > task.tags.len) {
-            const new_tags = try allocator.alloc([]const u8, tag_map.count());
-            var idx: usize = 0;
-            var it = tag_map.iterator();
-            while (it.next()) |e| {
-                new_tags[idx] = try allocator.dupe(u8, e.key_ptr.*);
-                idx += 1;
-            }
-
-            // Free old tags
-            for (task.tags) |tag| {
-                allocator.free(tag);
-            }
-            if (task.tags.len > 0) allocator.free(task.tags);
-
-            task.tags = new_tags;
-        }
-    }
-
-    // Concatenate hooks: mixin first, then task
-    if (mixin.hooks.len > 0) {
-        const new_hooks = try allocator.alloc(types.TaskHook, mixin.hooks.len + task.hooks.len);
-        var idx: usize = 0;
-
-        for (mixin.hooks) |hook| {
-            new_hooks[idx] = try owned.copy(allocator, hook);
-            idx += 1;
-        }
-        for (task.hooks) |hook| {
-            new_hooks[idx] = try owned.copy(allocator, hook);
-            idx += 1;
-        }
-
-        // Free old hooks
-        owned.free(allocator, task.hooks);
-
-        task.hooks = new_hooks;
-    }
-
-    // Override fields: task wins if set
-    if (mixin.cmd != null and task.cmd.len == 0) {
-        task.cmd = try allocator.dupe(u8, mixin.cmd.?);
-    }
-    if (mixin.cwd != null and task.cwd == null) {
-        task.cwd = try allocator.dupe(u8, mixin.cwd.?);
-    }
-    if (mixin.description != null and task.description == null) {
-        const duped = try allocator.dupe(u8, mixin.description.?);
-        errdefer allocator.free(duped);
-        task.description = types.TaskDescription{ .string = duped };
-    }
-    if (mixin.timeout_ms != null and task.timeout_ms == null) {
-        task.timeout_ms = mixin.timeout_ms;
-    }
-    if (mixin.retry_max > 0 and task.retry_max == 0) {
-        task.retry_max = mixin.retry_max;
-    }
-    if (mixin.retry_delay_ms > 0 and task.retry_delay_ms == 0) {
-        task.retry_delay_ms = mixin.retry_delay_ms;
-    }
-    if (mixin.retry_backoff_multiplier != null and task.retry_backoff_multiplier == null) {
-        task.retry_backoff_multiplier = mixin.retry_backoff_multiplier;
-    }
-    if (mixin.retry_jitter and !task.retry_jitter) {
-        task.retry_jitter = true;
-    }
-    if (mixin.max_backoff_ms != null and task.max_backoff_ms == null) {
-        task.max_backoff_ms = mixin.max_backoff_ms;
-    }
-    if (mixin.template != null and task.template == null) {
-        task.template = try allocator.dupe(u8, mixin.template.?);
-    }
-}
-
-/// Apply a nested mixin's fields to a parent mixin (v1.115.0).
-/// Similar to applyMixinToTask but for mixin-to-mixin composition.
-fn applyMixinToMixin(allocator: std.mem.Allocator, parent_mixin: *types.Mixin, nested_mixin: *const types.Mixin) !void {
-    // Merge env: parent mixin overrides nested mixin
-    if (nested_mixin.env.len > 0) {
-        var merged_env = std.StringHashMap([]const u8).init(allocator);
-        defer merged_env.deinit();
-
-        // First, add nested mixin env to map
-        for (nested_mixin.env) |pair| {
-            try merged_env.put(pair[0], pair[1]);
-        }
-
-        // Then overlay parent mixin env (overriding nested values)
-        for (parent_mixin.env) |pair| {
-            try merged_env.put(pair[0], pair[1]);
-        }
-
-        // Rebuild parent_mixin.env from merged map
-        if (merged_env.count() > parent_mixin.env.len) {
-            const new_env = try allocator.alloc([2][]const u8, merged_env.count());
-            var idx: usize = 0;
-            var it = merged_env.iterator();
-            while (it.next()) |e| {
-                new_env[idx][0] = try allocator.dupe(u8, e.key_ptr.*);
-                new_env[idx][1] = try allocator.dupe(u8, e.value_ptr.*);
-                idx += 1;
-            }
-
-            // Free old env
-            for (parent_mixin.env) |pair| {
-                allocator.free(pair[0]);
-                allocator.free(pair[1]);
-            }
-            if (parent_mixin.env.len > 0) allocator.free(parent_mixin.env);
-
-            parent_mixin.env = new_env;
-        }
-    }
-
-    // Concatenate deps: nested first, then parent
-    if (nested_mixin.deps.len > 0) {
-        const new_deps = try allocator.alloc([]const u8, nested_mixin.deps.len + parent_mixin.deps.len);
-        var idx: usize = 0;
-
-        for (nested_mixin.deps) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-        for (parent_mixin.deps) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-
-        // Free old deps
-        for (parent_mixin.deps) |dep| {
-            allocator.free(dep);
-        }
-        if (parent_mixin.deps.len > 0) allocator.free(parent_mixin.deps);
-
-        parent_mixin.deps = new_deps;
-    }
-
-    // Concatenate deps_serial
-    if (nested_mixin.deps_serial.len > 0) {
-        const new_deps = try allocator.alloc([]const u8, nested_mixin.deps_serial.len + parent_mixin.deps_serial.len);
-        var idx: usize = 0;
-
-        for (nested_mixin.deps_serial) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-        for (parent_mixin.deps_serial) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-
-        // Free old deps_serial
-        for (parent_mixin.deps_serial) |dep| {
-            allocator.free(dep);
-        }
-        if (parent_mixin.deps_serial.len > 0) allocator.free(parent_mixin.deps_serial);
-
-        parent_mixin.deps_serial = new_deps;
-    }
-
-    // Concatenate deps_optional
-    if (nested_mixin.deps_optional.len > 0) {
-        const new_deps = try allocator.alloc([]const u8, nested_mixin.deps_optional.len + parent_mixin.deps_optional.len);
-        var idx: usize = 0;
-
-        for (nested_mixin.deps_optional) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-        for (parent_mixin.deps_optional) |dep| {
-            new_deps[idx] = try allocator.dupe(u8, dep);
-            idx += 1;
-        }
-
-        // Free old deps_optional
-        for (parent_mixin.deps_optional) |dep| {
-            allocator.free(dep);
-        }
-        if (parent_mixin.deps_optional.len > 0) allocator.free(parent_mixin.deps_optional);
-
-        parent_mixin.deps_optional = new_deps;
-    }
-
-    // Concatenate deps_if
-    if (nested_mixin.deps_if.len > 0) {
-        const new_deps_if = try allocator.alloc(types.ConditionalDep, nested_mixin.deps_if.len + parent_mixin.deps_if.len);
-        var idx: usize = 0;
-
-        for (nested_mixin.deps_if) |dep| {
-            new_deps_if[idx].task = try allocator.dupe(u8, dep.task);
-            new_deps_if[idx].condition = try allocator.dupe(u8, dep.condition);
-            idx += 1;
-        }
-        for (parent_mixin.deps_if) |dep| {
-            new_deps_if[idx].task = try allocator.dupe(u8, dep.task);
-            new_deps_if[idx].condition = try allocator.dupe(u8, dep.condition);
-            idx += 1;
-        }
-
-        // Free old deps_if
-        owned.free(allocator, parent_mixin.deps_if);
-
-        parent_mixin.deps_if = new_deps_if;
-    }
-
-    // Union tags: combine and deduplicate
-    if (nested_mixin.tags.len > 0) {
-        var tag_map = std.StringHashMap(void).init(allocator);
-        defer tag_map.deinit();
-
-        // Add nested mixin tags
-        for (nested_mixin.tags) |tag| {
-            try tag_map.put(tag, {});
-        }
-        // Add parent mixin tags
-        for (parent_mixin.tags) |tag| {
-            try tag_map.put(tag, {});
-        }
-
-        if (tag_map.count() > parent_mixin.tags.len) {
-            const new_tags = try allocator.alloc([]const u8, tag_map.count());
-            var idx: usize = 0;
-            var it = tag_map.iterator();
-            while (it.next()) |e| {
-                new_tags[idx] = try allocator.dupe(u8, e.key_ptr.*);
-                idx += 1;
-            }
-
-            // Free old tags
-            for (parent_mixin.tags) |tag| {
-                allocator.free(tag);
-            }
-            if (parent_mixin.tags.len > 0) allocator.free(parent_mixin.tags);
-
-            parent_mixin.tags = new_tags;
-        }
-    }
-
-    // Concatenate hooks: nested first, then parent
-    if (nested_mixin.hooks.len > 0) {
-        const new_hooks = try allocator.alloc(types.TaskHook, nested_mixin.hooks.len + parent_mixin.hooks.len);
-        var idx: usize = 0;
-
-        for (nested_mixin.hooks) |hook| {
-            new_hooks[idx] = try owned.copy(allocator, hook);
-            idx += 1;
-        }
-        for (parent_mixin.hooks) |hook| {
-            new_hooks[idx] = try owned.copy(allocator, hook);
-            idx += 1;
-        }
-
-        // Free old hooks
-        owned.free(allocator, parent_mixin.hooks);
-
-        parent_mixin.hooks = new_hooks;
-    }
-
-    // Override fields: parent mixin wins if set
-    if (nested_mixin.cmd != null and parent_mixin.cmd == null) {
-        parent_mixin.cmd = try allocator.dupe(u8, nested_mixin.cmd.?);
-    }
-    if (nested_mixin.cwd != null and parent_mixin.cwd == null) {
-        parent_mixin.cwd = try allocator.dupe(u8, nested_mixin.cwd.?);
-    }
-    if (nested_mixin.description != null and parent_mixin.description == null) {
-        parent_mixin.description = try allocator.dupe(u8, nested_mixin.description.?);
-    }
-    if (nested_mixin.timeout_ms != null and parent_mixin.timeout_ms == null) {
-        parent_mixin.timeout_ms = nested_mixin.timeout_ms;
-    }
-    if (nested_mixin.retry_max > 0 and parent_mixin.retry_max == 0) {
-        parent_mixin.retry_max = nested_mixin.retry_max;
-    }
-    if (nested_mixin.retry_delay_ms > 0 and parent_mixin.retry_delay_ms == 0) {
-        parent_mixin.retry_delay_ms = nested_mixin.retry_delay_ms;
-    }
-    if (nested_mixin.retry_backoff_multiplier != null and parent_mixin.retry_backoff_multiplier == null) {
-        parent_mixin.retry_backoff_multiplier = nested_mixin.retry_backoff_multiplier;
-    }
-    if (nested_mixin.retry_jitter and !parent_mixin.retry_jitter) {
-        parent_mixin.retry_jitter = true;
-    }
-    if (nested_mixin.max_backoff_ms != null and parent_mixin.max_backoff_ms == null) {
-        parent_mixin.max_backoff_ms = nested_mixin.max_backoff_ms;
-    }
-    if (nested_mixin.template != null and parent_mixin.template == null) {
-        parent_mixin.template = try allocator.dupe(u8, nested_mixin.template.?);
-    }
-}
+};
 
 /// Merge workspace shared tasks into a member config (v1.114.0).
 /// Shared tasks are inherited unless the member defines a task with the same name (override).
@@ -809,61 +203,15 @@ pub fn inheritWorkspaceSharedTasks(
     }
 }
 
-/// Inherit workspace mixins and templates into member config (v1.115.0).
-/// Workspace mixins and templates are inherited unless the member defines a mixin/template with the same name.
-fn inheritWorkspaceMixinsAndTemplates(
-    allocator: std.mem.Allocator,
-    member_config: *Config,
-    workspace_config: *const Config,
-) !void {
-    if (workspace_config.workspace == null) return;
-
-    // Inherit mixins from workspace
-    var mixin_it = workspace_config.mixins.iterator();
-    while (mixin_it.next()) |entry| {
-        const mixin_name = entry.key_ptr.*;
-        const workspace_mixin = entry.value_ptr.*;
-
-        // Skip if member already defines this mixin (member overrides workspace)
-        if (member_config.mixins.contains(mixin_name)) {
-            continue;
-        }
-
-        // Deep copy the workspace mixin into member's mixin map
-        var mixin_copy = try owned.copy(allocator, workspace_mixin);
-        errdefer mixin_copy.deinit(allocator);
-
-        try member_config.mixins.put(mixin_copy.name, mixin_copy);
-    }
-
-    // Inherit templates from workspace
-    var template_it = workspace_config.templates.iterator();
-    while (template_it.next()) |entry| {
-        const template_name = entry.key_ptr.*;
-        const workspace_template = entry.value_ptr.*;
-
-        // Skip if member already defines this template (member overrides workspace)
-        if (member_config.templates.contains(template_name)) {
-            continue;
-        }
-
-        // Deep copy the workspace template into member's template map
-        var template_copy = try owned.copy(allocator, workspace_template);
-        errdefer template_copy.deinit(allocator);
-
-        try member_config.templates.put(template_copy.name, template_copy);
-    }
-}
-
 /// Load .env file from project root and merge into all task environments.
 /// Silently ignores if .env file doesn't exist.
 fn loadDotenvIntoConfig(io: std.Io, allocator: std.mem.Allocator, config: *Config) !void {
     const dotenv_mod = @import("dotenv.zig");
 
     // Try to read .env file (project root)
-    const dotenv_file = std.Io.Dir.cwd().openFile(io, ".env", .{}) catch |err| {
-        if (err == error.FileNotFound) return; // Silently ignore if .env doesn't exist
-        return err;
+    const dotenv_file = std.Io.Dir.cwd().openFile(io, ".env", .{}) catch |err| switch (err) {
+        error.FileNotFound => return,
+        else => return err,
     };
     defer dotenv_file.close(io);
 
@@ -886,42 +234,32 @@ fn loadDotenvIntoConfig(io: std.Io, allocator: std.mem.Allocator, config: *Confi
     }
 }
 
-/// Apply variable substitution (${VAR} expansion) to all task fields.
-/// Expands cmd, cwd, and env value fields using task's environment + process env.
-pub fn applyVariableSubstitution(allocator: std.mem.Allocator, config: *Config) !void {
-    const varsubst_mod = @import("varsubst.zig");
+/// Puts the values of variables in place of `${VAR}` in the `cmd`, the `cwd` and the values of `env`
+/// of each task: those of its own `env` or else of the environment of zr.
+pub fn applyVariableSubstitution(gpa: std.mem.Allocator, config: *Config) !void {
+    const substitute = @import("varsubst.zig").substitute;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
 
-    var task_it = config.tasks.valueIterator();
-    while (task_it.next()) |task_ptr| {
-        // Build environment map from task.env + process env
-        var env_map = std.StringHashMap([]const u8).init(allocator);
-        defer env_map.deinit();
+    var tasks = config.tasks.valueIterator();
+    while (tasks.next()) |task| {
+        var variables: std.StringHashMap([]const u8) = .init(arena.allocator());
+        for (task.env) |pair| try variables.put(pair[0], pair[1]);
 
-        // Add task-specific env (takes precedence)
-        for (task_ptr.env) |kv| {
-            try env_map.put(kv[0], kv[1]);
+        const cmd = try substitute(gpa, task.cmd, &variables);
+        gpa.free(task.cmd);
+        task.cmd = cmd;
+        if (task.cwd) |old| {
+            const cwd = try substitute(gpa, old, &variables);
+            gpa.free(old);
+            task.cwd = cwd;
         }
-
-        // Substitute in cmd
-        const new_cmd = try varsubst_mod.substitute(allocator, task_ptr.cmd, &env_map);
-        allocator.free(task_ptr.cmd);
-        task_ptr.cmd = new_cmd;
-
-        // Substitute in cwd
-        if (task_ptr.cwd) |cwd| {
-            const new_cwd = try varsubst_mod.substitute(allocator, cwd, &env_map);
-            allocator.free(cwd);
-            task_ptr.cwd = new_cwd;
-        }
-
-        // Substitute in env values (keys stay the same). `env_map` has the old ones until the end.
-        const env = try allocator.dupe([2][]const u8, task_ptr.env);
-        for (env) |*kv| {
-            kv[0] = try allocator.dupe(u8, kv[0]);
-            kv[1] = try varsubst_mod.substitute(allocator, kv[1], &env_map);
-        }
-        owned.free(allocator, task_ptr.env);
-        task_ptr.env = env;
+        // `variables` has the old values until all are done.
+        const pairs = try arena.allocator().dupe([2][]const u8, task.env);
+        for (pairs) |*pair| pair[1] = try substitute(arena.allocator(), pair[1], &variables);
+        const env = try owned.copy(gpa, @as([]const [2][]const u8, pairs));
+        owned.free(gpa, task.env);
+        task.env = env;
     }
 }
 
@@ -970,66 +308,6 @@ fn mergeEnvIntoTask(allocator: std.mem.Allocator, task: *Task, env_map: *std.Str
     }
 
     task.env = new_env;
-}
-
-/// Merge imported config into main config.
-/// Main config's definitions override imported ones (no overwriting).
-/// Transfers ownership from imported to main (imported will be left empty).
-fn mergeConfigs(allocator: std.mem.Allocator, main: *Config, imported: *Config) !void {
-    // Merge vars (main takes precedence; copy imported vars main doesn't already have)
-    var vars_it = imported.vars.iterator();
-    while (vars_it.next()) |entry| {
-        if (!main.vars.contains(entry.key_ptr.*)) {
-            const key_copy = try allocator.dupe(u8, entry.key_ptr.*);
-            const val_copy = try allocator.dupe(u8, entry.value_ptr.*);
-            try main.vars.put(key_copy, val_copy);
-        }
-    }
-
-    // Merge tasks (transfer ownership if not in main)
-    var task_it = imported.tasks.iterator();
-    while (task_it.next()) |entry| {
-        if (!main.tasks.contains(entry.key_ptr.*)) {
-            // Transfer ownership: remove from imported, put into main
-            const result = imported.tasks.fetchRemove(entry.key_ptr.*);
-            if (result) |kv| {
-                try main.tasks.put(kv.key, kv.value);
-            }
-        }
-    }
-
-    // Merge workflows (transfer ownership if not in main)
-    var workflow_it = imported.workflows.iterator();
-    while (workflow_it.next()) |entry| {
-        if (!main.workflows.contains(entry.key_ptr.*)) {
-            const result = imported.workflows.fetchRemove(entry.key_ptr.*);
-            if (result) |kv| {
-                try main.workflows.put(kv.key, kv.value);
-            }
-        }
-    }
-
-    // Merge profiles (transfer ownership if not in main)
-    var profile_it = imported.profiles.iterator();
-    while (profile_it.next()) |entry| {
-        if (!main.profiles.contains(entry.key_ptr.*)) {
-            const result = imported.profiles.fetchRemove(entry.key_ptr.*);
-            if (result) |kv| {
-                try main.profiles.put(kv.key, kv.value);
-            }
-        }
-    }
-
-    // Merge templates (transfer ownership if not in main)
-    var template_it = imported.templates.iterator();
-    while (template_it.next()) |entry| {
-        if (!main.templates.contains(entry.key_ptr.*)) {
-            const result = imported.templates.fetchRemove(entry.key_ptr.*);
-            if (result) |kv| {
-                try main.templates.put(kv.key, kv.value);
-            }
-        }
-    }
 }
 
 /// Discover workspace members from a glob pattern.
@@ -1308,46 +586,44 @@ test "resolveMixins: mixin env parsed from array-of-pairs syntax is applied to t
     try std.testing.expectEqualStrings("parent_a", task.env[0][1]);
 }
 
-test "findAndApplyParentWorkspace: out of memory is returned, never swallowed" {
+/// Loads the file of a member and frees it.
+fn loadMember(gpa: std.mem.Allocator, path: []const u8) !void {
+    var config = try loadFromFile(std.testing.io, gpa, path);
+    defer config.deinit();
+    try std.testing.expect(config.tasks.get("lint").?.inherited);
+    try std.testing.expectEqualStrings("tasks.toml", config.tasks.get("test").?.source_file.?);
+}
+
+test "loadFromFile: frees everything when there is no memory" {
     const io = std.testing.io;
-    const allocator = std.testing.allocator;
+    const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-
-    const workspace_toml =
-        \\[workspace]
-        \\members = ["member"]
-        \\
-        \\[workspace.shared_tasks.lint]
-        \\cmd = "echo lint"
-        \\
-    ;
-    const member_toml = "[tasks.build]\ncmd = \"echo b\"\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = workspace_toml });
-    try tmp.dir.createDir(io, "member", .default_dir);
-    try tmp.dir.writeFile(io, .{ .sub_path = "member/zr.toml", .data = member_toml });
-    const member_path = try tmp.dir.realPathFileAlloc(io, "member/zr.toml", allocator);
-    defer allocator.free(member_path);
-
-    // A working allocator inherits the shared task.
-    {
-        var member = try parseToml(io, allocator, member_toml);
-        defer member.deinit();
-        try findAndApplyParentWorkspace(io, allocator, &member, member_path);
-        try std.testing.expect(member.tasks.get("lint").?.inherited);
-    }
-
-    // The first three allocations are the directory walk's own: the copy of the config
-    // directory, the copy of its parent, and the parent's `zr.toml` path. Each must surface
-    // as OutOfMemory and leave the member without inherited tasks.
-    for (0..3) |fail_index| {
-        var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = fail_index });
-        var member = try parseToml(io, allocator, member_toml);
-        defer member.deinit();
-        try std.testing.expectError(
-            error.OutOfMemory,
-            findAndApplyParentWorkspace(io, failing.allocator(), &member, member_path),
-        );
-        try std.testing.expect(!member.tasks.contains("lint"));
-    }
+    try tmp.dir.createDirPath(io, "member/ci");
+    for ([_][2][]const u8{
+        .{
+            "zr.toml",
+            \\[workspace]
+            \\members = ["member"]
+            \\[workspace.shared_tasks.lint]
+            \\cmd = "echo lint"
+            \\mixins = ["loud"]
+            \\[mixins.loud]
+            \\env = { LOUD = "1" }
+            \\
+        },
+        .{
+            "member/zr.toml",
+            \\include = ["ci/tasks.toml"]
+            \\[tasks.build]
+            \\cmd = "echo ${LOUD}"
+            \\mixins = ["loud"]
+            \\
+        },
+        .{ "member/ci/tasks.toml", "[tasks.test]\ncmd = \"echo test\"\ntags = [\"ci\"]\n" },
+    }) |file| try tmp.dir.writeFile(io, .{ .sub_path = file[0], .data = file[1] });
+    const path = try tmp.dir.realPathFileAlloc(io, "member/zr.toml", gpa);
+    defer gpa.free(path);
+    try loadMember(gpa, path);
+    try std.testing.checkAllAllocationFailures(gpa, loadMember, .{path});
 }
