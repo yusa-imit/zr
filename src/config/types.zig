@@ -85,7 +85,7 @@ pub const CacheConfig = struct {
     enabled: bool = true,
 };
 
-/// Repository configuration from [repos.NAME] section (PRD §5.9 Phase 7).
+/// Repository configuration from [repos.NAME] section.
 pub const RepoConfig = struct {
     /// Repository name (section key).
     name: []const u8,
@@ -103,7 +103,7 @@ pub const RepoConfig = struct {
     }
 };
 
-/// Multi-repo workspace configuration (PRD §5.9 Phase 7).
+/// Multi-repo workspace configuration.
 pub const RepoWorkspaceConfig = struct {
     /// Workspace name from [workspace] section.
     name: ?[]const u8 = null,
