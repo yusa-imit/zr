@@ -6,7 +6,6 @@ const expr = @import("../config/expr.zig");
 const scheduler = @import("scheduler.zig");
 const task_env = @import("../config/task_env.zig");
 const task_graph = @import("../graph/task_graph.zig");
-const topo_sort = @import("../graph/topo_sort.zig");
 const types = @import("../config/types.zig");
 const Skipped = @import("worker.zig").Skipped;
 const TaskContext = @import("task_context.zig");
@@ -58,10 +57,9 @@ pub fn of(
             .{ .env = step.env, .values = .{ .params = step.params }, .root = options.root };
         const graph =
             try task_graph.graphOf(io, arena, config, step.names, options.only_mode, facts);
-        const found = topo_sort.getExecutionLevels(arena, &graph) catch return error.CycleDetected;
-        for (found.levels.items) |names| {
+        for (try graph.levels(arena)) |names| {
             var level: std.ArrayList(Planned) = .empty;
-            for (try scheduler.sortLevel(arena, config, names.items)) |task| {
+            for (try scheduler.sortLevel(arena, config, names)) |task| {
                 if (turns.isOver(task.name, index)) continue;
                 try turns.ended.put(task.name, .{ .step = index, .is_ok = true });
                 try level.append(arena, try planner.plan(step, task));

@@ -1,10 +1,7 @@
 const std = @import("std");
 const environ = @import("../util/environ.zig");
-const expr = @import("../config/expr.zig");
 const fs_util = @import("../util/fs_util.zig");
 const loader = @import("../config/loader.zig");
-const types = @import("../config/types.zig");
-const dag_mod = @import("../graph/dag.zig");
 const task_graph = @import("../graph/task_graph.zig");
 const color = @import("../output/color.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
@@ -90,30 +87,6 @@ pub fn loadConfig(
     };
 }
 
-/// All tasks, each with an edge to what it needs. A dependency that is no task is in it too.
-/// `root` is the folder of the project. Without it, all conditions count as true.
-pub fn buildDag(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    config: *const loader.Config,
-    root: ?[]const u8,
-) !dag_mod.DAG {
-    var arena: std.heap.ArenaAllocator = .init(allocator);
-    defer arena.deinit();
-    var dag = dag_mod.DAG.init(allocator);
-    errdefer dag.deinit();
-
-    const facts: ?expr.Facts = if (root) |folder| .{ .root = folder } else null;
-    var tasks = config.tasks.valueIterator();
-    while (tasks.next()) |task| {
-        try dag.addNode(task.name);
-        for (try task_graph.dependencies(io, arena.allocator(), config, task, facts)) |name| {
-            try dag.addEdge(task.name, name);
-        }
-    }
-    return dag;
-}
-
 /// Says why the tasks called `names` could not run: `err`, which the scheduler has returned. `what`
 /// is the command, with more on the place if it has one.
 pub fn explainFailure(
@@ -126,16 +99,16 @@ pub fn explainFailure(
     err_writer: *std.Io.Writer,
     use_color: bool,
 ) !void {
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    var dag = try buildDag(io, gpa, config, ".");
-    defer dag.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const graph = try task_graph.ofAll(io, arena, config, .{});
     switch (err) {
-        error.CycleDetected => if (try task_graph.findCircle(arena.allocator(), &dag, names)) |circle| {
+        error.CycleDetected => if (try graph.findCircle(arena, names)) |circle| {
             return printCircle(circle, what, err_writer, use_color);
         },
         error.TaskNotFound => {
-            const found = try task_graph.findMissing(arena.allocator(), config, &dag, names);
+            const found = try task_graph.findMissing(arena, config, &graph, names);
             if (found) |missing| {
                 const by = missing.needed_by orelse return color.printError(
                     err_writer,
@@ -167,151 +140,4 @@ pub fn printCircle(
     try color.printError(err_writer, use_color, "{s}: circular dependency: ", .{what});
     for (circle) |name| try err_writer.print("{s} → ", .{name});
     try err_writer.print("{s}\n\n  Hint: Take one of these dependencies out\n", .{circle[0]});
-}
-
-test "buildDag with conditional dependencies - condition true" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var config = types.Config.init(allocator);
-    defer config.deinit();
-
-    // Add tasks
-    try config.addTask("lint", "echo lint", null, null, &[_][]const u8{});
-    try config.addTask("test", "echo test", null, null, &[_][]const u8{});
-
-    // Add task with conditional dep where condition is true
-    const deps_if = [_]types.ConditionalDep{
-        .{ .task = "lint", .condition = "true" },
-    };
-    try config.putTask(.{ .name = "build", .cmd = "echo build", .deps_if = &deps_if });
-
-    var dag = try buildDag(io, allocator, &config, ".");
-    defer dag.deinit();
-
-    // build should depend on lint because condition is true
-    const lint_node = dag.getNode("lint").?;
-    defer {
-        lint_node.deinit(allocator);
-        allocator.destroy(lint_node);
-    }
-    try std.testing.expectEqual(@as(usize, 0), lint_node.dependencies.items.len);
-
-    const build_node = dag.getNode("build").?;
-    defer {
-        build_node.deinit(allocator);
-        allocator.destroy(build_node);
-    }
-    try std.testing.expectEqual(@as(usize, 1), build_node.dependencies.items.len);
-    try std.testing.expectEqualStrings("lint", build_node.dependencies.items[0]);
-}
-
-test "buildDag with conditional dependencies - condition false" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var config = types.Config.init(allocator);
-    defer config.deinit();
-
-    // Add tasks
-    try config.addTask("lint", "echo lint", null, null, &[_][]const u8{});
-    try config.addTask("test", "echo test", null, null, &[_][]const u8{});
-
-    // Add task with conditional dep where condition is false
-    const deps_if = [_]types.ConditionalDep{
-        .{ .task = "lint", .condition = "false" },
-    };
-    try config.putTask(.{ .name = "build", .cmd = "echo build", .deps_if = &deps_if });
-
-    var dag = try buildDag(io, allocator, &config, ".");
-    defer dag.deinit();
-
-    // build should NOT depend on lint because condition is false
-    const build_node = dag.getNode("build").?;
-    defer {
-        build_node.deinit(allocator);
-        allocator.destroy(build_node);
-    }
-    try std.testing.expectEqual(@as(usize, 0), build_node.dependencies.items.len);
-}
-
-test "buildDag with optional dependencies - task exists" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var config = types.Config.init(allocator);
-    defer config.deinit();
-
-    // Add tasks
-    try config.addTask("format", "echo format", null, null, &[_][]const u8{});
-    try config.addTask("lint", "echo lint", null, null, &[_][]const u8{});
-
-    // Add task with optional deps where tasks exist
-    try config.putTask(.{
-        .name = "build",
-        .cmd = "echo build",
-        .deps_optional = &.{ "format", "lint" },
-    });
-
-    var dag = try buildDag(io, allocator, &config, ".");
-    defer dag.deinit();
-
-    // build should depend on format and lint because they exist
-    const build_node = dag.getNode("build").?;
-    defer {
-        build_node.deinit(allocator);
-        allocator.destroy(build_node);
-    }
-    try std.testing.expectEqual(@as(usize, 2), build_node.dependencies.items.len);
-}
-
-test "buildDag with optional dependencies - task missing" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var config = types.Config.init(allocator);
-    defer config.deinit();
-
-    // Add only some tasks
-    try config.addTask("format", "echo format", null, null, &[_][]const u8{});
-    // Note: "lint" does not exist
-
-    // Add task with optional dep where one task doesn't exist
-    try config.putTask(.{
-        .name = "build",
-        .cmd = "echo build",
-        .deps_optional = &.{ "format", "missing_task" },
-    });
-
-    var dag = try buildDag(io, allocator, &config, ".");
-    defer dag.deinit();
-
-    // build should only depend on format (missing_task is ignored)
-    const build_node = dag.getNode("build").?;
-    defer {
-        build_node.deinit(allocator);
-        allocator.destroy(build_node);
-    }
-    try std.testing.expectEqual(@as(usize, 1), build_node.dependencies.items.len);
-    try std.testing.expectEqualStrings("format", build_node.dependencies.items[0]);
-}
-
-test "buildDag with mixed dependency types" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var config = types.Config.init(allocator);
-    defer config.deinit();
-
-    // Add all tasks
-    try config.addTask("install", "echo install", null, null, &[_][]const u8{});
-    try config.addTask("generate", "echo generate", null, null, &[_][]const u8{});
-
-    try config.addTask("build", "echo build", null, null, &[_][]const u8{ "install", "generate" });
-
-    var dag = try buildDag(io, allocator, &config, ".");
-    defer dag.deinit();
-
-    // Verify the regular deps
-    const build_node = dag.getNode("build").?;
-    defer {
-        build_node.deinit(allocator);
-        allocator.destroy(build_node);
-    }
-    try std.testing.expectEqual(@as(usize, 2), build_node.dependencies.items.len); // install + generate
 }

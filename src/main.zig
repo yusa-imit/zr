@@ -322,10 +322,9 @@ test {
     _ = @import("exec/process.zig");
     _ = @import("exec/scheduler.zig");
     _ = @import("exec/task_output.zig");
-    _ = @import("graph/dag.zig");
     _ = @import("graph/drawing.zig");
+    _ = @import("graph/needs.zig");
     _ = @import("graph/task_graph.zig");
-    _ = @import("graph/topo_sort.zig");
     _ = @import("migrate/just.zig");
     _ = @import("migrate/make.zig");
     _ = @import("migrate/npm.zig");

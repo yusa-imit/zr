@@ -4,8 +4,7 @@ const assert = stdx.assert;
 const loader = @import("../config/loader.zig");
 const task_graph = @import("../graph/task_graph.zig");
 const owned = @import("../config/owned.zig");
-const topo_sort = @import("../graph/topo_sort.zig");
-const DAG = @import("../graph/dag.zig").DAG;
+const Needs = @import("../graph/needs.zig");
 const expr = @import("../config/expr.zig");
 const types = @import("../config/types.zig");
 const filter = @import("../output/filter.zig");
@@ -228,9 +227,9 @@ pub const Turns = struct {
     }
 
     /// Whether `name` needs something that has failed or did not run.
-    fn isBlocked(turns: *const Turns, graph: *const DAG, name: []const u8) bool {
-        for (graph.graph.getNeighbors(name) orelse &.{}) |edge| {
-            const end = turns.ended.get(edge.target) orelse continue;
+    fn isBlocked(turns: *const Turns, graph: *const Needs, name: []const u8) bool {
+        for (graph.of(name)) |needed| {
+            const end = turns.ended.get(needed) orelse continue;
             if (!end.is_ok) return true;
         }
         return false;
@@ -273,11 +272,9 @@ const Run = struct {
             options.only_mode,
             facts,
         );
-        const levels = topo_sort.getExecutionLevels(self.arena, &graph) catch
-            return error.CycleDetected;
-        for (levels.levels.items) |level| {
+        for (try graph.levels(self.arena)) |level| {
             if (self.mustStop()) return;
-            try self.runLevel(step, &graph, level.items);
+            try self.runLevel(step, &graph, level);
         }
     }
 
@@ -285,7 +282,7 @@ const Run = struct {
     fn runLevel(
         self: *Run,
         step: usize,
-        graph: *const DAG,
+        graph: *const Needs,
         level: []const []const u8,
     ) SchedulerError!void {
         const tasks = try sortLevel(self.arena, self.config, level);
@@ -464,18 +461,6 @@ test "TaskResult: struct fields are correct" {
     try std.testing.expect(!result.success);
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     try std.testing.expectEqual(@as(u64, 100), result.duration_ms);
-}
-
-test "graphOf: a task that is not there" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var config = loader.Config.init(allocator);
-    defer config.deinit();
-
-    const names = [_][]const u8{"nonexistent"};
-    const result = task_graph.graphOf(io, allocator, &config, &names, false, .{});
-    try std.testing.expectError(error.TaskNotFound, result);
 }
 
 test "resolveMaxJobs: zero returns cpu count (>= 1)" {

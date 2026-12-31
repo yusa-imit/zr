@@ -13,7 +13,7 @@
 # not new debt from this change: `zig build tidy` fails on any *new* violation from here on.
 
 src/cli/common.zig:doc-header:1
-src/cli/common.zig:line-length:3
+src/cli/common.zig:line-length:1
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:8
 src/cli/upgrade.zig:line-length:1
@@ -27,8 +27,6 @@ src/exec/process.zig:doc-header:1
 src/exec/scheduler.zig:ban-list:1
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:line-length:17
-src/graph/dag.zig:line-length:3
-src/graph/topo_sort.zig:getExecutionLevels:87
 src/output/color.zig:doc-header:1
 src/output/color.zig:line-length:6
 src/output/progress.zig:doc-header:1
