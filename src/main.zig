@@ -57,6 +57,7 @@ const glob = @import("util/glob.zig");
 const affected = @import("util/affected.zig");
 const error_codes = @import("util/error_codes.zig");
 const repos = @import("config/repos.zig");
+const multirepo_git = @import("multirepo/git.zig");
 const multirepo_sync = @import("multirepo/sync.zig");
 const multirepo_status = @import("multirepo/status.zig");
 const multirepo_order = @import("multirepo/order.zig");
@@ -122,6 +123,7 @@ comptime {
     _ = glob;
     _ = affected;
     _ = repos;
+    _ = multirepo_git;
     _ = multirepo_sync;
     _ = multirepo_status;
     _ = multirepo_order;
@@ -412,6 +414,15 @@ fn replaceArg(
     return std.mem.concat(allocator, []const u8, &parts);
 }
 
+/// Whether the command that `args` name works with a zr.toml. `init` makes one, and the commands
+/// for repositories have settings of their own.
+fn isInProject(args: []const []const u8) bool {
+    if (args.len < 2) return true;
+    if (std.mem.eql(u8, args[1], "init") or std.mem.eql(u8, args[1], "repo")) return false;
+    if (args.len < 3 or !std.mem.eql(u8, args[1], "workspace")) return true;
+    return !std.mem.eql(u8, args[2], "sync");
+}
+
 /// Custom error hints for missing-value global flags.
 fn globalFlagHint(long_name: []const u8) []const u8 {
     if (std.mem.eql(u8, long_name, "--profile")) return "--profile: missing profile name\n\n  Hint: zr --profile <name> run <task>";
@@ -604,10 +615,7 @@ fn run(
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
     const given_config = if (flag_parser.get("config")) |value| try value.asString() else null;
-    const command = if (remaining_args.items.len < 2) "" else remaining_args.items[1];
-    // `init` makes a project here, and `repo` has settings of its own.
-    const is_in_project = !std.mem.eql(u8, command, "init") and !std.mem.eql(u8, command, "repo");
-    const config_path = if (is_in_project)
+    const config_path = if (isInProject(remaining_args.items))
         try project.enter(io, arena.allocator(), given_config, common.CONFIG_FILE)
     else
         given_config orelse common.CONFIG_FILE;
@@ -2000,7 +2008,6 @@ fn run(
         return repo_cmd.cmdRepo(io, allocator, effective_args[2..], .{
             .config = given_config,
             .max_jobs = max_jobs,
-            .is_verbose = verbose,
             .as_json = json_output,
             .use_color = effective_color,
         }, effective_w, ew);

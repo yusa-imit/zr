@@ -22,7 +22,6 @@ const REPOS_FILE = "zr-repos.toml";
 pub const Globals = struct {
     config: ?[]const u8 = null,
     max_jobs: u32 = 0,
-    is_verbose: bool = false,
     as_json: bool = false,
     use_color: bool,
 };
@@ -106,112 +105,65 @@ fn cmdRepoSync(
     }) = .init(gpa);
     defer parser.deinit();
     if (!try options.read(&parser, args, "repo sync", ew, globals.use_color)) return 1;
-    const how: sync.SyncOptions = .{
-        .clone_missing = parser.getBool("clone-missing", false),
-        .pull = !parser.getBool("no-pull", false),
-        .verbose = globals.is_verbose,
+    const how: sync.Options = .{
+        .only_missing = parser.getBool("clone-missing", false),
+        .should_pull = !parser.getBool("no-pull", false),
     };
     const given = if (parser.get("config")) |value| try value.asString() else globals.config;
     var config = try load(io, gpa, given, ew, globals.use_color) orelse return 1;
     defer config.deinit(gpa);
 
-    // Sync repos
-    const statuses = sync.syncRepos(io, gpa, &config, how) catch |err| {
-        try color.printError(ew, globals.use_color, "Sync failed: {s}\n", .{@errorName(err)});
-        return 1;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const use_color = globals.use_color;
+    try color.printBold(w, use_color, "\nRepository Sync Results:\n\n", .{});
+    const State = @FieldType(sync.Result, "state");
+    var counts: std.EnumArray(State, u32) = .initFill(0);
+    for (config.repos) |*repo| {
+        const result = try sync.sync(io, arena.allocator(), repo, how);
+        counts.getPtr(result.state).* += 1;
+        const look = syncLook(result.state);
+        try printColored(w, use_color, look.code, "  {s} ", .{look.icon});
+        try color.printBold(w, use_color, "{s:<20}", .{result.name});
+        try printColored(w, use_color, look.code, " {s}", .{look.text});
+        try color.printDim(w, use_color, " ({s})\n", .{result.message});
+        // The next one can take a while.
+        try w.flush();
+    }
+
+    try color.printDim(w, use_color, "\nSummary: ", .{});
+    var states = counts.iterator();
+    while (states.next()) |entry| {
+        if (entry.value.* == 0) continue;
+        const words = .{ entry.value.*, @tagName(entry.key) };
+        try printColored(w, use_color, syncLook(entry.key).code, "{d} {s}  ", words);
+    }
+    try w.writeByte('\n');
+    return if (counts.get(.failed) > 0) 1 else 0;
+}
+
+const Look = struct { icon: []const u8, text: []const u8, code: []const u8 };
+
+fn syncLook(state: @FieldType(sync.Result, "state")) Look {
+    return switch (state) {
+        .cloned => .{ .icon = "✓", .text = "cloned", .code = color.Code.green },
+        .pulled => .{ .icon = "↑", .text = "pulled", .code = color.Code.cyan },
+        .unchanged => .{ .icon = "=", .text = "up-to-date", .code = color.Code.dim },
+        .skipped => .{ .icon = "-", .text = "skipped", .code = color.Code.yellow },
+        .failed => .{ .icon = "✗", .text = "failed", .code = color.Code.red },
     };
-    defer {
-        for (statuses) |*s| {
-            if (s.message) |msg| gpa.free(msg);
-        }
-        gpa.free(statuses);
-    }
+}
 
-    // Print results
-    try color.printBold(w, globals.use_color, "\nRepository Sync Results:\n", .{});
-    try w.print("\n", .{});
-
-    var cloned: u32 = 0;
-    var pulled: u32 = 0;
-    var unchanged: u32 = 0;
-    var skipped: u32 = 0;
-    var failed: u32 = 0;
-
-    for (statuses) |s| {
-        const icon = switch (s.state) {
-            .cloned => "✓",
-            .pulled => "↑",
-            .unchanged => "=",
-            .skipped => "-",
-            .failed => "✗",
-        };
-
-        const state_code = switch (s.state) {
-            .cloned => color.Code.green,
-            .pulled => color.Code.cyan,
-            .unchanged => color.Code.dim,
-            .skipped => color.Code.yellow,
-            .failed => color.Code.red,
-        };
-
-        if (globals.use_color) try w.writeAll(state_code);
-        try w.print("  {s} ", .{icon});
-        if (globals.use_color) try w.writeAll(color.Code.reset);
-
-        try color.printBold(w, globals.use_color, "{s:<20}", .{s.name});
-
-        const state_str = switch (s.state) {
-            .cloned => "cloned",
-            .pulled => "pulled",
-            .unchanged => "up-to-date",
-            .skipped => "skipped",
-            .failed => "failed",
-        };
-
-        if (globals.use_color) try w.writeAll(state_code);
-        try w.print(" {s}", .{state_str});
-        if (globals.use_color) try w.writeAll(color.Code.reset);
-
-        if (s.message) |msg| {
-            try color.printDim(w, globals.use_color, " ({s})", .{msg});
-        }
-        try w.print("\n", .{});
-
-        switch (s.state) {
-            .cloned => cloned += 1,
-            .pulled => pulled += 1,
-            .unchanged => unchanged += 1,
-            .skipped => skipped += 1,
-            .failed => failed += 1,
-        }
-    }
-
-    try w.print("\n", .{});
-    try color.printDim(w, globals.use_color, "Summary: ", .{});
-    if (cloned > 0) {
-        if (globals.use_color) try w.writeAll(color.Code.green);
-        try w.print("{d} cloned  ", .{cloned});
-        if (globals.use_color) try w.writeAll(color.Code.reset);
-    }
-    if (pulled > 0) {
-        if (globals.use_color) try w.writeAll(color.Code.cyan);
-        try w.print("{d} pulled  ", .{pulled});
-        if (globals.use_color) try w.writeAll(color.Code.reset);
-    }
-    if (unchanged > 0) try color.printDim(w, globals.use_color, "{d} unchanged  ", .{unchanged});
-    if (skipped > 0) {
-        if (globals.use_color) try w.writeAll(color.Code.yellow);
-        try w.print("{d} skipped  ", .{skipped});
-        if (globals.use_color) try w.writeAll(color.Code.reset);
-    }
-    if (failed > 0) {
-        if (globals.use_color) try ew.writeAll(color.Code.red);
-        try ew.print("{d} failed  ", .{failed});
-        if (globals.use_color) try ew.writeAll(color.Code.reset);
-    }
-    try w.print("\n", .{});
-
-    return if (failed > 0) 1 else 0;
+fn printColored(
+    w: *Io.Writer,
+    use_color: bool,
+    code: []const u8,
+    comptime format: []const u8,
+    args: anytype,
+) !void {
+    if (use_color) try w.writeAll(code);
+    try w.print(format, args);
+    if (use_color) try w.writeAll(color.Code.reset);
 }
 
 /// `zr repo status`: what git says of each repository.
@@ -230,86 +182,48 @@ fn cmdRepoStatus(
     var config = try load(io, gpa, given, ew, globals.use_color) orelse return 1;
     defer config.deinit(gpa);
 
-    // Get statuses
-    const statuses = status.getRepoStatuses(io, gpa, &config) catch |err| {
-        try color.printError(ew, globals.use_color, "Status check failed: {s}\n", .{@errorName(err)});
-        return 1;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const statuses = try arena.allocator().alloc(status.Status, config.repos.len);
+    var is_all_clean = true;
+    for (statuses, config.repos) |*one, *repo| {
+        one.* = try status.read(io, arena.allocator(), repo);
+        is_all_clean = is_all_clean and one.state == .clean;
+    }
+    if (globals.as_json) {
+        const json = std.json.fmt(.{ .repositories = statuses }, .{ .whitespace = .indent_2 });
+        try w.print("{f}\n", .{json});
+    } else {
+        try color.printBold(w, globals.use_color, "\nRepository Status:\n\n", .{});
+        for (statuses) |*one| try printStatus(w, one, globals.use_color);
+        try w.writeByte('\n');
+    }
+    return if (is_all_clean) 0 else 1;
+}
+
+fn printStatus(w: *Io.Writer, one: *const status.Status, use_color: bool) !void {
+    const code = color.Code;
+    const icon, const icon_code = switch (one.state) {
+        .unknown => .{ "✗", code.red },
+        .clean => .{ "✓", code.green },
+        .changed => .{ "⚠", code.yellow },
     };
-    defer {
-        for (statuses) |*s| {
-            var s_mut = s.*;
-            s_mut.deinit(gpa);
-        }
-        gpa.free(statuses);
+    try printColored(w, use_color, icon_code, "  {s} ", .{icon});
+    try color.printBold(w, use_color, "{s:<20}", .{one.name});
+    if (one.problem) |problem| try printColored(w, use_color, code.red, " {s}", .{problem});
+    if (one.branch) |branch| try printColored(w, use_color, code.cyan, " {s}", .{branch});
+    if (one.ahead > 0 or one.behind > 0) {
+        try w.writeAll(" [");
+        if (one.ahead > 0) try printColored(w, use_color, code.green, "↑{d}", .{one.ahead});
+        if (one.ahead > 0 and one.behind > 0) try w.writeByte(' ');
+        if (one.behind > 0) try printColored(w, use_color, code.red, "↓{d}", .{one.behind});
+        try w.writeByte(']');
     }
-
-    // Print results
-    try color.printBold(w, globals.use_color, "\nRepository Status:\n", .{});
-    try w.print("\n", .{});
-
-    var has_issues = false;
-
-    for (statuses) |s| {
-        if (!s.exists) {
-            if (globals.use_color) try w.writeAll(color.Code.red);
-            try w.print("  ✗ {s:<20} not found\n", .{s.name});
-            if (globals.use_color) try w.writeAll(color.Code.reset);
-            has_issues = true;
-            continue;
-        }
-
-        const icon: []const u8 = if (s.clean) "✓" else "⚠";
-        const icon_code = if (s.clean) color.Code.green else color.Code.yellow;
-
-        if (globals.use_color) try w.writeAll(icon_code);
-        try w.print("  {s} ", .{icon});
-        if (globals.use_color) try w.writeAll(color.Code.reset);
-
-        try color.printBold(w, globals.use_color, "{s:<20}", .{s.name});
-
-        if (s.branch) |branch| {
-            if (globals.use_color) try w.writeAll(color.Code.cyan);
-            try w.print(" {s}", .{branch});
-            if (globals.use_color) try w.writeAll(color.Code.reset);
-        }
-
-        if (s.ahead > 0 or s.behind > 0) {
-            try w.print(" [", .{});
-            if (s.ahead > 0) {
-                if (globals.use_color) try w.writeAll(color.Code.green);
-                try w.print("↑{d}", .{s.ahead});
-                if (globals.use_color) try w.writeAll(color.Code.reset);
-            }
-            if (s.ahead > 0 and s.behind > 0) try w.print(" ", .{});
-            if (s.behind > 0) {
-                if (globals.use_color) try w.writeAll(color.Code.red);
-                try w.print("↓{d}", .{s.behind});
-                if (globals.use_color) try w.writeAll(color.Code.reset);
-            }
-            try w.print("]", .{});
-        }
-
-        if (globals.is_verbose or !s.clean) {
-            if (s.modified > 0) {
-                if (globals.use_color) try w.writeAll(color.Code.yellow);
-                try w.print(" {d} modified", .{s.modified});
-                if (globals.use_color) try w.writeAll(color.Code.reset);
-            }
-            if (s.untracked > 0) {
-                try color.printDim(w, globals.use_color, " {d} untracked", .{s.untracked});
-            }
-        }
-
-        try w.print("\n", .{});
-
-        if (!s.clean) {
-            has_issues = true;
-        }
+    if (one.modified > 0) {
+        try printColored(w, use_color, code.yellow, " {d} modified", .{one.modified});
     }
-
-    try w.print("\n", .{});
-
-    return if (has_issues) 1 else 0;
+    if (one.untracked > 0) try color.printDim(w, use_color, " {d} untracked", .{one.untracked});
+    try w.writeByte('\n');
 }
 
 /// `zr repo graph`: which repository depends on which.
@@ -587,7 +501,6 @@ fn printSyncHelp(w: *Io.Writer, use_color: bool) !void {
     try color.printBold(w, use_color, "Options:\n", .{});
     try w.print("  --clone-missing     Only clone repos that don't exist (skip pull)\n", .{});
     try w.print("  --no-pull           Don't pull updates for existing repos\n", .{});
-    try w.print("  --verbose, -v       Show detailed output\n", .{});
     try w.print("  --config, -c <path> Path to zr-repos.toml (default: zr-repos.toml)\n", .{});
     try w.print("  --help, -h          Show this help message\n", .{});
 }
@@ -598,7 +511,6 @@ fn printStatusHelp(w: *Io.Writer, use_color: bool) !void {
     try color.printBold(w, use_color, "Usage:\n", .{});
     try w.print("  zr repo status [options]\n\n", .{});
     try color.printBold(w, use_color, "Options:\n", .{});
-    try w.print("  --verbose, -v       Show detailed file counts for all repos\n", .{});
     try w.print("  --config, -c <path> Path to zr-repos.toml (default: zr-repos.toml)\n", .{});
     try w.print("  --help, -h          Show this help message\n", .{});
 }
@@ -632,7 +544,6 @@ fn printRunHelp(w: *Io.Writer, use_color: bool) !void {
     try w.print("  --tags <tags>       Filter by tags (comma-separated)\n", .{});
     try w.print("  --jobs, -j <n>      Number of parallel jobs (default: auto)\n", .{});
     try w.print("  --dry-run, -n       Show execution plan without running\n", .{});
-    try w.print("  --verbose, -v       Show detailed output\n", .{});
     try w.print("  --config, -c <path> Path to zr-repos.toml (default: zr-repos.toml)\n", .{});
     try w.print("  --help, -h          Show this help message\n", .{});
     try w.print("\n", .{});

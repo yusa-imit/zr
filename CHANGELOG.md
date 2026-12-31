@@ -95,6 +95,12 @@ has all that is gone.
 - The commands of `zr repo` take options in all forms, such as `--tags=zig`, name an option or a
   repository that they don't know, read `--format json` and find `zr-repos.toml` in a folder above. The
   paths in it count from its folder. A name in `[deps]` that is no repository is an error.
+- `zr repo sync` pulled the branch of `zr-repos.toml` into whatever branch was checked out. It leaves a
+  repository alone that is on another branch now, and never merges. In a folder that is no repository, git
+  went to the one around it. `sync` says what git says about a failure.
+- `zr repo status` called a folder clean that is no repository, and `--format json` printed text.
+- After `zr workspace sync` in one project, `zr workspace run` and `list` took the repositories of that
+  project in all others.
 - `zr --affected REF workspace run` ended with an error if there was a member to run. `zr affected
   --exclude-self` named nobody. New files that git does not know yet count as a change, and
   `--include-dependencies` takes what the dependencies need too.

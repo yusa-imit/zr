@@ -1,192 +1,79 @@
+//! Clones a repository, or takes what is new in it.
+
 const std = @import("std");
-const subprocess = @import("../util/subprocess.zig");
-const fs_util = @import("../util/fs_util.zig");
+const Allocator = std.mem.Allocator;
 const types = @import("../config/types.zig");
-const RepoConfig = types.RepoConfig;
-const RepoWorkspaceConfig = types.RepoWorkspaceConfig;
+const git = @import("git.zig");
 
-/// Sync options for multi-repo operations.
-pub const SyncOptions = struct {
-    /// Only clone repos that are not already checked out.
-    clone_missing: bool = false,
-    /// Pull updates for existing repos.
-    pull: bool = true,
-    /// Verbose output.
-    verbose: bool = false,
+pub const Options = struct {
+    /// Leaves alone what is there.
+    only_missing: bool = false,
+    should_pull: bool = true,
 };
 
-/// Sync status for a single repository.
-pub const RepoStatus = struct {
+pub const Result = struct {
     name: []const u8,
-    state: enum {
-        cloned, // Successfully cloned
-        pulled, // Successfully pulled
-        unchanged, // Already up-to-date
-        skipped, // Skipped (already exists and clone_missing=true)
-        failed, // Operation failed
-    },
-    message: ?[]const u8 = null,
+    state: enum { cloned, pulled, unchanged, skipped, failed },
+    message: []const u8,
 };
 
-/// Sync all repositories in the workspace.
-pub fn syncRepos(io: std.Io, allocator: std.mem.Allocator, config: *const RepoWorkspaceConfig, options: SyncOptions) ![]RepoStatus {
-    var statuses = std.ArrayList(RepoStatus).empty;
-    errdefer {
-        for (statuses.items) |*status| {
-            if (status.message) |msg| allocator.free(msg);
+/// Everything in the result belongs to `arena` or to `repo`.
+pub fn sync(
+    io: std.Io,
+    arena: Allocator,
+    repo: *const types.RepoConfig,
+    options: Options,
+) !Result {
+    var result: Result = .{ .name = repo.name, .state = .failed, .message = "" };
+    if (std.Io.Dir.cwd().access(io, repo.path, .{})) {
+        if (options.only_missing) {
+            result.state = .skipped;
+            result.message = "already exists, skipped";
+        } else if (!git.isRepository(io, repo.path)) {
+            result.message = "no git repository";
+        } else if (options.should_pull) {
+            try pull(io, arena, repo, &result);
+        } else {
+            result.state = .unchanged;
+            result.message = "no operation";
         }
-        statuses.deinit(allocator);
+    } else |_| {
+        const args = [_][]const u8{ "clone", "-b", repo.branch, "--", repo.url, repo.path };
+        if (outputOf(try git.run(io, arena, ".", &args), &result) == null) return result;
+        result.state = .cloned;
+        result.message = "cloned successfully";
     }
-
-    for (config.repos) |repo| {
-        const status = try syncSingleRepo(io, allocator, &repo, options);
-        try statuses.append(allocator, status);
-    }
-
-    return try statuses.toOwnedSlice(allocator);
+    return result;
 }
 
-/// Sync a single repository (clone or pull).
-fn syncSingleRepo(io: std.Io, allocator: std.mem.Allocator, repo: *const RepoConfig, options: SyncOptions) !RepoStatus {
-    // Check if repo already exists
-    const exists = checkRepoExists(io, repo.path);
-
-    if (exists and options.clone_missing) {
-        return RepoStatus{
-            .name = repo.name,
-            .state = .skipped,
-            .message = try allocator.dupe(u8, "already exists, skipped"),
-        };
+/// Goes on to the newest commit, and only if nothing has to be merged for it.
+fn pull(io: std.Io, arena: Allocator, repo: *const types.RepoConfig, result: *Result) !void {
+    const show_branch = [_][]const u8{ "branch", "--show-current" };
+    const branch = outputOf(try git.run(io, arena, repo.path, &show_branch), result) orelse return;
+    if (!std.mem.eql(u8, branch, repo.branch)) {
+        const current = if (branch.len == 0) "a commit" else branch;
+        const other = "left as it is: {s} is checked out, not {s}";
+        result.state = .skipped;
+        result.message = try std.fmt.allocPrint(arena, other, .{ current, repo.branch });
+        return;
     }
-
-    if (!exists) {
-        // Clone the repository
-        if (options.verbose) {
-            std.debug.print("Cloning {s} from {s} to {s}...\n", .{ repo.name, repo.url, repo.path });
-        }
-
-        const result = cloneRepo(io, allocator, repo);
-        return if (result) |_|
-            RepoStatus{
-                .name = repo.name,
-                .state = .cloned,
-                .message = try allocator.dupe(u8, "cloned successfully"),
-            }
-        else |err|
-            RepoStatus{
-                .name = repo.name,
-                .state = .failed,
-                .message = try std.fmt.allocPrint(allocator, "clone failed: {s}", .{@errorName(err)}),
-            };
-    } else if (options.pull) {
-        // Pull updates
-        if (options.verbose) {
-            std.debug.print("Pulling {s} in {s}...\n", .{ repo.name, repo.path });
-        }
-
-        const result = pullRepo(io, allocator, repo);
-        return if (result) |pulled|
-            if (pulled)
-                RepoStatus{
-                    .name = repo.name,
-                    .state = .pulled,
-                    .message = try allocator.dupe(u8, "pulled successfully"),
-                }
-            else
-                RepoStatus{
-                    .name = repo.name,
-                    .state = .unchanged,
-                    .message = try allocator.dupe(u8, "already up-to-date"),
-                }
-        else |err|
-            RepoStatus{
-                .name = repo.name,
-                .state = .failed,
-                .message = try std.fmt.allocPrint(allocator, "pull failed: {s}", .{@errorName(err)}),
-            };
-    }
-
-    return RepoStatus{
-        .name = repo.name,
-        .state = .unchanged,
-        .message = try allocator.dupe(u8, "no operation"),
-    };
+    const show_commit = [_][]const u8{ "rev-parse", "HEAD" };
+    const old = outputOf(try git.run(io, arena, repo.path, &show_commit), result) orelse return;
+    const args = [_][]const u8{ "pull", "--ff-only", "origin", repo.branch };
+    _ = outputOf(try git.run(io, arena, repo.path, &args), result) orelse return;
+    const new = outputOf(try git.run(io, arena, repo.path, &show_commit), result) orelse return;
+    const is_same = std.mem.eql(u8, old, new);
+    result.state = if (is_same) .unchanged else .pulled;
+    result.message = if (is_same) "already up-to-date" else "pulled successfully";
 }
 
-fn checkRepoExists(io: std.Io, path: []const u8) bool {
-    std.Io.Dir.cwd().access(io, path, .{}) catch return false;
-    return true;
-}
-
-fn cloneRepo(io: std.Io, allocator: std.mem.Allocator, repo: *const RepoConfig) !void {
-    var argv = std.ArrayList([]const u8).empty;
-    defer argv.deinit(allocator);
-
-    try argv.append(allocator, "git");
-    try argv.append(allocator, "clone");
-    try argv.append(allocator, "-b");
-    try argv.append(allocator, repo.branch);
-    try argv.append(allocator, repo.url);
-    try argv.append(allocator, repo.path);
-
-    const term = try subprocess.spawnAndWait(io, allocator, .{
-        .argv = argv.items,
-        .stdin = .ignore,
-        .stdout = .ignore,
-        .stderr = .ignore,
-    });
-
-    switch (term) {
-        .exited => |code| {
-            if (code != 0) return error.GitCloneFailed;
+/// Null if git failed. `result` says why then.
+fn outputOf(outcome: git.Outcome, result: *Result) ?[]const u8 {
+    switch (outcome) {
+        .output => |output| return output,
+        .problem => |problem| {
+            result.message = problem;
+            return null;
         },
-        else => return error.GitCloneFailed,
     }
-}
-
-fn pullRepo(io: std.Io, allocator: std.mem.Allocator, repo: *const RepoConfig) !bool {
-    var argv = std.ArrayList([]const u8).empty;
-    defer argv.deinit(allocator);
-
-    try argv.append(allocator, "git");
-    try argv.append(allocator, "-C");
-    try argv.append(allocator, repo.path);
-    try argv.append(allocator, "pull");
-    try argv.append(allocator, "origin");
-    try argv.append(allocator, repo.branch);
-
-    var child = try subprocess.spawn(io, allocator, .{
-        .argv = argv.items,
-        .stdin = .ignore,
-        .stdout = .pipe,
-        .stderr = .ignore,
-    });
-
-    const stdout = try fs_util.readToEndAlloc(io, child.stdout.?, allocator, 1024 * 1024);
-    defer allocator.free(stdout);
-
-    const term = try child.wait(io);
-
-    switch (term) {
-        .exited => |code| {
-            if (code != 0) return error.GitPullFailed;
-            // Check if already up-to-date
-            return !std.mem.containsAtLeast(u8, stdout, 1, "Already up to date");
-        },
-        else => return error.GitPullFailed,
-    }
-}
-
-// ========== TESTS ==========
-
-test "checkRepoExists: existing directory" {
-    const io = std.testing.io;
-    const exists = checkRepoExists(io, ".");
-    try std.testing.expect(exists);
-}
-
-test "checkRepoExists: non-existing directory" {
-    const io = std.testing.io;
-    const exists = checkRepoExists(io, "/this/does/not/exist/hopefully");
-    try std.testing.expect(!exists);
 }

@@ -5,6 +5,7 @@ const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const members_run = @import("members_run.zig");
+const project = @import("project.zig");
 const loader = @import("../config/loader.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const glob = @import("../util/glob.zig");
@@ -501,12 +502,12 @@ pub fn cmdWorkspaceSync(
     ew: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    // Default to zr-repos.toml in current directory
-    const config_path = repo_config_path orelse "zr-repos.toml";
+    const config_path = try project.enter(io, allocator, repo_config_path, "zr-repos.toml");
+    defer allocator.free(config_path);
 
     // Check if file exists
     std.Io.Dir.cwd().access(io, config_path, .{}) catch {
-        try color.printError(ew, use_color, "workspace sync: {s} not found\n\n  Hint: Create a zr-repos.toml file with [workspace] and [[repos.X]] sections\n", .{config_path});
+        try color.printError(ew, use_color, "workspace sync: {s} not found\n\n  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n", .{config_path});
         return 1;
     };
 
