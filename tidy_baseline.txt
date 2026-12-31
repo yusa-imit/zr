@@ -85,8 +85,6 @@ src/cli/workspace.zig:cmdWorkspaceList:90
 src/cli/workspace.zig:cmdWorkspaceRun:152
 src/cli/workspace.zig:doc-header:1
 src/cli/workspace.zig:line-length:21
-src/config/dotenv.zig:doc-header:1
-src/config/dotenv.zig:line-length:1
 src/config/expr.zig:ban-list:2
 src/config/expr.zig:doc-header:1
 src/config/expr.zig:evalPrimary:95
@@ -94,7 +92,7 @@ src/config/expr.zig:evalTaskRef:74
 src/config/expr.zig:line-length:14
 src/config/expr_diagnostics.zig:doc-header:1
 src/config/loader.zig:ban-list:2
-src/config/loader.zig:line-length:5
+src/config/loader.zig:line-length:4
 src/config/types.zig:applyProfile:94
 src/config/types.zig:doc-header:1
 src/config/types.zig:line-length:11

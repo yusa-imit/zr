@@ -130,6 +130,11 @@ has all that is gone.
   `--env`, looked for it in another folder, showed `{{name}}`, or variables `ZR_PARAM_NAME` that no task
   gets. All of them show what the task gets now, and `***` for its secrets, except for `--resolve`,
   `--export` and `zr export`. `zr env` and `zr export` know `--profile` and `ZR_PROFILE`.
+- `.env` and the files of `env_file` and `--env-file` were read in two ways. In `.env`, `PASSWORD=ab#c` was
+  `ab`, and one line without a `=` or with an open quote was enough to leave out the whole file without a
+  word. In the others, `PORT=1 # comment` had the comment in the value, and `"two\nlines"` no line end. A
+  `#` starts a comment after a space now, everywhere, `export NAME=value` is understood, and in single
+  quotes nothing is replaced by a line end or a tab. A folder with the name `.env` stopped zr.
 - In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
 - `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.
 - `zr list --show-cache` did not find the results of a task with `secrets`, `{{name}}` or `$NAME` in it.
