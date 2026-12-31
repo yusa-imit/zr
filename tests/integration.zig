@@ -3,7 +3,6 @@ const std = @import("std");
 comptime {
     _ = @import("helpers.zig");
     _ = @import("task_abbreviation_test.zig");
-    _ = @import("affected_test.zig");
     _ = @import("alias_test.zig");
     _ = @import("cache_test.zig");
     _ = @import("cd_test.zig");
@@ -110,6 +109,6 @@ comptime {
     _ = @import("tags_test.zig");
     _ = @import("which_test.zig");
     _ = @import("workflow_test.zig");
-    _ = @import("workspace_test.zig");
+    _ = @import("members_test.zig");
     _ = @import("workspace_inheritance_test.zig");
 }

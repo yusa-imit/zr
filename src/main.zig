@@ -52,7 +52,6 @@ const tags_cmd = @import("cli/tags.zig");
 const platform = @import("util/platform.zig");
 const semver = @import("util/semver.zig");
 const glob = @import("util/glob.zig");
-const affected = @import("util/affected.zig");
 const error_codes = @import("util/error_codes.zig");
 const repos = @import("config/repos.zig");
 const multirepo_git = @import("multirepo/git.zig");
@@ -128,7 +127,7 @@ comptime {
     _ = platform;
     _ = semver;
     _ = glob;
-    _ = affected;
+    _ = @import("cli/members.zig");
     _ = repos;
     _ = multirepo_git;
     _ = multirepo_sync;

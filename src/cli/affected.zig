@@ -1,15 +1,15 @@
+//! `zr affected`: a task in the members of a workspace that have changed.
+
 const std = @import("std");
-const fs_util = @import("../util/fs_util.zig");
-const sailor = @import("sailor");
-const loader = @import("../config/loader.zig");
-const common = @import("common.zig");
+const color = @import("../output/color.zig");
+const members = @import("members.zig");
 const members_run = @import("members_run.zig");
 const options = @import("options.zig");
 const run_answers = @import("run_answers.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
-const color = @import("../output/color.zig");
-const workspace_mod = @import("workspace.zig");
-const affected_util = @import("../util/affected.zig");
+
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
 
 pub const SYNTAX: options.Syntax = .{
     .command = "affected",
@@ -48,178 +48,107 @@ pub const SYNTAX: options.Syntax = .{
     .optional = 1,
 };
 
-/// `zr affected <task> [options]`
-/// Run a task on affected workspace members based on git changes.
-///
+/// Which members.
+pub const Wanted = struct {
+    /// A commit or a branch.
+    base: []const u8,
+    has_dependents: bool = false,
+    has_needed: bool = false,
+    has_changed: bool = true,
+};
+
+/// `zr affected`.
 pub fn cmdAffected(
-    io: std.Io,
-    allocator: std.mem.Allocator,
+    io: Io,
+    gpa: Allocator,
     args: []const []const u8,
     globals: *const RunOptions,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
+    w: *Io.Writer,
+    ew: *Io.Writer,
 ) !u8 {
-    const config_path = globals.config_path;
-    const json_output = globals.as_json;
-    const use_color = globals.use_color;
-    var given: options.Args(SYNTAX) = .init(allocator);
+    var given: options.Args(SYNTAX) = .init(gpa);
     defer given.deinit();
-    if (try given.read(args, w, ew, use_color)) |code| return code;
-    var arena: std.heap.ArenaAllocator = .init(allocator);
-    defer arena.deinit();
+    if (try given.read(args, w, ew, globals.use_color)) |code| return code;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
     var settings = globals.*;
-    if (!try run_answers.takeFlags(arena.allocator(), given, args, &settings, "affected", ew)) {
-        return 1;
-    }
-    const base_ref = given.text("base") orelse "HEAD";
-    const include_dependents = given.has("include-dependents");
-    const include_dependencies = given.has("include-dependencies");
-    const exclude_self = given.has("exclude-self");
-    const list_only = given.has("list");
-    const task_name = given.word(0);
-    if (task_name == null and !list_only) {
-        try color.printError(ew, use_color, "affected: missing task name\n", .{});
-        try ew.writeAll("\n  Hint: zr affected --help\n");
-        return 1;
-    }
-
-    var cfg = (try common.loadConfig(io, allocator, config_path, globals.profile, ew, use_color)) orelse return 1;
-    defer cfg.deinit();
-
-    if (cfg.workspace == null) {
-        try color.printError(ew, use_color, "[Affected]: not a workspace project\n\n  Hint: define [workspace] in {s} to use affected detection\n", .{config_path});
-        return 1;
-    }
-
-    // Resolve workspace members
-    const members = try workspace_mod.resolveWorkspaceMembers(io, allocator, cfg.workspace.?, common.CONFIG_FILE);
-    defer {
-        for (members) |m| allocator.free(m);
-        allocator.free(members);
-    }
-
-    if (members.len == 0) {
-        try color.printError(ew, use_color, "[Affected]: no workspace members found\n\n  Hint: check your [workspace] members patterns\n", .{});
-        return 1;
-    }
-
-    // Get current working directory for git operations
-    const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch ".";
-    defer allocator.free(cwd);
-
-    // Detect affected projects
-    var affected_result = affected_util.detectAffected(io, allocator, base_ref, members, cwd) catch |err| {
-        try color.printError(ew, use_color, "[Affected]: failed to detect changes: {s}\n\n  Hint: ensure git is installed and this is a git repository\n", .{@errorName(err)});
+    if (!try run_answers.takeFlags(arena, given, args, &settings, "affected", ew)) return 1;
+    const task = if (given.has("list")) null else given.word(0) orelse {
+        const text = "affected: missing task name\n\n  Hint: zr affected --help\n";
+        try color.printError(ew, settings.use_color, text, .{});
         return 1;
     };
-    defer affected_result.deinit(allocator);
+    return run(io, gpa, arena, "affected", task, .{
+        .base = given.text("base") orelse "HEAD",
+        .has_dependents = given.has("include-dependents") or given.has("exclude-self"),
+        .has_needed = given.has("include-dependencies"),
+        .has_changed = !given.has("exclude-self"),
+    }, &settings, w, ew);
+}
 
-    // Build dependency map from workspace members for expansion
-    var dep_map = std.StringHashMap([]const []const u8).init(allocator);
-    defer {
-        var dep_it = dep_map.iterator();
-        while (dep_it.next()) |entry| {
-            allocator.free(entry.key_ptr.*);
-            for (entry.value_ptr.*) |dep| allocator.free(dep);
-            allocator.free(entry.value_ptr.*);
-        }
-        dep_map.deinit();
-    }
+/// Runs `task` in the members that are `wanted`. Without a task, lists them.
+pub fn run(
+    io: Io,
+    gpa: Allocator,
+    arena: Allocator,
+    command: []const u8,
+    task: ?[]const u8,
+    wanted: Wanted,
+    settings: *const RunOptions,
+    w: *Io.Writer,
+    ew: *Io.Writer,
+) !u8 {
+    const use_color = settings.use_color;
+    var workspace = try members.load(io, gpa, arena, command, settings, ew) orelse return 1;
+    defer workspace.deinit();
+    const all = try workspace.members(io, arena);
+    const base = wanted.base;
+    const marks = try members.markChanged(io, arena, all, base, command, use_color, ew) orelse
+        return 1;
+    const has_changed = try arena.dupe(bool, marks);
+    if (wanted.has_dependents) members.markDependents(all, marks);
+    if (!wanted.has_changed) unmark(marks, has_changed);
+    if (wanted.has_needed) members.markNeeded(all, marks);
+    // One that has changed can be needed too.
+    if (!wanted.has_changed) unmark(marks, has_changed);
+    var folders: std.ArrayList([]const u8) = .empty;
+    for (all, marks) |member, mark| if (mark) try folders.append(arena, member.folder);
 
-    for (members) |member_path| {
-        const member_cfg_path = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ member_path, common.CONFIG_FILE });
-        defer allocator.free(member_cfg_path);
-
-        var member_cfg = loader.loadFromFile(io, allocator, member_cfg_path) catch continue;
-        defer member_cfg.deinit();
-
-        if (member_cfg.workspace) |member_ws| {
-            if (member_ws.member_dependencies.len > 0) {
-                const deps_copy = try allocator.alloc([]const u8, member_ws.member_dependencies.len);
-                for (member_ws.member_dependencies, 0..) |dep, dep_idx| {
-                    deps_copy[dep_idx] = try allocator.dupe(u8, dep);
-                }
-                const key = try allocator.dupe(u8, member_path);
-                try dep_map.put(key, deps_copy);
-            }
-        }
-    }
-
-    // Those that changed, before the ones that depend on them join them.
-    var changed = try affected_result.projects.clone();
-    defer changed.deinit();
-    if (include_dependents or exclude_self) {
-        try affected_util.expandWithDependents(allocator, &affected_result, dep_map);
-    }
-
-    // Build final project list
-    var final_projects = std.ArrayList([]const u8).empty;
-    defer {
-        for (final_projects.items) |p| allocator.free(p);
-        final_projects.deinit(allocator);
-    }
-    for (members) |member| {
-        if (!affected_result.contains(member)) continue;
-        if (exclude_self and changed.contains(member)) continue;
-        try final_projects.append(allocator, try allocator.dupe(u8, member));
-    }
-
-    // The list grows while its members bring what they depend on.
-    var index: usize = 0;
-    while (include_dependencies and index < final_projects.items.len) : (index += 1) {
-        for (dep_map.get(final_projects.items[index]) orelse &.{}) |dependency| {
-            const is_in = for (final_projects.items) |member| {
-                if (std.mem.eql(u8, member, dependency)) break true;
-            } else false;
-            if (is_in) continue;
-            try final_projects.append(allocator, try allocator.dupe(u8, dependency));
-        }
-    }
-
-    if (final_projects.items.len == 0) {
-        if (list_only) {
-            if (!json_output) {
-                try color.printSuccess(w, use_color, "No affected projects found\n", .{});
-            } else {
-                try w.print("{{\"affected\":[]}}\n", .{});
-            }
-            return 0;
+    const as_json = settings.as_json;
+    const name = task orelse {
+        if (as_json) {
+            try w.print("{f}\n", .{std.json.fmt(.{ .affected = folders.items }, .{})});
+        } else if (folders.items.len == 0) {
+            try color.printSuccess(w, use_color, "No affected projects found\n", .{});
         } else {
-            try color.printSuccess(w, use_color, "No affected projects — nothing to run\n", .{});
-            return 0;
+            try printFolders(folders.items, use_color, w);
         }
-    }
-
-    // List mode: just print affected projects
-    if (list_only) {
-        if (json_output) {
-            const JsonArr = sailor.fmt.JsonArray(*std.Io.Writer);
-            try w.writeAll("{\"affected\":");
-            var arr = try JsonArr.init(w);
-            for (final_projects.items) |proj| {
-                try arr.addString(proj);
-            }
-            try arr.end();
-            try w.writeAll("}\n");
+        return 0;
+    };
+    if (folders.items.len == 0) {
+        if (as_json) {
+            try members_run.printOutcomes(name, &.{}, 0, true, w);
         } else {
-            try color.printHeader(w, use_color, "Affected projects ({d}):\n", .{final_projects.items.len});
-            for (final_projects.items) |proj| {
-                try w.print("  • {s}\n", .{proj});
-            }
+            const text = "No affected projects — nothing to run\n";
+            try color.printSuccess(w, use_color, text, .{});
         }
         return 0;
     }
-
-    // Run task on affected projects
-    // Use workspace run logic with filtered members
-    if (!json_output) {
-        try color.printHeader(w, use_color, "Running task '{s}' on {d} affected project(s)...\n\n", .{ task_name.?, final_projects.items.len });
-    }
-
-    return members_run.run(io, allocator, .{
-        .task = task_name.?,
-        .members = final_projects.items,
-        .workspace = &cfg,
-        .settings = settings,
+    if (!as_json) try printFolders(folders.items, use_color, w);
+    return members_run.run(io, gpa, .{
+        .task = name,
+        .members = folders.items,
+        .workspace = if (workspace.config) |*config| config else null,
+        .settings = settings.*,
     }, w, ew);
+}
+
+fn unmark(marks: []bool, others: []const bool) void {
+    for (marks, others) |*mark, other| mark.* = mark.* and !other;
+}
+
+fn printFolders(folders: []const []const u8, use_color: bool, w: *Io.Writer) !void {
+    try color.printHeader(w, use_color, "Affected projects ({d}):\n", .{folders.len});
+    for (folders) |folder| try w.print("  • {s}\n", .{folder});
 }

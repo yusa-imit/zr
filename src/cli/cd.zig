@@ -5,7 +5,7 @@ const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const options = @import("options.zig");
-const workspace = @import("workspace.zig");
+const workspace_members = @import("members.zig");
 
 pub const SYNTAX: options.Syntax = .{
     .command = "cd",
@@ -45,7 +45,7 @@ pub fn run(
     var config = try common.loadConfig(io, gpa, config_path, null, ew, use_color) orelse return 1;
     defer config.deinit();
     const members = if (config.workspace) |own|
-        try workspace.resolveWorkspaceMembers(io, arena, own, common.CONFIG_FILE)
+        try workspace_members.foldersOf(io, arena, own)
     else
         &.{};
     if (members.len == 0) {

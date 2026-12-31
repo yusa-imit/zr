@@ -8,7 +8,7 @@ const cache = @import("../exec/cache.zig");
 const common = @import("common.zig");
 const options = @import("options.zig");
 const project = @import("project.zig");
-const workspace = @import("workspace.zig");
+const members = @import("members.zig");
 
 pub const HELP =
     \\Usage: zr cache clear [task]... [options]
@@ -100,7 +100,7 @@ fn clear(
             try color.printError(ew, use_color, "cache: no workspace in {s}\n", .{config_path});
             return 1;
         };
-        folders = try workspace.resolveWorkspaceMembers(io, a, settings, common.CONFIG_FILE);
+        folders = try members.foldersOf(io, a, settings);
     }
 
     const tasks = given.parser.positional.items;

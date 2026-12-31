@@ -5,6 +5,7 @@ const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const cache = @import("../exec/cache.zig");
 const env_cmd = @import("env.zig");
+const members = @import("members.zig");
 const graph_ascii = @import("../graph/ascii.zig");
 const Times = @import("../history/stats.zig").Times;
 const history_store = @import("../history/store.zig");
@@ -12,7 +13,6 @@ const levenshtein = @import("../util/levenshtein.zig");
 const options = @import("options.zig");
 const task_env = @import("../config/task_env.zig");
 const types = @import("../config/types.zig");
-const workspace_cmd = @import("workspace.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
 const TaskContext = @import("../exec/task_context.zig");
 
@@ -175,11 +175,8 @@ const List = struct {
 
     fn writeMembers(self: *const List) !u8 {
         const workspace = self.config.workspace orelse return 0;
-        const path = self.config_path;
-        const members =
-            try workspace_cmd.resolveWorkspaceMembers(self.io, self.arena, workspace, path);
-        std.mem.sort(Text, members, {}, isBefore);
-        for (members) |member| try self.w.print("{s}\n", .{member});
+        const folders = try members.foldersOf(self.io, self.arena, workspace);
+        for (folders) |folder| try self.w.print("{s}\n", .{folder});
         return 0;
     }
 

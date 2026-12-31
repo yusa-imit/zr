@@ -43,6 +43,13 @@ pub fn showSoFar(w: *std.Io.Writer, err_writer: *std.Io.Writer) error{WriteFaile
     try err_writer.flush();
 }
 
+/// The profile that this run is for: the one of `--profile`, or else that of `ZR_PROFILE`.
+pub fn profileOf(arena: std.mem.Allocator, given: ?[]const u8) ?[]const u8 {
+    if (given) |name| return name;
+    const from_shell = environ.getOwned(arena, "ZR_PROFILE") catch return null;
+    return if (from_shell.len > 0) from_shell else null;
+}
+
 /// Load config from file, applying profile overrides if requested.
 /// Returns null and prints an error message if loading fails.
 pub fn loadConfig(
@@ -55,8 +62,7 @@ pub fn loadConfig(
 ) !?loader.Config {
     var arena_state: std.heap.ArenaAllocator = .init(allocator);
     defer arena_state.deinit();
-    const from_shell = environ.getOwned(arena_state.allocator(), "ZR_PROFILE") catch "";
-    const given = profile_name_opt orelse if (from_shell.len > 0) from_shell else null;
+    const given = profileOf(arena_state.allocator(), profile_name_opt);
     const choice: loader.ProfileChoice = if (given) |name| .{ .name = name } else .default;
     return loader.load(io, allocator, config_path, choice) catch |err| {
         switch (err) {
