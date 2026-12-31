@@ -7,6 +7,7 @@ const environ = @import("../util/environ.zig");
 const loader = @import("../config/loader.zig");
 const options = @import("options.zig");
 const shell_text = @import("shell_text.zig");
+const stdx = @import("../stdx.zig");
 const task_env = @import("../config/task_env.zig");
 const task_output = @import("../exec/task_output.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
@@ -184,7 +185,7 @@ pub fn printTask(
     var names: std.ArrayList([]const u8) = .empty;
     try names.appendSlice(arena, shell.keys());
     for (variables.keys()) |name| if (!shell.contains(name)) try names.append(arena, name);
-    std.mem.sort([]const u8, names.items, {}, isBefore);
+    std.mem.sort([]const u8, names.items, {}, stdx.isBefore);
 
     try color.printBold(w, use_color, "Environment for task '{s}':\n", .{context.task.name});
     const places = [_]?task_env.Source{ null, .dotenv, .env_file, .task, .run };
@@ -214,10 +215,6 @@ fn labelOf(place: ?task_env.Source) []const u8 {
         .task => "env",
         .run => "this run",
     };
-}
-
-pub fn isBefore(_: void, a: []const u8, b: []const u8) bool {
-    return std.mem.lessThan(u8, a, b);
 }
 
 /// Prints the variable called `name` as the task gets it.
@@ -259,7 +256,7 @@ fn printShell(command: Command, arena: Allocator, wanted: ?[]const u8) !u8 {
         return 0;
     }
     const names = try arena.dupe([]const u8, shell.keys());
-    std.mem.sort([]const u8, names, {}, isBefore);
+    std.mem.sort([]const u8, names, {}, stdx.isBefore);
     try color.printBold(w, command.settings.use_color, "Environment:\n\n", .{});
     for (names) |name| try w.print("  {s}={s}\n", .{ name, shell.get(name).? });
     return 0;

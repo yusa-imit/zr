@@ -4,6 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const color = @import("../output/color.zig");
+const columns = @import("../output/columns.zig");
 const repos_parser = @import("../config/repos.zig");
 const types = @import("../config/types.zig");
 const affected = @import("../util/affected.zig");
@@ -203,7 +204,7 @@ fn cmdRepoSync(
         counts.getPtr(result.state).* += 1;
         const look = syncLook(result.state);
         try printColored(w, use_color, look.code, "  {s} ", .{look.icon});
-        try color.printBold(w, use_color, "{s:<20}", .{result.name});
+        try color.printBold(w, use_color, "{f}", .{columns.pad(result.name, 20)});
         try printColored(w, use_color, look.code, " {s}", .{look.text});
         try color.printDim(w, use_color, " ({s})\n", .{result.message});
         // The next one can take a while.
@@ -288,7 +289,7 @@ fn printStatus(w: *Io.Writer, one: *const status.Status, use_color: bool) !void 
         .changed => .{ "⚠", code.yellow },
     };
     try printColored(w, use_color, icon_code, "  {s} ", .{icon});
-    try color.printBold(w, use_color, "{s:<20}", .{one.name});
+    try color.printBold(w, use_color, "{f}", .{columns.pad(one.name, 20)});
     if (one.problem) |problem| try printColored(w, use_color, code.red, " {s}", .{problem});
     if (one.branch) |branch| try printColored(w, use_color, code.cyan, " {s}", .{branch});
     if (one.ahead > 0 or one.behind > 0) {

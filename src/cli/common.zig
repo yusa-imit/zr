@@ -174,48 +174,6 @@ pub fn printCircle(
     try err_writer.print("{s}\n\n  Hint: Take one of these dependencies out\n", .{circle[0]});
 }
 
-/// Write a JSON-encoded string (with surrounding quotes and escape sequences).
-pub fn writeJsonString(w: anytype, s: []const u8) !void {
-    try w.writeAll("\"");
-    for (s) |c| {
-        switch (c) {
-            '"' => try w.writeAll("\\\""),
-            '\\' => try w.writeAll("\\\\"),
-            '\n' => try w.writeAll("\\n"),
-            '\r' => try w.writeAll("\\r"),
-            '\t' => try w.writeAll("\\t"),
-            0x00...0x08, 0x0b, 0x0c, 0x0e...0x1f => try w.print("\\u{x:0>4}", .{c}),
-            else => try w.writeByte(c),
-        }
-    }
-    try w.writeAll("\"");
-}
-
-test "writeJsonString escapes special characters" {
-    var buf: [256]u8 = undefined;
-    var stream: std.Io.Writer = .fixed(&buf);
-    const writer = &stream;
-
-    // Test basic string
-    try writeJsonString(writer, "hello world");
-    try std.testing.expectEqualStrings("\"hello world\"", stream.buffered());
-
-    // Test quotes
-    stream.end = 0;
-    try writeJsonString(writer, "with \"quotes\"");
-    try std.testing.expectEqualStrings("\"with \\\"quotes\\\"\"", stream.buffered());
-
-    // Test newline
-    stream.end = 0;
-    try writeJsonString(writer, "with\nnewline");
-    try std.testing.expectEqualStrings("\"with\\nnewline\"", stream.buffered());
-
-    // Test backslash
-    stream.end = 0;
-    try writeJsonString(writer, "with\\backslash");
-    try std.testing.expectEqualStrings("\"with\\\\backslash\"", stream.buffered());
-}
-
 test "buildDag with conditional dependencies - condition true" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;

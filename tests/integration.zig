@@ -59,7 +59,6 @@ comptime {
     _ = @import("37000_retry_failed_test.zig");
     _ = @import("38000_output_on_failure_test.zig");
     _ = @import("40000_env_file_test.zig");
-    _ = @import("41000_status_test.zig");
     _ = @import("repo_test.zig");
     _ = @import("retry_strategy_test.zig");
     _ = @import("retry_hooks_test.zig");
@@ -91,13 +90,13 @@ comptime {
     _ = @import("validate_test.zig");
     _ = @import("values_test.zig");
     _ = @import("vars_test.zig");
+    _ = @import("project_test.zig");
     _ = @import("questions_test.zig");
     _ = @import("several_tasks_test.zig");
     _ = @import("shell_variables_test.zig");
     _ = @import("task_env_test.zig");
     _ = @import("timeout_test.zig");
     _ = @import("watch_test.zig");
-    _ = @import("tags_test.zig");
     _ = @import("workflow_test.zig");
     _ = @import("members_test.zig");
     _ = @import("workspace_inheritance_test.zig");

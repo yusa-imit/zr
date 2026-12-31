@@ -6,6 +6,7 @@ const env = @import("env.zig");
 const environ = @import("../util/environ.zig");
 const options = @import("options.zig");
 const shell_text = @import("shell_text.zig");
+const stdx = @import("../stdx.zig");
 const task_env = @import("../config/task_env.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
 
@@ -59,7 +60,7 @@ fn print(command: env.Command, args: []const []const u8) !u8 {
         for (try task_env.pairsOf(arena, &variables)) |pair| try all.put(pair[0], pair[1]);
     }
     const names = try arena.dupe([]const u8, all.keys());
-    std.mem.sort([]const u8, names, {}, env.isBefore);
+    std.mem.sort([]const u8, names, {}, stdx.isBefore);
     const shell = given.choice(shell_text.Shell, "shell") orelse .bash;
     for (names) |name| try shell_text.writeVariable(command.w, shell, name, all.get(name).?);
     return 0;

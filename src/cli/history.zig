@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const color = @import("../output/color.zig");
+const columns = @import("../output/columns.zig");
 const options = @import("options.zig");
 const store = @import("../history/store.zig");
 const Times = @import("../history/stats.zig").Times;
@@ -118,7 +119,7 @@ const About = struct {
             } else {
                 try color.printError(w, self.use_color, " ", .{});
             }
-            try color.printInfo(w, self.use_color, "{s:<20}", .{record.task_name});
+            try color.printInfo(w, self.use_color, "{f}", .{columns.pad(record.task_name, 20)});
             const age: Age = .{ .seconds = now - record.timestamp };
             const text = "  {d}ms  ({d} task(s))  {f}";
             const values = .{ record.duration_ms, record.task_count, age };
@@ -199,8 +200,8 @@ const About = struct {
         try color.printDim(w, self.use_color, head, .{});
         for (tasks) |*task| {
             const percent = task.successful_runs * 100 / task.runs;
-            const values = .{ task.task, task.runs, percent };
-            try w.print("  {s:<20}  {d:>5}  {d:>6}%", values);
+            const values = .{ columns.pad(task.task, 20), task.runs, percent };
+            try w.print("  {f}  {d:>5}  {d:>6}%", values);
             for ([_]u64{ task.times.avg_ms, task.times.p90_ms, task.times.p99_ms }) |ms| {
                 try w.print("  {d:>5}ms", .{ms});
             }
@@ -210,7 +211,7 @@ const About = struct {
 };
 
 /// How long ago something was, such as `5m ago`.
-const Age = struct {
+pub const Age = struct {
     seconds: i64,
 
     pub fn format(age: Age, w: *Io.Writer) Io.Writer.Error!void {

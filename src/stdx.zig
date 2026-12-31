@@ -19,6 +19,18 @@ pub fn isBefore(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.lessThan(u8, a, b);
 }
 
+/// The names in `map`, in their order.
+pub fn sortedKeys(
+    arena: std.mem.Allocator,
+    map: anytype,
+) error{OutOfMemory}![]const []const u8 {
+    const names = try arena.alloc([]const u8, map.count());
+    var keys = map.keyIterator();
+    for (names) |*name| name.* = keys.next().?.*;
+    std.mem.sort([]const u8, names, {}, isBefore);
+    return names;
+}
+
 test "maybe accepts both true and false without side effects" {
     maybe(true);
     maybe(false);
