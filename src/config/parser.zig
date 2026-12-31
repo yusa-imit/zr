@@ -435,7 +435,7 @@ const Builder = struct {
     fn takeGroup(self: Builder, task: *types.Task) Error!void {
         const end = std.mem.findScalar(u8, task.name, '.') orelse return;
         const group = self.config.group_configs.get(task.name[0..end]) orelse return;
-        task.env = try types.joinPairs(self.arena, group.env, task.env);
+        task.env = try std.mem.concat(self.arena, [2]Text, &.{ group.env, task.env });
         task.cwd = task.cwd orelse group.cwd;
         task.timeout_ms = task.timeout_ms orelse group.timeout_ms;
     }
@@ -455,7 +455,7 @@ const Builder = struct {
             if (task.description == null) {
                 if (mixin.description) |text| task.description = .{ .string = text };
             }
-            task.env = try types.joinPairs(self.arena, mixin.env, task.env);
+            task.env = try std.mem.concat(self.arena, [2]Text, &.{ mixin.env, task.env });
             if (task.retry_max == 0) task.retry_max = mixin.retry_max;
             if (task.retry_delay_ms == 0) task.retry_delay_ms = mixin.retry_delay_ms;
             task.retry_jitter = task.retry_jitter or mixin.retry_jitter;

@@ -58,9 +58,7 @@ pub fn of(
 ) Error!Variables {
     const task = request.task;
     var resolver: Resolver = .{ .arena = arena, .values = request.values, .problem = problem };
-    // `settle` has done them if there is no file whose variables they could name.
-    const style: Style = if (task.env_file == null) .none else .settings;
-    try resolver.add(.dotenv, style, task.env[task.env_explicit_count..]);
+    try resolver.add(.dotenv, .settings, task.dotenv);
     for (task.env_file orelse &.{}) |given| {
         const path = try std.fs.path.resolve(arena, &.{ request.root, given });
         const pairs = env_file.read(io, arena, path) catch |err| switch (err) {
@@ -72,7 +70,7 @@ pub fn of(
         };
         try resolver.add(.env_file, .file, pairs);
     }
-    try resolver.add(.task, style, task.env[0..task.env_explicit_count]);
+    try resolver.add(.task, .settings, task.env);
     for (request.run) |pair| try resolver.put(.run, .none, pair, .done);
 
     var variables: Variables = .empty;
@@ -102,31 +100,77 @@ pub fn pairsOf(arena: Allocator, variables: *const Variables) error{OutOfMemory}
     return pairs;
 }
 
-/// These fields of a task with the values of variables in them.
-pub const Settled = struct { env: []const Pair, env_explicit_count: usize, cwd: ?[]const u8 };
+/// The same for a condition that counts before the task runs. If the task can't run with its
+/// variables it says so when it starts, and there are none here.
+pub fn beforeRun(
+    io: std.Io,
+    arena: Allocator,
+    request: Request,
+) error{OutOfMemory}![]const Pair {
+    var problem: Problem = .{};
+    const variables = of(io, arena, request, &problem) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        error.CircularReference => return &.{},
+    };
+    return pairsOf(arena, &variables);
+}
 
-/// Replaces `${NAME}` when the settings are read. With an `env_file` the values stay as they are,
-/// because they can name a variable of a file that a task before this one writes. Without one, no
-/// variable is there twice then.
-pub fn settle(arena: Allocator, task: *const types.Task, problem: *Problem) Error!Settled {
+/// The variables that a run adds: those of the files in `--env-file`, and `given`, which count
+/// more. A value in a file can name each of these and the variables of zr.
+pub fn ofRun(
+    arena: Allocator,
+    from_files: []const Pair,
+    given: []const Pair,
+    problem: *Problem,
+) Error![]const Pair {
     var resolver: Resolver = .{ .arena = arena, .problem = problem };
-    try resolver.add(.dotenv, .settings, task.env[task.env_explicit_count..]);
-    try resolver.add(.task, .settings, task.env[0..task.env_explicit_count]);
-    const cwd = if (task.cwd) |cwd| try resolver.expand(cwd, .settings, "", null) else null;
-    var count = task.env_explicit_count;
-    if (task.env_file != null) return .{ .env = task.env, .env_explicit_count = count, .cwd = cwd };
-    var seen: std.StringHashMapUnmanaged(void) = .empty;
-    var env: std.ArrayList(Pair) = .empty;
-    for (task.env, 0..) |pair, index| {
-        const name = pair[0];
-        if ((try seen.getOrPut(arena, name)).found_existing) {
-            if (index < task.env_explicit_count) count -= 1;
-            continue;
-        }
-        const value = try resolver.valueOf(name, resolver.entries.get(name));
-        try env.append(arena, .{ name, value.? });
+    try resolver.add(.run, .file, from_files);
+    for (given) |pair| try resolver.put(.run, .none, pair, .done);
+    const pairs = try arena.alloc(Pair, resolver.entries.count());
+    for (pairs, resolver.entries.keys(), resolver.entries.values()) |*pair, name, entry| {
+        pair.* = .{ name, (try resolver.valueOf(name, entry)).? };
     }
-    return .{ .env = env.items, .env_explicit_count = count, .cwd = cwd };
+    return pairs;
+}
+
+/// The `cwd` of the task with the values of variables in place of `${NAME}`. Also finds values that
+/// need each other, unless there is an `env_file`: a task before this one can write that.
+pub fn settleFolder(
+    arena: Allocator,
+    task: *const types.Task,
+    problem: *Problem,
+) Error!?[]const u8 {
+    var resolver: Resolver = .{ .arena = arena, .problem = problem };
+    try resolver.add(.dotenv, .settings, task.dotenv);
+    try resolver.add(.task, .settings, task.env);
+    if (task.env_file == null) {
+        for (resolver.entries.keys(), resolver.entries.values()) |name, entry| {
+            _ = try resolver.valueOf(name, entry);
+        }
+    }
+    return if (task.cwd) |cwd| try resolver.expand(cwd, .settings, "", null) else null;
+}
+
+/// `pairs` of settings with each name once, to show them. Where a value names the one before it
+/// with the same name, that one stands there.
+pub fn merge(arena: Allocator, pairs: []const Pair) error{OutOfMemory}![]const Pair {
+    var all: std.array_hash_map.String([]const u8) = .empty;
+    for (pairs) |pair| {
+        const below = if (all.fetchOrderedRemove(pair[0])) |one| one.value else null;
+        var text: std.ArrayList(u8) = .empty;
+        var rest = pair[1];
+        while (rest.len > 0) {
+            const piece: Piece = .first(rest, .settings);
+            const is_own = if (piece.name) |name| std.mem.eql(u8, name, pair[0]) else false;
+            const same = rest[0..piece.length];
+            try text.appendSlice(arena, if (is_own) below orelse same else same);
+            rest = rest[piece.length..];
+        }
+        try all.put(arena, pair[0], text.items);
+    }
+    const result = try arena.alloc(Pair, all.count());
+    for (result, all.keys(), all.values()) |*pair, name, value| pair.* = .{ name, value };
+    return result;
 }
 
 /// How a value names other variables.

@@ -6,9 +6,12 @@ const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const expr = @import("../config/expr.zig");
 const command_options = @import("options.zig");
+const env_file = @import("../config/env_file.zig");
 const loader = @import("../config/loader.zig");
 const placeholders = @import("../config/placeholders.zig");
 const scheduler = @import("../exec/scheduler.zig");
+const stdx = @import("../stdx.zig");
+const task_env = @import("../config/task_env.zig");
 const task_graph = @import("../graph/task_graph.zig");
 const types = @import("../config/types.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
@@ -139,6 +142,7 @@ pub fn collect(
         .w = w,
         .ew = ew,
         .given = .init(arena),
+        .env = &.{},
     };
     return collector.collect(groups) catch |err| switch (err) {
         error.Refused => null,
@@ -155,8 +159,11 @@ const Collector = struct {
     w: *Io.Writer,
     ew: *Io.Writer,
     given: Values,
+    /// The variables that this run adds to those of each task.
+    env: []const [2][]const u8,
 
     fn collect(self: *Collector, groups: []const Group) !Answers {
+        self.env = try self.readEnv();
         var all: std.ArrayList(Wanted) = .empty;
         for (groups) |*group| for (0..group.names.len) |index| {
             try all.append(self.arena, group.wanted(index));
@@ -187,6 +194,36 @@ const Collector = struct {
         };
     }
 
+    /// The variables of `--env-file`, and those of `--env`, which come before them.
+    fn readEnv(self: *Collector) ![]const [2][]const u8 {
+        var from_files: std.ArrayList([2][]const u8) = .empty;
+        for (self.options.env_files.items) |path| {
+            const pairs = env_file.read(self.io, self.arena, path) catch |err| switch (err) {
+                error.OutOfMemory => |e| return e,
+                error.FileNotFound => {
+                    try self.ew.print("Warning: env file not found: {s}\n", .{path});
+                    continue;
+                },
+                else => {
+                    try self.ew.print("Warning: env file {s}: {t}\n", .{ path, err });
+                    continue;
+                },
+            };
+            try from_files.appendSlice(self.arena, pairs);
+        }
+        const names = try stdx.sortedKeys(self.arena, self.options.env);
+        const given = try self.arena.alloc([2][]const u8, names.len);
+        for (given, names) |*pair, name| pair.* = .{ name, self.options.env.get(name).? };
+        var problem: task_env.Problem = .{};
+        return task_env.ofRun(self.arena, from_files.items, given, &problem) catch |err|
+            switch (err) {
+                error.OutOfMemory => |e| return e,
+                error.CircularReference => {
+                    try self.refuse("the value of {s} needs itself", .{problem.variable});
+                },
+            };
+    }
+
     fn refuse(self: *Collector, comptime text: []const u8, args: anytype) !noreturn {
         const all = .{self.command} ++ args;
         try color.printError(self.ew, self.options.use_color, "{s}: " ++ text ++ "\n", all);
@@ -200,7 +237,7 @@ const Collector = struct {
         params: *const Values,
     ) error{OutOfMemory}!Tasks {
         if (!self.options.only) {
-            const facts: expr.Facts = .{ .values = .{ .params = params }, .root = self.root() };
+            const facts = self.factsWith(params);
             return task_graph.withDependencies(self.io, self.arena, self.config, names, facts);
         }
         const tasks = try self.arena.alloc(*const types.Task, names.len);
@@ -271,11 +308,10 @@ const Collector = struct {
         var all: Values = .init(self.arena);
         for (group.names, 0..) |name, index| {
             const values = try self.valuesFor(group.wanted(index));
-            const step: scheduler.Step = .{ .names = names.items, .params = &all };
+            const step = self.stepOf(names.items, &all);
             const is_other = step.contradicts(.{ .names = &.{}, .params = &values });
             if (names.items.len > 0 and (group.is_serial or is_other)) {
-                const params = try self.keep(all);
-                try steps.append(self.arena, .{ .names = names.items, .params = params });
+                try steps.append(self.arena, self.stepOf(names.items, try self.keep(all)));
                 names = .empty;
                 all = .init(self.arena);
             }
@@ -283,7 +319,16 @@ const Collector = struct {
             var each = values.iterator();
             while (each.next()) |value| try all.put(value.key_ptr.*, value.value_ptr.*);
         }
-        try steps.append(self.arena, .{ .names = names.items, .params = try self.keep(all) });
+        try steps.append(self.arena, self.stepOf(names.items, try self.keep(all)));
+    }
+
+    fn stepOf(self: *const Collector, names: Names, params: *const Values) scheduler.Step {
+        return .{ .names = names, .params = params, .env = self.env };
+    }
+
+    /// For what the tasks need if the parameters have the values `params`.
+    fn factsWith(self: *const Collector, params: *const Values) expr.Facts {
+        return .{ .env = self.env, .values = .{ .params = params }, .root = self.root() };
     }
 
     fn keep(self: *Collector, values: Values) error{OutOfMemory}!*const Values {
@@ -420,7 +465,7 @@ const Collector = struct {
         // While its own answer is open, it is no reason against one that it needs.
         const place = try all.getOrPutValue(self.arena, task.name, true);
         if (place.found_existing) return place.value_ptr.*;
-        const facts: expr.Facts = .{ .values = .{ .params = params }, .root = self.root() };
+        const facts = self.factsWith(params);
         const needed = if (self.options.only)
             &.{}
         else
@@ -451,12 +496,10 @@ const Collector = struct {
 
     fn needsYes(self: *Collector, task: *const types.Task, values: *const Values) !bool {
         const condition = task.confirm_if orelse return task.confirm != null;
-        return expr.holds(self.io, self.arena, condition, &.{
-            .env = task.env,
-            .values = .{ .params = values, .vars = &self.config.vars },
-            .tags = task.tags,
-            .root = self.root(),
-        });
+        const given = self.factsWith(values);
+        const facts =
+            try task_graph.factsOf(self.io, self.arena, self.config, task, values, given);
+        return expr.holds(self.io, self.arena, condition, &facts);
     }
 
     /// The folder of the project.

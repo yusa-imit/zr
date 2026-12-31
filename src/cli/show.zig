@@ -8,6 +8,7 @@ const run_command = @import("run_command.zig");
 const show_output = @import("show_output.zig");
 const types = @import("../config/types.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
+const task_env = @import("../config/task_env.zig");
 const TaskContext = @import("../exec/task_context.zig");
 const Writer = std.Io.Writer;
 
@@ -100,7 +101,7 @@ pub fn run(
 
 /// What zr has worked out about a task, or takes from other settings.
 const NOT_SETTINGS = [_][]const u8{
-    "name", "env_explicit_count", "inherited", "source_file", "variant_of",
+    "name", "dotenv", "inherited", "source_file", "variant_of",
 };
 
 /// All that is set for `task`, with the names and in the form of a zr.toml.
@@ -129,7 +130,7 @@ pub fn writeSettings(
         } else true;
         if (is_setting and !isSame(@field(task, field), @field(default, field))) {
             try w.writeAll(indent);
-            try writeSetting(w, task, field);
+            try writeSetting(arena, w, task, field);
             if (comptime std.mem.eql(u8, field, "share_output")) {
                 const variable = try TaskContext.outputVariable(arena, task.name);
                 try w.print(" # in {s}", .{variable});
@@ -139,7 +140,12 @@ pub fn writeSettings(
     }
 }
 
-fn writeSetting(w: *Writer, task: *const types.Task, comptime field: []const u8) !void {
+fn writeSetting(
+    arena: std.mem.Allocator,
+    w: *Writer,
+    task: *const types.Task,
+    comptime field: []const u8,
+) !void {
     const Special = enum { confirm, env, input_prompts, retry_on_codes, none };
     const special: Special = comptime std.meta.stringToEnum(Special, field) orelse .none;
     try w.writeAll(if (special == .input_prompts) "input_prompt = " else field ++ " = ");
@@ -148,7 +154,7 @@ fn writeSetting(w: *Writer, task: *const types.Task, comptime field: []const u8)
             const question = task.confirm.?;
             try if (question.len > 0) writeValue(w, question) else w.writeAll("true");
         },
-        .env => try writePairs(w, task.env, task),
+        .env => try writePairs(w, try task_env.merge(arena, task.env), task),
         .retry_on_codes => {
             for (task.retry_on_codes, 0..) |code, index| {
                 try w.print("{s}{d}", .{ if (index == 0) "[" else ", ", code });

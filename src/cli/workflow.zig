@@ -270,12 +270,11 @@ const Flow = struct {
 
     /// Runs `tasks` and notes them in `turn`. Returns whether all went well.
     fn runTasks(self: *Flow, tasks: run_answers.Group, where: Text, turn: *Turn) !bool {
-        const answers = try self.ask(tasks, where) orelse return false;
+        const answers = try self.ask(tasks, turn.env, where) orelse return false;
         try common.showSoFar(self.w, self.ew);
         const start = Io.Timestamp.now(self.io, .awake);
         var run_options = try answers.schedulerOptions(self.arena, self.config, &self.settings);
         run_options.retry_budget = self.retries_left;
-        run_options.extra_env = turn.env;
         run_options.ran_before = &turn.before;
         run_options.task_outputs = &turn.outputs;
         const started =
@@ -302,9 +301,16 @@ const Flow = struct {
         return result.total_success;
     }
 
-    /// What `tasks` need to know, or null if something is wrong with them. An answer counts for all
-    /// stages.
-    fn ask(self: *Flow, tasks: run_answers.Group, where: Text) !?run_answers.Answers {
+    /// What `tasks` need to know if the matrix gives them `env`, or null if something is wrong with
+    /// them. An answer counts for all stages.
+    fn ask(
+        self: *Flow,
+        tasks: run_answers.Group,
+        env: []const [2]Text,
+        where: Text,
+    ) !?run_answers.Answers {
+        self.settings.env = .empty;
+        for (env) |pair| try self.settings.env.put(self.arena, pair[0], pair[1]);
         const groups = [_]run_answers.Group{tasks};
         const answers = try run_answers.collect(
             self.io,
@@ -351,7 +357,7 @@ const Flow = struct {
                 try color.printInfo(w, self.use_color, "Stage: {s}\n", .{stage.name});
                 if (stage.condition) |text| try self.dim("  only if: {s}\n", .{text});
                 const where = try self.placeOf(stage);
-                const answers = try self.ask(tasksOf(stage), where) orelse return 1;
+                const answers = try self.ask(tasksOf(stage), env, where) orelse return 1;
                 const all = scheduler.planDryRun(
                     self.io,
                     self.arena,

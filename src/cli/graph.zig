@@ -8,6 +8,7 @@ const members = @import("members.zig");
 const options = @import("options.zig");
 const order = @import("../multirepo/order.zig");
 const task_graph = @import("../graph/task_graph.zig");
+const task_env = @import("../config/task_env.zig");
 const types = @import("../config/types.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
 
@@ -189,7 +190,9 @@ const Command = struct {
             level.* = .{ .index = index, .tasks = tasks };
         }
         const tasks = try self.arena.alloc(TaskJson, graph.nodes.len);
-        for (tasks, graph.nodes) |*task, node| task.* = .init(config.tasks.getPtr(node.name).?);
+        for (tasks, graph.nodes) |*task, node| {
+            task.* = try .init(self.arena, config.tasks.getPtr(node.name).?);
+        }
         const document = .{ .tasks = tasks, .levels = levels };
         const style: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
         try self.w.print("{f}\n", .{std.json.fmt(document, style)});
@@ -325,7 +328,7 @@ const TaskJson = struct {
     env: Variables,
     timeout_ms: ?u64,
 
-    fn init(task: *const types.Task) TaskJson {
+    fn init(arena: std.mem.Allocator, task: *const types.Task) error{OutOfMemory}!TaskJson {
         return .{
             .name = task.name,
             .cmd = task.cmd,
@@ -336,7 +339,7 @@ const TaskJson = struct {
             .deps_if = task.deps_if,
             .deps_optional = task.deps_optional,
             .tags = task.tags,
-            .env = .{ .task = task },
+            .env = .{ .task = task, .pairs = try task_env.merge(arena, task.env) },
             .timeout_ms = task.timeout_ms,
         };
     }
@@ -344,10 +347,11 @@ const TaskJson = struct {
 
 const Variables = struct {
     task: *const types.Task,
+    pairs: []const [2]Text,
 
     pub fn jsonStringify(self: Variables, json: *std.json.Stringify) !void {
         try json.beginObject();
-        for (self.task.env) |pair| {
+        for (self.pairs) |pair| {
             try json.objectField(pair[0]);
             try json.write(if (self.task.hides(pair[0])) "***" else pair[1]);
         }

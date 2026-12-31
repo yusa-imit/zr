@@ -12,6 +12,8 @@ const Texts = []const Text;
 /// for the path of the folder `FOLDER`.
 pub const Case = struct {
     args: Texts,
+    /// All variables of zr, apart from a plain `PATH`. Without them it has those of the tests.
+    env: ?[]const [2]Text = null,
     /// The answers of the user.
     input: Text = "",
     code: u8 = 0,
@@ -70,7 +72,10 @@ pub const Folder = struct {
 
     pub fn expectAll(self: *Folder, cases: []const Case) !void {
         for (cases) |case| {
-            var result = try helpers.runZrWithStdin(gpa, self.tmp.dir, case.args, case.input);
+            var env = if (case.env) |pairs| try environOf(pairs) else try helpers.testEnviron(gpa);
+            defer env.deinit();
+            var result =
+                try helpers.runZrWith(gpa, self.path, case.args, case.input, &env);
             defer result.deinit();
             errdefer std.debug.print("zr {f}\n", .{std.json.fmt(case.args, .{})});
             errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
@@ -78,6 +83,14 @@ pub const Folder = struct {
             try self.expectPlain(case.stderr, result.stderr);
             try std.testing.expectEqual(case.code, result.exit_code);
         }
+    }
+
+    fn environOf(pairs: []const [2]Text) !std.process.Environ.Map {
+        var env: std.process.Environ.Map = .init(gpa);
+        errdefer env.deinit();
+        try env.put("PATH", "/usr/bin:/bin");
+        for (pairs) |pair| try env.put(pair[0], pair[1]);
+        return env;
     }
 
     const digits = "0123456789";

@@ -27,7 +27,7 @@ fn parse(arena: Allocator, text: []const u8) error{OutOfMemory}![]const Pair {
         // So that a shell can read the file too.
         const left = std.mem.cutPrefix(u8, line[0..sign], "export ") orelse line[0..sign];
         const name = trim(left);
-        if (name.len == 0) continue;
+        if (!std.process.Environ.Map.validateKeyForPut(name)) continue;
         try pairs.append(arena, .{ name, try valueOf(arena, trim(line[sign + 1 ..])) });
     }
     return pairs.items;

@@ -116,6 +116,25 @@ pub const Pairs = struct {
     pub const sigilStringify = neverWritten(Pairs);
 };
 
+/// The same for variables of a process, whose names can't be anything.
+pub const Variables = struct {
+    items: [][2]Text = &.{},
+
+    pub const examples = Pairs.examples;
+
+    pub fn sigilParse(context: *Context, value: Value) ParseError!Variables {
+        const pairs = try Pairs.sigilParse(context, value);
+        for (pairs.items) |pair| {
+            if (std.process.Environ.Map.validateKeyForPut(pair[0])) continue;
+            const text = "\"{s}\" can't be the name of a variable";
+            return context.fail(error.InvalidValue, text, .{pair[0]});
+        }
+        return .{ .items = pairs.items };
+    }
+
+    pub const sigilStringify = neverWritten(Variables);
+};
+
 /// ".env", or [".env", ".env.local"].
 pub const OneOrMore = struct {
     items: Texts = &.{},

@@ -6,6 +6,7 @@ const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
 const history = @import("../history/store.zig");
 const scheduler = @import("../exec/scheduler.zig");
+const stdx = @import("../stdx.zig");
 const types = @import("../config/types.zig");
 const Duration = @import("../history/stats.zig").Duration;
 const Times = @import("../history/stats.zig").Times;
@@ -59,10 +60,9 @@ pub fn print(
         try preview.list(task.name, "", secrets);
     }
     preview.start();
-    var env = options.env.iterator();
-    while (env.next()) |variable| {
+    for (try stdx.sortedKeys(arena, options.env)) |name| {
         try preview.title("CLI env overrides:\n");
-        try w.print("  {s}={s}\n", .{ variable.key_ptr.*, variable.value_ptr.* });
+        try w.print("  {s}={s}\n", .{ name, options.env.get(name).? });
     }
     preview.start();
     inline for (.{ "before_all", "after_all", "on_success", "on_error" }) |name| {

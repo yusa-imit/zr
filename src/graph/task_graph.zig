@@ -2,6 +2,8 @@
 
 const std = @import("std");
 const expr = @import("../config/expr.zig");
+const placeholders = @import("../config/placeholders.zig");
+const task_env = @import("../config/task_env.zig");
 const types = @import("../config/types.zig");
 const DAG = @import("dag.zig").DAG;
 
@@ -12,8 +14,8 @@ const Params = std.StringHashMap([]const u8);
 
 /// What `task` needs, of every kind: `deps`, `deps_serial`, `deps_if` whose condition holds and
 /// `deps_optional` that exist. The names are those in `config`. `facts` says where the project is,
-/// and which values the parameters have. One that has none has its default. Without `facts`, all
-/// conditions count as true.
+/// which variables this run adds, and which values the parameters have. One that has none has its
+/// default. Without `facts`, all conditions count as true.
 pub fn dependencies(
     io: std.Io,
     arena: Allocator,
@@ -27,12 +29,7 @@ pub fn dependencies(
     if (task.deps_if.len > 0) {
         var params = try cloneParams(arena, facts orelse .{});
         try addDefaults(&params, task);
-        const own: expr.Facts = .{
-            .env = task.env,
-            .values = .{ .params = &params, .vars = &config.vars },
-            .tags = task.tags,
-            .root = if (facts) |given| given.root else ".",
-        };
+        const own = try factsOf(io, arena, config, task, &params, facts orelse .{});
         for (task.deps_if) |dep| {
             const is_wanted = facts == null or try expr.holds(io, arena, dep.condition, &own);
             if (is_wanted) try names.append(arena, dep.task);
@@ -42,6 +39,27 @@ pub fn dependencies(
         if (config.tasks.contains(name)) try names.append(arena, name);
     }
     return names.items;
+}
+
+/// What a condition of `task` can ask for before it runs, with the parameters `params`. The place
+/// and the variables of this run are those in `facts`.
+pub fn factsOf(
+    io: std.Io,
+    arena: Allocator,
+    config: *const types.Config,
+    task: *const types.Task,
+    params: *const Params,
+    facts: expr.Facts,
+) error{OutOfMemory}!expr.Facts {
+    const values: placeholders.Values = .{ .params = params, .vars = &config.vars };
+    const root = facts.root;
+    const env = try task_env.beforeRun(io, arena, .{
+        .task = task,
+        .root = root,
+        .values = values,
+        .run = facts.env,
+    });
+    return .{ .env = env, .values = values, .tags = task.tags, .root = root };
 }
 
 fn cloneParams(arena: Allocator, facts: expr.Facts) error{OutOfMemory}!Params {

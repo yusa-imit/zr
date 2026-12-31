@@ -1562,7 +1562,7 @@ test "a dot in the name of a task" {
     try std.testing.expectEqualStrings("make linux", linux.cmd);
     try std.testing.expectEqualStrings("src", linux.cwd.?);
     try std.testing.expectEqualStrings("all", linux.env[0][1]);
-    try std.testing.expectEqualStrings("own", config.tasks.get("build.mac").?.env[0][1]);
+    try std.testing.expectEqualStrings("own", config.tasks.get("build.mac").?.env[1][1]);
 }
 
 test "a matrix task keeps its other settings" {

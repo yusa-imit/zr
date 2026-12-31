@@ -39,9 +39,6 @@ pub const SchedulerConfig = struct {
     /// If set, limits the total number of retries across all tasks in the workflow.
     /// This is typically extracted from workflow.retry_budget when executing workflow stages.
     retry_budget: ?u32 = null,
-    /// Optional extra environment variables to inject into all tasks.
-    /// Used for workflow matrix variables (e.g., MATRIX_OS=linux, MATRIX_VERSION=1.0).
-    extra_env: ?[][2][]const u8 = null,
     /// Optional output filtering (grep, grep-v, highlight, context lines).
     /// Applied to task output streams in real-time.
     filter_options: filter_mod.FilterOptions = .{},
@@ -97,6 +94,8 @@ pub const Step = struct {
     names: []const []const u8,
     /// The values for `{{name}}` in them and in what they need.
     params: ?*const std.StringHashMap([]const u8) = null,
+    /// The variables that this run adds to those of each task.
+    env: []const [2][]const u8 = &.{},
 
     /// Whether some name has one value in `a` and another one in `b`.
     pub fn contradicts(a: Step, b: Step) bool {
@@ -126,7 +125,8 @@ pub fn planDryRun(
     var turns: Turns = .init(arena, steps);
     var levels: std.ArrayList(DryRunLevel) = .empty;
     for (steps, 0..) |step, index| {
-        const facts: expr.Facts = .{ .values = .{ .params = step.params }, .root = root };
+        const facts: expr.Facts =
+            .{ .env = step.env, .values = .{ .params = step.params }, .root = root };
         const graph = try task_graph.graphOf(io, arena, config, step.names, only_mode, facts);
         const found = topo_sort.getExecutionLevels(arena, &graph) catch return error.CycleDetected;
         for (found.levels.items) |level| {
@@ -290,6 +290,7 @@ const Run = struct {
         const options = self.shared.options;
         const own = self.turns.steps[step];
         const facts: expr.Facts = .{
+            .env = own.env,
             .values = .{ .params = own.params },
             .root = options.project_root orelse ".",
         };
@@ -356,7 +357,7 @@ const Run = struct {
             return null;
         }
         const context = self.contextOf(step, task);
-        const facts = context.facts(&.{});
+        const facts = context.facts(context.run_env);
         const turn: Turn = .{
             .shared = shared,
             .context = context,
@@ -445,14 +446,13 @@ const Run = struct {
     }
 
     fn contextOf(self: *Run, step: usize, task: *const types.Task) TaskContext {
-        const env = self.shared.options.extra_env orelse &.{};
-        const params = self.turns.steps[step].params;
+        const own = self.turns.steps[step];
         return .{
             .config = self.config,
             .task = task,
             .root = self.shared.options.project_root orelse ".",
-            .values = .{ .params = params, .vars = &self.config.vars, .env = env },
-            .run_env = env,
+            .values = .{ .params = own.params, .vars = &self.config.vars, .env = own.env },
+            .run_env = own.env,
         };
     }
 };

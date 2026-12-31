@@ -69,14 +69,14 @@ pub fn load(
         .default => if (config.settings.default_profile) |name| try config.applyProfile(name),
         .name => |name| try config.applyProfile(name),
     }
-    var tasks = config.tasks.valueIterator();
-    while (tasks.next()) |task| task.env_explicit_count = task.env.len;
     if (config.load_dotenv) {
-        try addDotenv(io, gpa, &config, std.fs.path.dirname(path) orelse ".");
         // What a member does not say, its workspace can.
-        if (above.sources.items.len > 0) try addDotenv(io, gpa, &config, above.folder);
+        const has_workspace = above.sources.items.len > 0;
+        const own_folder = std.fs.path.dirname(path) orelse ".";
+        const all = [_]?[]const u8{ if (has_workspace) above.folder else null, own_folder };
+        try takeDotenv(io, gpa, &config, &all);
     }
-    try applyVariableSubstitution(gpa, &config, path);
+    try settleFolders(gpa, &config, path);
     try validateTaskAliases(gpa, &config);
     return config;
 }
@@ -264,47 +264,48 @@ pub fn takeSharedTasks(member: *Config, workspace: *const types.Workspace) !void
     }
 }
 
-/// Adds the variables in the `.env` of `folder`, if there is one, to those that a task has already.
-fn addDotenv(io: std.Io, gpa: std.mem.Allocator, config: *Config, folder: []const u8) !void {
+/// Gives each task the variables in the `.env` of each of `folders` that has one.
+fn takeDotenv(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    config: *Config,
+    folders: []const ?[]const u8,
+) !void {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const path = try std.fs.path.join(arena, &.{ folder, ".env" });
-    const pairs = env_file.read(io, arena, path) catch |err| switch (err) {
-        error.OutOfMemory => |e| return e,
-        // Python makes a folder with this name.
-        error.FileNotFound, error.IsDir => return,
-        else => return std.log.warn("{s}: {t}", .{ path, err }),
-    };
+    var all: std.ArrayList([2][]const u8) = .empty;
+    for (folders) |given| {
+        const path = try std.fs.path.join(arena, &.{ given orelse continue, ".env" });
+        const pairs = env_file.read(io, arena, path) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            // Python makes a folder with this name.
+            error.FileNotFound, error.IsDir => continue,
+            else => {
+                std.log.warn("{s}: {t}", .{ path, err });
+                continue;
+            },
+        };
+        try all.appendSlice(arena, pairs);
+    }
     var tasks = config.tasks.valueIterator();
     while (tasks.next()) |task| {
-        var names: std.StringHashMapUnmanaged(void) = .empty;
-        for (task.env) |own| try names.put(arena, own[0], {});
-        var env: std.ArrayList([2][]const u8) = .empty;
-        try env.appendSlice(arena, task.env);
-        // The last line with a name counts.
-        var index = pairs.len;
-        while (index > 0) {
-            index -= 1;
-            const is_there = (try names.getOrPut(arena, pairs[index][0])).found_existing;
-            if (!is_there) try env.append(arena, pairs[index]);
-        }
-        std.mem.reverse([2][]const u8, env.items[task.env.len..]);
-        const all = try owned.copy(gpa, @as([]const [2][]const u8, env.items));
-        owned.free(gpa, task.env);
-        task.env = all;
+        const own = try owned.copy(gpa, @as([]const [2][]const u8, all.items));
+        owned.free(gpa, task.dotenv);
+        task.dotenv = own;
     }
 }
 
-/// Puts the values of variables in place of `${NAME}` in the `cwd` and the `env` of each task. The
-/// shell does it in `cmd`, where a variable can be one of the command itself.
-fn applyVariableSubstitution(gpa: std.mem.Allocator, config: *Config, path: []const u8) !void {
+/// Puts the values of variables in place of `${NAME}` in the `cwd` of each task. In `env` that has
+/// to wait for the run, which can add some. The shell does it in `cmd`, where a variable can be one
+/// of the command itself.
+fn settleFolders(gpa: std.mem.Allocator, config: *Config, path: []const u8) !void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     var tasks = config.tasks.valueIterator();
     while (tasks.next()) |task| {
         var problem: task_env.Problem = .{};
-        const settled = task_env.settle(arena.allocator(), task, &problem) catch |err| {
+        const settled = task_env.settleFolder(arena.allocator(), task, &problem) catch |err| {
             const text = "{s}: tasks.{s}: the value of {s} needs itself";
             switch (err) {
                 error.OutOfMemory => {},
@@ -314,14 +315,9 @@ fn applyVariableSubstitution(gpa: std.mem.Allocator, config: *Config, path: []co
             }
             return err;
         };
-        const cwd = try owned.copy(gpa, settled.cwd);
-        errdefer owned.free(gpa, cwd);
-        const env = try owned.copy(gpa, settled.env);
+        const cwd = try owned.copy(gpa, settled);
         owned.free(gpa, task.cwd);
         task.cwd = cwd;
-        owned.free(gpa, task.env);
-        task.env = env;
-        task.env_explicit_count = settled.env_explicit_count;
     }
 }
 
