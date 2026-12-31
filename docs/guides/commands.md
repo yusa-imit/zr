@@ -29,7 +29,8 @@ These options can stand before the command or after it. A value can have a blank
 | `--verbose`, `-v` | Print more |
 
 The variable `ZR_PROFILE` stands for `--profile`. A command that cannot show what it would do refuses
-`--dry-run`.
+`--dry-run`, and one that prints no JSON refuses `--format=json`. With it, only the JSON is on stdout, and
+what the tasks print is on stderr.
 
 ## zr affected
 

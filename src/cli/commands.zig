@@ -64,6 +64,12 @@ pub const all = [_]Syntax{
     workspace.SYNC,
 };
 
+/// The commands that `--format json` is for.
+pub const with_json = [_][]const u8{
+    "affected", "cache", "explain", "graph", "history",   "list",
+    "repo",     "run",   "status",  "tags",  "workspace",
+};
+
 /// The commands without what follows them, such as `cache`.
 pub const names = names: {
     var found: []const []const u8 = &.{};

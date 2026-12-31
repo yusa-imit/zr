@@ -29,6 +29,8 @@ pub const SchedulerConfig = struct {
     /// Whether child processes inherit parent stdio.
     /// Set to false in tests to prevent deadlock in background test environments.
     inherit_stdio: bool = true,
+    /// Whether what the tasks print goes to stderr, because zr has something of its own for stdout.
+    keeps_stdout_clean: bool = false,
     /// Whether to use color in output.
     use_color: bool = false,
     /// Optional workflow-level retry budget (v1.34.0).

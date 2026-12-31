@@ -94,41 +94,6 @@ test "137: show command with complex task configuration" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "complex") != null or std.mem.indexOf(u8, result.stdout, "Complex task") != null);
 }
 
-test "203: show with --format json outputs structured data" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const complex_toml =
-        \\[tasks.test]
-        \\cmd = "cargo test"
-        \\cwd = "packages/core"
-        \\timeout = "5m"
-        \\env = { RUST_BACKTRACE = "1" }
-        \\deps = ["build"]
-        \\retry = { max = 2, backoff = "exponential" }
-        \\
-        \\[tasks.build]
-        \\cmd = "cargo build"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, complex_toml);
-
-    var result = try runZr(allocator, &.{ "show", "test", "--format", "json" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should contain JSON with task metadata
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "\"cmd\"") != null or
-        std.mem.indexOf(u8, result.stdout, "cargo test") != null);
-}
-
 test "219: show command displays task configuration details" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

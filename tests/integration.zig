@@ -31,6 +31,7 @@ comptime {
     _ = @import("graph_test.zig");
     _ = @import("graph_formats_test.zig");
     _ = @import("history_test.zig");
+    _ = @import("json_test.zig");
     _ = @import("hooks_test.zig");
     _ = @import("init_test.zig");
     _ = @import("input_prompt_test.zig");

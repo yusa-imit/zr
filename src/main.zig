@@ -351,6 +351,26 @@ fn returnCommandFlags(
     return support;
 }
 
+/// Whether `command` has what the options for all commands ask of it. Says so if not.
+fn has(
+    command: []const u8,
+    has_preview: bool,
+    wants_json: bool,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) !bool {
+    if (!has_preview) {
+        const text = "{s}: this command has no preview for --dry-run, so nothing was run or " ++
+            "changed\n\n  Hint: Run it without --dry-run to do it for real\n";
+        try color.printError(ew, use_color, text, .{command});
+        return false;
+    }
+    if (!wants_json) return true;
+    for (commands.with_json) |name| if (std.mem.eql(u8, command, name)) return true;
+    try color.printError(ew, use_color, "{s}: this command prints no JSON\n", .{command});
+    return false;
+}
+
 /// Where the name of a command stands that zr does not have.
 const Place = struct { args: []const []const u8, index: usize, is_dry: bool };
 
@@ -758,12 +778,8 @@ fn runAfter(
         return runAlias(io, allocator, place, trail, w, ew, use_color);
     }
 
-    if (dry_run and dry_run_support == .none) {
-        try color.printError(ew, effective_color,
-            "{s}: this command has no preview for --dry-run, so nothing was run or changed\n\n" ++
-                "  Hint: Run it without --dry-run to do it for real\n", .{cmd});
-        return 1;
-    }
+    const has_preview = !dry_run or dry_run_support != .none;
+    if (!try has(cmd, has_preview, json_output, ew, effective_color)) return 1;
 
     const words = effective_args[2..];
     const eql = std.mem.eql;

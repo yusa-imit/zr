@@ -311,92 +311,66 @@ fn printDependencyTree(
     try printDependencyTreeRecursive(allocator, w, config, task_name, "", true, &seen);
 }
 
-/// Print task execution plan in JSON format
-fn printTaskJson(
-    allocator: Allocator,
+/// What `--json` prints for a task. A field that is null is left out.
+const TaskJson = struct {
+    name: []const u8,
+    cmd: []const u8,
+    deps: []const []const u8,
+    share_output_env_var: ?[]const u8 = null,
+    input_prompts: ?[]const PromptJson = null,
+    redact: ?[]const []const u8 = null,
+    /// `true` or the question.
+    confirm: ?std.json.Value = null,
+    confirm_if: ?[]const u8 = null,
+
+    const PromptJson = struct {
+        name: []const u8,
+        prompt: []const u8,
+        default: ?[]const u8,
+        type: ?[]const u8,
+        choices: ?[]const []const u8,
+    };
+
+    fn of(arena: Allocator, task: *const types.Task) error{OutOfMemory}!TaskJson {
+        const prompts = try arena.alloc(PromptJson, task.input_prompts.len);
+        for (prompts, task.input_prompts) |*prompt, given| prompt.* = .{
+            .name = given.name,
+            .prompt = given.prompt,
+            .default = if (given.secret and given.default != null) "[HIDDEN]" else given.default,
+            .type = if (std.mem.eql(u8, given.type, "string")) null else given.type,
+            .choices = if (given.choices.len > 0) given.choices else null,
+        };
+        const variable = try TaskContext.outputVariable(arena, task.name);
+        return .{
+            .name = task.name,
+            .cmd = task.cmd,
+            .deps = task.deps,
+            .share_output_env_var = if (task.share_output) variable else null,
+            .input_prompts = if (prompts.len > 0) prompts else null,
+            .redact = if (task.redact.len > 0) task.redact else null,
+            .confirm = if (task.confirm) |text| switch (text.len) {
+                0 => .{ .bool = true },
+                else => .{ .string = text },
+            } else null,
+            .confirm_if = if (task.confirm == null) task.confirm_if else null,
+        };
+    }
+};
+
+fn printJson(
+    gpa: Allocator,
     w: *std.Io.Writer,
     config: *const types.Config,
-    _: []const u8,
-    ordered_tasks: []const []const u8,
+    names: []const []const u8,
 ) !void {
-    try w.print("{{", .{});
-    try w.print("\"tasks\":[", .{});
-
-    for (ordered_tasks, 0..) |name, i| {
-        if (i > 0) try w.print(",", .{});
-
-        const task = config.tasks.get(name).?;
-        try w.print("{{", .{});
-        try w.print("\"name\":\"{s}\",", .{name});
-        try w.print("\"cmd\":\"{s}\",", .{task.cmd});
-        try w.print("\"deps\":[", .{});
-
-        for (task.deps, 0..) |dep, j| {
-            if (j > 0) try w.print(",", .{});
-            try w.print("\"{s}\"", .{dep});
-        }
-
-        try w.print("]", .{});
-
-        // Include share_output env var name if applicable (v1.87.0)
-        if (task.share_output) {
-            const variable = try TaskContext.outputVariable(allocator, name);
-            defer allocator.free(variable);
-            try w.print(",\"share_output_env_var\":\"{s}\"", .{variable});
-        }
-
-        // Include input_prompts array (v1.88.0)
-        if (task.input_prompts.len > 0) {
-            try w.print(",\"input_prompts\":[", .{});
-            for (task.input_prompts, 0..) |ip, pi| {
-                if (pi > 0) try w.print(",", .{});
-                try w.print("{{\"name\":\"{s}\",\"prompt\":\"{s}\"", .{ ip.name, ip.prompt });
-                if (ip.default) |def| {
-                    // v1.89.0: Show [HIDDEN] for secret inputs
-                    const display_default = if (ip.secret) "[HIDDEN]" else def;
-                    try w.print(",\"default\":\"{s}\"", .{display_default});
-                }
-                if (!std.mem.eql(u8, ip.type, "string")) try w.print(",\"type\":\"{s}\"", .{ip.type});
-                if (ip.choices.len > 0) {
-                    try w.print(",\"choices\":[", .{});
-                    for (ip.choices, 0..) |c, ci| {
-                        if (ci > 0) try w.print(",", .{});
-                        try w.print("\"{s}\"", .{c});
-                    }
-                    try w.print("]", .{});
-                }
-                try w.print("}}", .{});
-            }
-            try w.print("]", .{});
-        }
-
-        // Include redact array (v1.89.0)
-        if (task.redact.len > 0) {
-            try w.print(",\"redact\":[", .{});
-            for (task.redact, 0..) |r, ri| {
-                if (ri > 0) try w.print(",", .{});
-                try w.print("\"{s}\"", .{r});
-            }
-            try w.print("]", .{});
-        }
-
-        // Include confirm field (v1.90.0)
-        if (task.confirm) |msg| {
-            if (msg.len > 0) {
-                try w.print(",\"confirm\":\"{s}\"", .{msg});
-            } else {
-                try w.print(",\"confirm\":true", .{});
-            }
-        } else if (task.confirm_if) |cif| {
-            try w.print(",\"confirm_if\":\"{s}\"", .{cif});
-        }
-
-        try w.print("}}", .{});
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const tasks = try arena.allocator().alloc(TaskJson, names.len);
+    for (tasks, names) |*task, name| {
+        task.* = try .of(arena.allocator(), config.tasks.getPtr(name).?);
     }
-
-    try w.print("],", .{});
-    try w.print("\"total\":{d}", .{ordered_tasks.len});
-    try w.print("}}", .{});
+    const all = .{ .tasks = tasks, .total = names.len };
+    try w.print("{f}", .{std.json.fmt(all, .{ .emit_null_optional_fields = false })});
 }
 
 pub fn cmdExplain(
@@ -518,7 +492,7 @@ pub fn cmdExplain(
             }
         },
         .json => {
-            try printTaskJson(allocator, w, &config, "", ordered_tasks.items);
+            try printJson(allocator, w, &config, ordered_tasks.items);
         },
     }
 
@@ -527,7 +501,6 @@ pub fn cmdExplain(
 
 const parser = @import("../config/parser.zig");
 
-// Note: printTaskText, printDependencyTree, printTaskJson use *std.Io.Writer
 // which requires a live file handle — covered by integration tests (15000-15008).
 
 test "collectTaskDeps single task with no deps returns only that task" {

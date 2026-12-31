@@ -201,34 +201,6 @@ test "328: export command with task that has multiple environment variables" {
     try std.testing.expect(std.mem.indexOf(u8, output, "DEBUG") != null);
 }
 
-test "471: export with --format=json outputs JSON environment" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const export_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\env = { BUILD_ENV = "production" }
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, export_toml);
-
-    var result = try runZr(allocator, &.{ "export", "--task", "build", "--format=json" }, tmp_path);
-    defer result.deinit();
-    // Should output JSON formatted environment variables
-    if (result.exit_code == 0) {
-        try std.testing.expect(std.mem.indexOf(u8, result.stdout, "BUILD_ENV") != null);
-        try std.testing.expect(std.mem.indexOf(u8, result.stdout, "production") != null);
-    }
-}
-
 test "606: export with --shell powershell outputs Windows-compatible syntax" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -305,29 +277,4 @@ test "681: export of a task has its variables" {
 
     try std.testing.expect(result.exit_code == 0);
     try std.testing.expect(std.mem.find(u8, result.stdout, "TASK_VAR") != null);
-}
-
-test "704: export with --format json and --task combines JSON output with task-specific env" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\env = { TASK_VAR = "task_value" }
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "export", "--format", "json", "--task", "test" }, tmp_path);
-    defer result.deinit();
-
-    // Should output JSON with combined global and task-specific env vars
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
 }

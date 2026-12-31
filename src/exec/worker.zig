@@ -345,6 +345,7 @@ fn outputOptions(self: *Worker) error{OutOfMemory}!?task_output.Options {
     const file = if (mode == .stream) task.output_file else null;
     return .{
         .is_shown = is_visible and !is_quiet and mode == null,
+        .keeps_stdout_clean = options.keeps_stdout_clean,
         .filter = options.filter_options,
         .use_color = options.use_color,
         .file = if (file) |path| try self.context.path(self.arena, path) else null,
@@ -418,6 +419,7 @@ fn runProcess(
         .cwd = folder,
         .env = env,
         .inherit_stdio = output == null,
+        .keeps_stdout_clean = self.shared.options.keeps_stdout_clean,
         .timeout_ms = timeout_ms,
         .output_callback = if (output != null) TaskOutput.callback else null,
         .output_ctx = output,
@@ -481,6 +483,7 @@ fn runHook(
     }
     const options: task_output.Options = .{
         .is_shown = self.shared.options.inherit_stdio,
+        .keeps_stdout_clean = self.shared.options.keeps_stdout_clean,
         .use_color = self.shared.options.use_color,
         .secrets = self.secrets,
     };

@@ -89,32 +89,6 @@ test "215: env command displays system environment variables" {
     try std.testing.expect(result.stdout.len > 0);
 }
 
-test "236: env with --format json outputs structured environment data" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const env_toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\env = { TEST_VAR = "value" }
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, env_toml);
-
-    // Env with JSON format
-    var result = try runZr(allocator, &.{ "env", "--task", "test", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "TEST_VAR") != null);
-}
-
 test "282: env vars with special characters in values are preserved" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -247,30 +221,6 @@ test "444: env command with task that has no environment variables" {
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should show system env or indicate no custom vars
     try std.testing.expect(output.len > 0);
-}
-
-test "573: env command with --format json shows environment variables in JSON format" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "env", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should output JSON format
-    const has_json = std.mem.indexOf(u8, result.stdout, "{") != null or result.stdout.len > 0;
-    try std.testing.expect(has_json);
 }
 
 test "639: env with --format yaml outputs environment variables in YAML" {

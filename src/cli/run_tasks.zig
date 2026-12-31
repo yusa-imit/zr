@@ -36,6 +36,12 @@ pub fn run(
     w: *Io.Writer,
     ew: *Io.Writer,
 ) !u8 {
+    if (options.as_json and (options.show_env or options.is_dry)) {
+        const option = if (options.show_env) "--show-env" else "--dry-run";
+        const text = "run: there is no JSON for {s}\n\n  Hint: zr explain <task> --json\n";
+        try color.printError(ew, options.use_color, text, .{option});
+        return 1;
+    }
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
@@ -45,8 +51,9 @@ pub fn run(
         of_group.* = group.names;
         word.* = group.word;
     }
+    const asks_on = if (options.as_json) ew else w;
     const answers =
-        try run_answers.collect(io, arena, config, names, options, w, ew) orelse return 1;
+        try run_answers.collect(io, arena, config, names, options, asks_on, ew) orelse return 1;
     var one: Run = .{
         .io = io,
         .gpa = gpa,
@@ -99,6 +106,7 @@ const Run = struct {
         try common.showSoFar(self.w, self.ew);
         var result = scheduler.runSteps(self.io, self.gpa, self.config, self.answers.steps, .{
             .max_jobs = self.jobs(),
+            .keeps_stdout_clean = self.options.as_json,
             .use_color = options.use_color,
             .filter_options = options.filter,
             .silent_override = options.silent,
@@ -163,6 +171,7 @@ const Run = struct {
         try common.showSoFar(self.w, self.ew);
         var result = scheduler.run(self.io, self.gpa, self.config, names, .{
             .max_jobs = self.jobs(),
+            .keeps_stdout_clean = self.options.as_json,
             .use_color = use_color,
             .default_timeout_ms = self.timeout(),
             .project_root = std.fs.path.dirname(self.options.config_path),
