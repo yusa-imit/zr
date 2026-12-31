@@ -11,6 +11,8 @@ const commands = [_][]const u8{
     "codeowners",
     "conformance",
     "context",
+    "deps",
+    "doctor",
     "edit",
     "estimate",
     "interactive",
@@ -26,7 +28,9 @@ const commands = [_][]const u8{
     "registry",
     "schedule",
     "secrets",
+    "setup",
     "template",
+    "tools",
 };
 
 /// Whether an older zr had this command.

@@ -9,6 +9,7 @@ const sections = [_][]const u8{
     "constraints",
     "metadata",
     "plugins",
+    "tools",
     "versioning",
 };
 
@@ -16,6 +17,8 @@ const task_settings = [_][]const u8{
     "artifact_retention",
     "artifacts",
     "compress_artifacts",
+    "requires",
+    "toolchain",
 };
 
 /// Logs a setting of a task that was removed.
@@ -51,6 +54,8 @@ fn find(content: []const u8) ?Found {
         if (!std.mem.startsWith(u8, header, "[")) continue;
         const start = std.mem.trimStart(u8, header, "[");
         const name = start[0 .. std.mem.findScalar(u8, start, ']') orelse continue];
+        const task_name = std.mem.cutPrefix(u8, name, "tasks.") orelse "";
+        if (std.mem.endsWith(u8, task_name, ".toolchain")) return .{ .name = name, .line = line };
         for (sections) |section| {
             const rest = std.mem.cutPrefix(u8, name, section) orelse continue;
             if (rest.len == 0 or rest[0] == '.') return .{ .name = name, .line = line };
@@ -62,6 +67,8 @@ fn find(content: []const u8) ?Found {
 test find {
     try std.testing.expectEqual(null, find("[tasks.plugins]\ncmd = \"[plugins.x]\"\n[plugin]\n"));
     try std.testing.expectEqual(null, find("[plugins.x\n"));
+    try std.testing.expectEqual(2, find("[tasks.a]\n[tasks.a.toolchain]\n").?.line);
+    try std.testing.expectEqual(null, find("[tasks.toolchain]\n"));
     const found = find("[tasks.a]\n  [plugins.env] # was one\n").?;
     try std.testing.expectEqualStrings("plugins.env", found.name);
     try std.testing.expectEqual(2, found.line);

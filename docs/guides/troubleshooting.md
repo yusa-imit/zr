@@ -10,7 +10,6 @@ Common issues, solutions, and frequently asked questions.
 - [Performance Issues](#performance-issues)
 - [Cache Problems](#cache-problems)
 - [Workspace Issues](#workspace-issues)
-- [Toolchain Problems](#toolchain-problems)
 - [CI/CD Issues](#cicd-issues)
 - [Frequently Asked Questions](#frequently-asked-questions)
 
@@ -249,7 +248,7 @@ zr failures list
 
 ### "Command not found" inside task
 
-**Problem**: Command not in PATH or missing toolchain.
+**Problem**: Command not in PATH.
 
 **Error**:
 ```
@@ -261,12 +260,6 @@ zr failures list
 ```bash
 # Check if command exists
 which npm
-
-# Install toolchain
-zr tools install node@20.11.1
-
-# Or use zr setup
-zr setup
 
 # Check task environment
 zr env --task build
@@ -586,74 +579,6 @@ git branch -r  # List remote branches
 
 ---
 
-## Toolchain Problems
-
-### Toolchain install fails
-
-**Problem**: Network error or unsupported version.
-
-**Solution**:
-```bash
-# Check version availability
-zr tools list node  # Shows installed versions
-
-# Try different version
-zr tools install node@20  # Latest 20.x
-
-# Manual installation
-# Node.js: https://nodejs.org/
-# Python: https://python.org/
-# Add to PATH manually
-
-# Check toolchain registry
-cat ~/.zr/toolchains/registry.json
-```
-
----
-
-### "Toolchain not found" during task execution
-
-**Problem**: Toolchain not installed or wrong version.
-
-**Solution**:
-```bash
-# Check required toolchains
-zr validate
-
-# Install all toolchains
-zr setup
-
-# Check task toolchain requirements
-[tasks.build]
-toolchain = ["node@20.11.1"]  # Exact version
-
-# Use version range
-toolchain = ["node@20"]  # Any 20.x
-```
-
----
-
-### Multiple Node.js versions conflict
-
-**Problem**: System Node.js vs zr-managed Node.js.
-
-**Solution**:
-```bash
-# Check which Node.js is active
-which node
-node --version
-
-# Use zr-managed toolchain explicitly
-[tasks.build]
-cmd = "npm run build"
-env = { PATH = "$HOME/.zr/toolchains/node/20.11.1/bin:${env.PATH}" }
-
-# Or disable system Node.js
-export PATH="$HOME/.zr/toolchains/node/20.11.1/bin:$PATH"
-```
-
----
-
 ## CI/CD Issues
 
 ### CI runs fail with "zr: command not found"
@@ -951,7 +876,6 @@ Zig is only needed for building from source.
 ## Still Need Help?
 
 1. **Check error codes**: See [Error Codes Reference](error-codes.md)
-2. **Run diagnostics**: `zr doctor`
 3. **Search issues**: [GitHub Issues](https://github.com/yusa-imit/zr/issues)
 4. **Ask the community**: [GitHub Discussions](https://github.com/yusa-imit/zr/discussions)
 5. **Report bugs**: [New Issue](https://github.com/yusa-imit/zr/issues/new)
@@ -966,12 +890,6 @@ zr --version
 
 # Validate configuration
 zr validate
-
-# Run diagnostics
-zr doctor
-
-# List installed toolchains
-zr tools list
 
 # Check cache status
 zr cache status

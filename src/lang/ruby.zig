@@ -1,59 +1,13 @@
 const std = @import("std");
 const provider = @import("provider.zig");
-const types = @import("../toolchain/types.zig");
-const ToolVersion = types.ToolVersion;
 const LanguageProvider = provider.LanguageProvider;
-const DownloadSpec = provider.DownloadSpec;
-const PlatformInfo = provider.PlatformInfo;
 const ProjectInfo = provider.ProjectInfo;
 
 pub const RubyProvider: LanguageProvider = .{
     .name = "ruby",
-    .resolveDownloadUrl = resolveDownloadUrl,
-    .fetchLatestVersion = fetchLatestVersion,
-    .getBinaryPath = getBinaryPath,
-    .getEnvironmentVars = null,
     .detectProject = detectProject,
     .extractTasks = extractTasks,
 };
-
-fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platform: PlatformInfo) !DownloadSpec {
-    const version_str = try version.toString(allocator);
-    defer allocator.free(version_str);
-
-    // Verify platform support
-    if (!std.mem.eql(u8, platform.os, "darwin") and !std.mem.eql(u8, platform.os, "linux")) {
-        return error.UnsupportedPlatform; // Windows typically uses RubyInstaller
-    }
-
-    if (!std.mem.eql(u8, platform.arch, "x64") and !std.mem.eql(u8, platform.arch, "arm64")) {
-        return error.UnsupportedArchitecture;
-    }
-
-    // Ruby source tarball URL
-    const url = try std.fmt.allocPrint(allocator, "https://cache.ruby-lang.org/pub/ruby/{s}/ruby-{s}.tar.gz", .{
-        version_str[0..3], // e.g., "3.3" from "3.3.0"
-        version_str,
-    });
-
-    return .{ .url = url, .archive_type = .tar_gz };
-}
-
-fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
-    // Fetch latest stable version from ruby-lang.org
-    const url = "https://www.ruby-lang.org/en/downloads/";
-    const content = try provider.fetchUrl(io, allocator, url);
-    defer allocator.free(content);
-
-    // For simplicity, default to 3.3 (latest stable as of 2026)
-    // A full implementation would parse the HTML/JSON response
-    return ToolVersion.parse("3.3.0") catch return error.InvalidVersion;
-}
-
-fn getBinaryPath(allocator: std.mem.Allocator, platform: PlatformInfo) ![]const u8 {
-    _ = platform;
-    return try allocator.dupe(u8, "bin/ruby");
-}
 
 fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
     var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{}) catch {
@@ -202,15 +156,6 @@ fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) 
 
 test "RubyProvider basic" {
     try std.testing.expectEqualStrings("ruby", RubyProvider.name);
-}
-
-test "RubyProvider getBinaryPath" {
-    const allocator = std.testing.allocator;
-
-    const platform = PlatformInfo{ .os = "linux", .arch = "x64" };
-    const bin_path = try RubyProvider.getBinaryPath(allocator, platform);
-    defer allocator.free(bin_path);
-    try std.testing.expectEqualStrings("bin/ruby", bin_path);
 }
 
 test "RubyProvider extractTasks" {

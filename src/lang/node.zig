@@ -1,102 +1,15 @@
 const std = @import("std");
 const fs_util = @import("../util/fs_util.zig");
 const provider = @import("provider.zig");
-const types = @import("../toolchain/types.zig");
-const ToolVersion = types.ToolVersion;
 const LanguageProvider = provider.LanguageProvider;
-const DownloadSpec = provider.DownloadSpec;
-const PlatformInfo = provider.PlatformInfo;
 const ProjectInfo = provider.ProjectInfo;
 
 /// Node.js toolchain provider
 pub const NodeProvider: LanguageProvider = .{
     .name = "node",
-    .resolveDownloadUrl = resolveDownloadUrl,
-    .fetchLatestVersion = fetchLatestVersion,
-    .getBinaryPath = getBinaryPath,
-    .getEnvironmentVars = null, // Node doesn't need extra env vars
     .detectProject = detectProject,
     .extractTasks = extractTasks,
 };
-
-/// Resolve Node.js download URL
-/// Format: https://nodejs.org/dist/v{version}/node-v{version}-{platform}-{arch}.tar.gz
-fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platform: PlatformInfo) !DownloadSpec {
-    const version_str = try version.toString(allocator);
-    defer allocator.free(version_str);
-
-    const archive_ext = if (std.mem.eql(u8, platform.os, "win")) "zip" else "tar.gz";
-    const archive_type: provider.ArchiveType = if (std.mem.eql(u8, platform.os, "win")) .zip else .tar_gz;
-
-    const url = try std.fmt.allocPrint(allocator, "https://nodejs.org/dist/v{s}/node-v{s}-{s}-{s}.{s}", .{
-        version_str,
-        version_str,
-        platform.os,
-        platform.arch,
-        archive_ext,
-    });
-
-    return .{
-        .url = url,
-        .archive_type = archive_type,
-    };
-}
-
-/// Fetch latest Node.js LTS version from nodejs.org/dist/index.json
-fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
-    const url = "https://nodejs.org/dist/index.json";
-    const json_data = try provider.fetchUrl(io, allocator, url);
-    defer allocator.free(json_data);
-
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, json_data, .{});
-    defer parsed.deinit();
-
-    const root = parsed.value;
-    if (root != .array) return error.InvalidJson;
-
-    for (root.array.items) |item| {
-        if (item != .object) continue;
-        const obj = item.object;
-
-        // Check if it's an LTS version
-        if (obj.get("lts")) |lts_field| {
-            if (lts_field == .bool and lts_field.bool) {
-                if (obj.get("version")) |ver_field| {
-                    if (ver_field == .string) {
-                        const ver_str = ver_field.string;
-                        const clean_ver = if (ver_str.len > 0 and ver_str[0] == 'v')
-                            ver_str[1..]
-                        else
-                            ver_str;
-                        return ToolVersion.parse(clean_ver) catch continue;
-                    }
-                }
-            } else if (lts_field == .string and lts_field.string.len > 0) {
-                if (obj.get("version")) |ver_field| {
-                    if (ver_field == .string) {
-                        const ver_str = ver_field.string;
-                        const clean_ver = if (ver_str.len > 0 and ver_str[0] == 'v')
-                            ver_str[1..]
-                        else
-                            ver_str;
-                        return ToolVersion.parse(clean_ver) catch continue;
-                    }
-                }
-            }
-        }
-    }
-
-    return error.VersionNotFound;
-}
-
-/// Get Node binary path within toolchain directory
-fn getBinaryPath(allocator: std.mem.Allocator, platform: PlatformInfo) ![]const u8 {
-    if (std.mem.eql(u8, platform.os, "win")) {
-        return try allocator.dupe(u8, "node.exe");
-    } else {
-        return try allocator.dupe(u8, "bin/node");
-    }
-}
 
 /// Detect if Node.js is used in the project
 fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
@@ -186,30 +99,4 @@ fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) 
     }
 
     return try tasks.toOwnedSlice(allocator);
-}
-
-test "resolveDownloadUrl" {
-    const allocator = std.testing.allocator;
-    const version = ToolVersion{ .major = 20, .minor = 11, .patch = 1 };
-    const platform = PlatformInfo{ .os = "linux", .arch = "x64" };
-
-    const spec = try resolveDownloadUrl(allocator, version, platform);
-    defer allocator.free(spec.url);
-
-    try std.testing.expect(std.mem.indexOf(u8, spec.url, "https://nodejs.org/dist/v20.11.1") != null);
-    try std.testing.expectEqual(provider.ArchiveType.tar_gz, spec.archive_type);
-}
-
-test "getBinaryPath" {
-    const allocator = std.testing.allocator;
-    const linux = PlatformInfo{ .os = "linux", .arch = "x64" };
-    const windows = PlatformInfo{ .os = "win", .arch = "x64" };
-
-    const linux_path = try getBinaryPath(allocator, linux);
-    defer allocator.free(linux_path);
-    try std.testing.expectEqualStrings("bin/node", linux_path);
-
-    const win_path = try getBinaryPath(allocator, windows);
-    defer allocator.free(win_path);
-    try std.testing.expectEqualStrings("node.exe", win_path);
 }

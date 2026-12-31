@@ -3,7 +3,6 @@ const color = @import("../output/color.zig");
 const platform = @import("../util/platform.zig");
 const cache_store = @import("../cache/store.zig");
 const history = @import("../history/store.zig");
-const toolchain_installer = @import("../toolchain/installer.zig");
 const multirepo_synthetic = @import("../multirepo/synthetic.zig");
 
 pub const CleanOptions = struct {

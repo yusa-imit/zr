@@ -13,7 +13,6 @@ Quick reference for all `zr.toml` configuration fields. For detailed examples an
 - [Cache](#cache)
 - [Resource Limits](#resource-limits)
 - [Concurrency Groups](#concurrency-groups)
-- [Toolchains](#toolchains)
 - [Aliases](#aliases)
 - [Mixins](#mixins)
 - [Templates](#templates)
@@ -498,40 +497,6 @@ concurrency_group = "gpu"
 
 ---
 
-## Toolchains
-
-Defined in `[toolchains]` section.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `<language>` | string | Version to install (e.g., `node = "20.11.1"`) |
-
-Supported languages:
-- `node` — Node.js
-- `python` — Python
-- `zig` — Zig
-- `go` — Go
-- `rust` — Rust
-- `ruby` — Ruby
-- `java` — Java
-- `dotnet` — .NET Core
-
-Example:
-```toml
-[toolchains]
-node = "20.11.1"
-python = "3.12.1"
-zig = "0.15.2"
-go = "1.22.0"
-```
-
-Usage:
-```bash
-zr setup  # Installs all toolchains
-```
-
----
-
 ## Aliases
 
 Defined in `[aliases]` section.
@@ -689,10 +654,6 @@ max_workers = 8
 
 [concurrency_groups.gpu]
 max_workers = 2
-
-[toolchains]
-node = "20.11.1"
-python = "3.12.1"
 
 [tasks.build]
 cmd = "npm run build"

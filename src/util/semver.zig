@@ -54,11 +54,6 @@ pub const Version = struct {
         return self.cmp(other) > 0;
     }
 
-    /// Returns true if self <= other.
-    pub fn lte(self: Version, other: Version) bool {
-        return self.cmp(other) <= 0;
-    }
-
     /// Returns true if self < other.
     pub fn lt(self: Version, other: Version) bool {
         return self.cmp(other) < 0;
@@ -139,16 +134,6 @@ test "Version.gt" {
     try std.testing.expect(!v1.gt(v2));
     try std.testing.expect(v3.gt(v1));
     try std.testing.expect(!v1.gt(v3));
-}
-
-test "Version.lte" {
-    const v1 = try Version.parse("1.2.3");
-    const v2 = try Version.parse("1.2.3");
-    const v3 = try Version.parse("1.2.4");
-
-    try std.testing.expect(v1.lte(v2));
-    try std.testing.expect(v1.lte(v3));
-    try std.testing.expect(!v3.lte(v1));
 }
 
 test "Version.lt" {

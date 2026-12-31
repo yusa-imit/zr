@@ -1,14 +1,6 @@
-//! Registry of the built-in language providers.
-//!
-//! Maps every `ToolKind` to its static `LanguageProvider` (the switch in `getProvider` is
-//! exhaustive, so a new kind fails the build until it is registered) and runs project detection
-//! across all providers. Providers are comptime constants; nothing here is allocated except the
-//! `detectProjectLanguages` result, which the caller frees (and each entry's `files_found`
-//! slice with it).
+//! The languages that `zr init --detect` knows.
 
 const std = @import("std");
-const types = @import("../toolchain/types.zig");
-const ToolKind = types.ToolKind;
 const provider = @import("provider.zig");
 const LanguageProvider = provider.LanguageProvider;
 
@@ -23,22 +15,6 @@ const bun = @import("bun.zig");
 const java = @import("java.zig");
 const csharp = @import("csharp.zig");
 const ruby = @import("ruby.zig");
-
-/// Get the language provider for a given tool kind
-pub fn getProvider(kind: ToolKind) *const LanguageProvider {
-    return switch (kind) {
-        .node => &node.NodeProvider,
-        .python => &python.PythonProvider,
-        .zig => &zig_lang.ZigProvider,
-        .go => &go.GoProvider,
-        .rust => &rust.RustProvider,
-        .deno => &deno.DenoProvider,
-        .bun => &bun.BunProvider,
-        .java => &java.JavaProvider,
-        .csharp => &csharp.CSharpProvider,
-        .ruby => &ruby.RubyProvider,
-    };
-}
 
 /// Get all registered providers
 /// Returns a compile-time constant slice of all registered language providers
@@ -98,14 +74,6 @@ pub const DetectedLanguage = struct {
 
 fn compareByConfidence(_: void, a: DetectedLanguage, b: DetectedLanguage) bool {
     return a.confidence > b.confidence;
-}
-
-test "getProvider" {
-    const node_provider = getProvider(.node);
-    try std.testing.expectEqualStrings("node", node_provider.name);
-
-    const python_provider = getProvider(.python);
-    try std.testing.expectEqualStrings("python", python_provider.name);
 }
 
 test "getAllProviders" {

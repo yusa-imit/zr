@@ -24,6 +24,9 @@ has all that is gone.
 - The full-screen views and editors: `zr interactive`, `live`, `interactive-run`, `add` and `edit`,
   `zr graph --interactive` and its formats `tui` and `interactive`, `--monitor`, and the list to pick
   from when `zr` or `zr run` was started without a task. `zr run` says how to list the tasks then.
+- The manager of toolchains: `zr tools`, `deps`, `setup` and `doctor`, the section `[tools]` and the
+  settings `toolchain` and `requires` of a task, which are errors now. It installed what it downloaded
+  without a look at the checksum. `zr clean --toolchains` stays for what an older zr has installed.
 
 ### Added
 - **Assertion baseline, `src/cache/store.zig`** (plan 001 item 3, partial): pre/post
@@ -76,6 +79,7 @@ has all that is gone.
   directories in the project.
 
 ### Fixed
+- A `PATH` in the `env` of a task was ignored: the one of zr came after it.
 - **`--dry-run` did the real work in many commands**: the global parser used the flag up, so the
   command never saw it. `zr clean --all --dry-run` deleted toolchains and plugins, `zr publish
   --dry-run` changed `package.json` and created the git tag, `zr codeowners generate --dry-run`

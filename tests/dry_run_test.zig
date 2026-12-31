@@ -327,14 +327,12 @@ test "repo run --config runs only in the repositories of that file" {
 test "dry-run: a command without a preview refuses and changes nothing" {
     const commands = [_][]const []const u8{
         &.{ "alias", "add", "x", "run build", "--dry-run" },
-        &.{ "deps", "lock", "--dry-run" },
         &.{ "cache", "clear", "--dry-run" },
         &.{ "history", "clear", "--dry-run" },
         &.{ "workspace", "sync", "--dry-run" },
         &.{ "repo", "sync", "--dry-run" },
         &.{ "watch", "build", "--dry-run" },
         &.{ "upgrade", "--dry-run" },
-        &.{ "setup", "--dry-run" },
     };
     for (commands) |args| {
         var sandbox = try Sandbox.init();

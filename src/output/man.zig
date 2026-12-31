@@ -224,7 +224,6 @@ test "formatManPage: basic task" {
         .cache = false,
         .max_cpu = null,
         .max_memory = null,
-        .toolchain = &[_][]const u8{},
         .tags = &[_][]const u8{},
         .cpu_affinity = null,
         .numa_node = null,

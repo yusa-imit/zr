@@ -7,7 +7,7 @@ pub const BASH_COMPLETION =
     \\_zr_completion() {
     \\    local cur="${COMP_WORDS[COMP_CWORD]}"
     \\    local prev="${COMP_WORDS[COMP_CWORD-1]}"
-    \\    local commands="run watch workflow list graph history workspace affected cache clean init setup validate completion tools repo version doctor env export upgrade alias show ai"
+    \\    local commands="run watch workflow list graph history workspace affected cache clean init validate completion repo version env export upgrade alias show ai"
     \\    local options="--help --version --profile --dry-run --jobs --no-color --quiet --verbose --config --format --affected -h -p -n -j -q -v -f"
     \\
     \\    case "$prev" in
@@ -25,9 +25,6 @@ pub const BASH_COMPLETION =
     \\            return ;;
     \\        workspace)
     \\            COMPREPLY=($(compgen -W "list run sync" -- "$cur"))
-    \\            return ;;
-    \\        tools)
-    \\            COMPREPLY=($(compgen -W "list install outdated" -- "$cur"))
     \\            return ;;
     \\        repo)
     \\            COMPREPLY=($(compgen -W "sync status graph run" -- "$cur"))
@@ -98,13 +95,10 @@ pub const ZSH_COMPLETION =
     \\        'cache:Manage task cache (clear|status)'
     \\        'clean:Clean zr data (cache, history, toolchains, plugins)'
     \\        'init:Scaffold a new zr.toml'
-    \\        'setup:Set up project (install tools, run setup tasks)'
     \\        'validate:Validate zr.toml configuration file'
     \\        'completion:Print shell completion script'
-    \\        'tools:Manage toolchains (list|install|outdated)'
     \\        'repo:Multi-repo orchestration (sync|status|graph|run)'
     \\        'version:Show or bump package version'
-    \\        'doctor:Diagnose environment and toolchain setup'
     \\        'env:Display environment variables for tasks'
     \\        'export:Export env vars in shell-sourceable format'
     \\        'upgrade:Upgrade zr to the latest version'
@@ -159,8 +153,6 @@ pub const ZSH_COMPLETION =
     \\                    else
     \\                        _values 'subcommand' list run sync
     \\                    fi ;;
-    \\                tools)
-    \\                    _values 'subcommand' list install outdated ;;
     \\                repo)
     \\                    _values 'subcommand' sync status graph run ;;
     \\                cache)
@@ -206,13 +198,10 @@ pub const FISH_COMPLETION =
     \\complete -c zr -f -n '__fish_use_subcommand' -a cache      -d 'Manage task cache'
     \\complete -c zr -f -n '__fish_use_subcommand' -a clean      -d 'Clean zr data'
     \\complete -c zr -f -n '__fish_use_subcommand' -a init       -d 'Scaffold a new zr.toml'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a setup      -d 'Set up project environment'
     \\complete -c zr -f -n '__fish_use_subcommand' -a validate   -d 'Validate zr.toml'
     \\complete -c zr -f -n '__fish_use_subcommand' -a completion -d 'Print shell completion script'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a tools      -d 'Manage toolchains'
     \\complete -c zr -f -n '__fish_use_subcommand' -a repo       -d 'Multi-repo orchestration'
     \\complete -c zr -f -n '__fish_use_subcommand' -a version    -d 'Show the version of zr'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a doctor     -d 'Diagnose environment setup'
     \\complete -c zr -f -n '__fish_use_subcommand' -a env        -d 'Display environment variables'
     \\complete -c zr -f -n '__fish_use_subcommand' -a export     -d 'Export env in shell format'
     \\complete -c zr -f -n '__fish_use_subcommand' -a upgrade    -d 'Upgrade zr to latest version'
@@ -221,7 +210,6 @@ pub const FISH_COMPLETION =
     \\
     \\# Subcommand arguments
     \\complete -c zr -f -n '__fish_seen_subcommand_from workspace' -a 'list run sync'
-    \\complete -c zr -f -n '__fish_seen_subcommand_from tools' -a 'list install outdated'
     \\complete -c zr -f -n '__fish_seen_subcommand_from repo' -a 'sync status graph run'
     \\complete -c zr -f -n '__fish_seen_subcommand_from cache' -a 'clear status'
     \\complete -c zr -f -n '__fish_seen_subcommand_from alias' -a 'add list remove show'
@@ -283,8 +271,8 @@ pub const POWERSHELL_COMPLETION =
     \\    $commands = @(
     \\        'run', 'watch', 'workflow', 'list', 'graph', 'history', 'workspace', 'affected',
     \\        'cache', 'clean',
-    \\        'init', 'setup', 'validate', 'completion', 'tools', 'repo',
-    \\        'version', 'doctor',
+    \\        'init', 'validate', 'completion', 'repo',
+    \\        'version', 
     \\        'env', 'export', 'upgrade', 'alias', 'show',
     \\        'failures'
     \\    )
@@ -324,11 +312,6 @@ pub const POWERSHELL_COMPLETION =
     \\        }
     \\        'workspace' {
     \\            @('list', 'run', 'sync') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
-    \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-    \\            }
-    \\        }
-    \\        'tools' {
-    \\            @('list', 'install', 'outdated') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
     \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
     \\            }
     \\        }
@@ -611,12 +594,7 @@ test "completion scripts include workspace command" {
     try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "workspace") != null);
 }
 
-test "completion scripts include new Phase 5-7 commands" {
-    // Phase 5: toolchains
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "tools") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "tools") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "tools") != null);
-
+test "completion scripts include the commands for several projects" {
     // Phase 6: monorepo intelligence
     try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "affected") != null);
     try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "affected") != null);
@@ -628,10 +606,6 @@ test "completion scripts include new Phase 5-7 commands" {
     try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "repo") != null);
 
     // Utility commands
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "doctor") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "doctor") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "doctor") != null);
-
     try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "clean") != null);
     try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "clean") != null);
     try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "clean") != null);

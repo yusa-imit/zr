@@ -10,9 +10,6 @@ const process = @import("process.zig");
 const expr = @import("../config/expr.zig");
 const cache_store = @import("../cache/store.zig");
 const cache_remote = @import("../cache/remote.zig");
-const toolchain_path = @import("../toolchain/path.zig");
-const toolchain_types = @import("../toolchain/types.zig");
-const toolchain_installer = @import("../toolchain/installer.zig");
 const affinity = @import("../util/affinity.zig");
 const numa = @import("../util/numa.zig");
 const timeline = @import("timeline.zig");
@@ -34,8 +31,6 @@ pub const SchedulerError = error{
     CycleDetected,
     BuildFailed,
     NodeNotFound,
-    InvalidToolchainSpec,
-    UnknownToolchainKind,
     InvalidVersionFormat,
 } || std.mem.Allocator.Error || std.Io.Cancelable;
 
@@ -586,8 +581,6 @@ const WorkerCtx = struct {
     env: ?[]const [2][]const u8,
     /// Extra environment variables (e.g., workflow matrix variables).
     extra_env: ?[]const [2][]const u8,
-    /// Toolchains from config [tools] section (pointer to config.toolchains.tools)
-    toolchains: []const loader.ToolSpec,
     inherit_stdio: bool,
     timeout_ms: ?u64,
     allow_failure: bool,
@@ -693,101 +686,57 @@ const WorkerCtx = struct {
     output_on_failure: bool = false,
 };
 
-/// Build environment variables with toolchain PATH injection and extra_env merging.
-/// Merges task env vars with toolchain bin directories in PATH, then appends extra_env.
-/// Returns null if task_env, toolchains, and extra_env are all empty, otherwise returns owned array.
-/// If toolchain path building fails (e.g., no HOME), falls back to task_env + extra_env only.
-fn buildEnvWithToolchains(
-    allocator: std.mem.Allocator,
+/// The variables of the task and then `extra_env`, which wins. Null when there are none, or no memory.
+fn joinEnv(
+    gpa: std.mem.Allocator,
     task_env: ?[]const [2][]const u8,
-    toolchains: []const loader.ToolSpec,
     extra_env: ?[]const [2][]const u8,
 ) ?[][2][]u8 {
-    if (toolchains.len == 0 and task_env == null and extra_env == null) {
-        return null; // No env override needed
-    }
-
-    // Build toolchain env (includes PATH + toolchain-specific vars)
-    const merged_env = toolchain_path.buildToolchainEnv(allocator, toolchains, task_env) catch blk: {
-        // If toolchain env building fails, fall back to task env only
-        // This can happen if HOME is not set or other env issues
-        if (task_env) |env| {
-            // Duplicate task env
-            const dup_env = allocator.alloc([2][]u8, env.len) catch break :blk null;
-            for (env, 0..) |pair, i| {
-                dup_env[i][0] = allocator.dupe(u8, pair[0]) catch {
-                    for (dup_env[0..i]) |p| {
-                        allocator.free(p[0]);
-                        allocator.free(p[1]);
-                    }
-                    allocator.free(dup_env);
-                    break :blk null;
-                };
-                dup_env[i][1] = allocator.dupe(u8, pair[1]) catch {
-                    allocator.free(dup_env[i][0]);
-                    for (dup_env[0..i]) |p| {
-                        allocator.free(p[0]);
-                        allocator.free(p[1]);
-                    }
-                    allocator.free(dup_env);
-                    break :blk null;
-                };
-            }
-            break :blk dup_env;
-        } else {
-            break :blk null;
+    if (task_env == null and extra_env == null) return null;
+    var env: std.ArrayList([2][]u8) = .empty;
+    for ([_][]const [2][]const u8{ task_env orelse &.{}, extra_env orelse &.{} }) |pairs| {
+        for (pairs) |pair| {
+            appendPair(gpa, &env, pair) catch {
+                for (env.items) |done| freePair(gpa, done);
+                env.deinit(gpa);
+                return null;
+            };
         }
+    }
+    return env.toOwnedSlice(gpa) catch {
+        for (env.items) |pair| freePair(gpa, pair);
+        env.deinit(gpa);
+        return null;
     };
+}
 
-    // Append extra_env if provided
-    if (extra_env) |extra| {
-        const base_len = if (merged_env) |m| m.len else 0;
-        const new_len = base_len + extra.len;
-        const final_env = allocator.alloc([2][]u8, new_len) catch {
-            if (merged_env) |m| toolchain_path.freeToolchainEnv(allocator, m);
-            return null;
-        };
+fn appendPair(
+    gpa: std.mem.Allocator,
+    env: *std.ArrayList([2][]u8),
+    pair: [2][]const u8,
+) error{OutOfMemory}!void {
+    const name = try gpa.dupe(u8, pair[0]);
+    errdefer gpa.free(name);
+    const value = try gpa.dupe(u8, pair[1]);
+    errdefer gpa.free(value);
+    try env.append(gpa, .{ name, value });
+}
 
-        // Copy existing env
-        if (merged_env) |m| {
-            for (m, 0..) |pair, i| {
-                final_env[i] = pair;
-            }
-            allocator.free(m); // Free the old array (but not the pairs, we moved them)
-        }
+fn freePair(gpa: std.mem.Allocator, pair: [2][]u8) void {
+    for (pair) |text| gpa.free(text);
+}
 
-        // Append extra_env
-        for (extra, 0..) |pair, i| {
-            final_env[base_len + i][0] = allocator.dupe(u8, pair[0]) catch {
-                // Cleanup on error
-                for (final_env[0 .. base_len + i]) |p| {
-                    allocator.free(p[0]);
-                    allocator.free(p[1]);
-                }
-                allocator.free(final_env);
-                return null;
-            };
-            final_env[base_len + i][1] = allocator.dupe(u8, pair[1]) catch {
-                allocator.free(final_env[base_len + i][0]);
-                for (final_env[0 .. base_len + i]) |p| {
-                    allocator.free(p[0]);
-                    allocator.free(p[1]);
-                }
-                allocator.free(final_env);
-                return null;
-            };
-        }
-        return final_env;
-    }
-
-    return merged_env;
+/// Frees what `joinEnv` and `loadAndMergeEnvFiles` return.
+fn freeEnv(gpa: std.mem.Allocator, env: [][2][]u8) void {
+    for (env) |pair| freePair(gpa, pair);
+    gpa.free(env);
 }
 
 /// Load environment variables from .env files and merge with task env.
 /// Priority order (highest to lowest): explicit_task_env > env_file > auto_dotenv > base_env
 /// task_env[0..explicit_count] = explicit task env (TOML [env] section)
 /// task_env[explicit_count..] = auto-dotenv merged vars (lower priority than env_file)
-/// Returns owned array (caller must free with toolchain_path.freeToolchainEnv if non-null).
+/// Returns owned array (caller must free with freeEnv if non-null).
 fn loadAndMergeEnvFiles(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -1029,7 +978,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         ctx.task_cwd,
         &had_circular_env_ref,
     );
-    defer if (env_with_files) |env| toolchain_path.freeToolchainEnv(task_allocator, env);
+    defer if (env_with_files) |env| freeEnv(task_allocator, env);
 
     // Circular .env variable reference is an unrecoverable config error (v2.x)
     if (had_circular_env_ref) {
@@ -1213,12 +1162,12 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         break :blk ctx.extra_env;
     };
 
-    // Build environment with toolchain PATH injection and extra_env
+    // The variables of the task and extra_env
     // Use env_with_files (merged .env + task env) if available, otherwise fall back to task env.
     // Without env_file, env_with_files is null, so we fall back to ctx.env to ensure task
     // env vars from TOML reach the subprocess.
-    const merged_env = buildEnvWithToolchains(task_allocator, env_with_files orelse ctx.env, ctx.toolchains, effective_extra_env);
-    defer if (merged_env) |env| toolchain_path.freeToolchainEnv(task_allocator, env);
+    const merged_env = joinEnv(task_allocator, env_with_files orelse ctx.env, effective_extra_env);
+    defer if (merged_env) |env| freeEnv(task_allocator, env);
 
     // Load checkpoint if enabled (v1.31.0)
     var checkpoint_state: ?checkpoint.CheckpointState = null;
@@ -2197,52 +2146,6 @@ fn resolveMaxJobs(max_jobs: u32) u32 {
     return max_jobs;
 }
 
-/// Parse and auto-install missing toolchains for a task.
-/// Returns error if parsing fails. Installation errors are logged but don't fail the task.
-/// Parses toolchain specs like "node@20.11", "python@3.12" from the task's toolchain field.
-fn ensureToolchainsInstalled(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    task: loader.Task,
-) SchedulerError!void {
-    if (task.toolchain.len == 0) return; // No toolchains needed
-
-    for (task.toolchain) |spec_str| {
-        // Parse "tool@version" format (e.g., "node@20.11")
-        const at_idx = std.mem.indexOf(u8, spec_str, "@") orelse {
-            std.debug.print("Invalid toolchain spec: {s} (expected format: tool@version)\n", .{spec_str});
-            return error.InvalidToolchainSpec;
-        };
-
-        const kind_str = spec_str[0..at_idx];
-        const version_str = spec_str[at_idx + 1 ..];
-
-        // Parse tool kind
-        const kind = toolchain_types.ToolKind.fromString(kind_str) orelse {
-            std.debug.print("Unknown toolchain kind: {s}\n", .{kind_str});
-            return error.UnknownToolchainKind;
-        };
-
-        // Parse version
-        const version = toolchain_types.ToolVersion.parse(version_str) catch {
-            std.debug.print("Invalid version format: {s}\n", .{version_str});
-            return error.InvalidVersionFormat;
-        };
-
-        // Check if installed
-        const installed = toolchain_installer.isInstalled(io, allocator, kind, version) catch false;
-        if (!installed) {
-            std.debug.print("Installing {s} {s}...\n", .{ kind.toString(), version_str });
-            // Don't fail the task if installation fails; just log the error
-            toolchain_installer.install(io, allocator, kind, version) catch |err| {
-                std.debug.print("Warning: Failed to install {s} {s}: {}\n", .{ kind.toString(), version_str, err });
-                continue;
-            };
-            std.debug.print("Successfully installed {s} {s}\n", .{ kind.toString(), version_str });
-        }
-    }
-}
-
 /// Execute hooks for a specific hook point.
 /// Returns false if any hook with abort_task strategy fails, otherwise returns true.
 /// Prints hook stdout/stderr to the console.
@@ -2318,7 +2221,6 @@ fn runTaskSync(
     task: loader.Task,
     env: ?[]const [2][]const u8,
     extra_env: ?[]const [2][]const u8,
-    toolchains: []const loader.ToolSpec,
     inherit_stdio: bool,
     results: *std.ArrayList(TaskResult),
     results_mutex: *std.Io.Mutex,
@@ -2327,9 +2229,6 @@ fn runTaskSync(
     default_timeout_ms: ?u64,
     task_outputs: ?*std.StringHashMap([]const u8),
 ) !bool {
-    // Auto-install any missing toolchains specified in task.toolchain
-    try ensureToolchainsInstalled(io, allocator, task);
-
     // Handle dependency-only tasks (tasks without cmd)
     if (task.cmd.len == 0) {
         // Skip execution for cmd-less tasks - they only run their dependencies
@@ -2422,9 +2321,9 @@ fn runTaskSync(
         break :blk extra_env;
     };
 
-    // Build environment with toolchain PATH injection and extra_env
-    const merged_env = buildEnvWithToolchains(allocator, env, toolchains, effective_extra_env);
-    defer if (merged_env) |e| toolchain_path.freeToolchainEnv(allocator, e);
+    // The variables of the task and extra_env
+    const merged_env = joinEnv(allocator, env, effective_extra_env);
+    defer if (merged_env) |e| freeEnv(allocator, e);
 
     const proc_env: ?[]const [2][]const u8 = if (merged_env) |e| e else null;
 
@@ -2633,7 +2532,6 @@ fn runSerialChain(
     config: *const loader.Config,
     serial_deps: []const []const u8,
     extra_env: ?[]const [2][]const u8,
-    toolchains: []const loader.ToolSpec,
     inherit_stdio: bool,
     results: *std.ArrayList(TaskResult),
     results_mutex: *std.Io.Mutex,
@@ -2665,7 +2563,6 @@ fn runSerialChain(
                 config,
                 dep_task.deps_serial,
                 extra_env,
-                toolchains,
                 inherit_stdio,
                 results,
                 results_mutex,
@@ -2678,7 +2575,7 @@ fn runSerialChain(
         }
 
         const task_env: ?[]const [2][]const u8 = if (dep_task.env.len > 0) dep_task.env else null;
-        const ok = try runTaskSync(io, allocator, dep_task, task_env, extra_env, toolchains, inherit_stdio, results, results_mutex, runtime_params, config_vars, default_timeout_ms, task_outputs);
+        const ok = try runTaskSync(io, allocator, dep_task, task_env, extra_env, inherit_stdio, results, results_mutex, runtime_params, config_vars, default_timeout_ms, task_outputs);
         // Update sentinel to real result
         try completed.put(dep_name, ok);
         if (!ok) return false;
@@ -3003,7 +2900,6 @@ pub fn run(
                     config,
                     task.deps_serial,
                     sched_config.extra_env,
-                    config.toolchains.tools,
                     sched_config.inherit_stdio,
                     &results,
                     &results_mutex,
@@ -3127,7 +3023,6 @@ pub fn run(
                 .cwd = task.cwd orelse sched_config.project_root,
                 .env = task_env_slice,
                 .extra_env = sched_config.extra_env,
-                .toolchains = config.toolchains.tools,
                 .inherit_stdio = sched_config.inherit_stdio,
                 .timeout_ms = task.timeout_ms orelse sched_config.default_timeout_ms,
                 .allow_failure = task.allow_failure,
