@@ -27,10 +27,10 @@ test "task_args: basic passthrough with -- separator" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    // Task that echoes ZR_ARGS to verify it was set
+    // The program gets each word as it was given.
     const toml =
         \\[tasks.echo-args]
-        \\cmd = "echo ZR_ARGS=$ZR_ARGS"
+        \\cmd = "printf '[%s]' $ZR_ARGS"
     ;
 
     const config = try writeTmpConfig(testing.allocator, tmp.dir, toml);
@@ -48,9 +48,7 @@ test "task_args: basic passthrough with -- separator" {
     const combined = try std.fmt.allocPrint(testing.allocator, "{s}{s}", .{ result.stdout, result.stderr });
     defer testing.allocator.free(combined);
 
-    // Expect output contains the shell-quoted args: '--verbose' '--dry-run'
-    try testing.expect(std.mem.indexOf(u8, combined, "'--verbose'") != null);
-    try testing.expect(std.mem.indexOf(u8, combined, "'--dry-run'") != null);
+    try testing.expect(std.mem.indexOf(u8, combined, "[--verbose][--dry-run]") != null);
 }
 
 // Test 42001: No `--` present — ZR_ARGS unset, task behaves normally
@@ -134,7 +132,7 @@ test "task_args: arguments with spaces are shell-quoted correctly" {
     defer testing.allocator.free(tmp_path);
 
     // Run: zr run count-words -- "hello world" --flag
-    // Expected: ZR_ARGS="'hello world' '--flag'" (2 quoted args, joined with space)
+    // Expected: ZR_ARGS="'hello world' --flag"
     // After eval re-parses it, "hello world" survives as a single positional arg.
     var result = try runZr(testing.allocator, &.{ "--config", config, "run", "count-words", "--", "hello world", "--flag" }, tmp_path);
     defer result.deinit();
@@ -179,7 +177,7 @@ test "task_args: -- with task param before it applies both param and ZR_ARGS" {
 
     // Verify both param substitution and ZR_ARGS are present
     try testing.expect(std.mem.indexOf(u8, combined, "ENV=prod") != null);
-    try testing.expect(std.mem.indexOf(u8, combined, "'--verbose'") != null);
+    try testing.expect(std.mem.indexOf(u8, combined, "ARGS=--verbose") != null);
 }
 
 // Test 42005: `--` combined with `--env KEY=value` before it (both env vars work)
@@ -211,5 +209,5 @@ test "task_args: -- with --env before it applies both env injections" {
 
     // Verify both env injections are present
     try testing.expect(std.mem.indexOf(u8, combined, "CUSTOM_VAR=hello") != null);
-    try testing.expect(std.mem.indexOf(u8, combined, "'--flag'") != null);
+    try testing.expect(std.mem.indexOf(u8, combined, "--flag") != null);
 }
