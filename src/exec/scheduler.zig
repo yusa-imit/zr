@@ -1375,8 +1375,9 @@ fn findSlot(
 ) !?cache.Slot {
     var variables: std.ArrayList([2][]const u8) = .empty;
     try variables.appendSlice(arena, env);
-    // The settings say that the task needs these of the shell.
-    for ([_][]const []const u8{ ctx.required_env, ctx.secrets, ctx.redact_names }) |names| {
+    // What the task needs of the shell: the settings say so, or the command names it.
+    const in_cmd = try cache.variablesIn(arena, cmd);
+    for ([_][]const []const u8{ ctx.required_env, ctx.secrets, ctx.redact_names, in_cmd }) |names| {
         for (names) |name| {
             const value = environ.getOwned(arena, name) catch |err| switch (err) {
                 error.OutOfMemory => |e| return e,

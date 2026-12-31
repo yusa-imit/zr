@@ -116,6 +116,11 @@ has all that is gone.
   `--output-on-failure`, the hooks of `[settings]` and the history.
 - `confirm_if = "env.STAGE == 'live'"`, as the guide has it, never asked. Only `{{name}}` worked. Without it
   holding, `confirm` asked anyway.
+- `${NAME}` in a `cmd` was replaced before the shell saw it, and by nothing if zr did not know the name. So
+  `for f in *.txt; do echo ${f}; done` printed empty lines, and a variable of an `env_file` was empty. A value
+  with a quote or a `;` in it became a part of the command. The shell does it now. A kept result of a task
+  with `cache` counts for the values of the variables that its `cmd` names.
+- With a profile, `${NAME}` in `env` was replaced twice, and `env_file` won over the `env` of the profile.
 - A dependency with a parameter got the text `{{name}}` and not its default, and `name=value` was refused.
 - `max_concurrent` limited nothing. It counts the tasks that a `matrix` makes now.
 - `zr run --dry-run` showed the questions and secrets of tasks that would not run, and the answer to a secret

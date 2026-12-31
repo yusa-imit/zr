@@ -22,9 +22,27 @@ pub const parseToml = parser.parseToml;
 
 const file_size_max = 1024 * 1024;
 
+/// Which of the profiles in a file counts.
+pub const ProfileChoice = union(enum) {
+    none,
+    /// The one that `default_profile` in the settings names, if there is one.
+    default,
+    name: []const u8,
+};
+
+/// `load` without a profile.
+pub fn loadFromFile(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !Config {
+    return load(io, gpa, path, .none);
+}
+
 /// The configuration in the file at `path` and in those that it includes, with what the workspace
 /// above it shares. Logs what is wrong with a file, and where.
-pub fn loadFromFile(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !Config {
+pub fn load(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    path: []const u8,
+    profile: ProfileChoice,
+) !Config {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
 
@@ -43,6 +61,12 @@ pub fn loadFromFile(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !Confi
         return logged(err, path, &problem);
     errdefer config.deinit();
 
+    // Its variables belong to the tasks as their own ones do.
+    switch (profile) {
+        .none => {},
+        .default => if (config.settings.default_profile) |name| try config.applyProfile(name),
+        .name => |name| try config.applyProfile(name),
+    }
     var tasks = config.tasks.valueIterator();
     while (tasks.next()) |task| task.env_explicit_count = task.env.len;
     if (config.load_dotenv) {
@@ -250,9 +274,10 @@ fn loadDotenvIntoConfig(
     }
 }
 
-/// Puts the values of variables in place of `${VAR}` in the `cmd`, the `cwd` and the values of `env`
-/// of each task: those of its own `env` or else of the environment of zr.
-pub fn applyVariableSubstitution(gpa: std.mem.Allocator, config: *Config) !void {
+/// Puts the values of variables in place of `${VAR}` in the `cwd` and the values of `env` of each
+/// task: those of its own `env` or else of the environment of zr. The shell does it in `cmd`, where a
+/// variable can be one of the command itself.
+fn applyVariableSubstitution(gpa: std.mem.Allocator, config: *Config) !void {
     const substitute = @import("varsubst.zig").substitute;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -262,9 +287,6 @@ pub fn applyVariableSubstitution(gpa: std.mem.Allocator, config: *Config) !void 
         var variables: std.StringHashMap([]const u8) = .init(arena.allocator());
         for (task.env) |pair| try variables.put(pair[0], pair[1]);
 
-        const cmd = try substitute(gpa, task.cmd, &variables);
-        gpa.free(task.cmd);
-        task.cmd = cmd;
         if (task.cwd) |old| {
             const cwd = try substitute(gpa, old, &variables);
             gpa.free(old);

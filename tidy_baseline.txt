@@ -21,8 +21,7 @@ src/cli/cd.zig:cmdCd:135
 src/cli/cd.zig:doc-header:1
 src/cli/cd.zig:line-length:11
 src/cli/common.zig:doc-header:1
-src/cli/common.zig:line-length:7
-src/cli/common.zig:loadConfig:87
+src/cli/common.zig:line-length:6
 src/cli/env.zig:cmdEnv:89
 src/cli/env.zig:displayTaskEnv:137
 src/cli/env.zig:doc-header:1
