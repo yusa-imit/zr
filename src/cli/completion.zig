@@ -7,7 +7,7 @@ pub const BASH_COMPLETION =
     \\_zr_completion() {
     \\    local cur="${COMP_WORDS[COMP_CWORD]}"
     \\    local prev="${COMP_WORDS[COMP_CWORD-1]}"
-    \\    local commands="run watch workflow list graph history workspace affected cache clean plugin interactive live interactive-run irun init setup validate lint conformance completion tools repo codeowners version publish analytics context bench doctor env export upgrade alias estimate show schedule ai"
+    \\    local commands="run watch workflow list graph history workspace affected cache clean interactive live interactive-run irun init setup validate lint conformance completion tools repo codeowners version publish analytics context bench doctor env export upgrade alias estimate show schedule ai"
     \\    local options="--help --version --profile --dry-run --jobs --no-color --quiet --verbose --config --format --monitor --affected -h -p -n -j -q -v -f -m"
     \\
     \\    case "$prev" in
@@ -25,9 +25,6 @@ pub const BASH_COMPLETION =
     \\            return ;;
     \\        workspace)
     \\            COMPREPLY=($(compgen -W "list run sync" -- "$cur"))
-    \\            return ;;
-    \\        plugin)
-    \\            COMPREPLY=($(compgen -W "list search install remove update info builtins create" -- "$cur"))
     \\            return ;;
     \\        tools)
     \\            COMPREPLY=($(compgen -W "list install outdated" -- "$cur"))
@@ -106,7 +103,6 @@ pub const ZSH_COMPLETION =
     \\        'affected:Run task on affected workspace members'
     \\        'cache:Manage task cache (clear|status)'
     \\        'clean:Clean zr data (cache, history, toolchains, plugins)'
-    \\        'plugin:Manage plugins (list|search|install|remove|update|info|builtins|create)'
     \\        'interactive:Launch interactive TUI task picker'
     \\        'live:Run task with live TUI log streaming'
     \\        'interactive-run:Run task with cancel/retry controls'
@@ -184,8 +180,6 @@ pub const ZSH_COMPLETION =
     \\                    else
     \\                        _values 'subcommand' list run sync
     \\                    fi ;;
-    \\                plugin)
-    \\                    _values 'subcommand' list search install remove update info builtins create ;;
     \\                tools)
     \\                    _values 'subcommand' list install outdated ;;
     \\                repo)
@@ -236,7 +230,6 @@ pub const FISH_COMPLETION =
     \\complete -c zr -f -n '__fish_use_subcommand' -a affected   -d 'Run task on affected members'
     \\complete -c zr -f -n '__fish_use_subcommand' -a cache      -d 'Manage task cache'
     \\complete -c zr -f -n '__fish_use_subcommand' -a clean      -d 'Clean zr data'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a plugin     -d 'Manage plugins'
     \\complete -c zr -f -n '__fish_use_subcommand' -a interactive -d 'Interactive TUI task picker'
     \\complete -c zr -f -n '__fish_use_subcommand' -a i          -d 'Alias for interactive'
     \\complete -c zr -f -n '__fish_use_subcommand' -a live       -d 'Run task with live log streaming'
@@ -267,7 +260,6 @@ pub const FISH_COMPLETION =
     \\
     \\# Subcommand arguments
     \\complete -c zr -f -n '__fish_seen_subcommand_from workspace' -a 'list run sync'
-    \\complete -c zr -f -n '__fish_seen_subcommand_from plugin' -a 'list search install remove update info builtins create'
     \\complete -c zr -f -n '__fish_seen_subcommand_from tools' -a 'list install outdated'
     \\complete -c zr -f -n '__fish_seen_subcommand_from repo' -a 'sync status graph run'
     \\complete -c zr -f -n '__fish_seen_subcommand_from cache' -a 'clear status'
@@ -332,7 +324,7 @@ pub const POWERSHELL_COMPLETION =
     \\
     \\    $commands = @(
     \\        'run', 'watch', 'workflow', 'list', 'graph', 'history', 'workspace', 'affected',
-    \\        'cache', 'clean', 'plugin', 'interactive', 'i', 'live', 'interactive-run', 'irun',
+    \\        'cache', 'clean', 'interactive', 'i', 'live', 'interactive-run', 'irun',
     \\        'init', 'setup', 'validate', 'lint', 'conformance', 'completion', 'tools', 'repo',
     \\        'codeowners', 'version', 'publish', 'analytics', 'context', 'bench', 'doctor',
     \\        'env', 'export', 'upgrade', 'alias', 'estimate', 'show', 'schedule',
@@ -374,11 +366,6 @@ pub const POWERSHELL_COMPLETION =
     \\        }
     \\        'workspace' {
     \\            @('list', 'run', 'sync') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
-    \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-    \\            }
-    \\        }
-    \\        'plugin' {
-    \\            @('list', 'search', 'install', 'remove', 'update', 'info', 'builtins', 'create') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
     \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
     \\            }
     \\        }

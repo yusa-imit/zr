@@ -31,14 +31,6 @@ const livereload = @import("watch/livereload.zig");
 const cache_key = @import("exec/cache_key.zig");
 const cache_store = @import("cache/store.zig");
 const cache_remote = @import("cache/remote.zig");
-const plugin_loader = @import("plugin/loader.zig");
-const plugin_install = @import("plugin/install.zig");
-const plugin_builtin = @import("plugin/builtin.zig");
-const builtin_env = @import("plugin/builtin_env.zig");
-const builtin_git = @import("plugin/builtin_git.zig");
-const plugin_registry = @import("plugin/registry.zig");
-const plugin_search = @import("plugin/search.zig");
-const wasm_runtime = @import("plugin/wasm_runtime.zig");
 const types = @import("config/types.zig");
 const toml_highlight = @import("config/toml_highlight.zig");
 const error_display = @import("config/error_display.zig");
@@ -46,7 +38,6 @@ const common = @import("cli/common.zig");
 const completion = @import("cli/completion.zig");
 const init = @import("cli/init.zig");
 const workspace = @import("cli/workspace.zig");
-const plugin_cli = @import("cli/plugin.zig");
 const run_cmd = @import("cli/run.zig");
 const list_cmd = @import("cli/list.zig");
 const help_cmd = @import("cli/help.zig");
@@ -92,7 +83,6 @@ const show_cmd = @import("cli/show.zig");
 const schedule_cmd = @import("cli/schedule.zig");
 const monitor_dashboard = @import("cli/monitor.zig");
 const monitor_cmd = @import("cli/monitor.zig");
-const registry_cmd = @import("cli/registry.zig");
 const artifacts_cmd = @import("cli/artifacts.zig");
 const deps_cmd = @import("cli/deps.zig");
 const tags_cmd = @import("cli/tags.zig");
@@ -148,6 +138,7 @@ comptime {
     _ = estimate_cmd;
     _ = schedule_cmd;
     _ = loader;
+    _ = @import("config/removed_sections.zig");
     _ = parser;
     _ = expr;
     _ = expr_diagnostics;
@@ -174,14 +165,6 @@ comptime {
     _ = livereload;
     _ = cache_store;
     _ = cache_remote;
-    _ = plugin_loader;
-    _ = plugin_install;
-    _ = plugin_builtin;
-    _ = builtin_env;
-    _ = builtin_git;
-    _ = plugin_registry;
-    _ = plugin_search;
-    _ = wasm_runtime;
     _ = types;
     _ = toml_highlight;
     _ = error_display;
@@ -189,8 +172,6 @@ comptime {
     _ = completion;
     _ = init;
     _ = workspace;
-    _ = plugin_cli;
-    _ = registry_cmd;
     _ = run_cmd;
     _ = list_cmd;
     _ = tui;
@@ -979,8 +960,8 @@ fn run(
     const known_commands = [_][]const u8{
         "run",        "watch",      "workflow",   "list",
         "graph",      "history",    "init",       "validate",
-        "completion", "workspace",  "cache",      "plugin",
-        "registry",   "interactive", "i",          "live",
+        "completion", "workspace",  "cache",
+        "interactive", "i",          "live",
         "monitor",    "interactive-run", "irun",       "tools",      "lint",
         "repo",       "codeowners", "version",    "publish",
         "analytics",  "context",    "conformance", "bench",
@@ -2239,12 +2220,6 @@ fn run(
             else => return err,
         };
         return 0;
-    } else if (std.mem.eql(u8, cmd, "plugin")) {
-        const sub = if (effective_args.len >= 3) effective_args[2] else "";
-        return plugin_cli.cmdPlugin(io, allocator, sub, effective_args, config_path, json_output, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "registry")) {
-        try registry_cmd.cmdRegistry(io, allocator, effective_args, effective_color, effective_w, ew);
-        return 0;
     } else if (std.mem.eql(u8, cmd, "interactive") or std.mem.eql(u8, cmd, "i")) {
         return tui.cmdInteractive(io, allocator, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "live")) {
@@ -2897,15 +2872,6 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  deps outdated          Show available updates for dependencies\n", .{});
     try w.print("  deps lock              Generate lock file with resolved versions\n", .{});
     try w.print("  clean [OPTIONS]        Clean zr data (cache, history, toolchains, plugins)\n", .{});
-    try w.print("  plugin list            List plugins declared in zr.toml\n", .{});
-    try w.print("  plugin builtins        List available built-in plugins\n", .{});
-    try w.print("  plugin search [query]  Search installed plugins by name/description\n", .{});
-    try w.print("  plugin install <path|url>  Install a plugin (local path or git URL)\n", .{});
-    try w.print("  plugin remove <name>   Remove an installed plugin\n", .{});
-    try w.print("  plugin update <n> [p]  Update a plugin (git pull, or from new path)\n", .{});
-    try w.print("  plugin info <name>     Show metadata for an installed plugin\n", .{});
-    try w.print("  plugin create <name>   Scaffold a new plugin template directory\n", .{});
-    try w.print("  registry serve         Start plugin registry HTTP server\n", .{});
     try w.print("  interactive, i         Launch interactive TUI task picker\n", .{});
     try w.print("  live <task>            Run task with live TUI log streaming\n", .{});
     try w.print("  monitor <workflow>     Real-time resource dashboard for workflow execution\n", .{});

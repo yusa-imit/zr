@@ -186,16 +186,9 @@ src/cli/monitor.zig:ban-list:4
 src/cli/monitor.zig:cmdMonitor:90
 src/cli/monitor.zig:doc-header:1
 src/cli/monitor.zig:line-length:4
-src/cli/plugin.zig:ban-list:7
-src/cli/plugin.zig:cmdPlugin:559
-src/cli/plugin.zig:cmdPluginCreate:224
-src/cli/plugin.zig:doc-header:1
-src/cli/plugin.zig:line-length:72
 src/cli/publish.zig:cmdPublish:202
 src/cli/publish.zig:doc-header:1
 src/cli/publish.zig:line-length:17
-src/cli/registry.zig:doc-header:1
-src/cli/registry.zig:line-length:7
 src/cli/repo.zig:cmdRepoGraph:125
 src/cli/repo.zig:cmdRepoRun:161
 src/cli/repo.zig:cmdRepoStatus:130
@@ -526,30 +519,6 @@ src/output/monitor.zig:ban-list:3
 src/output/monitor.zig:line-length:3
 src/output/progress.zig:doc-header:1
 src/output/progress.zig:line-length:3
-src/plugin/builtin.zig:ban-list:2
-src/plugin/builtin.zig:doc-header:1
-src/plugin/builtin.zig:line-length:17
-src/plugin/builtin_docker.zig:buildCommand:75
-src/plugin/builtin_docker.zig:doc-header:1
-src/plugin/install.zig:ban-list:1
-src/plugin/install.zig:line-length:16
-src/plugin/loader.zig:doc-header:1
-src/plugin/loader.zig:line-length:5
-src/plugin/registry.zig:doc-header:1
-src/plugin/registry.zig:installRegistryPlugin:84
-src/plugin/registry.zig:line-length:7
-src/plugin/registry_client.zig:get:76
-src/plugin/search.zig:doc-header:1
-src/plugin/search.zig:line-length:4
-src/plugin/search.zig:searchInstalledPlugins:86
-src/plugin/wasm_runtime.zig:doc-header:1
-src/plugin/wasm_runtime.zig:interpret:180
-src/plugin/wasm_runtime.zig:line-length:5
-src/registry/server.zig:ban-list:2
-src/registry/server.zig:doc-header:1
-src/registry/server.zig:line-length:3
-src/registry/storage.zig:doc-header:1
-src/registry/storage.zig:line-length:11
 # stdx.zig's `assert_always` is the one place tiger-style.md sanctions an unconditional
 # @panic in library code (an invariant that must hold in every build mode, ReleaseFast
 # included) — not inherited debt, a deliberate, singular exception.
@@ -708,10 +677,8 @@ tests/numa_affinity_test.zig:line-length:1
 tests/numa_bench.zig:line-length:13
 tests/output_capture_test.zig:line-length:14
 tests/output_filtering_test.zig:line-length:17
-tests/plugin_test.zig:line-length:3
 tests/profile_test.zig:line-length:5
 tests/publish_test.zig:line-length:3
-tests/registry_test.zig:line-length:3
 tests/remote_test.zig:line-length:1
 tests/repo_test.zig:line-length:8
 tests/required_env_test.zig:line-length:1

@@ -901,14 +901,6 @@ cmd = "./tasks/lint.sh"
 cmd = "./tasks/deploy.sh"
 ```
 
-**Plugin** (coming soon):
-```toml
-[[plugins]]
-name = "company-tasks"
-type = "native"
-path = "https://github.com/org/zr-plugin-tasks.git"
-```
-
 ---
 
 ### How do I handle secrets?

@@ -72,7 +72,6 @@ comptime {
     _ = @import("numa_affinity_test.zig");
     _ = @import("output_filtering_test.zig");
     _ = @import("output_capture_test.zig");
-    _ = @import("plugin_test.zig");
     _ = @import("profile_test.zig");
     _ = @import("21000_settings_test.zig");
     _ = @import("22000_settings_jobs_test.zig");
@@ -97,7 +96,6 @@ comptime {
     _ = @import("41000_status_test.zig");
     _ = @import("42000_task_args_test.zig");
     _ = @import("publish_test.zig");
-    _ = @import("registry_test.zig");
     _ = @import("remote_test.zig");
     _ = @import("repo_test.zig");
     _ = @import("retry_strategy_test.zig");

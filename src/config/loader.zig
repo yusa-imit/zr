@@ -1,4 +1,5 @@
 const std = @import("std");
+const removed_sections = @import("removed_sections.zig");
 const fs_util = @import("../util/fs_util.zig");
 const stdx = @import("../stdx.zig");
 pub const types = @import("types.zig");
@@ -10,8 +11,6 @@ pub const Profile = types.Profile;
 pub const ProfileTaskOverride = types.ProfileTaskOverride;
 pub const MatrixDim = types.MatrixDim;
 pub const Workspace = types.Workspace;
-pub const PluginConfig = types.PluginConfig;
-pub const PluginSourceKind = types.PluginSourceKind;
 pub const ToolSpec = types.ToolSpec;
 pub const RemoteCacheConfig = types.RemoteCacheConfig;
 pub const TaskHook = types.TaskHook;
@@ -93,6 +92,11 @@ fn findAndApplyParentWorkspace(
     }
 }
 
+fn parseChecked(io: std.Io, gpa: std.mem.Allocator, path: []const u8, content: []const u8) !Config {
+    try removed_sections.check(path, content);
+    return parseToml(io, gpa, content);
+}
+
 fn loadFromFileInternal(io: std.Io, allocator: std.mem.Allocator, path: []const u8, visited: *std.StringHashMap(void)) !Config {
     // Get absolute path for cycle detection
     const abs_path = try fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, path);
@@ -110,7 +114,7 @@ fn loadFromFileInternal(io: std.Io, allocator: std.mem.Allocator, path: []const 
     const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024);
     defer allocator.free(content);
 
-    var config = try parseToml(io, allocator, content);
+    var config = try parseChecked(io, allocator, path, content);
     errdefer config.deinit();
 
     // Process imports first (imported configs are merged before main config)

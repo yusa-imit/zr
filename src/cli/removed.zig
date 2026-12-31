@@ -5,6 +5,8 @@ const std = @import("std");
 const commands = [_][]const u8{
     "lsp",
     "mcp",
+    "plugin",
+    "registry",
 };
 
 /// Whether an older zr had this command.

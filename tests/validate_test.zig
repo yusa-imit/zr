@@ -1480,65 +1480,6 @@ test "3904: validate warns about multiple imports (namespace collision risk)" {
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "namespace collision") != null or std.mem.indexOf(u8, result.stderr, "collision") != null);
 }
 
-test "3905: validate checks plugin source field presence" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Config with plugin missing source field
-    const config_no_source =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[plugins.myplugin]
-        \\version = "1.0.0"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_no_source);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail due to missing source
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "missing 'source'") != null);
-}
-
-test "3906: validate warns about malformed plugin source" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Config with plugin source missing protocol
-    const config_bad_source =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[plugins.myplugin]
-        \\source = "example.com/plugin"
-        \\version = "1.0.0"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_bad_source);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed with warning about source format
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "protocol or path") != null);
-}
-
 test "validate --help: exits 0 and shows focused validate usage" {
     const allocator = std.testing.allocator;
     var result = try runZr(allocator, &.{ "validate", "--help" }, null);

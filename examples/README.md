@@ -43,18 +43,6 @@ Shows how to orchestrate builds across different programming languages.
 
 ---
 
-### [Plugin System](./plugin/)
-Explores zr's plugin ecosystem.
-
-- Built-in plugins (env, git)
-- Custom plugin loading
-- Plugin configuration
-- Creating new plugins
-
-**When to use:** Extending zr functionality, custom workflows, integrations
-
----
-
 ### [Toolchain Management](./toolchain/)
 Demonstrates built-in toolchain version management.
 
@@ -292,10 +280,6 @@ Comprehensive integration with GitHub Actions for continuous integration and dep
      │            │
      └─────┬──────┘
            │
-      ┌────▼────┐
-      │ Plugin  │  ← Advanced customization
-      └────┬────┘
-           │
       ┌────▼──────┐
       │ Toolchain │  ← Team reproducibility
       └───────────┘
@@ -303,12 +287,10 @@ Comprehensive integration with GitHub Actions for continuous integration and dep
 
 ## Feature Matrix
 
-| Example            | Tasks | Deps | Matrix | Cache | Workspace | Plugins | Toolchains | Auto-detect | Workflows |
 |--------------------|-------|------|--------|-------|-----------|---------|------------|-------------|-----------|
 | Basic              | ✓     | ✓    | ✓      | ✓     | -         | -       | -          | -           | -         |
 | Workspace          | ✓     | ✓    | -      | ✓     | ✓         | -       | -          | -           | -         |
 | Multi-lang         | ✓     | ✓    | -      | ✓     | -         | -       | -          | -           | -         |
-| Plugin             | ✓     | ✓    | -      | -     | -         | ✓       | -          | -           | -         |
 | Toolchain          | ✓     | ✓    | ✓      | -     | -         | -       | ✓          | -           | -         |
 | Java Maven         | ✓     | ✓    | -      | ✓     | -         | -       | -          | ✓           | ✓         |
 | Python Poetry      | ✓     | ✓    | -      | ✓     | -         | -       | -          | ✓           | ✓         |
@@ -385,8 +367,6 @@ Only rebuilds when `src/` changes.
 ## More Resources
 
 - [PRD](../docs/PRD.md) - Full product requirements and feature specifications
-- [Plugin Guide](../docs/PLUGIN_GUIDE.md) - How to use plugins
-- [Plugin Dev Guide](../docs/PLUGIN_DEV_GUIDE.md) - How to create plugins
 
 ## Contributing Examples
 

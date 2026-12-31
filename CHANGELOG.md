@@ -13,6 +13,8 @@ has all that is gone.
 ### Removed
 - `zr mcp serve` and `zr lsp`. The MCP server gave its answers in the wrong form, mixed them with the
   output of the task and stopped after its first error, and nobody used the LSP server.
+- `zr plugin`, `zr registry` and the section `[plugins.NAME]` of `zr.toml`, which is an error now.
+  Plugins were read from the file and never called.
 
 ### Added
 - **Assertion baseline, `src/cache/store.zig`** (plan 001 item 3, partial): pre/post

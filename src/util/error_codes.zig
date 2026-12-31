@@ -29,11 +29,6 @@ pub const ErrorCode = enum(u16) {
     workflow_invalid_stage = 201,
     workflow_matrix_error = 202,
 
-    // Plugin errors (E300-E399)
-    plugin_not_found = 300,
-    plugin_load_failed = 301,
-    plugin_invalid_config = 302,
-
     // Toolchain errors (E400-E499)
     toolchain_not_found = 400,
     toolchain_download_failed = 401,

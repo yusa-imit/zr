@@ -1,8 +1,8 @@
 //! Reads the environment of this process as it is now.
 //!
 //! `std.process.Init` and `std.Io.Threaded` keep the environment block the process started with.
-//! The env plugin adds variables with setenv(3) while zr runs, and libc then moves the block, so
-//! the captured one misses them. Lookups and child processes go through this file to see them.
+//! When something adds a variable with setenv(3) while zr runs, libc moves the block, and the
+//! captured one misses it. Lookups and child processes go through this file to see them.
 
 const std = @import("std");
 const builtin = @import("builtin");

@@ -14,7 +14,6 @@ Quick reference for all `zr.toml` configuration fields. For detailed examples an
 - [Resource Limits](#resource-limits)
 - [Concurrency Groups](#concurrency-groups)
 - [Toolchains](#toolchains)
-- [Plugins](#plugins)
 - [Aliases](#aliases)
 - [Mixins](#mixins)
 - [Templates](#templates)
@@ -563,33 +562,6 @@ go = "1.22.0"
 Usage:
 ```bash
 zr setup  # Installs all toolchains
-```
-
----
-
-## Plugins
-
-Defined in `[[plugins]]` sections.
-
-| Field | Type | Required | Description |
-|-------|------|----------|-------------|
-| `name` | string | ✅ | Plugin name |
-| `type` | string | ✅ | Plugin type: `"native"`, `"wasm"` |
-| `path` | string | ✅ | Path to plugin binary or WASM file |
-| `enabled` | boolean | ❌ | Enable/disable plugin (default: `true`) |
-
-Example:
-```toml
-[[plugins]]
-name = "custom-reporter"
-type = "native"
-path = "./plugins/reporter.so"
-enabled = true
-
-[[plugins]]
-name = "linter"
-type = "wasm"
-path = "./plugins/linter.wasm"
 ```
 
 ---

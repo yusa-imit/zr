@@ -65,7 +65,7 @@ pub fn getenv(key: []const u8) ?[:0]const u8 {
     return environ.get(key);
 }
 
-/// Creates ~/.zr, which installing a plugin or a toolchain expects to find. Tests that install
+/// Creates ~/.zr, which installing a toolchain expects to find. Tests that install
 /// something call this first, so that they do not depend on another test having run before.
 pub fn createZrHomeForTest(io: std.Io) !void {
     comptime std.debug.assert(builtin.is_test);

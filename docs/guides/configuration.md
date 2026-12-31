@@ -20,7 +20,6 @@ This document describes the complete `zr.toml` configuration schema.
 - [Resource Limits](#resource-limits)
 - [Concurrency Groups](#concurrency-groups-v1620)
 - [Toolchains](#toolchains)
-- [Plugins](#plugins)
 - [Aliases](#aliases)
 - [Schedules](#schedules)
 - [Mixins](#mixins-v1670)
@@ -1927,29 +1926,6 @@ Or per-task:
 [tasks.build]
 cmd = "npm run build"
 toolchain = ["node@20.11"]
-```
-
----
-
-## Plugins
-
-Load native or WASM plugins for extended functionality.
-
-```toml
-[plugin.docker]
-source = "https://github.com/zr-plugins/docker/releases/download/v1.0.0/docker.wasm"
-kind = "wasm"
-
-[plugin.custom]
-source = "/path/to/libcustom.so"
-kind = "native"
-```
-
-Use in tasks:
-
-```toml
-[tasks.docker-build]
-cmd = "plugin:docker build -t myapp ."
 ```
 
 ---
