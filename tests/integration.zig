@@ -79,6 +79,7 @@ comptime {
     _ = @import("removed_test.zig");
     _ = @import("run_test.zig");
     _ = @import("run_only_test.zig");
+    _ = @import("run_options_test.zig");
     _ = @import("skip_test.zig");
     _ = @import("shell_ergonomics_test.zig");
     _ = @import("shell_hook_test.zig");

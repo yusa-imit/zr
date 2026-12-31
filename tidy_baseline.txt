@@ -76,7 +76,7 @@ src/cli/repo.zig:line-length:4
 src/cli/run.zig:ban-list:13
 src/cli/run.zig:cmdHistory:168
 src/cli/run.zig:cmdHistoryStats:75
-src/cli/run.zig:cmdRun:991
+src/cli/run.zig:cmdRun:959
 src/cli/run.zig:cmdWatch:211
 src/cli/run.zig:cmdWorkflow:380
 src/cli/run.zig:doc-header:1
@@ -205,8 +205,8 @@ src/lang/zig.zig:doc-header:1
 src/lang/zig.zig:line-length:1
 src/main.zig:ban-list:5
 src/main.zig:doc-header:1
-src/main.zig:line-length:188
-src/main.zig:run:1784
+src/main.zig:line-length:119
+src/main.zig:run:1137
 src/migrate/justfile.zig:doc-header:1
 src/migrate/justfile.zig:line-length:6
 src/migrate/justfile.zig:parseToZrToml:95
@@ -276,7 +276,7 @@ tests/alias_test.zig:line-length:11
 tests/clean_test.zig:ban-list:2
 tests/clean_test.zig:line-length:3
 tests/completion_test.zig:line-length:2
-tests/concurrency_groups_test.zig:line-length:6
+tests/concurrency_groups_test.zig:line-length:5
 tests/conditional_deps_dryrun_test.zig:line-length:16
 tests/conditional_deps_test.zig:line-length:4
 tests/conditional_test.zig:ban-list:4
