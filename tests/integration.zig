@@ -84,6 +84,7 @@ comptime {
     _ = @import("shell_ergonomics_test.zig");
     _ = @import("shell_hook_test.zig");
     _ = @import("serial_deps_test.zig");
+    _ = @import("file_patterns_test.zig");
     _ = @import("show_test.zig");
     // _ = @import("show_streaming_test.zig"); // TODO: Fix memoryStats() API not available in Zig 0.15
     _ = @import("silent_mode_test.zig");

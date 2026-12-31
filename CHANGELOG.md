@@ -84,6 +84,12 @@ has all that is gone.
 - `zr init` writes names and texts with special characters in a way that zr can read. A `Makefile` or a
   `justfile` with variables in its commands became a file with the same table twice.
 - A `PATH` in the `env` of a task was ignored: the one of zr came after it.
+- A task did not run again after a change of some of its `sources`. `src/**/*.zig` stood for files just one
+  folder below `src`, so neither `src/main.zig` nor `src/a/b.zig` counted. `**` stands for any number of
+  folders now, also for the members of a workspace. A pattern that names a folder, such as `src`, means all
+  files in it.
+- A task whose `generates` is a pattern that no file fits, such as `dist/*.js` in a fresh checkout, never
+  ran. `zr list --status` ended with an error if a file in `sources` is missing.
 - `zr validate` found nothing wrong with tasks that need each other in a circle, or with a task in
   `deps_serial` or `deps_if` that is not there, and refused a task that has only `deps_serial`. Every
   command names the tasks of a circle now, `a → b → a`, and which task needs one that is missing.

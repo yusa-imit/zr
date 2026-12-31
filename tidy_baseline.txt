@@ -120,8 +120,7 @@ src/cli/workspace.zig:cmdWorkspaceList:90
 src/cli/workspace.zig:cmdWorkspaceRun:333
 src/cli/workspace.zig:cmdWorkspaceRunFiltered:159
 src/cli/workspace.zig:doc-header:1
-src/cli/workspace.zig:line-length:30
-src/cli/workspace.zig:resolveWorkspaceMembers:125
+src/cli/workspace.zig:line-length:25
 src/config/aliases.zig:ban-list:2
 src/config/aliases.zig:doc-header:1
 src/config/aliases.zig:line-length:3
@@ -174,9 +173,6 @@ src/exec/scheduler.zig:line-length:65
 src/exec/scheduler.zig:loadAndMergeEnvFiles:171
 src/exec/scheduler.zig:run:367
 src/exec/scheduler.zig:workerFn:809
-src/exec/uptodate.zig:ban-list:3
-src/exec/uptodate.zig:doc-header:1
-src/exec/uptodate.zig:line-length:1
 src/graph/ascii.zig:doc-header:1
 src/graph/ascii.zig:line-length:1
 src/graph/ascii.zig:renderGraph:74
@@ -277,10 +273,7 @@ src/util/affected.zig:doc-header:1
 src/util/affected.zig:line-length:4
 src/util/error_codes.zig:doc-header:1
 src/util/error_codes.zig:line-length:1
-src/util/glob.zig:doc-header:1
-src/util/glob.zig:find:81
-src/util/glob.zig:findDirs:100
-src/util/glob.zig:line-length:7
+src/util/glob.zig:line-length:5
 src/util/levenshtein.zig:line-length:3
 src/util/pager.zig:doc-header:1
 src/watch/debounce.zig:ban-list:9
