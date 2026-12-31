@@ -352,6 +352,8 @@ has all that is gone.
   refused a task with a space or more than 64 characters in its name, though all of these run. It did not
   see a missing `concurrency_group`, a missing task in `on_failure`, or one in `[profiles.NAME.tasks]`.
   What has no effect is a warning now, such as `cache` without `sources`, and with `--strict` an error.
+- `{{matrix.NAME}}` stayed as it is, where `${matrix.NAME}` was replaced. Both are the same now, as for the
+  parameters of a template.
 
 ## [1.114.0] - 2026-09-05
 

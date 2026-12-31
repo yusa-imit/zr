@@ -370,6 +370,7 @@ exclude = [{ arch = "aarch64", features = "full" }]
 ```
 
 This makes `test:arch=x86_64:features=default` and two more. `zr run test` runs them all.
+`{{matrix.arch}}` is the same as `${matrix.arch}`.
 
 ## Less to repeat
 

@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const owned = @import("owned.zig");
+const placeholders = @import("placeholders.zig");
 const types = @import("types.zig");
 const values = @import("file_values.zig");
 
@@ -73,10 +74,10 @@ const Combination = struct {
         arena: Allocator,
         text: []const u8,
     ) error{OutOfMemory}![]const u8 {
-        var result = try arena.dupe(u8, text);
+        var result: []const u8 = try arena.dupe(u8, text);
         for (self.dims, self.choices) |dim, choice| {
-            const mark = try std.fmt.allocPrint(arena, "${{matrix.{s}}}", .{dim.key});
-            result = try std.mem.replaceOwned(u8, arena, result, mark, dim.values[choice]);
+            const value = dim.values[choice];
+            result = try placeholders.replace(arena, result, "matrix.", dim.key, value);
         }
         return result;
     }
@@ -218,7 +219,7 @@ test variants {
     var exclude = [_]values.Pairs{.{ .items = &left_out }};
     const tasks = try variants(arena_state.allocator(), .{
         .name = "pack",
-        .cmd = "pack ${matrix.os}",
+        .cmd = "pack ${matrix.os} {{matrix.os}} ${other} {{other}}",
         .skip_if = "platform == '${matrix.os}'",
         .secrets = &.{"TOKEN"},
         .aliases = &.{"p"},
@@ -233,7 +234,7 @@ test variants {
     // All settings are there, in each of them.
     const macos = tasks[1];
     try std.testing.expectEqualStrings(names[1], macos.name);
-    try std.testing.expectEqualStrings("pack macos", macos.cmd);
+    try std.testing.expectEqualStrings("pack macos macos ${other} {{other}}", macos.cmd);
     try std.testing.expectEqualStrings("platform == 'macos'", macos.skip_if.?);
     try std.testing.expectEqualStrings("pack-macos.log", macos.output_file.?);
     try std.testing.expectEqualStrings("TOKEN", macos.secrets.?[0]);
