@@ -12,7 +12,6 @@
 # is debt inherited by plan 001 (zero prior `zig build test`-time linting in this realm),
 # not new debt from this change: `zig build tidy` fails on any *new* violation from here on.
 
-build.zig:build:127
 src/cli/affected.zig:cmdAffected:172
 src/cli/affected.zig:doc-header:1
 src/cli/affected.zig:line-length:10
