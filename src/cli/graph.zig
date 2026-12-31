@@ -938,7 +938,7 @@ pub fn graphCommand(
         defer if (filter_owned) |*f| f.deinit();
 
         if (cycles_only) {
-            var dag = try common.buildDag(io, allocator, &config);
+            var dag = try common.buildDag(io, allocator, &config, common.folderOf(config_path));
             defer dag.deinit();
             if (!try common.findCircle(allocator, &config, &dag, "graph", w, false)) {
                 try w.writeAll("No cycles detected.\n");

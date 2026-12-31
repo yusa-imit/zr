@@ -219,7 +219,7 @@ const Run = struct {
             const context: TaskContext = .{
                 .config = config,
                 .task = config.tasks.getPtr(name).?,
-                .root = std.fs.path.dirname(self.options.config_path) orelse ".",
+                .root = common.folderOf(self.options.config_path),
                 .values = .{ .params = step.params, .vars = &config.vars },
                 .run_env = run_env,
             };

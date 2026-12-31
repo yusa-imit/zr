@@ -60,9 +60,6 @@ src/cli/tags.zig:cmdTags:156
 src/cli/tags.zig:doc-header:1
 src/cli/tags.zig:line-length:3
 src/cli/upgrade.zig:line-length:1
-src/cli/validate.zig:cmdValidate:398
-src/cli/validate.zig:doc-header:1
-src/cli/validate.zig:line-length:26
 src/cli/which.zig:line-length:1
 src/cli/workspace.zig:cmdWorkspaceList:90
 src/cli/workspace.zig:cmdWorkspaceRun:152
@@ -225,7 +222,6 @@ tests/task_filtering_test.zig:line-length:14
 tests/task_params_test.zig:line-length:19
 tests/upgrade_test.zig:line-length:1
 tests/uptodate_test.zig:line-length:26
-tests/validate_test.zig:line-length:10
 tests/vars_test.zig:line-length:2
 tests/watch_test.zig:line-length:1
 tests/workflow_matrix_test.zig:line-length:8

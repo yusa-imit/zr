@@ -150,7 +150,7 @@ pub fn contextOf(
         try color.printError(command.ew, command.use_color, text, .{name});
         return null;
     };
-    const root = std.fs.path.dirname(command.config_path) orelse ".";
+    const root = common.folderOf(command.config_path);
     return try TaskContext.withDefaults(arena, config, task, root);
 }
 

@@ -87,6 +87,7 @@ comptime {
     _ = @import("config/file.zig");
     _ = @import("config/file_values.zig");
     _ = expr;
+    _ = @import("config/schema.zig");
     _ = matrix;
     _ = @import("config/owned.zig");
     _ = @import("config/placeholders.zig");

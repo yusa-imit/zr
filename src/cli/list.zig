@@ -46,7 +46,7 @@ fn getCacheStatus(
     var arena_state: std.heap.ArenaAllocator = .init(allocator);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const root = std.fs.path.dirname(config_path) orelse ".";
+    const root = common.folderOf(config_path);
     const context: TaskContext = try .withDefaults(arena, config, task, root);
     var problem: task_env.Problem = .{};
     const variables = context.variables(io, arena, &problem) catch |err| switch (err) {
@@ -396,7 +396,7 @@ fn cmdList(
 
     // Tree mode: render dependency graph
     if (list.tree_mode and !list.json_output) {
-        var dag = try common.buildDag(io, allocator, &config);
+        var dag = try common.buildDag(io, allocator, &config, common.folderOf(config_path));
         defer dag.deinit();
 
         try graph_ascii.renderGraph(allocator, w, &dag, .{
@@ -1241,7 +1241,7 @@ pub fn cmdGraph(
     var config = (try common.loadConfig(io, allocator, config_path, null, err_writer, use_color)) orelse return 1;
     defer config.deinit();
 
-    var dag = try common.buildDag(io, allocator, &config);
+    var dag = try common.buildDag(io, allocator, &config, common.folderOf(config_path));
     defer dag.deinit();
 
     if (try common.findCircle(allocator, &config, &dag, "graph", err_writer, use_color)) return 1;

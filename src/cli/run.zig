@@ -165,7 +165,7 @@ pub fn cmdWorkflow(
         return 1;
     };
 
-    const root = std.fs.path.dirname(settings.config_path) orelse ".";
+    const root = common.folderOf(settings.config_path);
 
     // Expand matrix combinations if workflow has matrix config
     var combinations: []matrix.MatrixCombination = &[_]matrix.MatrixCombination{};

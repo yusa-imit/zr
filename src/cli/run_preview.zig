@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const color = @import("../output/color.zig");
+const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const types = @import("../config/types.zig");
@@ -19,7 +20,7 @@ pub fn print(
     options: *const RunOptions,
     w: *Io.Writer,
 ) !void {
-    const root = std.fs.path.dirname(options.config_path) orelse ".";
+    const root = common.folderOf(options.config_path);
     const plan = try scheduler.planDryRun(io, arena, config, answers.steps, options.only, root);
     if (options.only) {
         const text = "(--only mode: dependencies skipped)\n";
