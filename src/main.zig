@@ -82,7 +82,13 @@ comptime {
     _ = @import("config/removed_settings.zig");
     _ = parser;
     _ = @import("config/parser_test.zig");
+    _ = @import("migrate/just.zig");
+    _ = @import("migrate/make.zig");
+    _ = @import("migrate/npm.zig");
+    _ = @import("migrate/plan.zig");
+    _ = @import("migrate/task.zig");
     _ = @import("migrate/toml.zig");
+    _ = @import("migrate/yaml.zig");
     _ = @import("config/env_file.zig");
     _ = @import("config/file.zig");
     _ = @import("config/file_values.zig");
@@ -470,7 +476,9 @@ fn isInProject(args: []const []const u8) bool {
 
 /// Custom error hints for missing-value global flags.
 fn globalFlagHint(long_name: []const u8) []const u8 {
-    if (std.mem.eql(u8, long_name, "--profile")) return "--profile: missing profile name\n\n  Hint: zr --profile <name> run <task>";
+    if (std.mem.eql(u8, long_name, "--profile")) {
+        return "--profile: missing profile name\n\n  Hint: zr --profile <name> run <task>";
+    }
     if (std.mem.eql(u8, long_name, "--format")) return "--format: missing value\n\n  Hint: zr --format <text|json> <command>";
     if (std.mem.eql(u8, long_name, "--jobs")) return "--jobs: missing value\n\n  Hint: zr --jobs <N> run <task>";
     if (std.mem.eql(u8, long_name, "--config")) return "--config: missing path\n\n  Hint: zr --config <path> run <task>";
@@ -823,7 +831,7 @@ fn runAfter(
     } else if (eql(u8, cmd, "history")) {
         return run_cmd.cmdHistory(io, allocator, words, json_output, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "init")) {
-        return init.run(io, allocator, words, dry_run, effective_w, ew, effective_color);
+        return init.run(io, allocator, words, config_path, dry_run, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "validate")) {
         return validate_cmd.run(io, allocator, words, config_path, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "completion")) {

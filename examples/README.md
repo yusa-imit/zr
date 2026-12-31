@@ -191,17 +191,12 @@ Shows Ruby development with Rails framework, Bundler, and quality tools.
 ---
 
 ### [Migration from Make](./migration-from-make/)
-Complete guide to migrating from Makefile to zr with automated conversion and manual enhancements.
+A small C program with a `Makefile`, what `zr init --from-make` makes of it, and the `zr.toml` that needs no make.
 
-- Real-world C project Makefile example
-- Automated migration using `zr init --from-make`
-- Before/after comparison of build configuration
-- Manual enhancement guide (caching, workflows, matrix builds)
-- Common migration issues and solutions
-- Feature comparison table (Make vs zr)
-- Production-ready patterns and best practices
+- What zr writes, and which targets still call make
+- Two tasks with `sources` and `generates` in place of a rule with `%`
 
-**When to use:** Migrating from Make to zr, understanding zr features through comparison, learning how to leverage modern task runner capabilities
+**When to use:** You have a `Makefile`, a justfile, a Taskfile or npm scripts and want to try zr with them
 
 ---
 

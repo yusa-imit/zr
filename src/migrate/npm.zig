@@ -1,349 +1,195 @@
+//! Reads the scripts of a package.json for `zr init --from-npm`.
+
 const std = @import("std");
-const fs_util = @import("../util/fs_util.zig");
+const Plan = @import("plan.zig");
 const toml = @import("toml.zig");
 
-/// Parse a package.json and extract scripts section
-/// Handles common npm patterns:
-/// - Simple scripts: "build": "tsc"
-/// - Parallel patterns: "dev": "npm-run-all --parallel watch:*"
-/// - Sequential patterns: "test": "eslint . && jest"
-/// - Pre/post hooks: "prebuild", "postbuild"
-pub fn parseToZrToml(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    package_json_path: []const u8,
-) ![]const u8 {
-    const file = try std.Io.Dir.cwd().openFile(io, package_json_path, .{});
-    defer file.close(io);
+const Allocator = std.mem.Allocator;
+const Text = []const u8;
+const Texts = []const Text;
+const Scripts = std.array_hash_map.String(Text);
 
-    const content = try fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024); // Max 10MB
-    defer allocator.free(content);
+pub const FILES = [_]Text{"package.json"};
 
-    // Parse JSON
-    const parsed = try std.json.parseFromSlice(std.json.Value, allocator, content, .{});
-    defer parsed.deinit();
-
-    const root = parsed.value;
-    if (root != .object) return error.InvalidPackageJson;
-
-    const scripts_obj = root.object.get("scripts") orelse {
-        // No scripts section - return minimal template
-        return try allocator.dupe(u8,
-            \\# zr.toml — migrated from package.json by `zr init --from-npm`
-            \\# Docs: https://github.com/yusa-imit/zr
-            \\
-            \\# No scripts found in package.json
-            \\
-        );
+/// What `text` becomes.
+pub fn read(arena: Allocator, text: Text) (Plan.Error || error{InvalidFile})!Plan {
+    const Value = std.json.Value;
+    const root = std.json.parseFromSliceLeaky(Value, arena, text, .{}) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        else => return error.InvalidFile,
     };
+    if (root != .object) return error.InvalidFile;
+    var scripts: Scripts = .empty;
+    const table = root.object.get("scripts") orelse Value{ .object = .empty };
+    if (table != .object) return error.InvalidFile;
+    for (table.object.keys(), table.object.values()) |name, script| {
+        if (script == .string) try scripts.put(arena, name, script.string);
+    }
 
-    if (scripts_obj != .object) return error.InvalidScripts;
+    var plan: Plan = .{ .tool = "npm run", .arena = arena };
+    for (scripts.keys(), scripts.values()) |name, script| {
+        // It is a part of the script that it follows.
+        if (baseOf(&scripts, name, "post") != null) continue;
+        try plan.tasks.append(arena, try taskOf(arena, &scripts, name, script));
+    }
+    return plan;
+}
 
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    errdefer buf.deinit();
-    const writer = &buf.writer;
+/// The script that `name` runs before or after, if it starts with `prefix`.
+fn baseOf(scripts: *const Scripts, name: Text, prefix: Text) ?Text {
+    const base = std.mem.cutPrefix(u8, name, prefix) orelse return null;
+    return if (scripts.contains(base)) base else null;
+}
 
-    try writer.writeAll(
-        \\# zr.toml — migrated from package.json by `zr init --from-npm`
+fn taskOf(
+    arena: Allocator,
+    scripts: *const Scripts,
+    name: Text,
+    script: Text,
+) Plan.Error!toml.Task {
+    var task: toml.Task = .{ .name = name };
+    var first: std.ArrayList(Text) = .empty;
+    const before = try std.mem.concat(arena, u8, &.{ "pre", name });
+    if (scripts.contains(before)) try first.append(arena, before);
+
+    // What a script calls at its start can run as tasks.
+    var rest = script;
+    while (rest.len > 0) {
+        const end = std.mem.find(u8, rest, "&&") orelse rest.len;
+        const call = try callOf(arena, scripts, std.mem.trim(u8, rest[0..end], " \t")) orelse break;
+        if (call.is_parallel) {
+            // Tasks that run at once are all that there is in it.
+            if (end < rest.len or first.items.len > 0) break;
+            task.deps = call.names;
+        } else {
+            try first.appendSlice(arena, call.names);
+        }
+        rest = if (end < rest.len) std.mem.trim(u8, rest[end + 2 ..], " \t") else "";
+    }
+    task.deps_serial = first.items;
+
+    var commands: std.ArrayList(Text) = .empty;
+    if (rest.len > 0) try commands.append(arena, rest);
+    const after = try std.mem.concat(arena, u8, &.{ "post", name });
+    if (scripts.get(after)) |command| try commands.append(arena, command);
+    if (commands.items.len == 0) return task;
+    task.cmd = try Plan.join(arena, commands.items);
+    // npm finds the programs of the packages there.
+    task.env = &.{.{ "PATH", "node_modules/.bin:${PATH}" }};
+    return task;
+}
+
+const Call = struct { names: Texts, is_parallel: bool };
+
+/// The scripts that `command` runs, if it does nothing else.
+fn callOf(arena: Allocator, scripts: *const Scripts, command: Text) Plan.Error!?Call {
+    var is_parallel = false;
+    const starts = [_][2]Text{
+        .{ "npm run ", "" },     .{ "yarn run ", "" },      .{ "pnpm run ", "" },
+        .{ "run-s ", "serial" }, .{ "run-p ", "parallel" }, .{ "npm-run-all ", "serial" },
+    };
+    const start = for (starts) |start| {
+        if (std.mem.startsWith(u8, command, start[0])) break start;
+    } else return null;
+    is_parallel = std.mem.eql(u8, start[1], "parallel");
+    var names: std.ArrayList(Text) = .empty;
+    var words = std.mem.tokenizeAny(u8, command[start[0].len..], " \t");
+    while (words.next()) |word| {
+        const is_run_all = std.mem.eql(u8, start[0], "npm-run-all ");
+        const ParallelFlag = enum { @"-p", @"--parallel" };
+        const is_flag = std.meta.stringToEnum(ParallelFlag, word) != null;
+        if (is_run_all and names.items.len == 0 and is_flag) {
+            is_parallel = true;
+        } else if (scripts.contains(word)) {
+            try names.append(arena, word);
+        } else return null;
+    }
+    const takes_one = start[1].len == 0;
+    if (names.items.len == 0 or (takes_one and names.items.len > 1)) return null;
+    return .{ .names = names.items, .is_parallel = is_parallel };
+}
+
+test read {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const plan = try read(arena.allocator(),
+        \\{ "name": "x", "scripts": {
+        \\  "prebuild": "rm -rf dist",
+        \\  "build": "tsc && node 'a b.js'",
+        \\  "postbuild": "cp README.md dist",
+        \\  "prettier": "prettier --check .",
+        \\  "ci": "npm run lint && npm run build && echo \"done\"",
+        \\  "lint": "eslint . --ext .ts",
+        \\  "all": "run-p lint prettier",
+        \\  "both": "npm-run-all --parallel lint build",
+        \\  "one": "npm-run-all lint build",
+        \\  "watch": "run-p watch:*",
+        \\  "fix": "npm run lint -- --fix",
+        \\  "late": "tsc && npm run lint"
+        \\} }
+    );
+    var output: std.Io.Writer.Allocating = .init(arena.allocator());
+    try plan.write("package.json", &output.writer);
+    try std.testing.expectEqualStrings(
+        \\# Made from package.json by `zr init`
         \\# Docs: https://github.com/yusa-imit/zr
         \\
+        \\[tasks.prebuild]
+        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\cmd = "rm -rf dist"
         \\
-    );
-
-    // Collect scripts and analyze dependencies
-    var scripts: std.StringArrayHashMapUnmanaged(Script) = .empty;
-    defer {
-        var it = scripts.iterator();
-        while (it.next()) |entry| {
-            allocator.free(entry.value_ptr.*.command);
-            for (entry.value_ptr.*.deps.items) |dep| {
-                allocator.free(dep);
-            }
-            entry.value_ptr.*.deps.deinit(allocator);
-        }
-        scripts.deinit(allocator);
-    }
-
-    var scripts_it = scripts_obj.object.iterator();
-    while (scripts_it.next()) |entry| {
-        const name = entry.key_ptr.*;
-        const cmd_value = entry.value_ptr.*;
-
-        if (cmd_value != .string) continue;
-        const command = cmd_value.string;
-
-        // Skip pre/post hooks - they'll be handled as dependencies
-        if (std.mem.startsWith(u8, name, "pre") or std.mem.startsWith(u8, name, "post")) {
-            continue;
-        }
-
-        var script = Script{
-            .command = try allocator.dupe(u8, command),
-            .deps = std.ArrayList([]const u8).empty,
-        };
-
-        // Detect dependencies from command patterns
-        try analyzeCommandDeps(allocator, &script, command);
-
-        try scripts.put(allocator, name, script);
-    }
-
-    // Add pre/post hooks as dependencies
-    scripts_it = scripts_obj.object.iterator();
-    while (scripts_it.next()) |entry| {
-        const hook_name = entry.key_ptr.*;
-
-        if (std.mem.startsWith(u8, hook_name, "pre")) {
-            const main_name = hook_name[3..]; // Skip "pre"
-            if (scripts.getPtr(main_name)) |main_script| {
-                // Insert at beginning (pre hooks run before)
-                try main_script.deps.insert(allocator, 0, try allocator.dupe(u8, hook_name));
-            }
-
-            // Add the hook as a task too
-            if (scripts.get(hook_name) == null) {
-                const cmd_value = entry.value_ptr.*;
-                if (cmd_value == .string) {
-                    const hook_script = Script{
-                        .command = try allocator.dupe(u8, cmd_value.string),
-                        .deps = std.ArrayList([]const u8).empty,
-                    };
-                    try scripts.put(allocator, hook_name, hook_script);
-                }
-            }
-        } else if (std.mem.startsWith(u8, hook_name, "post")) {
-            const main_name = hook_name[4..]; // Skip "post"
-            if (scripts.getPtr(main_name)) |_| {
-                // Postscripts should be separate tasks that depend on main
-                // We'll handle them by creating a wrapper task
-                // For now, skip adding as direct dependency
-            }
-
-            // Add the hook as a task
-            if (scripts.get(hook_name) == null) {
-                const cmd_value = entry.value_ptr.*;
-                if (cmd_value == .string) {
-                    var post_hook_script = Script{
-                        .command = try allocator.dupe(u8, cmd_value.string),
-                        .deps = std.ArrayList([]const u8).empty,
-                    };
-                    // Post hooks depend on the main task
-                    try post_hook_script.deps.append(allocator, try allocator.dupe(u8, main_name));
-                    try scripts.put(allocator, hook_name, post_hook_script);
-                }
-            }
-        }
-    }
-
-    // Write tasks
-    var task_it = scripts.iterator();
-    while (task_it.next()) |entry| {
-        const script = entry.value_ptr;
-        try toml.write(allocator, writer, .{
-            .name = entry.key_ptr.*,
-            .deps = script.deps.items,
-            .commands = &.{script.command},
-        });
-    }
-
-    return try buf.toOwnedSlice();
+        \\[tasks.build]
+        \\deps_serial = ["prebuild"]
+        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\cmd = '''
+        \\(tsc && node 'a b.js') &&
+        \\cp README.md dist
+        \\'''
+        \\
+        \\[tasks.prettier]
+        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\cmd = "prettier --check ."
+        \\
+        \\[tasks.ci]
+        \\deps_serial = ["lint", "build"]
+        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\cmd = "echo \"done\""
+        \\
+        \\[tasks.lint]
+        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\cmd = "eslint . --ext .ts"
+        \\
+        \\[tasks.all]
+        \\deps = ["lint", "prettier"]
+        \\
+        \\[tasks.both]
+        \\deps = ["lint", "build"]
+        \\
+        \\[tasks.one]
+        \\deps_serial = ["lint", "build"]
+        \\
+        \\[tasks.watch]
+        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\cmd = "run-p watch:*"
+        \\
+        \\[tasks.fix]
+        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\cmd = "npm run lint -- --fix"
+        \\
+        \\[tasks.late]
+        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\cmd = "tsc && npm run lint"
+        \\
+        \\
+    , output.written());
 }
 
-const Script = struct {
-    command: []const u8,
-    deps: std.ArrayList([]const u8),
-};
-
-fn analyzeCommandDeps(allocator: std.mem.Allocator, script: *Script, command: []const u8) !void {
-    // Detect npm run commands as dependencies
-    // Pattern: "npm run <task>" or "npm-run <task>"
-    var idx: usize = 0;
-    while (std.mem.indexOfPos(u8, command, idx, "npm run ")) |pos| {
-        idx = pos + 8; // Skip "npm run "
-
-        // Extract task name (until space, &&, ||, ;, |, newline)
-        var end = idx;
-        while (end < command.len) : (end += 1) {
-            const c = command[end];
-            if (c == ' ' or c == '&' or c == '|' or c == ';' or c == '\n' or c == '\r') break;
-        }
-
-        if (end > idx) {
-            const dep_name = command[idx..end];
-            // Don't add self-dependencies
-            if (!std.mem.eql(u8, dep_name, script.command)) {
-                try script.deps.append(allocator, try allocator.dupe(u8, dep_name));
-            }
-        }
+test "read: files without scripts, and wrong ones" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const plan = try read(arena.allocator(), "{}");
+    try std.testing.expectEqual(0, plan.tasks.items.len);
+    for ([_]Text{ "{", "[]", "{ \"scripts\": 1 }" }) |text| {
+        try std.testing.expectError(error.InvalidFile, read(arena.allocator(), text));
     }
-
-    // Detect run-s/run-p patterns (npm-run-all sequential/parallel)
-    if (std.mem.indexOf(u8, command, "run-s ") != null or
-        std.mem.indexOf(u8, command, "npm-run-all -s ") != null or
-        std.mem.indexOf(u8, command, "npm-run-all --serial ") != null) {
-        // Sequential execution - extract task names as dependencies
-        try extractRunAllDeps(allocator, script, command, "run-s ");
-        try extractRunAllDeps(allocator, script, command, "npm-run-all -s ");
-        try extractRunAllDeps(allocator, script, command, "npm-run-all --serial ");
-    }
-
-    // run-p means parallel - in zr this is default, so we don't add deps
-    // but we could add a note in the command or use tags
-}
-
-fn extractRunAllDeps(allocator: std.mem.Allocator, script: *Script, command: []const u8, pattern: []const u8) !void {
-    if (std.mem.indexOf(u8, command, pattern)) |pos| {
-        var idx = pos + pattern.len;
-
-        // Extract all task names until &&, ||, ;, |, newline
-        while (idx < command.len) {
-            // Skip whitespace
-            while (idx < command.len and (command[idx] == ' ' or command[idx] == '\t')) : (idx += 1) {}
-            if (idx >= command.len) break;
-
-            // Check for command separator
-            if (command[idx] == '&' or command[idx] == '|' or command[idx] == ';') break;
-
-            // Extract task name
-            var end = idx;
-            while (end < command.len) : (end += 1) {
-                const c = command[end];
-                if (c == ' ' or c == '\t' or c == '&' or c == '|' or c == ';' or c == '\n' or c == '\r') break;
-            }
-
-            if (end > idx) {
-                const dep_name = command[idx..end];
-                // Skip flags (starting with -)
-                if (dep_name[0] != '-') {
-                    try script.deps.append(allocator, try allocator.dupe(u8, dep_name));
-                }
-            }
-
-            idx = end;
-        }
-    }
-}
-
-test "parseToZrToml handles simple package.json" {
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const package_json_content =
-        \\{
-        \\  "name": "my-app",
-        \\  "scripts": {
-        \\    "build": "tsc",
-        \\    "test": "jest",
-        \\    "dev": "vite"
-        \\  }
-        \\}
-    ;
-
-    try tmp.dir.writeFile(io, .{
-        .sub_path = "package.json",
-        .data = package_json_content,
-    });
-
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const package_path = path_buf[0..try tmp.dir.realPathFile(io, "package.json", &path_buf)];
-
-    const result = try parseToZrToml(io, std.testing.allocator, package_path);
-    defer std.testing.allocator.free(result);
-
-    try std.testing.expect(std.mem.indexOf(u8, result, "[tasks.build]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result, "[tasks.test]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result, "[tasks.dev]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result, "cmd = \"tsc\"") != null);
-}
-
-test "parseToZrToml handles pre/post hooks" {
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const package_json_content =
-        \\{
-        \\  "scripts": {
-        \\    "prebuild": "npm run clean",
-        \\    "build": "tsc",
-        \\    "postbuild": "npm run copy-assets"
-        \\  }
-        \\}
-    ;
-
-    try tmp.dir.writeFile(io, .{
-        .sub_path = "package.json",
-        .data = package_json_content,
-    });
-
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const package_path = path_buf[0..try tmp.dir.realPathFile(io, "package.json", &path_buf)];
-
-    const result = try parseToZrToml(io, std.testing.allocator, package_path);
-    defer std.testing.allocator.free(result);
-
-    try std.testing.expect(std.mem.indexOf(u8, result, "[tasks.build]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result, "[tasks.prebuild]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result, "[tasks.postbuild]") != null);
-
-    // Check that build depends on prebuild
-    try std.testing.expect(std.mem.indexOf(u8, result, "deps = [\"prebuild\"]") != null);
-}
-
-test "parseToZrToml detects npm run dependencies" {
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const package_json_content =
-        \\{
-        \\  "scripts": {
-        \\    "clean": "rm -rf dist",
-        \\    "compile": "tsc",
-        \\    "build": "npm run clean && npm run compile"
-        \\  }
-        \\}
-    ;
-
-    try tmp.dir.writeFile(io, .{
-        .sub_path = "package.json",
-        .data = package_json_content,
-    });
-
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const package_path = path_buf[0..try tmp.dir.realPathFile(io, "package.json", &path_buf)];
-
-    const result = try parseToZrToml(io, std.testing.allocator, package_path);
-    defer std.testing.allocator.free(result);
-
-    // Should have detected clean and compile as dependencies
-    try std.testing.expect(std.mem.indexOf(u8, result, "deps = [\"clean\", \"compile\"]") != null);
-}
-
-test "parseToZrToml handles empty package.json" {
-    const io = std.testing.io;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const package_json_content =
-        \\{
-        \\  "name": "my-app"
-        \\}
-    ;
-
-    try tmp.dir.writeFile(io, .{
-        .sub_path = "package.json",
-        .data = package_json_content,
-    });
-
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const package_path = path_buf[0..try tmp.dir.realPathFile(io, "package.json", &path_buf)];
-
-    const result = try parseToZrToml(io, std.testing.allocator, package_path);
-    defer std.testing.allocator.free(result);
-
-    // Should return minimal template with header
-    try std.testing.expect(std.mem.indexOf(u8, result, "# zr.toml") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result, "No scripts found") != null);
 }
