@@ -72,6 +72,8 @@ has all that is gone.
   directories in the project.
 
 ### Fixed
+- **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they
+  wrote their line. Every version from 1.97.0 to 1.114.0 does. They keep what stands there now.
 - A comment after a value was part of the value: `deps = ["build"] # first` meant no dependency at all.
 - The lines of a command in `"""` were joined to one line, and a command in `'''` was lost.
 - `[tasks.NAME.env]` after `[tasks.NAME]` was lost, and `[tasks.NAME.watch]` before it was an error.

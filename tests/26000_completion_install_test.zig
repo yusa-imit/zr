@@ -223,3 +223,47 @@ test "26005: zr completion --install bash success output mentions install path" 
     try std.testing.expect(std.mem.indexOf(u8, output, "bash") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "bashrc") != null or std.mem.indexOf(u8, output, ".bashrc") != null);
 }
+
+test "completion --install: keeps what stands in the file of the shell" {
+    const gpa = std.testing.allocator;
+    // Longer than what zr 1.114.0 read of it.
+    const long = try gpa.alloc(u8, 70 * 1024);
+    defer gpa.free(long);
+    @memset(long, '#');
+
+    const cases = [_]struct { shell: []const u8, file: []const u8, before: []const u8 }{
+        .{ .shell = "bash", .file = ".bashrc", .before = "export EDITOR=vim\n" },
+        .{ .shell = "bash", .file = ".bashrc", .before = "alias ll='ls -l'" },
+        .{ .shell = "bash", .file = ".bashrc", .before = long },
+        .{ .shell = "zsh", .file = ".zshrc", .before = "export EDITOR=vim\n" },
+        .{ .shell = "zsh", .file = ".zshrc", .before = "alias ll='ls -l'" },
+        .{ .shell = "zsh", .file = ".zshrc", .before = "" },
+    };
+    for (cases) |case| {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        try tmp.dir.writeFile(io, .{ .sub_path = case.file, .data = case.before });
+        const path = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+        defer gpa.free(path);
+        var env: std.process.Environ.Map = .init(gpa);
+        defer env.deinit();
+        try env.put("HOME", path);
+
+        // The second time adds nothing.
+        for (0..2) |_| {
+            const args = [_][]const u8{ "completion", "--install", case.shell };
+            var result = try runZrEnv(gpa, &args, path, &env);
+            defer result.deinit();
+            try std.testing.expectEqual(0, result.exit_code);
+        }
+
+        const before = std.mem.trimEnd(u8, case.before, "\n");
+        const line_feed = if (before.len > 0) "\n" else "";
+        const text = "{s}{s}eval \"$(zr completion {s})\"\n";
+        const expected = try std.fmt.allocPrint(gpa, text, .{ before, line_feed, case.shell });
+        defer gpa.free(expected);
+        const after = try tmp.dir.readFileAlloc(io, case.file, gpa, .limited(1 << 20));
+        defer gpa.free(after);
+        try std.testing.expectEqualStrings(expected, after);
+    }
+}
