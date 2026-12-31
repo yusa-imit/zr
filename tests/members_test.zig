@@ -7,14 +7,6 @@ const Folder = @import("folder.zig").Folder;
 const Text = []const u8;
 const Texts = []const Text;
 
-const Case = struct { args: Texts, code: u8 = 0, stdout: Text = "", stderr: Text = "" };
-
-fn expectAll(folder: *Folder, cases: []const Case) !void {
-    for (cases) |case| {
-        try folder.expectAsking(case.args, "", case.code, case.stdout, case.stderr);
-    }
-}
-
 fn build(comptime name: Text, comptime needs: Text) Text {
     return "[tasks.build]\ncmd = \"echo build " ++ name ++ "\"\n\n" ++
         "[workspace]\ndependencies = [" ++ needs ++ "]\n";
@@ -45,7 +37,7 @@ fn makeWorkspace() !Folder {
 test "the folders of the members" {
     var folder = try makeWorkspace();
     defer folder.deinit();
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{ .args = &.{ "workspace", "list" }, .stdout =
         \\Workspace Members (3):
         \\  app
@@ -87,7 +79,7 @@ test "a task runs first in the members that others need" {
         \\✓ All 3 member(s) succeeded
         \\
     ;
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{ .args = &.{ "workspace", "run", "build" }, .stdout = all },
         .{ .args = &.{ "workspace", "run", "build", "--dry-run" }, .stdout =
         \\
@@ -116,7 +108,7 @@ test "a task runs first in the members that others need" {
     });
     // Two that need each other run too.
     try folder.write("libs/core/zr.toml", comptime build("core", "\"libs/web\""));
-    try expectAll(&folder, &.{.{ .args = &.{ "workspace", "run", "build" }, .stdout = all }});
+    try folder.expectAll(&.{.{ .args = &.{ "workspace", "run", "build" }, .stdout = all }});
 }
 
 test "a member that fails, one without the task and one that can't be read" {
@@ -128,7 +120,7 @@ test "a member that fails, one without the task and one that can't be read" {
             "[profiles.prod]\nenv = { STAGE = \"prod\" }\n" },
     });
     defer folder.deinit();
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{ .args = &.{ "workspace", "run", "test" }, .code = 1, .stdout =
         \\
         \\── m/a ──
@@ -157,7 +149,7 @@ test "a member that fails, one without the task and one that can't be read" {
     try folder.write("m/a/zr.toml", "[tasks.test\n");
     const args: Texts = &.{ "--profile=prod", "workspace", "run", "test" };
     const stdout = "\n── m/c ──\nprod\n  ✓ m/c\n\n";
-    try expectAll(&folder, &.{.{ .args = args, .code = 1, .stdout = stdout, .stderr =
+    try folder.expectAll(&.{.{ .args = args, .code = 1, .stdout = stdout, .stderr =
         \\error: m/a/zr.toml:1:12: unexpected token
         \\✗ m/a: failed: UnexpectedToken
         \\✗ one or more member(s) failed
@@ -177,7 +169,7 @@ test "without members, and without a workspace" {
         \\  Hint: Add [workspace] members = ["packages/*"] to your zr.toml
         \\
     ;
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{
             .args = &.{ "workspace", "list" },
             .stdout = "Workspace Members (0):\n" ++
@@ -227,7 +219,7 @@ test "the members that have changed" {
     try folder.commit();
     const nothing = "{\"task\":\"build\",\"members\":[]," ++
         "\"ran\":0,\"skipped\":0,\"success\":true}\n";
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{ .args = &.{ "affected", "--list" }, .stdout = "✓ No affected projects found\n" },
         .{
             .args = &.{ "affected", "--list", "--format=json" },
@@ -271,7 +263,7 @@ test "the members that have changed" {
         \\✓ All 2 member(s) succeeded
         \\
     ;
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{ .args = list, .stdout = "{\"affected\":[\"libs/web\"]}\n" },
         .{
             .args = list ++ .{"--include-dependents"},
@@ -303,5 +295,5 @@ test "the members that have changed" {
 
     // What stands in the last commit does not count.
     try folder.commit();
-    try expectAll(&folder, &.{.{ .args = list, .stdout = "{\"affected\":[]}\n" }});
+    try folder.expectAll(&.{.{ .args = list, .stdout = "{\"affected\":[]}\n" }});
 }

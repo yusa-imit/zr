@@ -8,6 +8,23 @@ const helpers = @import("helpers.zig");
 const Text = []const u8;
 const Texts = []const Text;
 
+/// How zr is called, and what it has to print. For the time that a task took there is `Nms`.
+pub const Case = struct {
+    args: Texts,
+    /// The answers of the user.
+    input: Text = "",
+    code: u8 = 0,
+    stdout: Text = "",
+    stderr: Text = "",
+};
+
+/// Runs all `cases` in one folder with `settings`, one after another.
+pub fn expectAll(settings: Text, cases: []const Case) !void {
+    var folder: Folder = try .init(&.{.{ "zr.toml", settings }});
+    defer folder.deinit();
+    try folder.expectAll(cases);
+}
+
 pub const Folder = struct {
     tmp: std.testing.TmpDir,
     path: [:0]u8,
@@ -36,33 +53,34 @@ pub const Folder = struct {
         try std.testing.expectEqual(code, result.exit_code);
     }
 
-    /// `expect` with `input` as the answers of the user, and `Nms` for each time in what zr prints.
-    pub fn expectAsking(
-        self: *Folder,
-        args: Texts,
-        input: Text,
-        code: u8,
-        stdout: Text,
-        stderr: Text,
-    ) !void {
-        var result = try helpers.runZrWithStdin(gpa, self.tmp.dir, args, input);
-        defer result.deinit();
-        errdefer std.debug.print("zr {f}\n", .{std.json.fmt(args, .{})});
-        errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
-        try expectWithoutTimes(stdout, result.stdout);
-        try expectWithoutTimes(stderr, result.stderr);
-        try std.testing.expectEqual(code, result.exit_code);
+    pub fn expectAll(self: *Folder, cases: []const Case) !void {
+        for (cases) |case| {
+            var result = try helpers.runZrWithStdin(gpa, self.tmp.dir, case.args, case.input);
+            defer result.deinit();
+            errdefer std.debug.print("zr {f}\n", .{std.json.fmt(case.args, .{})});
+            errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
+            try expectWithoutTimes(case.stdout, result.stdout);
+            try expectWithoutTimes(case.stderr, result.stderr);
+            try std.testing.expectEqual(case.code, result.exit_code);
+        }
     }
+
+    const digits = "0123456789";
 
     fn expectWithoutTimes(expected: Text, found: Text) !void {
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(gpa);
         var parts = std.mem.splitSequence(u8, found, "ms");
         var part = parts.first();
-        while (parts.next()) |next| : (part = next) {
-            const without = std.mem.trimEnd(u8, part, "0123456789");
+        while (parts.next()) |next| {
+            const without = std.mem.trimEnd(u8, part, digits);
             const has_time = without.len < part.len;
             try text.print(gpa, "{s}{s}ms", .{ without, if (has_time) "N" else "" });
+            part = next;
+            // In JSON the time stands after its name.
+            const value = std.mem.cutPrefix(u8, next, "\":") orelse continue;
+            part = std.mem.trimStart(u8, value, digits);
+            try text.appendSlice(gpa, if (part.len < value.len) "\":N" else "\":");
         }
         try text.appendSlice(gpa, part);
         try std.testing.expectEqualStrings(expected, text.items);

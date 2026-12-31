@@ -316,11 +316,9 @@ fn isCommandValue(
     is_after_command: bool,
 ) bool {
     const eql = std.mem.eql;
-    const is_graph = eql(u8, command, "graph");
-    if (is_graph and eql(u8, flag, "--affected")) return true;
     if (!eql(u8, flag, "--format") or !is_after_command) return false;
     // Both have more formats than other commands, such as dot.
-    return is_graph or
+    return eql(u8, command, "graph") or
         (eql(u8, command, "repo") and !eql(u8, value, "text") and !eql(u8, value, "json"));
 }
 
@@ -368,10 +366,21 @@ fn returnCommandFlags(
     const is_repo = std.mem.eql(u8, command, "repo") and subcommand.len > 0;
     const index: usize = if (is_repo) 3 else 2;
     if (dry_run and support == .own_flag) try args.insert(allocator, index, "--dry-run");
-    if (affected_base) |base| if (is_repo) {
+    if (affected_base) |base| if (is_repo or std.mem.eql(u8, command, "graph")) {
         try args.insertSlice(allocator, index, &.{ "--affected", base });
     };
     return support;
+}
+
+/// Whether --affected means nothing to `command`. Says so if it doesn't.
+fn refusesAffected(command: []const u8, ew: *std.Io.Writer, use_color: bool) !bool {
+    for ([_][]const u8{ "", "graph", "repo", "workspace" }) |name| {
+        if (std.mem.eql(u8, command, name)) return false;
+    }
+    const text = "{s}: --affected is for workspaces and repositories\n\n" ++
+        "  Hint: zr --affected origin/main workspace run <task>\n";
+    try color.printError(ew, use_color, text, .{command});
+    return true;
 }
 
 /// Whether `command` has what the options for all commands ask of it. Says so if not.
@@ -567,10 +576,6 @@ fn runAfter(
     var global_flag_tokens: std.ArrayListUnmanaged([]const u8) = .empty;
     defer global_flag_tokens.deinit(allocator);
 
-    // `graph` has its own --affected parsing (a git ref, positioned after the
-    // subcommand) that's distinct from the global --affected used by
-    // `zr --affected <ref> workspace run <task>`. Don't let the global scan
-    // swallow it before graphCommand ever sees it.
     // The subcommand isn't always args[1] — global flags (e.g. `--config X`)
     // may precede it, so skip past any leading global flag/value pairs first.
     var top_level_cmd_idx: usize = 0;
@@ -685,6 +690,7 @@ fn runAfter(
 
     const dry_run_support =
         try returnCommandFlags(allocator, &remaining_args, dry_run, affected_base);
+    if (affected_base != null) if (try refusesAffected(top_level_cmd, ew, use_color)) return 1;
 
     // Output filtering flags
     const filter_options = filter_mod.FilterOptions{

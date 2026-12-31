@@ -13,69 +13,10 @@ pub const HELLO_TOML =
     \\
 ;
 
-pub const FAIL_TOML =
-    \\[tasks.hello]
-    \\description = "Fail"
-    \\cmd = "false"
-    \\
-;
-
-pub const DEPS_TOML =
-    \\[tasks.hello]
-    \\cmd = "echo hello"
-    \\
-    \\[tasks.build]
-    \\cmd = "echo building"
-    \\deps = ["hello"]
-    \\
-;
-
 pub const ENV_TOML =
     \\[tasks.hello]
     \\cmd = "echo $GREETING"
     \\env = { GREETING = "howdy" }
-    \\
-;
-
-pub const DEPS_IF_TOML =
-    \\[tasks.lint]
-    \\cmd = "echo linting"
-    \\
-    \\[tasks.test]
-    \\cmd = "echo testing"
-    \\
-    \\[tasks.build]
-    \\cmd = "echo building"
-    \\deps_if = [{ task = "lint", condition = "env.RUN_LINT == 'true'" }, { task = "test", condition = "env.RUN_TESTS == 'true'" }]
-    \\
-;
-
-pub const DEPS_OPTIONAL_TOML =
-    \\[tasks.format]
-    \\cmd = "echo formatting"
-    \\
-    \\[tasks.build]
-    \\cmd = "echo building"
-    \\deps_optional = ["format", "nonexistent"]
-    \\
-;
-
-pub const DEPS_COMBINED_TOML =
-    \\[tasks.lint]
-    \\cmd = "echo linting"
-    \\
-    \\[tasks.test]
-    \\cmd = "echo testing"
-    \\
-    \\[tasks.format]
-    \\cmd = "echo formatting"
-    \\
-    \\[tasks.build]
-    \\cmd = "echo building"
-    \\deps = ["lint"]
-    \\deps_serial = ["test"]
-    \\deps_if = [{ task = "format", condition = "env.WITH_FORMAT == 'yes'" }]
-    \\deps_optional = ["nonexistent"]
     \\
 ;
 

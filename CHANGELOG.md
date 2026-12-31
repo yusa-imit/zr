@@ -112,6 +112,8 @@ has all that is gone.
 - Quotes in a variable or a condition broke the JSON, DOT and Mermaid of `zr graph`, and in Mermaid `a-b` and
   `a_b` were one task. `--from`, `--to` and `--group` with a name that does not exist, `--depth` alone and
   `--affected` for tasks are errors now, and `--cycles-only` fails if it finds a circle.
+- `--affected` was ignored by `zr run` and most other commands, and `zr --affected main graph` was no command.
+  It is an error now where it means nothing.
 - `ignore` of a workspace was never read, so `zr workspace run` ran tasks in the folders that it names too.
 - `zr workspace run` and `zr affected` ran a task in the members in the order of their names. Those that
   others need come first now, as with `zr repo run`. `--profile` and `default_profile` count in a member.
