@@ -118,7 +118,7 @@ test "run: a tag narrows the named tasks down" {
 
 test "run: a name with a space" {
     try expectRun(&.{"two words"}, .{ .runs = "two\n" });
-    try expectRun(&.{ "two words, lint", "--skip=x y" }, .{ .runs = "two\nlint\n" });
+    try expectRun(&.{ "two words, lint", "--skip=two words" }, .{ .runs = "lint\n" });
 }
 
 test "run: what is after -- belongs to the task" {

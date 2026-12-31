@@ -7,6 +7,7 @@ const file = @import("file.zig");
 const matrix = @import("matrix.zig");
 const owned = @import("owned.zig");
 const sigil = @import("sigil");
+const stdx = @import("../stdx.zig");
 const subprocess = @import("../util/subprocess.zig");
 const types = @import("types.zig");
 const values = @import("file_values.zig");
@@ -135,9 +136,28 @@ const Builder = struct {
             const table = source.file.workspace orelse continue;
             try self.addTasks(table.shared_tasks.items, .workspace, &tasks);
         }
+        try self.checkAliases();
         for (own) |source| {
             if (config.workspace != null) break;
             if (source.file.workspace) |*table| try self.addWorkspace(table);
+        }
+    }
+
+    /// A word may stand for one task only.
+    fn checkAliases(self: Builder) Error!void {
+        const tasks = &self.config.tasks;
+        var owners: std.StringHashMap(Text) = .init(self.arena);
+        for (try stdx.sortedKeys(self.arena, tasks.*)) |name| {
+            for (tasks.getPtr(name).?.aliases) |alias| {
+                if (tasks.contains(alias)) {
+                    const text = "tasks.{s}.aliases: \"{s}\" is the name of a task";
+                    return self.fail(error.InvalidSetting, text, .{ name, alias });
+                }
+                const owner = (try owners.getOrPutValue(alias, name)).value_ptr.*;
+                if (std.mem.eql(u8, owner, name)) continue;
+                const text = "tasks.{s}.aliases: \"{s}\" stands for the task \"{s}\" already";
+                return self.fail(error.InvalidSetting, text, .{ name, alias, owner });
+            }
         }
     }
 

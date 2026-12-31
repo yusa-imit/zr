@@ -423,7 +423,7 @@ Which tasks:
   --tag=<tag>             Those with this tag. With several, those that have all of them
   --exclude-tag=<tag>     Without this tag
   --dir=<path>            Those that run in this folder or below
-  --skip=<task>           All but this one. It can be several, with commas between them
+  --skip=<task>           All but this one. Several with commas, or a pattern, are fine too
   --only                  Without the tasks that it depends on
   --retry-failed          Those that failed in the last run, or were left out for that
 

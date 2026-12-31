@@ -22,7 +22,6 @@ src/cli/upgrade.zig:line-length:1
 src/cli/workspace.zig:line-length:5
 src/config/expr.zig:ban-list:2
 src/config/expr.zig:line-length:6
-src/config/loader.zig:ban-list:2
 src/config/loader.zig:line-length:4
 src/config/types.zig:doc-header:1
 src/config/types.zig:line-length:10
@@ -38,12 +37,8 @@ src/output/progress.zig:doc-header:1
 src/upgrade/installer.zig:ban-list:8
 src/upgrade/installer.zig:doc-header:1
 src/util/glob.zig:line-length:5
-tests/23000_groups_test.zig:line-length:2
 tests/26000_completion_install_test.zig:ban-list:4
 tests/26000_completion_install_test.zig:line-length:8
-tests/33000_add_tag_test.zig:line-length:17
-tests/34000_priority_test.zig:line-length:4
-tests/concurrency_groups_test.zig:line-length:5
 tests/fuzz_toml.zig:ban-list:1
 tests/fuzz_toml.zig:generateFuzzInput:72
 tests/graph_test.zig:line-length:1
@@ -53,14 +48,10 @@ tests/integration_path_separator.zig:line-length:27
 tests/integration_windows_paths.zig:ban-list:4
 tests/integration_windows_paths.zig:line-length:4
 tests/repo_test.zig:line-length:3
-tests/run_only_test.zig:line-length:4
 tests/shell_ergonomics_test.zig:line-length:1
 tests/shell_hook_test.zig:line-length:2
-tests/skip_test.zig:line-length:10
-tests/task_aliases_test.zig:line-length:5
 tests/task_documentation_parser_test.zig:line-length:2
 tests/task_documentation_test.zig:line-length:3
-tests/task_filtering_test.zig:line-length:14
 tests/upgrade_test.zig:line-length:1
 tests/uptodate_test.zig:line-length:26
 tests/watch_test.zig:line-length:1

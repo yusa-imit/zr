@@ -30,6 +30,11 @@ pub fn print(
         .config = config,
         .root = common.folderOf(options.config_path),
         .use_color = options.use_color,
+        .left_out = try std.mem.concat(
+            arena,
+            []const u8,
+            &.{ options.skip.items, answers.refused },
+        ),
     };
     const only = options.only;
     const plan = try scheduler.planDryRun(io, arena, config, answers.steps, only, place.root);
@@ -85,6 +90,13 @@ pub const Place = struct {
     config: *const types.Config,
     root: []const u8,
     use_color: bool,
+    /// Those of the plan that don't run.
+    left_out: []const []const u8 = &.{},
+
+    pub fn isLeftOut(self: *const Place, name: []const u8) bool {
+        for (self.left_out) |other| if (std.mem.eql(u8, other, name)) return true;
+        return false;
+    }
 };
 
 /// What runs, level by level, with how long it took before.
@@ -102,24 +114,25 @@ pub fn writePlan(place: Place, plan: scheduler.DryRunPlan, w: *Io.Writer) !void 
             try writeTask(place, name, try Times.of(place.arena, records, name), w);
         }
     }
-    try writeTotal(place.arena, plan, records, use_color, w);
+    try writeTotal(place, plan, records, w);
 }
 
 /// How long the plan would take, by how long its tasks have taken. Nothing if nobody knows.
 pub fn writeTotal(
-    arena: std.mem.Allocator,
+    place: Place,
     plan: scheduler.DryRunPlan,
     records: []const history.Record,
-    use_color: bool,
     w: *Io.Writer,
 ) !void {
+    const use_color = place.use_color;
     var is_known = false;
     var total_ms: u64 = 0;
     for (plan.levels) |level| {
         // Those of a level run at the same time.
         var longest_ms: u64 = 0;
         for (level.tasks) |name| {
-            const times = try Times.of(arena, records, name) orelse continue;
+            if (place.isLeftOut(name)) continue;
+            const times = try Times.of(place.arena, records, name) orelse continue;
             is_known = true;
             longest_ms = @max(longest_ms, times.avg_ms);
         }
@@ -131,6 +144,10 @@ pub fn writeTotal(
 }
 
 fn writeTask(place: Place, name: []const u8, times: ?Times, w: *Io.Writer) !void {
+    if (place.isLeftOut(name)) {
+        try w.print("[-] {s}", .{name});
+        return color.printDim(w, place.use_color, "  (left out)\n", .{});
+    }
     const task = place.config.tasks.getPtr(name).?;
     const context: TaskContext = try .withDefaults(place.arena, place.config, task, place.root);
     if (try context.isUpToDate(place.io, place.arena)) |is_done| {
@@ -215,13 +232,25 @@ test "writeTotal: a task that took no time has a time too" {
     var slow = fast;
     slow.task_name = "slow";
     slow.duration_ms = 5;
-    for ([_]struct { []const history.Record, []const u8 }{
-        .{ &.{}, "" },
-        .{ &.{fast}, "\nEstimated total time: → 0ms\n" },
-        .{ &.{ slow, fast }, "\nEstimated total time: → 5ms\n" },
+    var config: types.Config = .init(arena.allocator());
+    var place: Place = .{
+        .io = std.testing.io,
+        .arena = arena.allocator(),
+        .config = &config,
+        .root = ".",
+        .use_color = false,
+    };
+    const both = [_]history.Record{ slow, fast };
+    for ([_]struct { []const []const u8, []const history.Record, []const u8 }{
+        .{ &.{}, &.{}, "" },
+        .{ &.{}, &.{fast}, "\nEstimated total time: → 0ms\n" },
+        .{ &.{}, &both, "\nEstimated total time: → 5ms\n" },
+        .{ &.{"slow"}, &both, "\nEstimated total time: → 0ms\n" },
+        .{ &.{ "slow", "fast" }, &both, "" },
     }) |case| {
+        place.left_out = case[0];
         var w: Io.Writer.Allocating = .init(arena.allocator());
-        try writeTotal(arena.allocator(), plan, case[0], false, &w.writer);
-        try std.testing.expectEqualStrings(case[1], w.written());
+        try writeTotal(place, plan, case[1], &w.writer);
+        try std.testing.expectEqualStrings(case[2], w.written());
     }
 }

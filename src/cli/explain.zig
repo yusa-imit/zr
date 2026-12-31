@@ -96,9 +96,17 @@ pub fn explain(
         try graph.writeNeeds(arena, names, w, use_color);
         return 0;
     }
+    const place: run_preview.Place = .{
+        .io = io,
+        .arena = arena,
+        .config = config,
+        .root = root,
+        .use_color = use_color,
+        .left_out = settings.skip.items,
+    };
     var tasks: std.ArrayList(*const types.Task) = .empty;
     for (plan.levels) |level| for (level.tasks) |name| {
-        try tasks.append(arena, config.tasks.getPtr(name).?);
+        if (!place.isLeftOut(name)) try tasks.append(arena, config.tasks.getPtr(name).?);
     };
     if (format == .json) {
         const rows = try arena.alloc(Row, tasks.items.len);
@@ -126,7 +134,7 @@ pub fn explain(
         try w.writeByte('\n');
         try show.writeSettings(arena, task, "   ", w);
     }
-    try run_preview.writeTotal(arena, plan, records, use_color, w);
+    try run_preview.writeTotal(place, plan, records, w);
     return 0;
 }
 

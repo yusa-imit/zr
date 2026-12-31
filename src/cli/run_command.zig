@@ -64,6 +64,7 @@ pub fn run(
     var config = try common.loadConfig(io, gpa, &options, ew) orelse return 1;
     defer config.deinit();
     const groups = try choose(arena, &config, names, &options, ew) orelse return 1;
+    options.skip = try namesToSkip(arena, &config, &options, ew) orelse return 1;
     if (options.explain) {
         const steps = try stepsOf(io, arena, &config, groups, &options, w, ew) orelse return 1;
         const format: explain.Format = if (options.as_json) .json else .text;
@@ -231,14 +232,42 @@ fn choose(
         const text = "run: No tasks found in group '{s}'";
         try color.printError(ew, options.use_color, text, .{words[0][0 .. words[0].len - 2]});
     } else {
-        const what = try std.mem.join(arena, ",", words);
-        try color.printError(ew, options.use_color, "run: No tasks match {s}", .{what});
+        try color.printError(ew, options.use_color, "run: No tasks match", .{});
+        if (options.target != null) {
+            try ew.print(" {s}", .{try std.mem.join(arena, ",", words)});
+        }
     }
     for (options.tags.items) |tag| try ew.print(" --tag={s}", .{tag});
     for (options.tags_excluded.items) |tag| try ew.print(" --exclude-tag={s}", .{tag});
     if (options.folder) |folder| try ew.print(" --dir={s}", .{folder});
     try ew.writeAll("\n\n  Hint: Run 'zr list' to see available tasks and their tags\n");
     return null;
+}
+
+/// The tasks that `--skip` means. If there is none for a word, says so and returns null, because
+/// the task with a mistake in its name would run.
+fn namesToSkip(
+    arena: Allocator,
+    config: *const loader.Config,
+    options: *const RunOptions,
+    ew: *Io.Writer,
+) !?std.ArrayList([]const u8) {
+    const where = "run: --skip";
+    var names: std.ArrayList([]const u8) = .empty;
+    for (options.skip.items) |word| {
+        if (!isPattern(word)) {
+            const found = try findOne(arena, config, word, where, options.use_color, ew);
+            try names.append(arena, found orelse return null);
+            continue;
+        }
+        const found = try findAll(arena, config, word);
+        if (found.len == 0) {
+            try color.printError(ew, options.use_color, where ++ ": No tasks match {s}\n", .{word});
+            return null;
+        }
+        try names.appendSlice(arena, found);
+    }
+    return names;
 }
 
 /// The names that fit `pattern`, sorted.
@@ -395,7 +424,7 @@ pub const HELP =
     \\  --tag=<tag>             Those with this tag. With several, those that have all of them
     \\  --exclude-tag=<tag>     Without this tag
     \\  --dir=<path>            Those that run in this folder or below
-    \\  --skip=<task>           All but this one. It can be several, with commas between them
+    \\  --skip=<task>           All but this one. Several with commas, or a pattern, are fine too
     \\  --only                  Without the tasks that it depends on
     \\  --retry-failed          Those that failed in the last run, or were left out for that
     \\

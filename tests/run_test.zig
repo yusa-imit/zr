@@ -227,7 +227,6 @@ test "a matrix, and the variables of a profile" {
         \\mac-debug for dev
         \\linux-fast for dev
         \\mac-fast for dev
-        \\Matrix task: build
         \\✓ build:mode=debug:os=linux (Nms)
         \\✓ build:mode=debug:os=mac (Nms)
         \\✓ build:mode=fast:os=linux (Nms)

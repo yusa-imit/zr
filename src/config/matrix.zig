@@ -40,7 +40,7 @@ pub fn variants(
     }
     try tasks.append(arena, .{
         .name = task.name,
-        .cmd = try std.fmt.allocPrint(arena, "echo \"Matrix task: {s}\"", .{task.name}),
+        .cmd = "",
         .description = task.description,
         .aliases = task.aliases,
         .deps = names.items,
@@ -216,26 +216,6 @@ test "matrix: keys sorted alphabetically in variant name" {
     try std.testing.expect(config.tasks.get("build:arch=x86_64:os=linux") != null);
 }
 
-test "matrix: meta-task has no-op cmd" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const loader = @import("loader.zig");
-    const toml_content =
-        \\[tasks.lint]
-        \\cmd = "lint ${matrix.target}"
-        \\matrix = { target = ["js", "ts"] }
-    ;
-    var config = try loader.parseToml(io, allocator, toml_content);
-    defer config.deinit();
-
-    const meta = config.tasks.get("lint").?;
-    // Meta cmd starts with "echo"
-    try std.testing.expect(std.mem.startsWith(u8, meta.cmd, "echo"));
-    // Variants have substituted cmds
-    const v1 = config.tasks.get("lint:target=js").?;
-    try std.testing.expectEqualStrings("lint js", v1.cmd);
-}
-
 test variants {
     var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena_state.deinit();
@@ -259,6 +239,7 @@ test variants {
         "pack:arch=arm:os=linux", "pack:arch=arm:os=macos", "pack:arch=x86:os=linux",
     };
     try std.testing.expectEqualDeep(&names, tasks[3].deps);
+    try std.testing.expectEqualStrings("", tasks[3].cmd);
     // All settings are there, in each of them.
     const macos = tasks[1];
     try std.testing.expectEqualStrings(names[1], macos.name);
