@@ -1,7 +1,5 @@
 const std = @import("std");
 const subprocess = @import("subprocess.zig");
-const fs_util = @import("fs_util.zig");
-const graph = @import("../graph/dag.zig");
 
 /// Represents the result of affected detection
 pub const AffectedResult = struct {
@@ -69,60 +67,54 @@ pub fn detectAffected(
     };
 }
 
-/// Execute git diff to get list of changed files
+/// The files below `cwd` that are not as in `base_ref`, committed or not, and those that git does
+/// not know yet.
 fn getChangedFiles(
     io: std.Io,
     allocator: std.mem.Allocator,
     base_ref: []const u8,
     cwd: []const u8,
 ) ![][]const u8 {
-    // Build git command: git diff --name-only <base_ref>
-    // Two-dot form diffs base_ref's tree against the working tree directly, so it
-    // picks up both commits since base_ref AND uncommitted local changes. The
-    // previous `<base_ref>...HEAD` (merge-base) form only compared committed
-    // history and silently ignored any uncommitted working-tree changes.
-    const args = [_][]const u8{
-        "git",
-        "diff",
-        "--name-only",
-        base_ref,
-    };
-
-    var child = try subprocess.spawn(io, allocator, .{
-        .argv = &args,
-        .cwd = cwd,
-        .stdout = .pipe,
-        .stderr = .ignore,
-    });
-
-    const stdout = try fs_util.readToEndAlloc(
-        io,
-        child.stdout.?,
-        allocator,
-        10 * 1024 * 1024,
-    ); // 10MB max
-    defer allocator.free(stdout);
-
-    const term = try child.wait(io);
-    if (term != .exited or term.exited != 0) {
-        return error.GitDiffFailed;
-    }
-
-    // Parse output lines
     var files = std.ArrayList([]const u8).empty;
     errdefer {
         for (files.items) |f| allocator.free(f);
         files.deinit(allocator);
     }
-
-    var lines = std.mem.splitScalar(u8, stdout, '\n');
-    while (lines.next()) |line| {
-        const trimmed = std.mem.trim(u8, line, &std.ascii.whitespace);
-        if (trimmed.len == 0) continue;
-        try files.append(allocator, try allocator.dupe(u8, trimmed));
-    }
-
+    // `BASE...HEAD` would leave out what is not committed.
+    const changed = [_][]const u8{
+        "git", "diff", "--name-only", "--relative", "-z", base_ref, "--",
+    };
+    try appendFiles(io, allocator, &changed, cwd, &files);
+    const new = [_][]const u8{ "git", "ls-files", "--others", "--exclude-standard", "-z" };
+    try appendFiles(io, allocator, &new, cwd, &files);
     return files.toOwnedSlice(allocator);
+}
+
+/// Adds the files that a command of git prints.
+fn appendFiles(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    argv: []const []const u8,
+    cwd: []const u8,
+    files: *std.ArrayList([]const u8),
+) !void {
+    const result = try subprocess.run(io, allocator, .{
+        .argv = argv,
+        .cwd = cwd,
+        .max_output_bytes = 10 * 1024 * 1024,
+    });
+    defer allocator.free(result.stdout);
+    defer allocator.free(result.stderr);
+    if (result.term != .exited or result.term.exited != 0) return error.GitDiffFailed;
+
+    var names = std.mem.tokenizeScalar(u8, result.stdout, 0);
+    while (names.next()) |name| {
+        try files.ensureUnusedCapacity(allocator, 1);
+        const path = try allocator.dupe(u8, name);
+        // git writes `/` on every system.
+        std.mem.replaceScalar(u8, path, '/', std.fs.path.sep);
+        files.appendAssumeCapacity(path);
+    }
 }
 
 /// Find which workspace member owns a given file path

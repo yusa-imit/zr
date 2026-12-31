@@ -84,6 +84,7 @@ comptime {
     _ = @import("shell_ergonomics_test.zig");
     _ = @import("shell_hook_test.zig");
     _ = @import("serial_deps_test.zig");
+    _ = @import("member_folder_test.zig");
     _ = @import("project_folder_test.zig");
     _ = @import("file_patterns_test.zig");
     _ = @import("show_test.zig");

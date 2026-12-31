@@ -1706,7 +1706,7 @@ test "504: workspace run with --affected + --format json + --dry-run shows struc
     var result = try runZr(allocator, &.{ "workspace", "run", "test", "--affected", "HEAD", "--format", "json", "--dry-run" }, tmp_path);
     defer result.deinit();
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
+    try std.testing.expect(std.mem.find(u8, output, "\"members\":[]") != null);
 }
 
 test "509: workspace run with --jobs=999 uses available CPU count as ceiling" {

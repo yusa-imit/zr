@@ -498,7 +498,9 @@ const WorkerCtx = struct {
     allocator: std.mem.Allocator,
     task_name: []const u8, // owned slice, freed by worker after use
     cmd: []const u8,
+    /// The folder that the task names. It counts from `project_root`, as all its paths do.
     cwd: ?[]const u8,
+    project_root: ?[]const u8,
     /// Optional env var overrides from the task definition.
     env: ?[]const [2][]const u8,
     /// Extra environment variables (e.g., workflow matrix variables).
@@ -561,8 +563,6 @@ const WorkerCtx = struct {
     executed_tasks: *std.StringHashMap(void),
     /// .env file paths for this task (v1.78.0).
     env_file: []const []const u8,
-    /// Working directory for resolving relative .env paths (v1.78.0).
-    task_cwd: ?[]const u8,
     /// Number of env vars explicitly set in TOML (before auto-dotenv merge, v1.114.0).
     /// Used to give env_file correct priority over auto-dotenv vars.
     env_explicit_count: usize = 0,
@@ -650,11 +650,8 @@ fn loadAndMergeEnvFiles(
     task_env: ?[]const [2][]const u8,
     task_env_explicit_count: usize,
     base_env: ?[]const [2][]const u8,
-    _cwd: ?[]const u8,
     had_circular_ref: *bool,
 ) ?[][2][]u8 {
-    _ = _cwd; // Reserved for future use: relative path resolution
-
     // If no env files, return null (caller will use original env)
     if (env_file_paths.len == 0) {
         return null;
@@ -815,6 +812,32 @@ fn loadAndMergeEnvFiles(
     return final_env;
 }
 
+/// `path`, which counts from `folder`, the one of the settings that have it.
+fn pathIn(arena: std.mem.Allocator, folder: ?[]const u8, path: []const u8) ![]const u8 {
+    const root = folder orelse return path;
+    if (std.fs.path.isAbsolute(path)) return path;
+    return std.fs.path.join(arena, &.{ root, path });
+}
+
+/// The folder that a task runs in.
+fn folderOf(arena: std.mem.Allocator, ctx: *const WorkerCtx) ![]const u8 {
+    const given = ctx.cwd orelse return ctx.project_root orelse ".";
+    const cwd = try interpolateParams(
+        arena,
+        given,
+        ctx.runtime_params,
+        ctx.config_vars,
+        ctx.task_outputs,
+    );
+    return pathIn(arena, ctx.project_root, cwd);
+}
+
+fn envFilesOf(arena: std.mem.Allocator, ctx: *const WorkerCtx) ![]const []const u8 {
+    const paths = try arena.alloc([]const u8, ctx.env_file.len);
+    for (paths, ctx.env_file) |*path, given| path.* = try pathIn(arena, ctx.project_root, given);
+    return paths;
+}
+
 fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     defer {
         if (ctx.task_semaphore) |ts| ts.post(io);
@@ -825,6 +848,9 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     }
 
     const task_allocator = ctx.allocator;
+    var arena: std.heap.ArenaAllocator = .init(ctx.allocator);
+    defer arena.deinit();
+    const env_files = envFilesOf(arena.allocator(), &ctx) catch return;
 
     // Execute "before" hooks (v1.24.0)
     const before_ctx = hooks.HookContext{
@@ -833,7 +859,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         .duration_ms = null,
         .error_message = null,
     };
-    if (!executeHooks(io, task_allocator, ctx.task_hooks, .before, before_ctx)) {
+    if (!executeHooks(io, arena.allocator(), ctx, .before, before_ctx)) {
         // Before hook failed with abort_task strategy
         const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
         ctx.results_mutex.lockUncancelable(io);
@@ -853,11 +879,10 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     const env_with_files = loadAndMergeEnvFiles(
         io,
         task_allocator,
-        ctx.env_file,
+        env_files,
         ctx.env,
         ctx.env_explicit_count,
         null,
-        ctx.task_cwd,
         &had_circular_env_ref,
     );
     defer if (env_with_files) |env| freeEnv(task_allocator, env);
@@ -1080,6 +1105,8 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         ) catch null;
     }
 
+    const cwd = folderOf(arena.allocator(), &ctx) catch return;
+
     // Check if task is up-to-date (v1.74.0) — skip if generates are newer than sources
     // AND no dependencies were executed (dependency propagation)
     if (!ctx.force_run and ctx.generates.len > 0) {
@@ -1102,7 +1129,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 task_allocator,
                 ctx.sources,
                 ctx.generates,
-                ctx.cwd,
+                cwd,
             ) catch false; // On error, assume not up-to-date and run the task
 
             if (is_up_to_date) {
@@ -1180,12 +1207,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     const effective_cmd = interpolateMatrixEnv(task_allocator, cmd_after_params, ctx.extra_env) catch cmd_after_params;
     defer if (effective_cmd.ptr != cmd_after_params.ptr) task_allocator.free(effective_cmd);
 
-    // Interpolate {{param}}/{{var}} placeholders in cwd (v1.114.0)
-    const effective_cwd = if ((ctx.runtime_params != null or ctx.config_vars != null) and ctx.cwd != null) blk: {
-        break :blk interpolateParams(task_allocator, ctx.cwd.?, ctx.runtime_params, ctx.config_vars, ctx.task_outputs) catch ctx.cwd.?;
-    } else ctx.cwd;
-    defer if (effective_cwd != null and ctx.cwd != null and effective_cwd.?.ptr != ctx.cwd.?.ptr) task_allocator.free(effective_cwd.?);
-
     // Interpolate env values (not keys)
     var interp_env_list = std.ArrayList([2][]const u8).empty;
     defer {
@@ -1237,7 +1258,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
 
     var proc_result = process.run(io, task_allocator, .{
         .cmd = effective_cmd,
-        .cwd = effective_cwd,
+        .cwd = cwd,
         .env = effective_env,
         .inherit_stdio = inherit_stdio_mode,
         .timeout_ms = ctx.timeout_ms,
@@ -1305,7 +1326,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 }
                 proc_result = process.run(io, task_allocator, .{
                     .cmd = effective_cmd,
-                    .cwd = effective_cwd,
+                    .cwd = cwd,
                     .env = effective_env,
                     .inherit_stdio = inherit_stdio_mode,
                     .timeout_ms = ctx.timeout_ms,
@@ -1356,15 +1377,15 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     };
 
     // Execute "after" hooks (always run)
-    _ = executeHooks(io, task_allocator, ctx.task_hooks, .after, after_ctx);
+    _ = executeHooks(io, arena.allocator(), ctx, .after, after_ctx);
 
     // Execute specific hooks based on result
     if (was_timeout) {
-        _ = executeHooks(io, task_allocator, ctx.task_hooks, .timeout, after_ctx);
+        _ = executeHooks(io, arena.allocator(), ctx, .timeout, after_ctx);
     } else if (proc_result.success) {
-        _ = executeHooks(io, task_allocator, ctx.task_hooks, .success, after_ctx);
+        _ = executeHooks(io, arena.allocator(), ctx, .success, after_ctx);
     } else {
-        _ = executeHooks(io, task_allocator, ctx.task_hooks, .failure, after_ctx);
+        _ = executeHooks(io, arena.allocator(), ctx, .failure, after_ctx);
     }
 
     // Send desktop notification if configured (v1.83.1)
@@ -1640,13 +1661,13 @@ fn resolveMaxJobs(max_jobs: u32) u32 {
 fn executeHooks(
     io: std.Io,
     allocator: std.mem.Allocator,
-    task_hooks: []const loader.TaskHook,
+    ctx: WorkerCtx,
     point: hooks.HookPoint,
     context: hooks.HookContext,
 ) bool {
     var executor = hooks.HookExecutor.init(allocator);
 
-    for (task_hooks) |task_hook| {
+    for (ctx.task_hooks) |task_hook| {
         if (task_hook.point != point) continue;
 
         // Convert TaskHook to Hook for execution
@@ -1663,7 +1684,10 @@ fn executeHooks(
             .cmd = task_hook.cmd,
             .point = task_hook.point,
             .failure_strategy = task_hook.failure_strategy,
-            .working_dir = task_hook.working_dir,
+            .working_dir = if (task_hook.working_dir) |folder|
+                pathIn(allocator, ctx.project_root, folder) catch return false
+            else
+                ctx.project_root,
             .env = env_map,
         };
 
@@ -1990,7 +2014,8 @@ pub fn run(
                 .allocator = allocator,
                 .task_name = owned_task_name,
                 .cmd = task.cmd,
-                .cwd = task.cwd orelse sched_config.project_root,
+                .cwd = task.cwd,
+                .project_root = sched_config.project_root,
                 .env = task_env_slice,
                 .extra_env = sched_config.extra_env,
                 .inherit_stdio = sched_config.inherit_stdio,
@@ -2026,7 +2051,6 @@ pub fn run(
                 .task_deps = owned_task_deps,
                 .executed_tasks = &executed_tasks,
                 .env_file = task.env_file orelse &[_][]const u8{},
-                .task_cwd = task.cwd orelse sched_config.project_root,
                 .env_explicit_count = task.env_explicit_count,
                 .notify = sched_config.notify_override or task.notify,
                 .notify_on = task.notify_on,

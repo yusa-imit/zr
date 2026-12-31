@@ -153,32 +153,15 @@ pub fn cmdWorkspaceRun(
     ew: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    // Check if synthetic workspace is active
     var synthetic_workspace = try synthetic.loadSyntheticWorkspace(io, allocator);
-    const members_from_synthetic = if (synthetic_workspace) |*sw| blk: {
-        // Use synthetic workspace members
-        const members_copy = try allocator.alloc([]const u8, sw.members.len);
-        for (sw.members, 0..) |m, i| {
-            members_copy[i] = try allocator.dupe(u8, m);
-        }
-        break :blk members_copy;
-    } else null;
-    defer if (synthetic_workspace) |*sw| {
-        sw.deinit(allocator);
-    };
-    defer if (members_from_synthetic) |mfs| {
-        for (mfs) |m| allocator.free(m);
-        allocator.free(mfs);
-    };
-
-    // Fall back to regular workspace if no synthetic workspace
+    defer if (synthetic_workspace) |*sw| sw.deinit(allocator);
     var root_config_opt: ?loader.Config = null;
     defer if (root_config_opt) |*cfg| cfg.deinit();
+    var resolved: []const []const u8 = &.{};
+    defer glob.free(allocator, resolved);
 
-    const members = if (members_from_synthetic) |mfs| blk: {
-        break :blk mfs;
-    } else blk: {
-        const root_config = (try common.loadConfig(
+    const members = if (synthetic_workspace) |*sw| sw.members else members: {
+        root_config_opt = (try common.loadConfig(
             io,
             allocator,
             config_path,
@@ -186,9 +169,7 @@ pub fn cmdWorkspaceRun(
             ew,
             use_color,
         )) orelse return 1;
-        root_config_opt = root_config;
-
-        const ws = root_config.workspace orelse {
+        const ws = root_config_opt.?.workspace orelse {
             try color.printError(
                 ew,
                 use_color,
@@ -197,11 +178,9 @@ pub fn cmdWorkspaceRun(
             );
             return 1;
         };
-
-        const resolved_members = try resolveWorkspaceMembers(io, allocator, ws, common.CONFIG_FILE);
-        break :blk resolved_members;
+        resolved = try resolveWorkspaceMembers(io, allocator, ws, common.CONFIG_FILE);
+        break :members resolved;
     };
-    // Note: members will be freed by the defers above
 
     if (members.len == 0) {
         try color.printError(
@@ -215,6 +194,8 @@ pub fn cmdWorkspaceRun(
 
     // Filter members based on affected detection if --affected is provided
     var filtered_members: []const []const u8 = undefined;
+    var filtered: std.ArrayList([]const u8) = .empty;
+    defer filtered.deinit(allocator);
     var affected_result_opt: ?affected_mod.AffectedResult = null;
     defer if (affected_result_opt) |*ar| ar.deinit(allocator);
 
@@ -278,9 +259,6 @@ pub fn cmdWorkspaceRun(
         try affected_mod.expandWithDependents(allocator, &affected_result_opt.?, dep_map);
 
         // Filter members to only affected ones
-        var filtered = std.ArrayList([]const u8).empty;
-        defer filtered.deinit(allocator);
-
         for (members) |m| {
             if (affected_result_opt.?.contains(m)) {
                 try filtered.append(allocator, m);
@@ -288,7 +266,9 @@ pub fn cmdWorkspaceRun(
         }
 
         if (filtered.items.len == 0) {
-            if (!json_output) {
+            if (json_output) {
+                try printOutcomes(task_name, &.{}, 0, true, w);
+            } else {
                 try color.printDim(w, use_color, "No affected members found (base: {s})\n", .{base_ref});
             }
             return 0;
@@ -307,332 +287,153 @@ pub fn cmdWorkspaceRun(
         filtered_members = members;
     }
 
-    var overall_success: bool = true;
-    var ran_count: usize = 0;
-    var skip_count: usize = 0;
-    // json_emitted tracks how many members have been emitted to the JSON array
-    // (separate from ran_count which also counts dry-run members)
-    var json_emitted: usize = 0;
-
-    // For dry-run mode, always use text output regardless of json_output flag
-    // (dry-run produces plan text that can't be nested inside JSON)
-    const effective_json = json_output and !dry_run;
-
-    if (effective_json) {
-        const JsonObj = sailor.fmt.JsonObject(*std.Io.Writer);
-        var root_obj = try JsonObj.init(w);
-        try root_obj.addString("task", task_name);
-        try root_obj.writer.writeAll(",\"members\":[");
-    }
-
-    for (filtered_members) |member_path| {
-        // Build path to member config
-        const member_cfg = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ member_path, common.CONFIG_FILE });
-        defer allocator.free(member_cfg);
-
-        var member_config = loader.loadFromFile(io, allocator, member_cfg) catch |err| {
-            if (err == error.FileNotFound) continue;
-            try color.printError(
-                ew,
-                use_color,
-                "workspace: failed to load {s}: {s}\n",
-                .{ member_cfg, @errorName(err) },
-            );
-            overall_success = false;
-            continue;
-        };
-        defer member_config.deinit();
-
-        // Inherit workspace shared tasks (v1.63.0)
-        if (root_config_opt) |*root_cfg| {
-            loader.inheritWorkspaceSharedTasks(allocator, &member_config, root_cfg) catch {};
-        }
-
-        // Skip members that don't define this task
-        if (member_config.tasks.get(task_name) == null) {
-            skip_count += 1;
-            continue;
-        }
-
-        ran_count += 1;
-
-        if (dry_run) {
-            try color.printBold(w, use_color, "\n── {s} (dry-run) ──\n", .{member_path});
-            var plan = try scheduler.planDryRun(
-                io,
-                allocator,
-                &member_config,
-                &[_][]const u8{task_name},
-                false,
-            );
-            defer plan.deinit();
-            for (plan.levels, 0..) |level, li| {
-                try w.print("  Level {d}: ", .{li});
-                for (level.tasks, 0..) |t, ti| {
-                    if (ti > 0) try w.writeAll(", ");
-                    try w.writeAll(t);
-                }
-                try w.writeAll("\n");
-            }
-            continue;
-        }
-
-        if (effective_json) {
-            if (json_emitted > 0) try w.writeAll(",");
-        } else {
-            try color.printBold(w, use_color, "\n── {s} ──\n", .{member_path});
-        }
-
-        const sched_cfg = scheduler.SchedulerConfig{
-            .max_jobs = max_jobs,
-            .inherit_stdio = true,
-            .dry_run = false,
-        };
-        try common.showSoFar(w, ew);
-        var result = scheduler.run(
-            io,
-            allocator,
-            &member_config,
-            &.{task_name},
-            sched_cfg,
-        ) catch |err| {
-            try color.printError(
-                ew,
-                use_color,
-                "workspace: {s}: failed: {s}\n",
-                .{ member_path, @errorName(err) },
-            );
-            overall_success = false;
-            if (effective_json) {
-                const JsonObj2 = sailor.fmt.JsonObject(*std.Io.Writer);
-                var obj = try JsonObj2.init(w);
-                try obj.addString("path", member_path);
-                try obj.addBool("success", false);
-                try obj.end();
-                json_emitted += 1;
-            }
-            continue;
-        };
-        defer result.deinit(allocator);
-
-        if (!result.total_success) overall_success = false;
-
-        if (effective_json) {
-            const JsonObj2 = sailor.fmt.JsonObject(*std.Io.Writer);
-            var obj = try JsonObj2.init(w);
-            try obj.addString("path", member_path);
-            try obj.addBool("success", result.total_success);
-            try obj.end();
-            json_emitted += 1;
-        } else {
-            if (result.total_success) {
-                if (use_color) try w.writeAll(color.Code.bright_green);
-                try w.print("  ✓ {s}\n", .{member_path});
-                if (use_color) try w.writeAll(color.Code.reset);
-            } else {
-                if (use_color) try ew.writeAll(color.Code.bright_red);
-                try ew.print("  ✗ {s}: task failed\n", .{member_path});
-                if (use_color) try ew.writeAll(color.Code.reset);
-            }
-        }
-    }
-
-    // Check if no member ran the task (consistent behavior for both text and JSON)
-    if (ran_count == 0 and !dry_run) {
-        if (effective_json) {
-            try w.print("],\"ran\":0,\"skipped\":{d},\"success\":false}}\n", .{skip_count});
-        } else {
-            try color.printError(
-                ew,
-                use_color,
-                "workspace: no members define task '{s}'\n",
-                .{task_name},
-            );
-        }
-        return 1;
-    }
-
-    if (effective_json) {
-        try w.print("],\"ran\":{d},\"skipped\":{d},\"success\":{s}}}\n",
-            .{ ran_count, skip_count, if (overall_success) "true" else "false" });
-    } else {
-        try w.print("\n", .{});
-        if (skip_count > 0) {
-            try color.printDim(w, use_color, "  ({d} member(s) skipped — task '{s}' not defined)\n",
-                .{ skip_count, task_name });
-        }
-        if (overall_success) {
-            try color.printSuccess(w, use_color, "All {d} member(s) succeeded\n", .{ran_count});
-        } else {
-            try color.printError(ew, use_color,
-                "workspace: one or more members failed\n", .{});
-            return 1;
-        }
-    }
-
-    return if (overall_success) 0 else 1;
+    return runInMembers(io, allocator, .{
+        .task = task_name,
+        .members = filtered_members,
+        .workspace = if (root_config_opt) |*config| config else null,
+        .max_jobs = max_jobs,
+        .is_dry = dry_run,
+        .as_json = json_output,
+        .use_color = use_color,
+    }, w, ew);
 }
 
-/// Run a task on a filtered list of workspace members
-/// Used by `zr affected` command with pre-computed affected projects
-pub fn cmdWorkspaceRunFiltered(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    task_name: []const u8,
-    filtered_members: []const []const u8,
-    profile_name: ?[]const u8,
-    dry_run: bool,
+/// A task to run in several members.
+pub const MembersRun = struct {
+    task: []const u8,
+    /// The folders of the members.
+    members: []const []const u8,
+    /// The settings above them, for the tasks that they share.
+    workspace: ?*const loader.Config,
     max_jobs: u32,
-    config_path: []const u8,
-    json_output: bool,
+    is_dry: bool,
+    as_json: bool,
+    use_color: bool,
+};
+
+const Outcome = struct { path: []const u8, success: bool };
+
+/// Runs a task in one member after the other. Those that do not have it are left out.
+pub fn runInMembers(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    options: MembersRun,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
-    _ = profile_name;
-
-    // Load workspace root config for shared task inheritance (v1.63.0)
-    var root_config_opt = try common.loadConfig(io, allocator, config_path, null, ew, use_color);
-    defer if (root_config_opt) |*cfg| cfg.deinit();
-
-    var overall_success: bool = true;
-    var ran_count: usize = 0;
-    var skip_count: usize = 0;
-    var json_emitted: usize = 0;
-
-    const effective_json = json_output and !dry_run;
-
-    if (effective_json) {
-        const JsonObj = sailor.fmt.JsonObject(*std.Io.Writer);
-        var root_obj = try JsonObj.init(w);
-        try root_obj.addString("task", task_name);
-        try root_obj.writer.writeAll(",\"members\":[");
-    }
-
-    for (filtered_members) |member_path| {
-        const member_cfg = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ member_path, common.CONFIG_FILE });
-        defer allocator.free(member_cfg);
-
-        var member_config = loader.loadFromFile(io, allocator, member_cfg) catch |err| {
-            if (err == error.FileNotFound) continue;
-            try color.printError(ew, use_color,
-                "workspace: failed to load {s}: {s}\n", .{ member_cfg, @errorName(err) });
-            overall_success = false;
+    var outcomes: std.ArrayList(Outcome) = .empty;
+    defer outcomes.deinit(gpa);
+    var skipped: usize = 0;
+    var success = true;
+    for (options.members) |folder| {
+        const outcome = runInMember(io, gpa, options, folder, w, ew) catch |err| switch (err) {
+            error.OutOfMemory, error.WriteFailed => |e| return e,
+            else => {
+                const failed = "workspace: {s}: failed: {s}\n";
+                try color.printError(ew, options.use_color, failed, .{ folder, @errorName(err) });
+                success = false;
+                continue;
+            },
+        };
+        const has_passed = outcome orelse {
+            skipped += 1;
             continue;
         };
-        defer member_config.deinit();
-
-        // Inherit workspace shared tasks (v1.63.0)
-        if (root_config_opt) |*root_cfg| {
-            loader.inheritWorkspaceSharedTasks(allocator, &member_config, root_cfg) catch {};
-        }
-
-        if (member_config.tasks.get(task_name) == null) {
-            skip_count += 1;
-            continue;
-        }
-
-        ran_count += 1;
-
-        if (dry_run) {
-            try color.printBold(w, use_color, "\n── {s} (dry-run) ──\n", .{member_path});
-            var plan = try scheduler.planDryRun(io, allocator, &member_config, &[_][]const u8{task_name}, false);
-            defer plan.deinit();
-            for (plan.levels, 0..) |level, li| {
-                try w.print("  Level {d}: ", .{li});
-                for (level.tasks, 0..) |t, ti| {
-                    if (ti > 0) try w.writeAll(", ");
-                    try w.writeAll(t);
-                }
-                try w.writeAll("\n");
-            }
-            continue;
-        }
-
-        if (effective_json) {
-            if (json_emitted > 0) try w.writeAll(",");
-        } else {
-            try color.printBold(w, use_color, "\n── {s} ──\n", .{member_path});
-        }
-
-        const sched_cfg = scheduler.SchedulerConfig{
-            .max_jobs = max_jobs,
-            .inherit_stdio = true,
-            .dry_run = false,
-        };
-        try common.showSoFar(w, ew);
-        var result = scheduler.run(
-            io,
-            allocator,
-            &member_config,
-            &.{task_name},
-            sched_cfg,
-        ) catch |err| {
-            try color.printError(ew, use_color, "workspace: {s}: failed: {s}\n", .{ member_path, @errorName(err) });
-            overall_success = false;
-            if (effective_json) {
-                const JsonObj2 = sailor.fmt.JsonObject(*std.Io.Writer);
-                var obj = try JsonObj2.init(w);
-                try obj.addString("path", member_path);
-                try obj.addBool("success", false);
-                try obj.end();
-                json_emitted += 1;
-            }
-            continue;
-        };
-        defer result.deinit(allocator);
-
-        if (!result.total_success) overall_success = false;
-
-        if (effective_json) {
-            const JsonObj2 = sailor.fmt.JsonObject(*std.Io.Writer);
-            var obj = try JsonObj2.init(w);
-            try obj.addString("path", member_path);
-            try obj.addBool("success", result.total_success);
-            try obj.end();
-            json_emitted += 1;
-        } else {
-            if (result.total_success) {
-                if (use_color) try w.writeAll(color.Code.bright_green);
-                try w.print("  ✓ {s}\n", .{member_path});
-                if (use_color) try w.writeAll(color.Code.reset);
-            } else {
-                if (use_color) try ew.writeAll(color.Code.bright_red);
-                try ew.print("  ✗ {s}: task failed\n", .{member_path});
-                if (use_color) try ew.writeAll(color.Code.reset);
-            }
-        }
+        try outcomes.append(gpa, .{ .path = folder, .success = has_passed });
+        success = success and has_passed;
     }
+    // Something has to run, or the name of the task is wrong.
+    if (outcomes.items.len == 0 and !options.is_dry) success = false;
 
-    if (ran_count == 0 and !dry_run) {
-        if (effective_json) {
-            try w.print("],\"ran\":0,\"skipped\":{d},\"success\":false}}\n", .{skip_count});
-        } else {
-            try color.printError(ew, use_color,
-                "workspace: no members define task '{s}'\n", .{task_name});
-        }
-        return 1;
-    }
-
-    if (effective_json) {
-        try w.print("],\"ran\":{d},\"skipped\":{d},\"success\":{s}}}\n",
-            .{ ran_count, skip_count, if (overall_success) "true" else "false" });
+    // A plan is always text.
+    if (options.as_json and !options.is_dry) {
+        try printOutcomes(options.task, outcomes.items, skipped, success, w);
+    } else if (outcomes.items.len == 0 and !options.is_dry) {
+        const nobody = "workspace: no members define task '{s}'\n";
+        try color.printError(ew, options.use_color, nobody, .{options.task});
     } else {
-        try w.print("\n", .{});
-        if (skip_count > 0) {
-            try color.printDim(w, use_color, "  ({d} member(s) skipped — task '{s}' not defined)\n",
-                .{ skip_count, task_name });
+        try w.writeByte('\n');
+        const left_out = "  ({d} member(s) skipped — task '{s}' not defined)\n";
+        if (skipped > 0) {
+            try color.printDim(w, options.use_color, left_out, .{ skipped, options.task });
         }
-        if (overall_success) {
-            try color.printSuccess(w, use_color, "All {d} member(s) succeeded\n", .{ran_count});
+        const all = "All {d} member(s) succeeded\n";
+        if (success) {
+            try color.printSuccess(w, options.use_color, all, .{outcomes.items.len});
         } else {
-            try color.printError(ew, use_color,
-                "workspace: one or more members failed\n", .{});
-            return 1;
+            try color.printError(ew, options.use_color, "workspace: one or more members failed\n", .{});
         }
     }
+    return if (success) 0 else 1;
+}
 
-    return if (overall_success) 0 else 1;
+/// Whether the task has passed in the member in `folder`. Null if the member does not have it.
+fn runInMember(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    options: MembersRun,
+    folder: []const u8,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !?bool {
+    const path = try std.fs.path.join(gpa, &.{ folder, common.CONFIG_FILE });
+    defer gpa.free(path);
+    var config = try loader.loadFromFile(io, gpa, path);
+    defer config.deinit();
+    if (options.workspace) |above| try loader.inheritWorkspaceSharedTasks(gpa, &config, above);
+    if (!config.tasks.contains(options.task)) return null;
+
+    if (options.is_dry) {
+        try color.printBold(w, options.use_color, "\n── {s} (dry-run) ──\n", .{folder});
+        var plan = try scheduler.planDryRun(io, gpa, &config, &.{options.task}, false);
+        defer plan.deinit();
+        for (plan.levels, 0..) |level, number| {
+            try w.print("  Level {d}: ", .{number});
+            for (level.tasks, 0..) |task, index| {
+                if (index > 0) try w.writeAll(", ");
+                try w.writeAll(task);
+            }
+            try w.writeByte('\n');
+        }
+        return true;
+    }
+
+    if (!options.as_json) try color.printBold(w, options.use_color, "\n── {s} ──\n", .{folder});
+    try common.showSoFar(w, ew);
+    var result = try scheduler.run(io, gpa, &config, &.{options.task}, .{
+        .max_jobs = options.max_jobs,
+        .inherit_stdio = true,
+        .project_root = folder,
+    });
+    defer result.deinit(gpa);
+    if (options.as_json) return result.total_success;
+    if (result.total_success) {
+        if (options.use_color) try w.writeAll(color.Code.bright_green);
+        try w.print("  ✓ {s}\n", .{folder});
+        if (options.use_color) try w.writeAll(color.Code.reset);
+    } else {
+        if (options.use_color) try ew.writeAll(color.Code.bright_red);
+        try ew.print("  ✗ {s}: task failed\n", .{folder});
+        if (options.use_color) try ew.writeAll(color.Code.reset);
+    }
+    return result.total_success;
+}
+
+fn printOutcomes(
+    task: []const u8,
+    members: []const Outcome,
+    skipped: usize,
+    success: bool,
+    w: *std.Io.Writer,
+) error{WriteFailed}!void {
+    const result = .{
+        .task = task,
+        .members = members,
+        .ran = members.len,
+        .skipped = skipped,
+        .success = success,
+    };
+    try w.print("{f}\n", .{std.json.fmt(result, .{})});
 }
 
 test "workspace: Workspace struct deinit is safe" {

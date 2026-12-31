@@ -36,10 +36,7 @@ pub fn loadFromFile(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !Confi
 
     var above: Reader = .{ .io = io, .gpa = gpa, .arena = arena.allocator() };
     defer above.deinit();
-    const is_member = for (own.sources.items) |source| {
-        if (source.file.workspace != null) break false;
-    } else true;
-    if (is_member) try above.readWorkspaceAbove(place);
+    if (!own.hasMembers()) try above.readWorkspaceAbove(place);
 
     var problem: parser.Diagnostics = undefined;
     const files = own.sources.items;
@@ -49,7 +46,11 @@ pub fn loadFromFile(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !Confi
 
     var tasks = config.tasks.valueIterator();
     while (tasks.next()) |task| task.env_explicit_count = task.env.len;
-    if (config.load_dotenv) try loadDotenvIntoConfig(io, gpa, &config);
+    if (config.load_dotenv) {
+        try loadDotenvIntoConfig(io, gpa, &config, std.fs.path.dirname(path) orelse ".");
+        // What a member does not say, its workspace can.
+        if (above.sources.items.len > 0) try loadDotenvIntoConfig(io, gpa, &config, above.folder);
+    }
     try applyVariableSubstitution(gpa, &config);
     try validateTaskAliases(gpa, &config);
     return config;
@@ -76,6 +77,8 @@ const Reader = struct {
     sources: std.ArrayList(*parser.Source) = .empty,
     /// The absolute paths of `sources`.
     places: std.StringHashMapUnmanaged(void) = .empty,
+    /// Where the workspace is, once `readWorkspaceAbove` has found one.
+    folder: []const u8 = "",
 
     /// A file that is being read, and the one that includes it.
     const Step = struct { place: []const u8, by: ?*const Step };
@@ -139,6 +142,16 @@ const Reader = struct {
         try self.read(target, place, std.fs.path.basename(include), by);
     }
 
+    /// Whether the files are those of a workspace. A member can have a `workspace` too, for what it
+    /// depends on.
+    fn hasMembers(self: *const Reader) bool {
+        for (self.sources.items) |source| {
+            const workspace = source.file.workspace orelse continue;
+            if (workspace.members.len > 0) return true;
+        }
+        return false;
+    }
+
     /// Reads the nearest zr.toml above the one at `place` that has a workspace. A file above that
     /// cannot be read is no error, because it need not have to do with the one at `place`.
     fn readWorkspaceAbove(self: *Reader, place: []const u8) error{OutOfMemory}!void {
@@ -152,10 +165,9 @@ const Reader = struct {
                 error.OutOfMemory => return error.OutOfMemory,
                 else => false,
             };
-            if (is_read) {
-                for (self.sources.items) |source| {
-                    if (source.file.workspace != null) return;
-                }
+            if (is_read and self.hasMembers()) {
+                self.folder = folder;
+                return;
             }
             self.deinit();
             self.sources.clearRetainingCapacity();
@@ -203,13 +215,18 @@ pub fn inheritWorkspaceSharedTasks(
     }
 }
 
-/// Load .env file from project root and merge into all task environments.
-/// Silently ignores if .env file doesn't exist.
-fn loadDotenvIntoConfig(io: std.Io, allocator: std.mem.Allocator, config: *Config) !void {
+/// Adds the variables in the `.env` of `folder`, if there is one, to those that a task has already.
+fn loadDotenvIntoConfig(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    config: *Config,
+    folder: []const u8,
+) !void {
     const dotenv_mod = @import("dotenv.zig");
 
-    // Try to read .env file (project root)
-    const dotenv_file = std.Io.Dir.cwd().openFile(io, ".env", .{}) catch |err| switch (err) {
+    const path = try std.fs.path.join(allocator, &.{ folder, ".env" });
+    defer allocator.free(path);
+    const dotenv_file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| switch (err) {
         error.FileNotFound => return,
         else => return err,
     };
