@@ -88,7 +88,7 @@ With Make, you need manual `.d` file tracking. With zr, just add `cache = true`.
 ### 2. **Workflows** — Multi-stage pipelines with approval gates
 
 ```toml
-[workflow.release]
+[workflows.release]
 stages = [
   { name = "quality", tasks = ["lint", "format"], fail_fast = true },
   { name = "test", tasks = ["test", "bench"], fail_fast = true },
@@ -102,11 +102,9 @@ Run with: `zr workflow release`
 ### 3. **Matrix Builds** — Test across multiple configurations
 
 ```toml
-[matrix.optimization]
-values = ["O0", "O1", "O2", "O3"]
-
 [tasks."build:matrix"]
 cmd = "gcc -${matrix.optimization} src/*.c -o myapp"
+matrix = { optimization = ["O0", "O1", "O2", "O3"] }
 ```
 
 Run with: `zr run build:matrix` (generates 4 tasks automatically)
@@ -140,8 +138,8 @@ Make requires external tools like `inotifywait`. zr has native filesystem watche
 | **Learning curve** | Steep (pattern rules, automatic variables) | Gentle (plain TOML) |
 | **Caching** | Manual `.d` files | `cache = true` |
 | **Watch mode** | External (`inotifywait`) | Built-in |
-| **Workflows** | Hack with `.PHONY` chains | First-class `[workflow]` |
-| **Matrix builds** | Write loops manually | `[matrix]` auto-expansion |
+| **Workflows** | Hack with `.PHONY` chains | `[workflows.NAME]` |
+| **Matrix builds** | Write loops manually | `matrix` in a task |
 | **Conditionals** | `ifeq`/`ifdef` (limited) | Full expression engine |
 | **Parallelism** | `-j` flag | Worker pool (automatic) |
 | **Portability** | GNU Make vs BSD Make | Single binary |
@@ -178,7 +176,9 @@ gcc -c src/main.c -o build/main.o
 gcc -c src/utils.c -o build/utils.o
 gcc build/main.o build/utils.o -o myapp
 """
+```
 
+```toml
 # Optimized (use shell globbing)
 [tasks.build]
 cmd = """
@@ -229,9 +229,9 @@ Run with: `zr workspace run build`
 ## Resources
 
 - [zr Configuration Guide](../../docs/guides/configuration.md)
-- [zr Workflow Documentation](../../docs/guides/workflows.md)
+- [Workflows](../../docs/guides/configuration.md#workflows)
 - [Make to zr Migration Script](../../docs/guides/migration.md)
-- [Expression Engine Reference](../../docs/guides/expressions.md)
+- [Expressions](../../docs/guides/configuration.md#expressions)
 
 ## Real-World Example
 

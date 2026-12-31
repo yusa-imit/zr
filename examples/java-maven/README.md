@@ -70,8 +70,7 @@ The auto-generated tasks can be enhanced with:
 ### Build Profiles
 
 ```toml
-[profile.production]
-[profile.production.env]
+[profiles.production.env]
 MAVEN_OPTS = "-Xmx2048m"
 
 [tasks.build]
@@ -94,7 +93,7 @@ deps = ["test"]  # Always run tests before packaging
 description = "Generate test coverage report"
 cmd = "./mvnw jacoco:report"
 deps = ["test"]
-outputs = ["target/site/jacoco/"]
+generates = ["target/site/jacoco/index.html"]
 ```
 
 ## Maven vs Gradle

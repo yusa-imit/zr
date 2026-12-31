@@ -88,10 +88,9 @@ zr workflow pre-commit
 [tasks.build]
 description = "Compile TypeScript to JavaScript"
 cmd = "npm run build"
-
-[tasks.build.cache]
-inputs = ["src/**/*.ts", "tsconfig.json"]
-outputs = ["dist/"]
+cache = true
+sources = ["src/**/*.ts", "tsconfig.json"]
+generates = ["dist/**"]
 ```
 
 With caching enabled, rebuilds only happen when source files change.
@@ -215,12 +214,11 @@ zr run dev  # Uses tsx watch for hot reload
 Enable caching for faster rebuilds:
 
 ```toml
-[cache]
-enabled = true
-
-[tasks.build.cache]
-inputs = ["src/**/*.ts", "tsconfig.json"]
-outputs = ["dist/"]
+[tasks.build]
+cmd = "npm run build"
+cache = true
+sources = ["src/**/*.ts", "tsconfig.json"]
+generates = ["dist/**"]
 ```
 
 zr tracks file changes and skips tasks when inputs haven't changed.

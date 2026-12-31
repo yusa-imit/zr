@@ -234,12 +234,11 @@ zr watch test
 Enable caching for faster rebuilds:
 
 ```toml
-[cache]
-enabled = true
-
-[tasks.build.cache]
-inputs = ["src/**/*.zig", "build.zig", "build.zig.zon"]
-outputs = ["zig-out/"]
+[tasks.build]
+cmd = "zig build"
+cache = true
+sources = ["src/**/*.zig", "build.zig", "build.zig.zon"]
+generates = ["zig-out/**"]
 ```
 
 zr skips rebuilds when source files haven't changed.

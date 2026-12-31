@@ -379,8 +379,8 @@ Common issues:
 
 - [GitHub Actions Documentation](https://docs.github.com/actions)
 - [zr Workflows Guide](../../docs/guides/configuration.md#workflows)
-- [zr Conditional Execution](../../docs/guides/configuration.md#conditional-execution)
-- [zr Caching](../../docs/guides/configuration.md#caching)
+- [zr Conditional Execution](../../docs/guides/configuration.md#when-it-runs)
+- [zr Caching](../../docs/guides/configuration.md#cache)
 
 ## Next Steps
 

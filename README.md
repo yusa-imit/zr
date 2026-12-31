@@ -56,8 +56,9 @@ tasks = ["upload"]
 
 `zr workflow release` runs the stages one after another.
 
-A task can also have `env`, `cwd`, `timeout`, `retry`, `condition`, `matrix`, `cache` and more. The
-[guide to the configuration](docs/guides/configuration.md) has all of them.
+A task can also have `env`, `cwd`, `timeout`, `retry`, `condition`, `matrix`, `cache` and more, see
+[all settings](docs/guides/configuration.md) and [all commands](docs/guides/commands.md).
+[zr in your shell](docs/guides/shell-setup.md) makes the tab key complete them.
 
 ## More than one repository
 

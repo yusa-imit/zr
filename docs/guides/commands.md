@@ -1,697 +1,609 @@
-# Commands Reference
+# Commands
 
-Complete reference for all `zr` CLI commands.
+`zr <command> --help` prints what stands here. The tests compare the two.
 
-## Table of Contents
+## For every command
 
-- [Core Commands](#core-commands)
-- [Workflow Commands](#workflow-commands)
-- [Workspace Commands](#workspace-commands)
-- [Cache Commands](#cache-commands)
-- [Interactive Commands](#interactive-commands)
-- [Repository Commands](#repository-commands)
-- [Publishing Commands](#publishing-commands)
-- [Development Commands](#development-commands)
-- [CI/CD Commands](#cicd-commands)
-- [Global Options](#global-options)
+These options can stand before the command or after it. A value can have a blank in front in place of the
+`=`.
 
----
+| Option | What it does |
+|---|---|
+| `--affected=<ref>` | Only members changed since this commit |
+| `--config=<path>` | Read the settings from this file |
+| `--context=<n>`, `-C` | Show n lines around these |
+| `--dry-run`, `-n` | Show what would run |
+| `--force` | Run tasks that are up to date too |
+| `--format=<text\|json>`, `-f` | Print text or JSON |
+| `--grep=<regex>` | Show only lines with this |
+| `--grep-v=<regex>` | Show only lines without this |
+| `--help`, `-h` | Show the help |
+| `--highlight=<regex>` | Mark this in the output |
+| `--jobs=<n>`, `-j` | Run at most n tasks at once |
+| `--no-color` | Print no colors |
+| `--profile=<name>`, `-p` | Use the settings of a profile |
+| `--quiet`, `-q` | Print only errors |
+| `--show-env` | Show the variables of each task |
+| `--show-outputs` | Show the outputs that tasks share |
+| `--silent`, `-s` | Show only the output of failures |
+| `--verbose`, `-v` | Print more |
 
-## Core Commands
+The variable `ZR_PROFILE` stands for `--profile`. A command that cannot show what it would do refuses
+`--dry-run`.
 
-### `run`
+## zr affected
 
-Run a task and its dependencies.
+```text
+Usage: zr affected <task> [options]
+       zr affected --list [options]
 
-```bash
-zr run [task]
+Runs a task in the workspace members that have changed.
+
+Options:
+  --base <ref>              Compare with this commit or branch (default: HEAD)
+  --include-dependents      Also the members that depend on a changed one
+  --include-dependencies    Also the members that a changed one depends on
+  --exclude-self            Not the changed ones themselves
+  --list                    Only list the members
+  -h, --help                Show this help
+
+Examples:
+  zr affected test --base origin/main
+  zr affected lint --include-dependents
+  zr affected --list --base main
 ```
 
-**Examples:**
-```bash
-zr run build  # run specific task
-zr run test build lint  # run multiple tasks
-zr run --dry-run deploy  # show execution plan without running
-zr run --profile prod build  # use a profile
+## zr alias
+
+```text
+Usage: zr alias <subcommand>
+
+Short names for commands of zr.
+
+Subcommands:
+  list, ls                     List all aliases
+  show, get <name>             Show one
+  add, set <name> <command>    Make one or change it
+  remove, rm <name>            Remove one
+
+Put the command in quotes. With `&&` it can be several, and `zr` in front of them is not
+needed. What stands after an alias goes to the last command.
+
+Aliases can also stand in the table `alias` of ~/.zrconfig. They come first.
+
+Examples:
+  zr alias add dev "run build && run test --only"
+  zr alias add prod "run build --profile=production"
+  zr dev
 ```
 
-**Options:**
-- `--dry-run, -n` — Show what would run without executing
-- `--profile, -p <name>` — Use a named profile
-- `--jobs, -j <N>` — Max parallel tasks
-- `--grep <pattern>` — Filter output to lines matching pattern (pipe-separated alternatives)
-- `--grep-v <pattern>` — Filter output to exclude lines matching pattern (inverted match)
-- `--highlight <pattern>` — Highlight pattern in output (shows all lines with highlighting)
-- `-C, --context <N>` — Show N lines of context before/after grep matches (default: 0)
+## zr cache
 
-**Output Filtering** (v1.70.0+):
+```text
+Usage: zr cache clear [task]... [options]
+       zr cache status
 
-Real-time filtering and pattern matching for task output streams enables quick debugging and log analysis without post-processing.
+What is kept of the tasks with `cache = true`.
 
-**Basic Grep:**
-```bash
-# Show only lines containing "error" or "warning"
-zr run build --grep="error|warning"
+  clear     Delete the results of these tasks, or of all
+  status    Show how many results there are
 
-# Hide verbose debug output
-zr run test --grep-v="DEBUG"
+Options of clear:
+  --workspace          The results of all workspace members
+  --member <path>      The results of one workspace member
 
-# Combine filters (grep AND grep-v)
-zr run deploy --grep="status" --grep-v="verbose"
+  -h, --help           Show this help
 ```
 
-**Highlight Mode:**
-```bash
-# Show all output with pattern highlighted in bold yellow
-zr run build --highlight="TODO|FIXME"
+## zr cd
 
-# Highlight errors while showing all output
-zr run test --highlight="FAILED|ERROR"
+```text
+Usage: zr cd <member>
+
+Prints the path of a workspace member. A program cannot change the folder of its shell, so
+let the shell do it.
+
+Options:
+  -h, --help    Show this help
+
+Examples:
+  cd "$(zr cd frontend)"
 ```
 
-**Context Lines:**
-```bash
-# Show 3 lines before/after each error
-zr run build --grep="ERROR" -C 3
+## zr clean
 
-# Debug crashes with surrounding context
-zr run test --grep="SIGSEGV" -C 5
+```text
+Usage: zr clean [options]
+
+Deletes what zr has written down.
+
+Options:
+  --cache          The results of tasks with `cache = true`
+  --history        What has run in this project, and what failed last
+  --synthetic      The workspace that `zr workspace sync` has made
+  --toolchains     The toolchains that a version up to 1.114.0 has installed
+  --plugins        The plugins that a version up to 1.114.0 has installed
+  -a, --all        All of these
+  -n, --dry-run    Show what would be deleted, and delete nothing
+  -h, --help       Show this help
+
+Examples:
+  zr clean --all --dry-run
+  zr clean --cache --history
 ```
 
-**Pattern Syntax:**
-- **Substring matching**: Uses literal substring matching (not regex)
-- **Pipe alternatives**: `error|warning|fatal` matches any of the alternatives (OR logic)
-- **Case-sensitive**: Matching is case-sensitive by default
-- **Multi-line output**: Context buffer handles multi-line output correctly
+## zr completion
 
-**Filter Application:**
-- Filters apply to **stdout only** (stderr is not filtered, always displayed)
-- Colors from task output are **preserved** (ANSI color codes pass through)
-- Filters work with **parallel tasks** (each task's output filtered independently)
-- Compatible with **all output modes** (buffer, stream, live)
+```text
+Usage: zr completion <bash|zsh|fish|powershell> [options]
 
-**Combined Usage:**
-```bash
-# Find compilation errors with context
-zr run build --grep="error:" -C 2
+Prints the script with which a shell completes the commands of zr.
 
-# Filter CI logs for failures, excluding known warnings
-zr run ci --grep="FAIL" --grep-v="known issue"
+Options:
+  --install     Put it into the settings of bash, zsh or fish
+  -h, --help    Show this help
 
-# Debug with highlighted patterns and context
-zr run test --highlight="assertion failed" -C 3
-
-# Monitor deployment status with filtered output
-zr run deploy --grep="deploying|deployed|failed"
+Examples:
+  zr completion bash >> ~/.bashrc
+  zr completion zsh --install
 ```
 
-**Performance Notes:**
-- Filtering adds **minimal overhead** (<1ms per line)
-- Context buffer uses **FIFO queue** (memory usage: O(context_lines))
-- Large outputs (>1MB) stream efficiently without full buffering
+## zr env
 
----
+```text
+Usage: zr env [options]
+       zr env --export [bash|zsh|fish]
+       zr env --functions [bash|zsh|fish]
 
-### `list`
+Shows the environment that a task gets.
 
-List available tasks, profiles, or workspace members with optional filtering.
+Options:
+  --task <name>      With the variables of this task
+  --layers           Show where each variable comes from, with --task
+  --resolve <var>    Show the value of one variable
+  --export           Print commands for a shell, which sets the variables with them
+  --functions        Print a function zr_<task> for each task
+  -h, --help         Show this help
 
-```bash
-zr list [pattern] [OPTIONS]
+Without the name of a shell it takes the one of $SHELL.
+
+Examples:
+  zr env --task test --resolve NODE_ENV
+  eval "$(zr env --task build --export)"
+  eval "$(zr env --functions)"
 ```
 
-**Examples:**
-```bash
-zr list  # all tasks and workflows
-zr list test  # tasks matching "test"
-zr list --tree  # show dependency tree
-zr list --tags ci  # filter by tags (requires ALL tags)
-zr list --tags ci,build  # tasks with BOTH ci AND build tags
-zr list --exclude-tags slow  # hide tasks with "slow" tag
-zr list --search="docker build"  # full-text search (name/description/command)
-zr list --frequent=10  # top 10 most executed tasks
-zr list --slow=30000  # tasks averaging >30s execution time
-zr list --profiles  # list all profile names (v1.23.0+)
-zr list --members  # list all workspace members (v1.23.0+)
+## zr explain
+
+```text
+Usage: zr explain <task>... [options]
+
+Shows what would run for these tasks, with all dependencies, in the order of the runs.
+
+Options:
+  --tree        Show the dependencies as a tree
+  --json        Print JSON
+  -h, --help    Show this help
 ```
 
-**Options:**
-- `--tree` — Show tasks as a dependency tree
-- `--tags <tags>` — Filter by comma-separated tags (AND logic: tasks must have ALL specified tags)
-- `--exclude-tags <tags>` — Hide tasks with ANY of these tags (v1.64.0+)
-- `--search <text>` — Full-text search across task names, descriptions, and commands (v1.64.0+)
-- `--frequent[=N]` — Show top N most frequently executed tasks from history (default: 10) (v1.64.0+)
-- `--slow[=THRESHOLD]` — Show tasks exceeding average execution time in milliseconds (default: 30000) (v1.64.0+)
-- `--profiles` — List only profile names (useful for shell completion)
-- `--members` — List only workspace member paths (useful for shell completion)
-- `--fuzzy` — Use fuzzy matching with Levenshtein distance
-- `--group-by-tags` — Group output by task tags
-- `--recent[=N]` — Show N most recently executed tasks (default: 10)
+## zr export
 
-**Enhanced Task Discovery** (v1.64.0+):
+```text
+Usage: zr export [options]
 
-The `--tags` filter uses AND logic, requiring tasks to have ALL specified tags:
-```bash
-# Find tasks that are BOTH ci AND integration tests
-zr list --tags=ci,integration
+Prints the environment as commands for a shell.
 
-# Exclude slow or flaky tests
-zr list --tags=ci --exclude-tags=slow,flaky
+Options:
+  --task <name>     With the variables of this task
+  --shell <name>    bash (default), zsh, fish or powershell
+  -h, --help        Show this help
+
+Examples:
+  zr export --task build > env.sh
+  zr export --shell powershell > env.ps1
 ```
 
-Full-text search includes task names, descriptions, AND command text:
-```bash
-# Find all tasks that use docker (searches commands too)
-zr list --search=docker
+## zr graph
 
-# Find database-related tasks
-zr list --search=postgres
+```text
+Usage: zr graph [options]
+
+Shows how the tasks depend on each other, or the members of a workspace.
+
+Without options it shows the tasks that can run at the same time, level by level.
+
+Options:
+  --ascii              Show a tree of the tasks
+  --type=<type>        workspace, which is the default if there is one, or tasks
+  --format=<format>    ascii (default), dot, json, mermaid (tasks) or html (workspace)
+  --json               Short for --format=json
+  -h, --help           Show this help
+
+For the members of a workspace:
+  --affected <ref>     Mark those that have changed since this commit or branch
+
+For tasks:
+  --group=<name>       Only this group, as `build.debug` is in `build`
+  --from=<task>        Only this task and those that depend on it
+  --to=<task>          Only this task and its dependencies
+  --depth=<n>          Go only n steps away with --from and --to
+  --cycles-only        Only look for tasks that depend on themselves
+
+Examples:
+  zr graph --format=html > graph.html
+  zr graph --type=tasks --to=deploy --format=mermaid
 ```
 
-Discover frequently used or slow tasks from execution history:
-```bash
-# Show your top 5 most-run tasks
-zr list --frequent=5
+## zr help
 
-# Find tasks that take longer than 1 minute on average
-zr list --slow=60000
+```text
+Usage: zr help <task>
+
+Shows what a task does, with its parameters and examples.
 ```
 
-**Combined Filters:**
-All filters can be combined for powerful queries:
-```bash
-# Find frequently-used ci tasks, excluding slow ones
-zr list --frequent=20 --tags=ci --exclude-tags=slow
+## zr history
 
-# Find tasks using "docker" that aren't deployment tasks
-zr list --search=docker --exclude-tags=deploy
+```text
+Usage: zr history [stats|clear] [options]
+
+Shows what has run in this project.
+
+  stats          Show how often each task has run, and how long it took
+  clear          Delete the history
+
+Options:
+  --limit=<n>    Show the last n runs (default: 20)
+  --tag=<tag>    Show only runs with this tag, see `zr run --add-tag`
+  --json         Print JSON
+  -h, --help     Show this help
 ```
 
----
+## zr init
 
-### `show`
+```text
+Usage: zr init [options]
 
-Display detailed information about a task.
+Makes a zr.toml in this folder.
 
-```bash
-zr show <task>
+Options:
+  --detect         Make tasks that fit the languages in the folder
+  --from-npm       Take over the scripts of package.json
+  --from-make      Take over the targets of a Makefile
+  --from-just      Take over the recipes of a justfile
+  --from-task      Take over the tasks of a Taskfile.yml
+  -n, --dry-run    Show what would be in the file, and make none
+  -h, --help       Show this help
 ```
 
-**Example:**
-```bash
-zr show build
-# Output:
-# Task: build
-# Description: Build the application
-# Command: npm run build
-# Dependencies: install
-# Tags: ci, build
-# Timeout: 300000ms
-# Cache: enabled
+## zr list
+
+```text
+Usage: zr list [pattern] [options]
+
+Lists the tasks and workflows of the project.
+
+Which ones:
+  --fuzzy                 Names that are like the pattern
+  --search=<text>         With this text in the name, the description or the command
+  --tags=<tags>           With all of these tags, which have commas between them
+  --exclude-tags=<tags>   Without any of these tags
+  --group=<name>          In this group, as `build.debug` is in `build`
+  --recent[=<n>]          The n that ran last (default: 10)
+  --frequent[=<n>]        The n that ran most often (default: 10)
+  --slow[=<ms>]           Those that take longer than this (default: 30000)
+  -a, --all               Internal ones too
+
+What is shown:
+  --sort=<key>            By name (default), freq, time, recent or priority
+  --tree                  The dependencies as a tree
+  --group-by-tags         The tasks under each tag
+  --status                Whether a task is up to date
+  --show-cache            Whether there is a result in the cache
+  --show-env              The variables of each task
+  --source                The included file that a task comes from
+  --last-run-tags         The tags of the last run
+  -v, --verbose           Examples, parameters and dependencies
+  --json                  Print JSON
+
+Instead of tasks:
+  --profiles              The names of the profiles
+  --members               The folders of the workspace members
+  -h, --help              Show this help
 ```
 
----
+## zr man
 
-### `graph`
+```text
+Usage: zr man <task>
 
-Visualize task dependency graph.
-
-```bash
-zr graph [OPTIONS]
+Prints a man page for a task, with its parameters and examples.
 ```
 
-**Examples:**
-```bash
-zr graph  # DOT format
-zr graph --ascii  # ASCII art tree
-zr graph --format json  # JSON output
-zr graph --format html > graph.html  # HTML visualization
+## zr repo
+
+```text
+Usage: zr repo <command> [options]
+
+Several repositories, which a zr-repos.toml names.
+
+  sync      Clone those that are missing, and pull the others
+  status    Show the state of all of them
+  graph     Show how they depend on each other
+  run       Run a task in all of them
+
+`zr repo <command> --help` tells more about one.
 ```
 
-**Options:**
-- `--ascii` — ASCII tree view
-- `--format <fmt>` — Output format: `dot`, `ascii`, `mermaid`, `json`, `html`
+### zr repo graph
 
----
+```text
+Usage: zr repo graph [options]
 
-### `history`
+Shows how the repositories depend on each other.
 
-Show recent task execution history.
-
-```bash
-zr history [OPTIONS]
+Options:
+  -f, --format <name>    ascii (default), dot or json
+  --tags <tags>          Only those with one of these tags, which have commas between them
+  -c, --config <path>    The file with the repositories (default: zr-repos.toml)
+  -h, --help             Show this help
 ```
 
-**Examples:**
-```bash
-zr history
-zr history --status failed  # only failed runs
-zr history --since 1d  # last 24 hours
-zr history --task build  # specific task
+### zr repo run
+
+```text
+Usage: zr repo run <task> [options]
+
+Runs a task in the repositories, in the order of their dependencies.
+
+Options:
+  --affected [<ref>]     Only those that have changed since this commit or branch
+  --repos <names>        Only these, which have commas between them
+  --tags <tags>          Only those with one of these tags
+  -j, --jobs <n>         Run at most n tasks at once
+  -n, --dry-run          Show what would run, and run nothing
+  -c, --config <path>    The file with the repositories (default: zr-repos.toml)
+  -h, --help             Show this help
 ```
 
-**Options:**
-- `--status <status>` — Filter by status: `success`, `failed`, `running`
-- `--since <duration>` — Time filter: `1h`, `1d`, `1w`
-- `--task <name>` — Filter by task name
+### zr repo status
 
----
+```text
+Usage: zr repo status [options]
 
-### `init`
+Shows the branch and the changes of every repository.
 
-Initialize a new `zr.toml` configuration.
-
-```bash
-zr init [OPTIONS]
+Options:
+  -c, --config <path>    The file with the repositories (default: zr-repos.toml)
+  -h, --help             Show this help
 ```
 
-**Examples:**
-```bash
-zr init  # create basic template
-zr init --detect  # auto-detect from package.json, Makefile, etc.
-zr init --from-make  # convert from Makefile (Phase 13B)
-zr init --from-just  # convert from Justfile (Phase 13B)
-zr init --from-task  # convert from Taskfile.yml (Phase 13B)
+### zr repo sync
+
+```text
+Usage: zr repo sync [options]
+
+Clones the repositories that are missing, and pulls the others.
+
+Options:
+  --clone-missing        Leave those alone that are there
+  --no-pull              Pull nothing
+  -c, --config <path>    The file with the repositories (default: zr-repos.toml)
+  -h, --help             Show this help
 ```
 
-**Options:**
-- `--detect` — Auto-detect project language and extract tasks
-- `--from-make` — Convert from Makefile (Phase 13B)
-- `--from-just` — Convert from Justfile (Phase 13B)
-- `--from-task` — Convert from Taskfile.yml (Phase 13B)
+## zr run
 
----
+```text
+Usage: zr run <task> [parameter]... [options]
+       zr run --tag=<tag> [options]
 
-### `validate`
+Runs a task and all that it depends on, side by side where it can.
 
-Validate `zr.toml` configuration.
+Instead of one task it can be several with commas between them, `build,lint`, or a pattern,
+`test-*`. Parameters are `name=value`, or values in the order in which the task has them.
 
-```bash
-zr validate
+Which tasks:
+  --tag=<tag>             Those with this tag. With several, those that have all of them
+  --exclude-tag=<tag>     Without this tag
+  --dir=<path>            Those that run in this folder or below
+  --skip=<task>           All but this one. It can be several, with commas between them
+  --only                  Without the tasks that it depends on
+  --retry-failed          Those that failed in the last run
+
+What they get:
+  --param <name>=<value>  A parameter
+  --input <name>=<value>  The answer to a question of `input_prompt`
+  --env <NAME>=<value>    A variable. It comes before those in zr.toml
+  --env-file <path>       Variables from a file
+  -- <word>...            The rest of the line, in the variable ZR_ARGS
+  --yes                   Yes to every question of `confirm`
+  --non-interactive       Ask nothing: take the defaults, and leave out what needs a yes
+
+How they run:
+  -n, --dry-run           Show what would run, and run nothing
+  --explain               Show the plan, and run nothing
+  -j, --jobs=<n>          At most n at once (default: as many as there are processors)
+  -p, --profile=<name>    With the settings of a profile
+  --force                 Also what is up to date
+  --fail-fast             Stop as soon as one of several fails
+
+What is shown:
+  --output-on-failure     The output of a task only if it fails
+  --summary               A table of all tasks at the end
+  --show-env              The variables of each task
+  --show-outputs          What tasks with `share_output` hand on
+  --json                  The result as JSON
+  --junit <path>          The result as JUnit XML, in this file
+  --notify                A notification of the system for each task
+  --add-tag=<tag>         A tag for this run, see `zr history --tag`
+  -h, --help              Show this help, or with a task its parameters
+
+Examples:
+  zr run deploy env=production
+  zr run build,test,lint --fail-fast
+  zr run test --only -- --verbose
 ```
 
-Checks for:
-- TOML syntax errors
-- Missing dependencies
-- Circular dependencies
-- Invalid expressions
-- Schema violations
+## zr shell-hook
 
-**Example:**
-```bash
-zr validate
-# ✓ Configuration is valid
-# ✓ 15 tasks defined
-# ✓ No circular dependencies
-# ✓ All dependencies resolved
+```text
+Usage: zr shell-hook <bash|zsh|fish>
+
+Prints the code that loads the environment of a project when the shell enters its folder.
+
+Options:
+  -h, --help    Show this help
+
+Examples:
+  eval "$(zr shell-hook bash)"
 ```
 
----
+## zr show
 
-### `clean`
+```text
+Usage: zr show <task> [options]
 
-Clean zr data (cache, history, toolchains, plugins).
+Shows all settings of a task, or what it has written into its `output_file`.
 
-```bash
-zr clean [OPTIONS]
+Options:
+  --output           Show what the task has written
+  -h, --help         Show this help
+
+Options for --output:
+  --search <text>    Only lines with this text, and mark it
+  --filter <text>    Only lines with this text
+  --head <n>         Only the first n lines
+  --tail <n>         Only the last n lines
+  --follow           Go on while the file grows
+  --no-pager         Print a long text at once
 ```
 
-**Examples:**
-```bash
-zr clean  # interactive selection
-zr clean --cache  # clear cache only
-zr clean --history  # clear history only
-zr clean --toolchains  # remove installed toolchains
-zr clean --plugins  # remove installed plugins
-zr clean --all  # remove everything
+## zr status
+
+```text
+Usage: zr status [options]
+
+Shows the file with the settings, the number of tasks, and what failed in the last run.
+
+Options:
+  --json             Print JSON
+  --config <path>    The file with the settings (default: zr.toml)
+  -h, --help         Show this help
 ```
 
-**Options:**
-- `--cache` — Clear task cache
-- `--history` — Clear execution history
-- `--toolchains` — Remove toolchains
-- `--all` — Remove all data
+## zr tags
 
----
+```text
+Usage: zr tags [tag] [options]
 
-## Workflow Commands
+Lists all tags, or the tasks with one tag.
 
-### `workflow`
+Options:
+  --sort=<key>    name (default), or count, which puts the most used tag first
+  --json          Print JSON
+  -h, --help      Show this help
 
-Run a workflow by name.
-
-```bash
-zr workflow <name>
+Examples:
+  zr tags
+  zr tags ci
+  zr tags --sort=count
 ```
 
-**Example:**
-```bash
-zr workflow ci
-# Runs all stages in the 'ci' workflow sequentially
+## zr upgrade
+
+```text
+Usage: zr upgrade [options]
+
+Replaces zr by its latest version, after a question.
+
+Options:
+  --check            Only say whether there is a newer version
+  --version <ver>    Take this version, as in 1.114.0
+  --prerelease       Also look at versions that are not final
+  -h, --help         Show this help
 ```
 
----
+## zr validate
 
-### `watch`
+```text
+Usage: zr validate [options]
 
-Watch files and auto-run task on changes.
+Checks the settings, and says what is wrong with them.
 
-```bash
-zr watch <task> [paths...]
+Options:
+  --strict           Count warnings as errors
+  --schema           Show all sections and settings that there are
+  --show-includes    Show the files that the settings include
+  --config <path>    The file with the settings (default: zr.toml)
+  -h, --help         Show this help
 ```
 
-**Examples:**
-```bash
-zr watch build  # watch all files
-zr watch test src/ tests/  # watch specific paths
-zr watch build "**/*.ts"  # watch TypeScript files
+## zr version
+
+```text
+zr v1.114.0
 ```
 
-Uses native filesystem watchers (inotify/kqueue/ReadDirectoryChangesW).
+## zr watch
 
----
+```text
+Usage: zr watch <task> [path]... [options]
 
-## Workspace Commands
+Runs a task, and again each time a file changes.
 
-### `workspace list`
+  path                   What to watch (default: the folder of the project)
 
-List all workspace member directories.
+Options:
+  -j, --jobs <n>         Run at most n tasks at once
+  -p, --profile <name>   Use a profile
+  -h, --help             Show this help
 
-```bash
-zr workspace list
+Examples:
+  zr watch build
+  zr watch test src tests
 ```
 
-**Example:**
-```bash
-zr workspace list
-# packages/core
-# packages/utils
-# apps/frontend
-# apps/backend
+## zr which
+
+```text
+Usage: zr which <task>
+
+Shows which file defines a task, and what is in it.
+
+Options:
+  --config <path>    The file with the settings (default: zr.toml)
+  -h, --help         Show this help
 ```
 
----
+## zr workflow
 
-### `workspace run`
+```text
+Usage: zr workflow <name> [options]
+       zr w/<name>
 
-Run a task across all workspace members.
+Runs a workflow of the settings.
 
-```bash
-zr workspace run <task>
+Options:
+  --matrix-show          Show the combinations of the matrix, and run nothing
+  -n, --dry-run          Show what would run, and run nothing
+  -j, --jobs <n>         Run at most n tasks at once
+  -p, --profile <name>   Use a profile
+  -h, --help             Show this help
 ```
 
-**Example:**
-```bash
-zr workspace run test
-# Runs 'test' task in each workspace member in parallel
+## zr workspace
+
+```text
+Usage: zr workspace list
+       zr workspace run <task>
+       zr workspace sync [path]
+
+Several projects in one folder, which are the members of a workspace.
+
+  list    Show the folders of the members
+  run     Run a task in every member that has it
+  sync    Get the repositories of a zr-repos.toml, and make a workspace of them
+
+`zr --affected <ref> workspace run <task>` leaves out the members that have not changed.
 ```
-
----
-
-### `workspace sync`
-
-Build synthetic workspace from multi-repo configuration.
-
-```bash
-zr workspace sync
-```
-
-Syncs repositories defined in `zr-repos.toml` and creates a synthetic workspace.
-
----
-
-### `affected`
-
-Run task on affected workspace members only.
-
-```bash
-zr affected <task> [--affected <ref>]
-```
-
-**Examples:**
-```bash
-zr affected test --affected origin/main
-zr affected build --affected HEAD~1
-zr run test --affected origin/main  # also works with run command
-```
-
-Uses git-based change detection to identify affected workspace members.
-
----
-
-## Cache Commands
-
-### `cache status`
-
-Show cache statistics.
-
-```bash
-zr cache status
-```
-
-**Example:**
-```bash
-zr cache status
-# Cache directory: ~/.zr/cache
-# Total size: 1.2 GB
-# Entries: 342
-# Hit rate: 78%
-```
-
----
-
-### `cache clear`
-
-Clear all cached task results.
-
-```bash
-zr cache clear
-```
-
-**Options:**
-- `--workspace` - Clear cache for all workspace members
-- `--member <path>` - Clear cache for a specific workspace member
-
-**Examples:**
-
-```bash
-# Clear cache for the current project
-zr cache clear
-
-# Clear cache for all workspace members
-zr cache clear --workspace
-
-# Clear cache for a specific workspace member
-zr cache clear --member packages/api
-```
-
----
-
-## Repository Commands
-
-For multi-repository projects (defined in `zr-repos.toml`).
-
-### `repo sync`
-
-Sync all repositories.
-
-```bash
-zr repo sync
-```
-
----
-
-### `repo status`
-
-Show git status of all repositories.
-
-```bash
-zr repo status
-```
-
-**Example output:**
-```
-packages/core: clean (main)
-packages/utils: 2 modified files (develop)
-apps/frontend: clean (main)
-```
-
----
-
-## Development Commands
-
-### `env`
-
-Display environment variables for tasks.
-
-```bash
-zr env [OPTIONS]
-```
-
-**Examples:**
-```bash
-zr env  # all env vars
-zr env --task build  # env for specific task
-```
-
----
-
-### `export`
-
-Export env vars in shell-sourceable format.
-
-```bash
-zr export [OPTIONS]
-```
-
-**Example:**
-```bash
-eval "$(zr export)"
-# or
-source <(zr export)
-```
-
----
-
-### `completion`
-
-Print shell completion script with context-aware suggestions.
-
-```bash
-zr completion <shell>
-```
-
-**Examples:**
-```bash
-zr completion bash > /etc/bash_completion.d/zr
-zr completion zsh > ~/.zsh/completions/_zr
-zr completion fish > ~/.config/fish/completions/zr.fish
-```
-
-Supported shells: `bash`, `zsh`, `fish`.
-
-**Completion Features (v1.23.0+):**
-- **Dynamic task names**: Completes task names from `zr.toml` when typing `zr run <TAB>`
-- **Workflow names**: Completes workflow names for `zr workflow <TAB>`
-- **Profile names**: Completes profile names for `--profile <TAB>` or `-p <TAB>`
-- **Workspace members**: Completes member paths for workspace commands
-- **Flag values**: Context-aware completion for `--format`, `--config`, and other flags
-- **Subcommands**: Intelligent completion for multi-level commands like `zr workspace run <TAB>`
-
----
-
-### `upgrade`
-
-Upgrade zr to the latest version.
-
-```bash
-zr upgrade [OPTIONS]
-```
-
-**Examples:**
-```bash
-zr upgrade  # latest stable
-zr upgrade --check  # check for updates without installing
-```
-
-**Options:**
-- `--check` — Check for updates only
-
----
-
-### `alias`
-
-Manage command aliases.
-
-```bash
-zr alias <subcommand>
-```
-
-**Subcommands:**
-- `add <name> <expansion>` — Add an alias
-- `list` — List all aliases
-- `remove <name>` — Remove an alias
-- `show <name>` — Show alias expansion
-
-**Examples:**
-```bash
-zr alias add ci "run build test lint"
-zr alias list
-zr alias show ci
-zr alias remove ci
-```
-
----
-
-## CI/CD Commands
-
-## Global Options
-
-These options work with all commands:
-
-| Option | Short | Description |
-|--------|-------|-------------|
-| `--help` | `-h` | Show help message |
-| `--version` | | Show version information |
-| `--profile <name>` | `-p` | Activate a named profile |
-| `--dry-run` | `-n` | Show what a command would do. A command without a preview refuses the flag |
-| `--jobs <N>` | `-j` | Max parallel tasks (default: CPU count) |
-| `--no-color` | | Disable color output |
-| `--quiet` | `-q` | Suppress non-error output |
-| `--verbose` | `-v` | Verbose output |
-| `--config <path>` | | Config file path (default: `zr.toml`) |
-| `--format <fmt>` | `-f` | Output format: `text` or `json` |
-| `--affected <ref>` | | Run only affected members (e.g., `origin/main`) |
-
----
-
-## Examples
-
-### Run Multiple Tasks
-
-```bash
-zr run build test lint
-# Runs all three tasks in parallel after resolving dependencies
-```
-
-### Profile-Specific Build
-
-```bash
-zr run --profile prod build
-# Uses production profile settings
-```
-
-### Dry Run
-
-```bash
-zr run --dry-run deploy
-# Shows execution plan without running
-```
-
-### Workspace Build
-
-```bash
-zr workspace run build
-# Builds all workspace members in parallel
-```
-
-### Affected Testing
-
-```bash
-zr affected test --affected origin/main
-# Tests only workspace members changed since origin/main
-```
-
-### Watch and Rebuild
-
-```bash
-zr watch build src/ include/
-# Watches src/ and include/ directories, rebuilds on changes
-```
-
----
-
-## See Also
-
-- [Configuration Reference](configuration.md) — `zr.toml` schema
-- [Getting Started](getting-started.md) — quick start guide

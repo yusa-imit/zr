@@ -70,6 +70,9 @@ has all that is gone.
   way reads an empty stdin instead of getting an invalid descriptor.
 - The MCP server collects command output in memory. It no longer creates `.zig-cache/tmp`
   directories in the project.
+- The guides are written anew: settings, commands, coming from another tool, and zr in the shell. Of the 388
+  examples of settings in the old ones, zr could not read 169. The tests read every example, command, option
+  and link in the documents now.
 - `zr <command> --help` has the same form for every command. `zr help` without a task is `zr --help`.
 - `--focus` of `zr graph` is gone. It never did anything.
 
