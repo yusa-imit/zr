@@ -6,7 +6,7 @@ const common = @import("common.zig");
 const cache = @import("../exec/cache.zig");
 const env_cmd = @import("env.zig");
 const graph_ascii = @import("../graph/ascii.zig");
-const history_stats = @import("../history/stats.zig");
+const Times = @import("../history/stats.zig").Times;
 const history_store = @import("../history/store.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const options = @import("options.zig");
@@ -127,20 +127,19 @@ pub fn run(
     if (given.has("members")) return list.writeMembers();
     if (given.has("tree") and !as_json) return list.writeTree(ew);
 
-    const store = try history_store.Store.init(list.arena, history_store.PATH);
-    const records = store.loadLast(io, list.arena, records_max) catch |err| switch (err) {
+    const records = history_store.readLast(io, list.arena, records_max) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         // One can list tasks without it
-        else => std.ArrayList(Record).empty,
+        else => &.{},
     };
-    const names = try list.choose(records.items);
-    if (as_json) return list.writeJson(names, records.items);
+    const names = try list.choose(records);
+    if (as_json) return list.writeJson(names, records);
     if (given.has("group-by-tags")) {
-        try list.writeByTags(names, records.items);
+        try list.writeByTags(names, records);
     } else {
         try color.printHeader(w, use_color, "Tasks:", .{});
         if (given.text("group")) |name| try list.writeGroup(name);
-        for (names) |name| try list.writeTask(name, records.items, "  ");
+        for (names) |name| try list.writeTask(name, records, "  ");
     }
     try list.writeWorkflows();
     return if (settings.show_env) list.writeEnv(names, ew) else 0;
@@ -246,8 +245,8 @@ const List = struct {
         if (given.number("slow")) |limit_ms| {
             var kept: usize = 0;
             for (chosen.items) |task| {
-                const stats = try self.statsOf(task.name, records) orelse continue;
-                if (stats.avg_ms < limit_ms) continue;
+                const times = try self.timesOf(task.name, records) orelse continue;
+                if (times.avg_ms < limit_ms) continue;
                 chosen.items[kept] = task;
                 kept += 1;
             }
@@ -311,8 +310,8 @@ const List = struct {
         for (tasks) |*task| task.value = switch (sort) {
             .name, .freq, .recent => null,
             .priority => self.config.tasks.getPtr(task.name).?.priority,
-            .time => if (try self.statsOf(task.name, records)) |stats|
-                std.math.lossyCast(i64, stats.avg_ms)
+            .time => if (try self.timesOf(task.name, records)) |times|
+                std.math.lossyCast(i64, times.avg_ms)
             else
                 null,
         };
@@ -340,19 +339,17 @@ const List = struct {
         }
     }
 
-    fn statsOf(
+    fn timesOf(
         self: *const List,
         name: Text,
         records: []const Record,
-    ) !?history_stats.DurationStats {
-        return history_stats.calculateStats(records, name, self.arena);
+    ) !?Times {
+        return Times.of(self.arena, records, name);
     }
 
     // ---- what of them --------------------------------------------------------------------------
 
     fn writeJson(self: *const List, names: Texts, records: []const Record) !u8 {
-        const Estimate =
-            struct { avg_ms: u64, min_ms: u64, max_ms: u64, p50_ms: u64, p90_ms: u64, p99_ms: u64 };
         const Task = struct {
             name: Text,
             cmd: Text,
@@ -364,12 +361,11 @@ const List = struct {
             aliases: Texts,
             tags: Texts,
             deps_count: usize,
-            estimate: ?Estimate,
+            estimate: ?Times,
         };
         const tasks = try self.arena.alloc(Task, names.len);
         for (tasks, names) |*row, name| {
             const task = self.config.tasks.getPtr(name).?;
-            const stats = try self.statsOf(name, records);
             row.* = .{
                 .name = name,
                 .cmd = task.cmd,
@@ -381,14 +377,7 @@ const List = struct {
                 .aliases = task.aliases,
                 .tags = task.tags,
                 .deps_count = task.deps.len,
-                .estimate = if (stats) |times| .{
-                    .avg_ms = times.avg_ms,
-                    .min_ms = times.min_ms,
-                    .max_ms = times.max_ms,
-                    .p50_ms = times.p50_ms,
-                    .p90_ms = times.p90_ms,
-                    .p99_ms = times.p99_ms,
-                } else null,
+                .estimate = try self.timesOf(name, records),
             };
         }
         const Workflow = struct { name: Text, description: ?Text, stages: usize };
@@ -547,8 +536,8 @@ const List = struct {
         if (task.inherited) try w.writeAll(" (inherited)");
         if (task.internal) try w.writeAll(" (internal)");
         if (task.priority != 0) try w.print(" [p:{d}]", .{task.priority});
-        if (try self.statsOf(name, records)) |stats| {
-            try w.print("  [{s}]", .{try history_stats.formatEstimate(stats, self.arena)});
+        if (try self.timesOf(name, records)) |times| {
+            try w.print("  [{f}]", .{times});
         }
         if (given.has("show-cache") and try self.isCached(task)) try w.writeAll("  [cached]");
         if (given.has("last-run-tags")) {
@@ -572,7 +561,7 @@ const List = struct {
             index -= 1;
             var tasks = records[index].tasks();
             while (tasks.next()) |task| {
-                if (std.mem.eql(u8, task, name)) return records[index].runtime_tags orelse "";
+                if (std.mem.eql(u8, task, name)) return records[index].runtime_tags;
             }
         }
         return "";

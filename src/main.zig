@@ -16,7 +16,6 @@ const retry_strategy = @import("exec/retry_strategy.zig");
 const color = @import("output/color.zig");
 const progress = @import("output/progress.zig");
 const filter_mod = @import("output/filter.zig");
-const history = @import("history/store.zig");
 const watch_cmd = @import("cli/watch.zig");
 const cache = @import("exec/cache.zig");
 const types = @import("config/types.zig");
@@ -26,6 +25,7 @@ const completion = @import("cli/completion.zig");
 const init = @import("cli/init.zig");
 const workspace = @import("cli/workspace.zig");
 const run_cmd = @import("cli/run.zig");
+const history_cmd = @import("cli/history.zig");
 const run_command = @import("cli/run_command.zig");
 const run_options = @import("cli/run_options.zig");
 const commands = @import("cli/commands.zig");
@@ -110,7 +110,7 @@ comptime {
     _ = task_output;
     _ = color;
     _ = progress;
-    _ = history;
+    _ = history_cmd;
     _ = @import("watch/watcher.zig");
     _ = watch_cmd;
     _ = cache;
@@ -829,7 +829,7 @@ fn runAfter(
     } else if (eql(u8, cmd, "graph")) {
         return graph_cmd.graphCommand(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "history")) {
-        return run_cmd.cmdHistory(io, allocator, words, json_output, effective_w, ew, effective_color);
+        return history_cmd.run(io, allocator, words, json_output, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "init")) {
         return init.run(io, allocator, words, config_path, dry_run, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "validate")) {

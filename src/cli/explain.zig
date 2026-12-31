@@ -4,7 +4,7 @@ const color = @import("../output/color.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
 const history_store = @import("../history/store.zig");
-const stats_mod = @import("../history/stats.zig");
+const Times = @import("../history/stats.zig").Times;
 const TaskContext = @import("../exec/task_context.zig");
 const options = @import("options.zig");
 
@@ -420,21 +420,11 @@ pub fn cmdExplain(
         try collectTaskDeps(allocator, &config, task_name, &visited, &ordered_tasks);
     }
 
-    // Load history for duration estimates (best-effort; ignore errors)
-    var history_records: ?std.ArrayList(history_store.Record) = null;
-    defer if (history_records) |*recs| {
-        for (recs.items) |r| r.deinit(allocator);
-        recs.deinit(allocator);
-    };
-    if (history_store.defaultHistoryPath(allocator)) |hist_path| {
-        defer allocator.free(hist_path);
-        if (history_store.Store.init(allocator, hist_path)) |store| {
-            defer store.deinit();
-            if (store.loadLast(io, allocator, 1000)) |recs| {
-                history_records = recs;
-            } else |_| {}
-        } else |_| {}
-    } else |_| {}
+    // One can explain a task without its history
+    var history_arena: std.heap.ArenaAllocator = .init(allocator);
+    defer history_arena.deinit();
+    const arena = history_arena.allocator();
+    const records = history_store.readLast(io, arena, 1000) catch &.{};
 
     // Output based on format
     switch (format) {
@@ -450,25 +440,13 @@ pub fn cmdExplain(
             var all_have_history = true;
 
             for (ordered_tasks.items, 1..) |name, idx| {
-                var est_ms: ?u64 = null;
-                if (history_records) |recs| {
-                    if (stats_mod.calculateStats(recs.items, name, allocator)) |maybe_stats| {
-                        if (maybe_stats) |task_stats| {
-                            est_ms = task_stats.avg_ms;
-                            total_est_ms += task_stats.avg_ms;
-                        } else {
-                            all_have_history = false;
-                        }
-                    } else |_| {
-                        all_have_history = false;
-                    }
-                } else {
-                    all_have_history = false;
-                }
+                const times = try Times.of(arena, records, name);
+                const est_ms = if (times) |all| all.avg_ms else null;
+                if (est_ms) |ms| total_est_ms += ms else all_have_history = false;
                 try printTaskText(allocator, w, &config, name, idx, use_color, est_ms);
             }
 
-            if (all_have_history and history_records != null and ordered_tasks.items.len > 0) {
+            if (all_have_history and ordered_tasks.items.len > 0) {
                 if (total_est_ms >= 60_000) {
                     try w.print("\nEstimated total: {d} tasks (~{d}m)\n", .{ ordered_tasks.items.len, total_est_ms / 60_000 });
                 } else if (total_est_ms >= 1_000) {
