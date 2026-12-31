@@ -108,6 +108,7 @@ comptime {
     _ = @import("several_tasks_test.zig");
     _ = @import("shell_variables_test.zig");
     _ = @import("task_env_test.zig");
+    _ = @import("timeout_test.zig");
     _ = @import("watch_test.zig");
     _ = @import("tags_test.zig");
     _ = @import("which_test.zig");

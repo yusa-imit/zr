@@ -102,6 +102,7 @@ comptime {
     _ = graph_ascii;
     _ = scheduler;
     _ = process;
+    _ = @import("util/process_tree.zig");
     _ = task_output;
     _ = color;
     _ = progress;

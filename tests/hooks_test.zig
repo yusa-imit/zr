@@ -111,11 +111,6 @@ test "898: failure hook executes only on task failure" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "failure hook executed") != null);
 }
 
-test "899: timeout hook executes only on task timeout" {
-    // TODO: timeout_ms not implemented yet - requires scheduler integration
-    return error.SkipZigTest;
-}
-
 test "900: before hook with abort_task strategy fails task on hook failure" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

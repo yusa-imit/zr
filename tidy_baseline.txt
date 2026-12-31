@@ -102,7 +102,6 @@ src/exec/hooks.zig:execute:86
 src/exec/hooks.zig:line-length:4
 src/exec/matrix.zig:doc-header:1
 src/exec/notification.zig:line-length:4
-src/exec/process.zig:ban-list:8
 src/exec/process.zig:doc-header:1
 src/exec/retry_strategy.zig:doc-header:1
 src/exec/retry_strategy.zig:line-length:4
@@ -282,4 +281,4 @@ tests/workflow_matrix_test.zig:line-length:8
 tests/workflow_test.zig:line-length:12
 tests/workspace_inheritance_test.zig:line-length:2
 tests/workspace_test.zig:line-length:43
-src/exec/process.zig:run:156
+src/exec/process.zig:run:153
