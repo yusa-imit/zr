@@ -15,6 +15,7 @@ const commands = [_][]const u8{
     "doctor",
     "edit",
     "estimate",
+    "failures",
     "interactive",
     "interactive-run",
     "irun",

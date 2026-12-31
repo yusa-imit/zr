@@ -499,39 +499,6 @@ test "414: cache clear with --dry-run flag shows what would be cleared" {
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "has no preview") != null);
 }
 
-test "416: cache with remote HTTP backend configuration parses correctly" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const remote_cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\local_dir = "~/.zr/cache"
-        \\
-        \\[cache.remote]
-        \\type = "http"
-        \\url = "http://localhost:8080/cache"
-        \\auth = "Bearer token123"
-        \\
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, remote_cache_toml);
-    defer allocator.free(config);
-
-    // Validate that remote cache config is parsed without errors
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
 test "441: cache clear followed by cache status shows empty cache" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

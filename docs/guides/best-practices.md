@@ -223,7 +223,6 @@ cache_outputs = []  # Docker images cached via Docker daemon
 - Cache only deterministic tasks (same inputs → same outputs)
 - Include all relevant inputs (source files, config, dependencies)
 - Use content-based hashing (zr does this automatically)
-- Set up remote cache for team collaboration
 
 ---
 
@@ -251,49 +250,9 @@ concurrency_group = "gpu"
 [tasks.build-large-dataset]
 cmd = "./process-data.sh"
 concurrency_group = "memory_intensive"
-max_memory = 8589934592  # 8 GB
 ```
 
 **Result**: Only 2 GPU tasks run simultaneously, preventing OOM errors.
-
----
-
-### Optimize Resource Limits
-
-Set per-task resource limits to prevent runaway processes.
-
-```toml
-[resource_limits]
-max_workers = 12  # Global limit
-max_memory = 34359738368  # 32 GB total
-max_cpu = 16
-
-[tasks.heavy-compilation]
-cmd = "cargo build --release"
-max_cpu = 8  # Use half the cores
-max_memory = 8589934592  # 8 GB max
-timeout_ms = 600000  # 10 minutes
-```
-
----
-
-### Use NUMA Affinity for High-Performance Tasks
-
-For multi-socket systems, bind tasks to NUMA nodes.
-
-```toml
-[tasks.benchmark-cpu-numa0]
-cmd = "./bench --threads 16"
-numa_node = 0
-cpu_affinity = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]
-
-[tasks.benchmark-cpu-numa1]
-cmd = "./bench --threads 16"
-numa_node = 1
-cpu_affinity = [16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31]
-```
-
-**Why**: Reduces cross-NUMA memory access latency (30-50% speedup on some workloads).
 
 ---
 
@@ -447,32 +406,6 @@ deploy:
 
 ---
 
-### Remote Cache Setup (S3)
-
-Share cache across CI runners.
-
-```toml
-[cache]
-enabled = true
-dir = ".zr/cache"
-
-[cache.remote]
-type = "s3"
-bucket = "my-org-build-cache"
-prefix = "zr-cache/"
-region = "us-east-1"
-```
-
-**Environment variables** (CI secrets):
-```bash
-AWS_ACCESS_KEY_ID=<key>
-AWS_SECRET_ACCESS_KEY=<secret>
-```
-
-**Result**: First CI run takes 10 minutes, subsequent runs take 2 minutes (cache hits).
-
----
-
 ## Caching Strategies
 
 ### Content-Based Caching
@@ -518,25 +451,6 @@ cache_outputs = ["dist/**/*"]
 ```
 
 **Result**: Dependency changes invalidate `install-deps` but not `build` (if source unchanged).
-
----
-
-### Remote Cache for Teams
-
-Use S3/GCS/Azure for shared cache.
-
-```toml
-[cache.remote]
-type = "s3"
-bucket = "team-cache"
-prefix = "zr/${git.branch}/"
-region = "us-west-2"
-```
-
-**Benefits**:
-- Developers share build artifacts
-- CI runners reuse cache across jobs
-- Faster onboarding (new devs get cached builds)
 
 ---
 
@@ -678,20 +592,6 @@ DEPLOY_API_KEY=sk_live_1234567890
 # CI secrets (GitHub Actions, GitLab CI, etc.)
 DEPLOY_API_KEY=<injected-by-ci>
 ```
-
----
-
-### Use Remote Execution for Sensitive Operations
-
-```toml
-[tasks.deploy-production]
-cmd = "./deploy.sh"
-remote = "deploy-bot@prod-bastion.example.com"
-remote_cwd = "/opt/deployments"
-condition = "${git.branch == 'main' && env.CI == 'true'}"
-```
-
-**Why**: Production credentials never leave the bastion host.
 
 ---
 
@@ -862,7 +762,6 @@ Before committing `zr.toml`:
 - [ ] Sensitive data uses `${env.*}` instead of hardcoded values
 - [ ] Caching enabled for expensive tasks with complete `cache_inputs`
 - [ ] Retry configured for transient failures (network, APIs)
-- [ ] Resource limits set for heavy tasks
 - [ ] Tasks tagged for filtering (`ci`, `test`, `build`, etc.)
 - [ ] Workspace shared tasks used for monorepo consistency
 - [ ] Workflows use stages for optimal parallelism

@@ -46,7 +46,7 @@ Welcome to the **zr** documentation! This guide will help you get started with z
 - **[Task dependencies](guides/configuration.md#dependencies)** — Build dependency graphs
 - **[Parallel execution](guides/configuration.md#concurrency-groups)** — Control parallelism
 - **[Workspace/monorepo](guides/configuration.md#workspaces)** — Multi-project setups
-- **[Caching](guides/configuration.md#caching)** — Local and remote cache
+- **[Caching](guides/configuration.md#caching)** — What is kept, and where
 - **[Environment variables](guides/configuration.md#environment-variables)** — Env configuration
 - **[Workflows](guides/configuration.md#workflows)** — Orchestrate multi-task flows
 

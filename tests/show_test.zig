@@ -72,8 +72,6 @@ test "137: show command with complex task configuration" {
         \\allow_failure = true
         \\tags = ["integration", "slow"]
         \\max_concurrent = 5
-        \\max_cpu = 80
-        \\max_memory = 512
         \\
         \\[tasks.dep1]
         \\cmd = "echo dep1"
@@ -343,8 +341,6 @@ test "445: show command with task containing all possible fields" {
         \\condition = "platform == 'linux'"
         \\cache = true
         \\max_concurrent = 4
-        \\max_cpu = 80
-        \\max_memory = 1073741824
         \\tags = ["build", "test"]
         \\matrix = { os = ["linux", "darwin"] }
         \\

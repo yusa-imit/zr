@@ -4,7 +4,6 @@ const environ = @import("../util/environ.zig");
 const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const platform = @import("../util/platform.zig");
-const resource = @import("resource.zig");
 const stdx = @import("../stdx.zig");
 
 const assert = stdx.assert;
@@ -20,10 +19,6 @@ pub const ProcessResult = struct {
     exit_code: u8,
     duration_ms: u64,
     success: bool,
-    /// Peak memory usage in bytes (0 if not captured).
-    peak_memory_bytes: u64 = 0,
-    /// Average CPU percentage during execution (0.0 if not captured).
-    avg_cpu_percent: f64 = 0.0,
 };
 
 /// Callback for streaming output lines.
@@ -87,10 +82,6 @@ pub const ProcessConfig = struct {
     /// Optional timeout in milliseconds. If the child does not exit within
     /// this time, it is killed (SIGKILL) and the run returns exit_code=1.
     timeout_ms: ?u64 = null,
-    /// Optional maximum memory in bytes. If exceeded, process is killed.
-    max_memory_bytes: ?u64 = null,
-    /// Optional maximum CPU cores. Currently informational only.
-    max_cpu_cores: ?u32 = null,
     /// Optional callback for streaming output lines (when inherit_stdio = false).
     output_callback: ?OutputCallback = null,
     /// Optional context passed to output_callback.
@@ -132,82 +123,6 @@ fn timeoutWatcher(io: std.Io, ctx: TimeoutCtx) void {
     ctx.timed_out.store(true, .release);
 }
 
-/// Context for resource limit monitoring thread.
-const ResourceCtx = struct {
-    pid: std.process.Child.Id,
-    max_memory_bytes: ?u64,
-    max_cpu_cores: ?u32,
-    /// Written to true by watcher if it kills the process due to resource violation.
-    limit_exceeded: *std.atomic.Value(bool),
-    /// Written to true by main thread when child exits normally.
-    done: *std.atomic.Value(bool),
-};
-
-fn resourceWatcher(io: std.Io, ctx: ResourceCtx) void {
-    // Check resources every 100ms
-    const check_interval_ms: u64 = 100;
-    while (!ctx.done.load(.acquire)) {
-        io.sleep(.fromNanoseconds(check_interval_ms * std.time.ns_per_ms), .awake) catch return;
-        if (ctx.done.load(.acquire)) return;
-
-        // Get current resource usage
-        const usage = resource.getProcessUsage(io, ctx.pid) orelse continue;
-
-        // Check memory limit
-        if (ctx.max_memory_bytes) |limit| {
-            if (usage.rss_bytes > limit) {
-                platform.killProcess(ctx.pid);
-                ctx.limit_exceeded.store(true, .release);
-                return;
-            }
-        }
-
-        // CPU limit is informational only for now
-        // (Hard CPU throttling requires cgroups/Job Objects)
-        _ = ctx.max_cpu_cores;
-    }
-}
-
-/// Context for resource usage tracking (for analytics).
-const ResourceTrackerCtx = struct {
-    pid: std.process.Child.Id,
-    /// Atomically updated peak memory (read by main thread after join).
-    peak_memory: *std.atomic.Value(u64),
-    /// Sum of CPU samples (averaged by main thread).
-    cpu_sum: *std.atomic.Value(u64), // stored as u64 (cpu_percent * 100)
-    /// Number of samples taken.
-    sample_count: *std.atomic.Value(u64),
-    /// Written to true by main thread when child exits normally.
-    done: *std.atomic.Value(bool),
-};
-
-fn resourceTracker(io: std.Io, ctx: ResourceTrackerCtx) void {
-    // Sample every 100ms
-    const sample_interval_ms: u64 = 100;
-    while (!ctx.done.load(.acquire)) {
-        io.sleep(.fromNanoseconds(sample_interval_ms * std.time.ns_per_ms), .awake) catch return;
-        if (ctx.done.load(.acquire)) return;
-
-        const usage = resource.getProcessUsage(io, ctx.pid) orelse continue;
-
-        // Update peak memory
-        const current_peak = ctx.peak_memory.load(.monotonic);
-        if (usage.rss_bytes > current_peak) {
-            _ = ctx.peak_memory.cmpxchgWeak(
-                current_peak,
-                usage.rss_bytes,
-                .release,
-                .monotonic,
-            );
-        }
-
-        // Accumulate CPU percentage (* 100 to store as integer)
-        const cpu_int: u64 = @intFromFloat(usage.cpu_percent * 100.0);
-        _ = ctx.cpu_sum.fetchAdd(cpu_int, .monotonic);
-        _ = ctx.sample_count.fetchAdd(1, .monotonic);
-    }
-}
-
 /// Run a shell command and wait for it to complete.
 /// Inherits stdin/stdout/stderr from parent (user sees output in real-time).
 /// Uses `sh -c <cmd>` to support pipes, redirects, and shell builtins.
@@ -240,17 +155,6 @@ pub fn run(
         }
     }
 
-    // Create hard resource limits BEFORE spawning (Linux: cgroup, Windows: job object)
-    var hard_limits = resource.createHardLimits(io, allocator, .{
-        .max_memory_bytes = config.max_memory_bytes,
-        .max_cpu_cores = config.max_cpu_cores,
-    }) catch switch (comptime builtin.os.tag) {
-        .linux => resource.HardLimitHandle{ .cgroup_path = null, .allocator = allocator },
-        .windows => resource.HardLimitHandle{ .job_handle = null },
-        else => resource.HardLimitHandle{},
-    };
-    defer hard_limits.deinit(io);
-
     var child = subprocess.spawn(io, allocator, .{
         .argv = &argv,
         .stdin = if (config.inherit_stdio) .inherit else .close,
@@ -261,18 +165,10 @@ pub fn run(
     }) catch return error.SpawnFailed;
     const pid = child.id.?;
 
-    // Apply hard limits to the spawned process
-    resource.applyHardLimits(io, &hard_limits, pid) catch {
-        // If hard limit application fails, continue with soft limits
-        // (The process is already running, so we don't fail the entire task)
-    };
-
     // Optionally start a timeout watcher thread
     var timed_out = std.atomic.Value(bool).init(false);
-    var limit_exceeded = std.atomic.Value(bool).init(false);
     var child_done = std.atomic.Value(bool).init(false);
     var maybe_timeout_thread: ?std.Thread = null;
-    var maybe_resource_thread: ?std.Thread = null;
 
     if (config.timeout_ms) |timeout_ms| {
         const ctx = TimeoutCtx{
@@ -282,34 +178,6 @@ pub fn run(
             .done = &child_done,
         };
         maybe_timeout_thread = std.Thread.spawn(.{}, timeoutWatcher, .{ io, ctx }) catch null;
-    }
-
-    // Optionally start resource monitoring thread
-    if (config.max_memory_bytes != null or config.max_cpu_cores != null) {
-        const ctx = ResourceCtx{
-            .pid = pid,
-            .max_memory_bytes = config.max_memory_bytes,
-            .max_cpu_cores = config.max_cpu_cores,
-            .limit_exceeded = &limit_exceeded,
-            .done = &child_done,
-        };
-        maybe_resource_thread = std.Thread.spawn(.{}, resourceWatcher, .{ io, ctx }) catch null;
-    }
-
-    // Start resource usage tracker for analytics
-    var peak_memory = std.atomic.Value(u64).init(0);
-    var cpu_sum = std.atomic.Value(u64).init(0);
-    var sample_count = std.atomic.Value(u64).init(0);
-    var maybe_tracker_thread: ?std.Thread = null;
-    {
-        const ctx = ResourceTrackerCtx{
-            .pid = pid,
-            .peak_memory = &peak_memory,
-            .cpu_sum = &cpu_sum,
-            .sample_count = &sample_count,
-            .done = &child_done,
-        };
-        maybe_tracker_thread = std.Thread.spawn(.{}, resourceTracker, .{ io, ctx }) catch null;
     }
 
     // If output callback is provided and stdio is piped, spawn reader threads
@@ -389,29 +257,15 @@ pub fn run(
     // Signal watchers that child is done
     child_done.store(true, .release);
     if (maybe_timeout_thread) |t| t.join();
-    if (maybe_resource_thread) |t| t.join();
-    if (maybe_tracker_thread) |t| t.join();
 
     const end_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
     const duration_ms: u64 = @intCast(@max(0, end_ms - start_ms));
 
-    // Calculate resource usage statistics from tracker
-    const peak_mem = peak_memory.load(.acquire);
-    const total_cpu = cpu_sum.load(.acquire);
-    const samples = sample_count.load(.acquire);
-    const avg_cpu = if (samples > 0)
-        @as(f64, @floatFromInt(total_cpu)) / @as(f64, @floatFromInt(samples)) / 100.0
-    else
-        0.0;
-
-    // If killed by timeout, resource limit, or cancellation, report failure
-    if (timed_out.load(.acquire) or limit_exceeded.load(.acquire)) {
+    if (timed_out.load(.acquire)) {
         return ProcessResult{
             .exit_code = 1,
             .duration_ms = duration_ms,
             .success = false,
-            .peak_memory_bytes = peak_mem,
-            .avg_cpu_percent = avg_cpu,
         };
     }
 
@@ -426,8 +280,6 @@ pub fn run(
         .exit_code = exit_code,
         .duration_ms = duration_ms,
         .success = exit_code == 0,
-        .peak_memory_bytes = peak_mem,
-        .avg_cpu_percent = avg_cpu,
     };
 }
 
@@ -562,35 +414,6 @@ test "run: env vars are passed to child process" {
     });
 
     try std.testing.expect(result.success);
-}
-
-test "run: memory limit enforcement (Linux only)" {
-    const io = std.testing.io;
-    if (comptime builtin.os.tag != .linux) return error.SkipZigTest;
-
-    const allocator = std.testing.allocator;
-
-    // Try to allocate 200MB gradually, but limit to 10MB
-    // This should trigger resource limit kill
-    // The loop ensures the process runs long enough for monitoring to catch it
-    const result = try run(io, allocator, .{
-        .cmd = "python3 -c 'import time; data = []; [data.append(bytearray(1024*1024)) for _ in range(200)]; time.sleep(10)'",
-        .cwd = null,
-        .env = null,
-        .inherit_stdio = false,
-        .max_memory_bytes = 10 * 1024 * 1024, // 10MB limit
-    });
-
-    // Process should be killed due to memory limit
-    // Note: If the test environment doesn't have python3 or the monitoring is too slow,
-    // the process may complete normally. In environments where we can't test this properly,
-    // we skip rather than fail. The test passes if either:
-    // 1. The process was killed (!result.success), OR
-    // 2. The process exited with non-zero code (likely python command failed)
-    // Only skip if it succeeded with exit code 0 (python not available or too fast to monitor)
-    if (result.success and result.exit_code == 0) {
-        return error.SkipZigTest;
-    }
 }
 
 // Test helper types for output callback race condition regression test

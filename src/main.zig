@@ -13,11 +13,7 @@ const cycle_detect = @import("graph/cycle_detect.zig");
 const graph_ascii = @import("graph/ascii.zig");
 const scheduler = @import("exec/scheduler.zig");
 const process = @import("exec/process.zig");
-const remote = @import("exec/remote.zig");
 const notification = @import("exec/notification.zig");
-const timeline = @import("exec/timeline.zig");
-const replay = @import("exec/replay.zig");
-const checkpoint = @import("exec/checkpoint.zig");
 const output_capture = @import("exec/output_capture.zig");
 const retry_strategy = @import("exec/retry_strategy.zig");
 const color = @import("output/color.zig");
@@ -26,10 +22,7 @@ const filter_mod = @import("output/filter.zig");
 const history = @import("history/store.zig");
 const watcher = @import("watch/watcher.zig");
 const debounce = @import("watch/debounce.zig");
-const livereload = @import("watch/livereload.zig");
-const cache_key = @import("exec/cache_key.zig");
 const cache_store = @import("cache/store.zig");
-const cache_remote = @import("cache/remote.zig");
 const types = @import("config/types.zig");
 const toml_highlight = @import("config/toml_highlight.zig");
 const error_display = @import("config/error_display.zig");
@@ -55,20 +48,14 @@ const affected_cmd = @import("cli/affected.zig");
 const clean_cmd = @import("cli/clean.zig");
 const upgrade_cmd = @import("cli/upgrade.zig");
 const alias_cmd = @import("cli/alias.zig");
-const failures_cmd = @import("cli/failures.zig");
 const status_cmd = @import("cli/status.zig");
 const show_cmd = @import("cli/show.zig");
 const tags_cmd = @import("cli/tags.zig");
 const platform = @import("util/platform.zig");
 const semver = @import("util/semver.zig");
-const hash_util = @import("util/hash.zig");
 const glob = @import("util/glob.zig");
 const affected = @import("util/affected.zig");
-const numa = @import("util/numa.zig");
 const error_codes = @import("util/error_codes.zig");
-const resource = @import("exec/resource.zig");
-const resource_monitor = @import("exec/resource_monitor.zig");
-const metrics_export = @import("exec/metrics_export.zig");
 const repos = @import("config/repos.zig");
 const multirepo_sync = @import("multirepo/sync.zig");
 const multirepo_status = @import("multirepo/status.zig");
@@ -106,18 +93,13 @@ comptime {
     _ = graph_ascii;
     _ = scheduler;
     _ = process;
-    _ = timeline;
-    _ = replay;
-    _ = checkpoint;
     _ = output_capture;
     _ = color;
     _ = progress;
     _ = history;
     _ = watcher;
     _ = debounce;
-    _ = livereload;
     _ = cache_store;
-    _ = cache_remote;
     _ = types;
     _ = toml_highlight;
     _ = error_display;
@@ -132,13 +114,8 @@ comptime {
     _ = repo_cmd;
     _ = platform;
     _ = semver;
-    _ = hash_util;
     _ = glob;
     _ = affected;
-    _ = numa;
-    _ = resource;
-    _ = resource_monitor;
-    _ = metrics_export;
     _ = repos;
     _ = multirepo_sync;
     _ = multirepo_status;
@@ -830,8 +807,7 @@ fn run(
         "cd",         "shell-hook", "env",        "export",
         "affected",   "clean",      "upgrade",    "alias",
         "show",
-        "explain",    "failures",
-        "which",
+        "explain",    "which",
         "tags",       "status",     "help",       "man",
     };
     var is_builtin = false;
@@ -2189,44 +2165,6 @@ fn run(
     } else if (std.mem.eql(u8, cmd, "tags")) {
         const tags_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return tags_cmd.cmdTags(io, allocator, tags_args, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "failures")) {
-        const failures_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        var opts = failures_cmd.FailuresOptions{
-            .use_color = effective_color,
-        };
-
-        // Handle --help before subcommand dispatch
-        if (failures_args.len > 0 and
-            (std.mem.eql(u8, failures_args[0], "--help") or std.mem.eql(u8, failures_args[0], "-h")))
-        {
-            try failures_cmd.printHelp(effective_w);
-            return 0;
-        }
-
-        // Parse subcommand: `failures list` (default) or `failures clear`
-        var subcommand: []const u8 = "list";
-        var failures_opts_args = failures_args;
-        if (failures_args.len > 0) {
-            if (std.mem.eql(u8, failures_args[0], "clear") or std.mem.eql(u8, failures_args[0], "list")) {
-                subcommand = failures_args[0];
-                failures_opts_args = failures_args[1..];
-            }
-        }
-
-        // Parse options
-        for (failures_opts_args) |arg| {
-            if (std.mem.startsWith(u8, arg, "--task=")) {
-                opts.task = arg["--task=".len..];
-            } else if (std.mem.startsWith(u8, arg, "--storage-dir=")) {
-                opts.storage_dir = arg["--storage-dir=".len..];
-            }
-        }
-
-        if (std.mem.eql(u8, subcommand, "clear")) {
-            return failures_cmd.cmdFailuresClear(io, allocator, opts, effective_w, ew);
-        } else {
-            return failures_cmd.cmdFailures(io, allocator, opts, effective_w, ew);
-        }
     } else if (std.mem.eql(u8, cmd, "status")) {
         const status_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         var status_opts = status_cmd.StatusOptions{
@@ -2345,7 +2283,6 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("    --json               Output as JSON\n", .{});
     try w.print("  help <task>            Show rich formatted help for a task\n", .{});
     try w.print("  man <task>             Show man-page style documentation for a task\n", .{});
-    try w.print("  failures [list|clear]  View or clear captured task failure reports\n", .{});
     try w.print("  <alias>                Run a user-defined alias (e.g., 'zr dev' if 'dev' is defined)\n\n", .{});
     try color.printBold(w, use_color, "Options:\n", .{});
     try w.print("  --help, -h            Show this help message\n", .{});
@@ -2644,10 +2581,8 @@ test "workspace command: run missing task name returns error" {
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
-// Force remote module test discovery by referencing it
+// So that its tests are found.
 comptime {
-    _ = remote.RemoteExecutor;
-    _ = cache_key.CacheKeyGenerator;
     _ = notification.NotifyOn;
 }
 

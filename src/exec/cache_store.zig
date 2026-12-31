@@ -1,6 +1,5 @@
 const std = @import("std");
 const fs_util = @import("../util/fs_util.zig");
-const cache_key_mod = @import("cache_key.zig");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
 

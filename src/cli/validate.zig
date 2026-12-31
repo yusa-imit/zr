@@ -650,8 +650,6 @@ fn printSchema(w: *std.Io.Writer, use_color: bool) !void {
         \\condition = "platform == 'linux'"    # Optional (expression)
         \\cache = "hash"                       # Optional (fingerprint, hash, none)
         \\max_concurrent = 2                   # Optional (limit parallel instances)
-        \\max_cpu = 2                          # Optional (CPU core limit)
-        \\max_memory = "512MB"                 # Optional (memory limit)
         \\
         \\[tasks.<name>.matrix]                # Optional (Cartesian product)
         \\os = ["linux", "macos", "windows"]
@@ -669,10 +667,6 @@ fn printSchema(w: *std.Io.Writer, use_color: bool) !void {
         \\
         \\[profiles.<name>]                    # Optional
         \\env = { KEY = "value" }              # Per-profile overrides
-        \\
-        \\[resources]                          # Optional (global limits)
-        \\max_total_memory = "4GB"
-        \\max_cpu_percent = 80
         \\
     );
 

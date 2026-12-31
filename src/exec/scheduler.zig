@@ -9,16 +9,9 @@ const topo_sort = @import("../graph/topo_sort.zig");
 const process = @import("process.zig");
 const expr = @import("../config/expr.zig");
 const cache_store = @import("../cache/store.zig");
-const cache_remote = @import("../cache/remote.zig");
-const affinity = @import("../util/affinity.zig");
-const numa = @import("../util/numa.zig");
-const timeline = @import("timeline.zig");
-const replay = @import("replay.zig");
 const hooks = @import("hooks.zig");
 const types = @import("../config/types.zig");
-const checkpoint = @import("checkpoint.zig");
 const output_capture = @import("output_capture.zig");
-const remote = @import("remote.zig");
 const retry_strategy = @import("retry_strategy.zig");
 const filter_mod = @import("../output/filter.zig");
 const uptodate = @import("uptodate.zig");
@@ -450,10 +443,6 @@ pub const TaskResult = struct {
     skipped: bool = false,
     /// Number of retry attempts (0 if succeeded on first try).
     retry_count: u32 = 0,
-    /// Peak memory usage in bytes (0 if not captured).
-    peak_memory_bytes: u64 = 0,
-    /// Average CPU percentage during execution (0.0 if not captured).
-    avg_cpu_percent: f64 = 0.0,
 };
 
 pub const ScheduleResult = struct {
@@ -470,21 +459,6 @@ pub const ScheduleResult = struct {
     }
 };
 
-/// Context for checkpoint output callback (v1.31.0)
-const CheckpointCallbackCtx = struct {
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    task_name: []const u8,
-    checkpoint_config: *const types.CheckpointConfig,
-    last_save_ms: *std.atomic.Value(i64), // Atomic timestamp of last checkpoint save
-};
-
-/// Combined context for both checkpoint and output capture callbacks (v1.37.0)
-const CombinedCallbackCtx = struct {
-    checkpoint_ctx: ?*CheckpointCallbackCtx = null,
-    output_capture: ?*output_capture.OutputCapture = null,
-};
-
 /// Parse output mode string into enum (v1.37.0)
 fn parseOutputMode(mode_str: ?[]const u8) ?output_capture.OutputMode {
     const str = mode_str orelse return null;
@@ -492,83 +466,6 @@ fn parseOutputMode(mode_str: ?[]const u8) ?output_capture.OutputMode {
     if (std.mem.eql(u8, str, "buffer")) return .buffer;
     if (std.mem.eql(u8, str, "discard")) return .discard;
     return null; // Invalid mode string
-}
-
-/// Combined output callback for both checkpoint monitoring and output capture (v1.37.0)
-fn combinedOutputCallback(line: []const u8, is_stderr: bool, ctx_opaque: ?*anyopaque) void {
-    const ctx: *CombinedCallbackCtx = @ptrCast(@alignCast(ctx_opaque orelse return));
-
-    // Call checkpoint callback if enabled
-    if (ctx.checkpoint_ctx) |ckpt_ctx| {
-        checkpointOutputCallbackImpl(line, is_stderr, ckpt_ctx);
-    }
-
-    // Call output capture if enabled
-    if (ctx.output_capture) |oc| {
-        oc.writeLine(line, is_stderr) catch {};
-    }
-}
-
-/// Implementation of checkpoint output monitoring (v1.31.0)
-fn checkpointOutputCallbackImpl(line: []const u8, is_stderr: bool, ctx: *CheckpointCallbackCtx) void {
-    const io = ctx.io;
-    if (is_stderr) return; // Only monitor stdout for checkpoints
-
-    // Look for "CHECKPOINT: " prefix
-    const marker = "CHECKPOINT: ";
-    const idx = std.mem.indexOf(u8, line, marker) orelse return;
-
-    // Extract JSON part (everything after the marker)
-    const json_start = idx + marker.len;
-    if (json_start >= line.len) return;
-    const json_str = line[json_start..];
-
-    // Check if enough time has elapsed since last save (respect interval_ms)
-    const now_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
-    const last_save = ctx.last_save_ms.load(.acquire);
-    if (now_ms - last_save < ctx.checkpoint_config.interval_ms) {
-        return; // Too soon, skip this checkpoint
-    }
-
-    // Create checkpoint state
-    const state = checkpoint.CheckpointState{
-        .task_name = ctx.allocator.dupe(u8, ctx.task_name) catch return,
-        .started_at = last_save, // Use last save time as start time
-        .checkpointed_at = now_ms,
-        .state = ctx.allocator.dupe(u8, json_str) catch {
-            ctx.allocator.free(ctx.task_name);
-            return;
-        },
-        .progress_pct = 0, // Progress must be in JSON state
-        .metadata = ctx.allocator.dupe(u8, "{}") catch {
-            ctx.allocator.free(ctx.task_name);
-            ctx.allocator.free(json_str);
-            return;
-        },
-    };
-    errdefer {
-        ctx.allocator.free(state.task_name);
-        ctx.allocator.free(state.state);
-        ctx.allocator.free(state.metadata);
-    }
-
-    // Save checkpoint
-    var fs_storage = checkpoint.FileSystemStorage.init(
-        io,
-        ctx.checkpoint_config.checkpoint_dir,
-        ctx.allocator,
-    ) catch return;
-    defer fs_storage.storage().deinit(ctx.allocator);
-
-    fs_storage.storage().save(state, ctx.allocator) catch {};
-
-    // Free the state strings (save() duplicates them)
-    ctx.allocator.free(state.task_name);
-    ctx.allocator.free(state.state);
-    ctx.allocator.free(state.metadata);
-
-    // Update last save timestamp
-    ctx.last_save_ms.store(now_ms, .release);
 }
 
 /// Context passed to each worker thread.
@@ -607,18 +504,8 @@ const WorkerCtx = struct {
     cache: bool,
     /// Pre-computed cache key (owned by worker, freed in defer).
     cache_key: ?[]u8,
-    /// Remote cache config from [cache.remote] section (Phase 7).
-    cache_remote_config: ?*const loader.RemoteCacheConfig,
     /// Whether to use color in what a task prints.
     use_color: bool,
-    /// CPU affinity: list of CPU IDs this task can run on (v1.13.0).
-    cpu_affinity: ?[]const u32,
-    /// NUMA node ID this task should run on (v1.13.0).
-    numa_node: ?u32,
-    /// Timeline for recording execution events (v1.14.0).
-    timeline_tracker: ?*timeline.Timeline,
-    /// Replay manager for capturing failure contexts (v1.14.0).
-    replay_mgr: ?*replay.ReplayManager,
     /// Conditional output expression (v1.18.0) — if specified and evaluates to false, suppress task output.
     output_if: ?[]const u8,
     /// Task hooks for pre/post execution (v1.24.0).
@@ -627,18 +514,10 @@ const WorkerCtx = struct {
     circuit_breaker: ?*CircuitBreakerState,
     /// Retry budget tracker for workflow-level retry limiting (v1.30.0).
     retry_budget: ?*RetryBudgetTracker,
-    /// Checkpoint configuration for resumable tasks (v1.31.0).
-    checkpoint_config: ?*const types.CheckpointConfig,
     /// Output file path for stream mode (v1.37.0).
     output_file: ?[]const u8,
     /// Output capture mode (v1.37.0).
     output_mode: ?output_capture.OutputMode,
-    /// Remote execution target (v1.46.0).
-    remote_target: ?[]const u8,
-    /// Remote working directory (v1.46.0).
-    remote_cwd: ?[]const u8,
-    /// Remote environment variables (v1.46.0).
-    remote_env: ?[][2][]const u8,
     /// Output filtering options (grep, highlight, context).
     filter_options: filter_mod.FilterOptions,
     /// Silent mode: suppress output unless task fails (v1.73.0).
@@ -910,11 +789,6 @@ fn loadAndMergeEnvFiles(
 }
 
 fn workerFn(io: std.Io, ctx: WorkerCtx) void {
-    // Record task started event (v1.14.0)
-    if (ctx.timeline_tracker) |tt| {
-        tt.recordEvent(io, .started, ctx.task_name, null) catch {};
-    }
-
     defer {
         if (ctx.task_semaphore) |ts| ts.post(io);
         ctx.semaphore.post(io);
@@ -923,26 +797,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         ctx.allocator.free(ctx.task_deps);
     }
 
-    // Set CPU affinity if specified (v1.13.0)
-    // Enhanced in Resource Affinity & NUMA Enhancements milestone to support work-stealing
-    if (ctx.cpu_affinity) |cpu_ids| {
-        if (cpu_ids.len > 0) {
-            // Work-stealing CPU affinity: thread can run on ANY of the specified cores
-            // This enables work-stealing across all requested CPUs for better load balancing
-            affinity.setThreadAffinityMask(cpu_ids) catch {
-                // Affinity setting is best-effort, silently ignore errors
-                // (not all platforms support affinity)
-            };
-        }
-    }
-
-    // Set up NUMA-aware allocator if numa_node is specified (Resource Affinity & NUMA Enhancements milestone)
-    // This binds task-scoped allocations to the specified NUMA node for better memory locality
-    var numa_allocator_instance: numa.NumaAllocator = undefined;
-    const task_allocator: std.mem.Allocator = if (ctx.numa_node) |node_id| blk: {
-        numa_allocator_instance = numa.NumaAllocator.init(ctx.allocator, node_id);
-        break :blk numa_allocator_instance.allocator();
-    } else ctx.allocator;
+    const task_allocator = ctx.allocator;
 
     // Execute "before" hooks (v1.24.0)
     const before_ctx = hooks.HookContext{
@@ -1169,20 +1024,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     const merged_env = joinEnv(task_allocator, env_with_files orelse ctx.env, effective_extra_env);
     defer if (merged_env) |env| freeEnv(task_allocator, env);
 
-    // Load checkpoint if enabled (v1.31.0)
-    var checkpoint_state: ?checkpoint.CheckpointState = null;
-    defer if (checkpoint_state) |*cs| cs.deinit(task_allocator);
-
-    if (ctx.checkpoint_config) |ckpt_cfg| {
-        if (ckpt_cfg.enabled) {
-            var fs_storage = checkpoint.FileSystemStorage.init(io, ckpt_cfg.checkpoint_dir, task_allocator) catch null;
-            if (fs_storage) |*storage| {
-                defer storage.storage().deinit(task_allocator);
-                checkpoint_state = storage.storage().load(ctx.task_name, task_allocator) catch null;
-            }
-        }
-    }
-
     // Initialize OutputCapture if configured (v1.37.0), filtering is enabled, or silent mode
     var output_cap: ?output_capture.OutputCapture = null;
     defer if (output_cap) |*oc| oc.deinit();
@@ -1250,11 +1091,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                     .skipped = true,
                 }) catch task_allocator.free(owned_name);
 
-                // Record event for timeline
-                if (ctx.timeline_tracker) |tt| {
-                    tt.recordEvent(io, .skipped, ctx.task_name, null) catch {};
-                }
-
                 return;
             }
         }
@@ -1301,43 +1137,11 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 return;
             }
 
-            // Cache miss — continue with execution (remote cache integration is Phase 7)
+            // Cache miss — continue with execution
         }
     }
 
-    // Add checkpoint state to environment if available (v1.31.0)
-    var final_env: ?[][2][]u8 = merged_env;
-    var checkpoint_env_added = false;
-    defer if (checkpoint_env_added) {
-        // Free the ZR_CHECKPOINT env var we added
-        if (final_env) |env| {
-            task_allocator.free(env[env.len - 1][0]);
-            task_allocator.free(env[env.len - 1][1]);
-        }
-    };
-
-    if (checkpoint_state) |ckpt| {
-        // Add ZR_CHECKPOINT=<json_state> to environment
-        const base_env = final_env orelse &[_][2][]u8{};
-        const new_env = task_allocator.alloc([2][]u8, base_env.len + 1) catch null;
-        if (new_env) |env| {
-            // Copy existing env
-            for (base_env, 0..) |pair, i| {
-                env[i] = pair;
-            }
-            // Add ZR_CHECKPOINT
-            env[env.len - 1][0] = task_allocator.dupe(u8, "ZR_CHECKPOINT") catch "";
-            env[env.len - 1][1] = task_allocator.dupe(u8, ckpt.state) catch "";
-
-            // Free old env array (but not the individual strings, they're still in new_env)
-            if (final_env) |old| task_allocator.free(old);
-            final_env = env;
-            checkpoint_env_added = true;
-        }
-    }
-
-    // Cast final_env to the const slice type expected by ProcessConfig
-    const proc_env: ?[]const [2][]const u8 = if (final_env) |env| env else null;
+    const proc_env: ?[]const [2][]const u8 = if (merged_env) |env| env else null;
 
     // Interpolate {{param}}/{{var}} placeholders in cmd (v1.84.0)
     const cmd_after_params = if (ctx.runtime_params != null or ctx.config_vars != null or ctx.task_outputs != null) blk: {
@@ -1400,164 +1204,18 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         }
     }
 
-    // Set up combined callback context for checkpoint + output capture (v1.31.0, v1.37.0)
-    var checkpoint_callback_ctx: ?CheckpointCallbackCtx = null;
-    var last_save_ms = std.atomic.Value(i64).init(std.Io.Timestamp.now(io, .real).toMilliseconds());
-    defer {
-        // No cleanup needed for atomic value
-        _ = &last_save_ms;
-    }
-
-    if (ctx.checkpoint_config) |ckpt_cfg| {
-        if (ckpt_cfg.enabled and !should_show_output) {
-            checkpoint_callback_ctx = CheckpointCallbackCtx{
-                .io = io,
-                .allocator = task_allocator,
-                .task_name = ctx.task_name,
-                .checkpoint_config = ckpt_cfg,
-                .last_save_ms = &last_save_ms,
-            };
-        }
-    }
-
-    var combined_ctx = CombinedCallbackCtx{
-        .checkpoint_ctx = if (checkpoint_callback_ctx != null) &checkpoint_callback_ctx.? else null,
-        .output_capture = if (output_cap) |*oc| oc else null,
-    };
-
-    const needs_callback = combined_ctx.checkpoint_ctx != null or combined_ctx.output_capture != null;
-
     // Determine stdio mode: if output capture is enabled, never inherit stdio
     // (we need to capture the output via callback). Otherwise, use should_show_output.
-    const inherit_stdio_mode = if (combined_ctx.output_capture != null) false else should_show_output;
+    const inherit_stdio_mode = if (output_cap != null) false else should_show_output;
 
-    // Check if remote execution is requested (v1.46.0)
-    var proc_result: process.ProcessResult = if (ctx.remote_target) |remote_target_str| blk: {
-        // Create remote executor and parse target
-        var executor = remote.RemoteExecutor.init(task_allocator, .{
-            .ssh_timeout_ms = ctx.timeout_ms orelse 30_000,
-            .http_timeout_ms = ctx.timeout_ms orelse 30_000,
-        });
-        const target = executor.parseTarget(remote_target_str) catch {
-            // Failed to parse remote target — treat as local execution failure
-            break :blk process.ProcessResult{
-                .exit_code = 1,
-                .duration_ms = 0,
-                .success = false,
-            };
-        };
-        defer {
-            // Clean up target allocation manually (deinit is private)
-            switch (target) {
-                .ssh => |ssh| {
-                    if (ssh.owns_user) task_allocator.free(ssh.user);
-                    if (ssh.owns_host) task_allocator.free(ssh.host);
-                },
-                .http => |http| {
-                    if (http.owns_scheme) task_allocator.free(http.scheme);
-                    if (http.owns_host) task_allocator.free(http.host);
-                },
-            }
-        }
-
-        // Build a temporary Task struct for remote execution
-        // We need to combine local env + remote_env
-        const no_env: []const [2][]const u8 = &.{};
-        const combined_env = if (ctx.remote_env) |remote_env| blk2: {
-            const local_env = proc_env orelse &[_][2][]const u8{};
-            const total_len = local_env.len + remote_env.len;
-            const combined = task_allocator.alloc([2][]const u8, total_len) catch break :blk2 local_env;
-
-            // Copy local env
-            for (local_env, 0..) |pair, i| {
-                combined[i] = pair;
-            }
-            // Append remote env
-            for (remote_env, 0..) |pair, i| {
-                combined[local_env.len + i] = pair;
-            }
-            break :blk2 combined;
-        } else proc_env orelse no_env;
-        defer if (ctx.remote_env != null and combined_env.ptr != (proc_env orelse no_env).ptr) {
-            task_allocator.free(combined_env);
-        };
-
-        // Create temporary task with remote-specific fields
-        // We need to cast combined_env to remove const for Task.env field
-        const task_env: [][2][]const u8 = @constCast(combined_env);
-        const remote_task = types.Task{
-            .name = ctx.task_name,
-            .cmd = effective_cmd,
-            .cwd = ctx.remote_cwd orelse effective_cwd,
-            .description = null,
-            .deps = &.{},
-            .deps_serial = &.{},
-            .env = task_env,
-        };
-
-        // Execute remotely based on target type
-        const remote_result = switch (target) {
-            .ssh => blk3: {
-                var ssh_executor = remote.SSHExecutor{
-                    .allocator = task_allocator,
-                    .config = .{
-                        .ssh_timeout_ms = ctx.timeout_ms orelse 30_000,
-                    },
-                };
-
-                const result = ssh_executor.execute(io, target, remote_task) catch {
-                    // SSH connection failure or other error
-                    break :blk3 remote.RemoteTaskResult{
-                        .exit_code = 255, // SSH convention for connection failure
-                        .stdout = task_allocator.dupe(u8, "") catch "",
-                        .stderr = task_allocator.dupe(u8, "SSH connection failed") catch "",
-                        .duration_ms = 0,
-                        .timed_out = false,
-                    };
-                };
-                break :blk3 result;
-            },
-            .http => blk3: {
-                var http_executor = remote.HTTPExecutor{
-                    .allocator = task_allocator,
-                    .config = .{
-                        .http_timeout_ms = ctx.timeout_ms orelse 30_000,
-                    },
-                };
-
-                const result = http_executor.execute(target, remote_task) catch {
-                    // HTTP request failure
-                    break :blk3 remote.RemoteTaskResult{
-                        .exit_code = 1,
-                        .stdout = task_allocator.dupe(u8, "") catch "",
-                        .stderr = task_allocator.dupe(u8, "HTTP request failed") catch "",
-                        .duration_ms = 0,
-                        .timed_out = false,
-                    };
-                };
-                break :blk3 result;
-            },
-        };
-        defer {
-            // Manually free RemoteTaskResult fields (deinit is private)
-            task_allocator.free(remote_result.stdout);
-            task_allocator.free(remote_result.stderr);
-        }
-
-        // Map RemoteTaskResult to ProcessResult
-        break :blk process.ProcessResult{
-            .exit_code = remote_result.exit_code,
-            .duration_ms = remote_result.duration_ms,
-            .success = remote_result.exit_code == 0,
-        };
-    } else process.run(io, task_allocator, .{
+    var proc_result = process.run(io, task_allocator, .{
         .cmd = effective_cmd,
         .cwd = effective_cwd,
         .env = effective_env,
         .inherit_stdio = inherit_stdio_mode,
         .timeout_ms = ctx.timeout_ms,
-        .output_callback = if (needs_callback) combinedOutputCallback else null,
-        .output_ctx = if (needs_callback) @ptrCast(&combined_ctx) else null,
+        .output_callback = if (output_cap != null) captureLine else null,
+        .output_ctx = if (output_cap) |*oc| oc else null,
     }) catch process.ProcessResult{
         .exit_code = 1,
         .duration_ms = 0,
@@ -1593,25 +1251,12 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         const should_retry_on_conditions = strategy.shouldRetry(proc_result.exit_code, captured_output);
 
         if (!should_retry_on_conditions) {
-            // Exit code or output pattern don't match retry conditions — skip retry
-            if (ctx.timeline_tracker) |tt| {
-                tt.recordEvent(
-                    io,
-                    .retry_started,
-                    ctx.task_name,
-                    "retry conditions not met",
-                ) catch {};
-            }
         } else {
             var attempt: u32 = 0;
             while (!proc_result.success and attempt < ctx.retry_max) : (attempt += 1) {
                 // Check circuit breaker state (v1.30.0)
                 if (ctx.circuit_breaker) |cb| {
                     if (cb.shouldPreventRetry()) {
-                        // Circuit breaker is open — stop retrying
-                        if (ctx.timeline_tracker) |tt| {
-                            tt.recordEvent(io, .retry_started, ctx.task_name, "circuit breaker tripped") catch {};
-                        }
                         break;
                     }
                 }
@@ -1619,10 +1264,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 // Check retry budget (v1.30.0)
                 if (ctx.retry_budget) |rb| {
                     if (!rb.tryConsume(io)) {
-                        // Retry budget exhausted — stop retrying
-                        if (ctx.timeline_tracker) |tt| {
-                            tt.recordEvent(io, .retry_started, ctx.task_name, "retry budget exhausted") catch {};
-                        }
                         break;
                     }
                 }
@@ -1631,13 +1272,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
 
                 // Calculate delay using RetryStrategy (v1.47.0)
                 const delay_ms = strategy.calculateDelay(ctx.retry_delay_ms, attempt, rand_ptr);
-
-                // Record retry event (v1.14.0)
-                if (ctx.timeline_tracker) |tt| {
-                    const context_buf = std.fmt.allocPrint(task_allocator, "retry {d}/{d} (delay: {d}ms)", .{ retry_count, ctx.retry_max, delay_ms }) catch null;
-                    defer if (context_buf) |buf| task_allocator.free(buf);
-                    tt.recordEvent(io, .retry_started, ctx.task_name, context_buf) catch {};
-                }
 
                 if (delay_ms > 0) {
                     io.sleep(.fromNanoseconds(delay_ms * std.time.ns_per_ms), .awake) catch break;
@@ -1648,8 +1282,8 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                     .env = effective_env,
                     .inherit_stdio = inherit_stdio_mode,
                     .timeout_ms = ctx.timeout_ms,
-                    .output_callback = if (needs_callback) combinedOutputCallback else null,
-                    .output_ctx = if (needs_callback) @ptrCast(&combined_ctx) else null,
+                    .output_callback = if (output_cap != null) captureLine else null,
+                    .output_ctx = if (output_cap) |*oc| oc else null,
                 }) catch process.ProcessResult{
                     .exit_code = 1,
                     .duration_ms = 0,
@@ -1669,10 +1303,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 // Re-check retry conditions after each attempt (v1.47.0)
                 const retry_output = if (output_cap) |*oc| oc.getBuffer() catch "" else "";
                 if (!strategy.shouldRetry(proc_result.exit_code, retry_output)) {
-                    // Stop retrying if conditions no longer met
-                    if (ctx.timeline_tracker) |tt| {
-                        tt.recordEvent(io, .retry_started, ctx.task_name, "retry conditions not met") catch {};
-                    }
                     break;
                 }
             }
@@ -1916,8 +1546,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         .exit_code = proc_result.exit_code,
         .duration_ms = proc_result.duration_ms,
         .retry_count = retry_count,
-        .peak_memory_bytes = proc_result.peak_memory_bytes,
-        .avg_cpu_percent = proc_result.avg_cpu_percent,
     }) catch {
         task_allocator.free(owned_name);
         if (!proc_result.success and !ctx.allow_failure) ctx.failed.store(true, .release);
@@ -1931,53 +1559,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     if (ctx.allocator.dupe(u8, ctx.task_name)) |name_dupe| {
         ctx.executed_tasks.put(name_dupe, {}) catch ctx.allocator.free(name_dupe);
     } else |_| {}
-
-    // Record completion event (v1.14.0)
-    if (ctx.timeline_tracker) |tt| {
-        tt.recordEvent(io, .completed, ctx.task_name, null) catch {};
-    }
-
-    // Capture failure context for replay (v1.14.0)
-    if (!proc_result.success and ctx.replay_mgr != null) {
-        if (ctx.replay_mgr) |rm| {
-            // Get timeline events for this task
-            var task_events = if (ctx.timeline_tracker) |tt|
-                tt.getTaskEvents(task_allocator, ctx.task_name) catch std.ArrayList(timeline.TimelineEvent).empty
-            else
-                std.ArrayList(timeline.TimelineEvent).empty;
-            defer task_events.deinit(task_allocator);
-
-            // Get captured output if available (v1.37.0)
-            var stdout_buf: []const u8 = &[_]u8{};
-            var stderr_buf: []const u8 = &[_]u8{};
-            var stdout_needs_free = false;
-            var stderr_needs_free = false;
-            defer if (stdout_needs_free) task_allocator.free(stdout_buf);
-            defer if (stderr_needs_free) task_allocator.free(stderr_buf);
-
-            if (output_cap) |*oc| {
-                if (oc.config.mode == .buffer) {
-                    stdout_buf = oc.getBuffer() catch &[_]u8{};
-                    stdout_needs_free = (stdout_buf.len > 0);
-                    stderr_buf = oc.getStderrBuffer() catch &[_]u8{};
-                    stderr_needs_free = (stderr_buf.len > 0);
-                }
-            }
-
-            // Capture failure with individual parameters
-            rm.captureFailure(
-                io,
-                ctx.task_name,
-                ctx.cmd,
-                effective_cwd,
-                ctx.env,
-                proc_result.exit_code,
-                stdout_buf,
-                stderr_buf,
-                task_events.items,
-            ) catch {};
-        }
-    }
 
     // Only propagate failure to global flag if allow_failure is not set
     if (!proc_result.success and !ctx.allow_failure) {
@@ -2013,13 +1594,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 } else |_| {}
             }
             local_store.store(io, key, ctx.task_name, proc_result.exit_code, proc_result.duration_ms, cached_stdout, cached_stderr) catch {};
-            // Push to remote cache (Phase 7)
-            if (ctx.cache_remote_config) |remote_cfg| {
-                var remote_cache = cache_remote.RemoteCache.init(task_allocator, remote_cfg.*);
-                defer remote_cache.deinit();
-                // Push marker (empty data for now, just indicates success)
-                remote_cache.push(io, key, &[_]u8{}) catch {};
-            }
         }
     }
 }
@@ -2206,8 +1780,7 @@ fn executeHooks(
     return true;
 }
 
-/// Output callback for runTaskSync's share_output capture (deps_serial chain).
-fn syncTaskOutputCallback(line: []const u8, is_stderr: bool, ctx_opaque: ?*anyopaque) void {
+fn captureLine(line: []const u8, is_stderr: bool, ctx_opaque: ?*anyopaque) void {
     const oc: *output_capture.OutputCapture = @ptrCast(@alignCast(ctx_opaque orelse return));
     oc.writeLine(line, is_stderr) catch {};
 }
@@ -2381,7 +1954,7 @@ fn runTaskSync(
         .cmd = interpolated_cmd,
         .cwd = interpolated_cwd orelse task.cwd,
         .env = final_env,
-        .output_callback = if (output_cap != null) syncTaskOutputCallback else null,
+        .output_callback = if (output_cap != null) captureLine else null,
         .output_ctx = if (output_cap) |*oc| @ptrCast(oc) else null,
         .inherit_stdio = capture_inherit_stdio,
         .timeout_ms = effective_timeout_ms,
@@ -2411,7 +1984,7 @@ fn runTaskSync(
                 .cmd = interpolated_cmd,
                 .cwd = interpolated_cwd orelse task.cwd,
                 .env = final_env,
-                .output_callback = if (output_cap != null) syncTaskOutputCallback else null,
+                .output_callback = if (output_cap != null) captureLine else null,
                 .output_ctx = if (output_cap) |*oc| @ptrCast(oc) else null,
                 .inherit_stdio = capture_inherit_stdio,
                 .timeout_ms = effective_timeout_ms,
@@ -2512,8 +2085,6 @@ fn runTaskSync(
         .exit_code = proc_result.exit_code,
         .duration_ms = proc_result.duration_ms,
         .retry_count = retry_count,
-        .peak_memory_bytes = proc_result.peak_memory_bytes,
-        .avg_cpu_percent = proc_result.avg_cpu_percent,
     }) catch {
         allocator.free(owned_name);
         return error.OutOfMemory;
@@ -2632,72 +2203,6 @@ pub fn run(
     var failed = std.atomic.Value(bool).init(false);
     var semaphore = std.Io.Semaphore{ .permits = concurrency };
 
-    // Initialize timeline tracker (v1.14.0)
-    var timeline_tracker = timeline.Timeline.init(io, allocator);
-    defer timeline_tracker.deinit();
-
-    // Initialize replay manager (v1.14.0)
-    const replay_dir = ".zr/failures"; // Store failure contexts in .zr directory
-    var replay_mgr = replay.ReplayManager.init(allocator, replay_dir) catch {
-        // If init fails, continue without replay functionality
-        return error.BuildFailed;
-    };
-    defer replay_mgr.deinit();
-
-    // Detect NUMA topology for CPU affinity validation (Resource Affinity & NUMA Enhancements milestone)
-    const numa_mod = @import("../util/numa.zig");
-    var numa_topology = blk: {
-        const detected = numa_mod.detectTopology(io, allocator) catch {
-            // If detection fails, create a fallback single-node topology
-            // This ensures validation still works on systems without NUMA support
-            const total_cpu_count = cpu_count_blk: {
-                const builtin = @import("builtin");
-                const os_tag = builtin.os.tag;
-                if (os_tag == .linux) {
-                    // Try to read /sys/devices/system/cpu/online
-                    const online_file = std.Io.Dir.openFileAbsolute(io, "/sys/devices/system/cpu/online", .{}) catch break :cpu_count_blk 1;
-                    defer online_file.close(io);
-                    var buf: [256]u8 = undefined;
-                    const bytes_read = fs_util.readAll(io, online_file, &buf) catch break :cpu_count_blk 1;
-                    // Parse "0-7" format (8 CPUs) or single number
-                    const content = std.mem.trim(u8, buf[0..bytes_read], "\n\r ");
-                    if (std.mem.indexOf(u8, content, "-")) |dash_pos| {
-                        const max_str = content[dash_pos + 1 ..];
-                        const max_cpu = std.fmt.parseInt(u32, max_str, 10) catch break :cpu_count_blk 1;
-                        break :cpu_count_blk max_cpu + 1;
-                    } else {
-                        break :cpu_count_blk 1;
-                    }
-                } else {
-                    // macOS/Windows: use std.Thread.getCpuCount (requires Zig 0.15+)
-                    break :cpu_count_blk @as(u32, @intCast(std.Thread.getCpuCount() catch 1));
-                }
-            };
-
-            // Fallback: single-node topology with all CPUs
-            const cpu_ids = blk2: {
-                const ids = allocator.alloc(u32, total_cpu_count) catch {
-                    // If allocation fails, return error to caller
-                    // We can't proceed without memory
-                    return error.OutOfMemory;
-                };
-                for (ids, 0..) |*id, i| {
-                    id.* = @intCast(i);
-                }
-                break :blk2 ids;
-            };
-            const nodes = allocator.alloc(numa_mod.NumaNode, 1) catch return error.OutOfMemory;
-            nodes[0] = .{ .id = 0, .cpu_ids = cpu_ids, .memory_mb = 0 };
-            break :blk numa_mod.NumaTopology{
-                .nodes = nodes,
-                .total_cpus = total_cpu_count,
-                .allocator = allocator,
-            };
-        };
-        break :blk detected;
-    };
-    defer numa_topology.deinit();
-
     // Per-task semaphores for max_concurrent limits.
     // Keys are task name slices (pointing into config.tasks keys — not owned).
     // Values are heap-allocated semaphores.
@@ -2775,35 +2280,6 @@ pub fn run(
             if (failed.load(.acquire)) break;
 
             const task = config.tasks.get(task_name) orelse return error.TaskNotFound;
-
-            // Validate CPU affinity (Resource Affinity & NUMA Enhancements milestone)
-            if (task.cpu_affinity) |cpu_ids| {
-                var has_invalid = false;
-                for (cpu_ids) |cpu_id| {
-                    if (cpu_id >= numa_topology.total_cpus) {
-                        // Print warning to stderr using unbuffered writer
-                        const color_mod = @import("../output/color.zig");
-                        var err_buf: [512]u8 = undefined;
-                        const stderr_file = std.Io.File.stderr();
-                        var err_writer = stderr_file.writer(io, &err_buf);
-                        color_mod.printWarning(
-                            &err_writer.interface,
-                            sched_config.use_color,
-                            "Task '{s}' requests CPU {d}, but system only has {d} CPUs (0-{d}). Affinity setting will be ignored.\n",
-                            .{ task_name, cpu_id, numa_topology.total_cpus, numa_topology.total_cpus - 1 },
-                        ) catch {};
-                        err_writer.interface.flush() catch {};
-                        has_invalid = true;
-                        break;
-                    }
-                }
-                // If any CPU ID is invalid, clear affinity to avoid errors
-                // (setThreadAffinityMask will fail on invalid IDs)
-                if (has_invalid) {
-                    // Note: We can't modify task.cpu_affinity directly, but the affinity
-                    // setting in workerFn will fail gracefully (best-effort)
-                }
-            }
 
             // Dry-run: record a synthetic skipped result without executing.
             if (sched_config.dry_run) {
@@ -3041,22 +2517,13 @@ pub fn run(
                 .failed = &failed,
                 .cache = task.cache,
                 .cache_key = cache_key,
-                .cache_remote_config = if (config.cache.remote) |*r| r else null,
                 .use_color = sched_config.use_color,
-                .cpu_affinity = task.cpu_affinity,
-                .numa_node = task.numa_node,
-                .timeline_tracker = &timeline_tracker,
-                .replay_mgr = &replay_mgr,
                 .output_if = task.output_if,
                 .task_hooks = task.hooks,
                 .circuit_breaker = circuit_breaker_ptr,
                 .retry_budget = if (retry_budget_tracker) |*rb| rb else null,
-                .checkpoint_config = if (task.checkpoint) |*cp| cp else null,
                 .output_file = task.output_file,
                 .output_mode = parseOutputMode(task.output_mode),
-                .remote_target = task.remote,
-                .remote_cwd = task.remote_cwd,
-                .remote_env = task.remote_env,
                 .filter_options = sched_config.filter_options,
                 .silent = sched_config.silent_override or task.silent,
                 .sources = task.sources,
@@ -3676,41 +3143,4 @@ test "RetryBudgetTracker: exhausted budget prevents retry" {
     try std.testing.expect(tracker.tryConsume(io)); // 0 remaining
     try std.testing.expect(!tracker.tryConsume(io)); // Exhausted
     try std.testing.expectEqual(@as(u32, 0), tracker.remaining());
-}
-
-// Task-level resource attribution tests
-test "TaskResult: resource metrics fields exist in struct" {
-    // Verify that TaskResult has the required resource tracking fields using comptime checks
-    comptime {
-        try std.testing.expect(@hasField(TaskResult, "peak_memory_bytes"));
-        try std.testing.expect(@hasField(TaskResult, "avg_cpu_percent"));
-        try std.testing.expect(@hasField(TaskResult, "task_name"));
-        try std.testing.expect(@hasField(TaskResult, "success"));
-        try std.testing.expect(@hasField(TaskResult, "exit_code"));
-        try std.testing.expect(@hasField(TaskResult, "duration_ms"));
-    }
-
-    // Verify default values (0 for metrics not yet captured)
-    const result_default = TaskResult{
-        .task_name = "test",
-        .success = true,
-        .exit_code = 0,
-        .duration_ms = 100,
-    };
-
-    try std.testing.expectEqual(@as(u64, 0), result_default.peak_memory_bytes);
-    try std.testing.expectEqual(@as(f64, 0.0), result_default.avg_cpu_percent);
-
-    // Verify that explicit values override defaults
-    const result_with_metrics = TaskResult{
-        .task_name = "test",
-        .success = true,
-        .exit_code = 0,
-        .duration_ms = 100,
-        .peak_memory_bytes = 1024 * 1024, // 1MB
-        .avg_cpu_percent = 25.5,
-    };
-
-    try std.testing.expectEqual(@as(u64, 1024 * 1024), result_with_metrics.peak_memory_bytes);
-    try std.testing.expectEqual(@as(f64, 25.5), result_with_metrics.avg_cpu_percent);
 }
