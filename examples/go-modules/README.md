@@ -177,7 +177,7 @@ If you have an existing `Makefile`:
 zr init --from-make
 ```
 
-Converts Make targets to zr tasks automatically.
+Makes a task of each target. See [the guide](../../docs/guides/migration.md).
 
 ### Using with go test
 

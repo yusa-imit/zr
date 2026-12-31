@@ -47,6 +47,8 @@ has all that is gone.
   lines recorded, not gated).
 
 ### Changed
+- `zr init --dry-run` prints the new file and nothing else on stdout. What there is to say about it goes to
+  stderr.
 - `zr.toml` and `zr-repos.toml` are read by [sigil](https://github.com/yusa-imit/sigil), a complete reader
   of TOML 1.0, in place of 5,000 lines that knew a part of it. What is wrong with a file is an error
   that names the line and the key: `zr.toml:3:1: tasks.test: unknown field "timeuot"`.
@@ -356,6 +358,11 @@ has all that is gone.
   parameters of a template.
 - `ZR_ARGS` had quotes around every word: with `cmd = "jest $ZR_ARGS"`, `zr run test -- --watch` gave jest
   `'--watch'`, with the quotes. Only a word that needs them has quotes now.
+- `zr init --from-make`, `--from-just`, `--from-task` and `--from-npm` lost much without a word: variables,
+  parameters, `$@`, prefixes such as `@`, `deps`, `dir`, `env` and `vars` of a Taskfile, and commands of one
+  word. Scripts of npm ran twice, and did not find the programs in `node_modules/.bin`. All four are new.
+  Every task works now: what zr has nothing for calls the other tool, and `zr init` says which and why.
+- `zr init` made its file in the folder where it was started, whatever `--config` said.
 
 ## [1.114.0] - 2026-09-05
 

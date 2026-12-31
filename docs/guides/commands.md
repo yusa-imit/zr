@@ -268,13 +268,14 @@ Usage: zr init [options]
 Makes a zr.toml in this folder.
 
 Options:
-  --detect         Make tasks that fit the languages in the folder
-  --from-npm       Take over the scripts of package.json
-  --from-make      Take over the targets of a Makefile
-  --from-just      Take over the recipes of a justfile
-  --from-task      Take over the tasks of a Taskfile.yml
-  -n, --dry-run    Show what would be in the file, and make none
-  -h, --help       Show this help
+  --detect           Make tasks that fit the languages in the folder
+  --from-npm         Take over the scripts of package.json
+  --from-make        Take over the targets of a Makefile
+  --from-just        Take over the recipes of a justfile
+  --from-task        Take over the tasks of a Taskfile.yml
+  --config <path>    The file to make (default: zr.toml)
+  -n, --dry-run      Print what would be in the file, and make none
+  -h, --help         Show this help
 ```
 
 ## zr list

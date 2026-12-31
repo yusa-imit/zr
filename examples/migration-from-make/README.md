@@ -1,244 +1,85 @@
-# Migrating from Make to zr
+# From make to zr
 
-This example demonstrates how to migrate a real-world C project from Makefile to zr, showcasing both automated migration and manual enhancements.
+A small C program with a `Makefile`, and the `zr.toml` that takes its place.
 
-## The Original Project
+## 1. What zr writes
 
-`Makefile.original` shows a typical C project build configuration with:
-- Incremental compilation with pattern rules
-- Multiple targets (build, test, coverage, lint, format)
-- Phony targets for non-file outputs
-- Variables for compiler flags and directories
+`zr init --from-make` reads the `Makefile` and writes a `zr.toml`. With `--dry-run` it only shows what
+would be in it:
 
-## Step 1: Automated Migration
-
-Run the migration command in your project directory:
-
-```bash
-zr init --from-make
-```
-
-This analyzes your Makefile and generates `zr.toml` with:
-- All targets converted to `[tasks.*]` sections
-- Dependencies preserved (e.g., `test` depends on `build`)
-- Commands extracted and properly escaped for TOML
-- Comments indicating the migration source
-
-### What Gets Converted Automatically
-
-✅ **Simple targets** → `[tasks.name]`
-```makefile
-# Makefile
-test: build
-    ./test_runner.sh
-```
 ```toml
-# zr.toml
-[tasks.test]
-deps = ["build"]
-cmd = "./test_runner.sh"
-```
+# Made from Makefile by `zr init`
+# Docs: https://github.com/yusa-imit/zr
 
-✅ **Pattern rules** → Inline commands
-```makefile
-# Makefile
-$(BUILD_DIR)/%.o: $(SRC_DIR)/%.c
-    $(CC) $(CFLAGS) -c $< -o $@
-```
-```toml
-# zr.toml (expanded)
-[tasks.build]
-cmd = """
-gcc -Wall -Wextra -O2 -std=c11 -c src/*.c -o build/*.o
-"""
-```
-
-✅ **Dependencies** → `deps = [...]`
-```makefile
-# Makefile
-all: build test
-```
-```toml
-# zr.toml
 [tasks.all]
-deps = ["build", "test"]
+deps = ["test"]
+
+# It uses $(SOURCES:src/%.c=build/%.o).
+[tasks.hello]
+description = "Links the program"
+cmd = "make hello"
+
+[tasks.test]
+description = "Looks at what the program says"
+deps = ["hello"]
+cmd = "./hello you | grep -q 'Hello, you!'"
+
+[tasks.install]
+deps = ["test"]
+cmd = '''
+install -d ${DESTDIR}/usr/local/bin &&
+install hello ${DESTDIR}/usr/local/bin
+'''
+
+[tasks.clean]
+cmd = "rm -rf build hello"
 ```
 
-### What Requires Manual Enhancement
+and what is left to do:
 
-❌ **Variables/patterns** — Expanded to concrete values
-❌ **Conditional logic** — Use zr expressions instead
-❌ **Make-specific features** — Use zr equivalents (matrix, workflows, cache)
+```text
+5 tasks from Makefile.
 
-## Step 2: Manual Enhancements
+These call make, because zr can't do them itself:
+  hello    It uses $(SOURCES:src/%.c=build/%.o).
 
-After migration, you can leverage zr-specific features that Make doesn't support:
+Not taken over:
+  the rule "build/%.o: src/%.c src/greet.h", which stands for many files
+```
 
-### 1. **Caching** — Speed up repeated builds
+Every task works at this point: `zr run test` builds the program with make, and then runs it with zr.
+
+## 2. What you write yourself
+
+zr has no rules with `%` and no functions such as `$(wildcard …)`. A shell and `sources` do the same here,
+so two tasks replace the call of make:
 
 ```toml
-[tasks."build:release"]
-description = "Build optimized release binary"
-cmd = "gcc -O3 -flto src/*.c -o myapp"
-cache = true  # ← Only rebuild if source files change
+[tasks.objects]
+cmd = "mkdir -p build && cd build && cc -Wall -Wextra -O2 -c ../src/*.c"
+sources = ["src/*.c", "src/*.h"]
+generates = ["build/main.o", "build/greet.o"]
+
+[tasks.hello]
+description = "Links the program"
+deps = ["objects"]
+sources = ["build/*.o"]
+generates = ["hello"]
+cmd = "cc build/*.o -o hello"
 ```
 
-With Make, you need manual `.d` file tracking. With zr, just add `cache = true`.
+One difference is left: make compiles only the files that changed, and this task all of them if one did. For
+a large program, keep the call of make, or let zr call a build system such as ninja.
 
-### 2. **Workflows** — Multi-stage pipelines with approval gates
+The [`zr.toml`](zr.toml) here is the result. It has the compiler in `[vars]` in addition, so that
+`CC=clang zr run hello` works as it does with make.
 
-```toml
-[workflows.release]
-stages = [
-  { name = "quality", tasks = ["lint", "format"], fail_fast = true },
-  { name = "test", tasks = ["test", "bench"], fail_fast = true },
-  { name = "build", tasks = ["build:release"] },
-  { name = "install", tasks = ["install"], approval = true }  # ← Requires confirmation
-]
-```
-
-Run with: `zr workflow release`
-
-### 3. **Matrix Builds** — Test across multiple configurations
-
-```toml
-[tasks."build:matrix"]
-cmd = "gcc -${matrix.optimization} src/*.c -o myapp"
-matrix = { optimization = ["O0", "O1", "O2", "O3"] }
-```
-
-Run with: `zr run build:matrix` (generates 4 tasks automatically)
-
-### 4. **Conditional Execution** — Platform-specific builds
-
-```toml
-[tasks."build:linux"]
-condition = 'platform.is_linux'
-cmd = "gcc src/*.c -lm -o myapp"
-
-[tasks."build:macos"]
-condition = 'platform.is_macos'
-cmd = "gcc src/*.c -framework CoreFoundation -o myapp"
-```
-
-Automatically runs the correct variant based on your OS.
-
-### 5. **Watch Mode** — Auto-rebuild on file changes
+## 3. Try it
 
 ```bash
-zr watch build src/
+zr run test       # builds the program and runs it
+zr run test       # builds nothing the second time
+zr run clean
 ```
 
-Make requires external tools like `inotifywait`. zr has native filesystem watchers.
-
-## Comparison: Make vs zr
-
-| Feature | Make | zr |
-|---------|------|-----|
-| **Learning curve** | Steep (pattern rules, automatic variables) | Gentle (plain TOML) |
-| **Caching** | Manual `.d` files | `cache = true` |
-| **Watch mode** | External (`inotifywait`) | Built-in |
-| **Workflows** | Hack with `.PHONY` chains | `[workflows.NAME]` |
-| **Matrix builds** | Write loops manually | `matrix` in a task |
-| **Conditionals** | `ifeq`/`ifdef` (limited) | Full expression engine |
-| **Parallelism** | `-j` flag | Worker pool (automatic) |
-| **Portability** | GNU Make vs BSD Make | Single binary |
-| **Error messages** | Cryptic | User-friendly with hints |
-
-## Migration Checklist
-
-After running `zr init --from-make`, review your `zr.toml`:
-
-- [ ] Verify all targets were converted (compare with `make -p`)
-- [ ] Test each task: `zr run <task>`
-- [ ] Check dependencies are correct: `zr graph --ascii`
-- [ ] Add `cache = true` to expensive builds
-- [ ] Group related tasks into workflows
-- [ ] Add descriptions for documentation
-- [ ] Use matrix for cross-configuration testing
-- [ ] Replace `clean` with zr's built-in: `zr clean --cache`
-- [ ] Update CI scripts to use `zr run` instead of `make`
-- [ ] Add watch mode to development workflow
-
-## Common Issues During Migration
-
-### Issue 1: Pattern Rules Not Expanding
-
-**Problem:** Make pattern rules like `%.o: %.c` don't have direct TOML equivalents.
-
-**Solution:** The migrator expands these to concrete commands. Review and optimize:
-
-```toml
-# Auto-generated (verbose)
-[tasks.build]
-cmd = """
-gcc -c src/main.c -o build/main.o
-gcc -c src/utils.c -o build/utils.o
-gcc build/main.o build/utils.o -o myapp
-"""
-```
-
-```toml
-# Optimized (use shell globbing)
-[tasks.build]
-cmd = """
-mkdir -p build
-gcc -c src/*.c
-mv *.o build/
-gcc build/*.o -o myapp
-"""
-```
-
-### Issue 2: Make Variables Not Substituted
-
-**Problem:** `$(CC)`, `$(CFLAGS)` are hardcoded in migrated config.
-
-**Solution:** Use zr environment variables:
-
-```toml
-[tasks.build]
-env = { CC = "gcc", CFLAGS = "-Wall -O2" }
-cmd = "${env.CC} ${env.CFLAGS} src/*.c -o myapp"
-```
-
-### Issue 3: Recursive Make Calls
-
-**Problem:** Makefiles with `$(MAKE) -C subdir` don't translate well.
-
-**Solution:** Use zr workspace feature:
-
-```toml
-# Root zr.toml
-[workspace]
-members = ["subdir1", "subdir2"]
-
-[tasks.build]
-deps = ["@subdir1:build", "@subdir2:build"]
-```
-
-Run with: `zr workspace run build`
-
-## Next Steps
-
-1. **Test thoroughly:** Run `zr run <task>` for each migrated target
-2. **Leverage new features:** Add caching, workflows, matrix builds
-3. **Update CI:** Change GitHub Actions from `make` to `zr run`
-4. **Document:** Add `description` fields to all tasks
-5. **Share:** Commit `zr.toml` and delete `Makefile`
-
-## Resources
-
-- [zr Configuration Guide](../../docs/guides/configuration.md)
-- [Workflows](../../docs/guides/configuration.md#workflows)
-- [Make to zr Migration Script](../../docs/guides/migration.md)
-- [Expressions](../../docs/guides/configuration.md#expressions)
-
-## Real-World Example
-
-This example is based on common C project patterns seen in:
-- GNU coreutils
-- Redis
-- Nginx
-- SQLite build systems
-
-The migration preserves all functionality while adding modern features like caching, watch mode, and cross-platform conditionals.
+[The guide](../../docs/guides/migration.md) says what zr takes over from make, just, Task and npm.
