@@ -1,11 +1,40 @@
 const std = @import("std");
 const environ = @import("../util/environ.zig");
+const fs_util = @import("../util/fs_util.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
 const dag_mod = @import("../graph/dag.zig");
 const color = @import("../output/color.zig");
 
 pub const CONFIG_FILE = "zr.toml";
+
+/// The longest answer to a question. What is longer counts as no answer.
+pub const ANSWER_BYTES_MAX = 256;
+
+/// Shows what zr has written so far, which ends with a question, and reads the line that answers it.
+/// It reads no further than that line, because the next question has its own answer. An empty text
+/// is no answer. The text is in `buffer`.
+pub fn readAnswer(
+    io: std.Io,
+    w: *std.Io.Writer,
+    buffer: *[ANSWER_BYTES_MAX]u8,
+) error{WriteFailed}![]const u8 {
+    try w.flush();
+    const stdin = std.Io.File.stdin();
+    // A terminal shows the answer and goes to the next line. An answer from a pipe is not shown.
+    defer if (!fs_util.isTty(io, stdin)) w.writeByte('\n') catch {};
+    for (0..buffer.len) |at| {
+        const n = fs_util.read(io, stdin, buffer[at..][0..1]) catch 0;
+        if (n == 0 or buffer[at] == '\n') return std.mem.trim(u8, buffer[0..at], " \t\r");
+    }
+    return "";
+}
+
+/// Shows what zr has written so far, before a task writes to the same terminal or zr waits.
+pub fn showSoFar(w: *std.Io.Writer, err_writer: *std.Io.Writer) error{WriteFailed}!void {
+    try w.flush();
+    try err_writer.flush();
+}
 
 /// Find zr.toml by searching current directory and parent directories.
 /// Returns absolute path to zr.toml or null if not found.

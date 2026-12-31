@@ -312,6 +312,7 @@ pub fn cmdRun(
             task_outputs_g.deinit();
         }
 
+        try common.showSoFar(w, err_writer);
         var sched_result_g = scheduler.run(io, allocator, &config, group_task_names.items, .{
             .max_jobs = effective_max_jobs,
             .use_color = use_color,
@@ -661,9 +662,8 @@ pub fn cmdRun(
                     } else {
                         try w.print("{s}: ", .{ip.prompt});
                     }
-                    var ip_buf: [256]u8 = undefined;
-                    const ip_n = fs_util.read(io, std.Io.File.stdin(), &ip_buf) catch 0;
-                    const ip_answer = std.mem.trim(u8, ip_buf[0..ip_n], " \t\r\n");
+                    var ip_buf: [common.ANSWER_BYTES_MAX]u8 = undefined;
+                    const ip_answer = try common.readAnswer(io, w, &ip_buf);
                     const ip_value = if (ip_answer.len > 0) ip_answer else (ip.default orelse "");
                     if (ip_value.len == 0) {
                         try color.printError(err_writer, use_color,
@@ -758,11 +758,10 @@ pub fn cmdRun(
                     const should_free_prompt = ct.confirm == null or ct.confirm.?.len == 0;
                     defer if (should_free_prompt) allocator.free(prompt);
                     try w.print("{s} [y/N]: ", .{prompt});
-                    var buf: [64]u8 = undefined;
-                    const n = fs_util.read(io, std.Io.File.stdin(), &buf) catch 0;
-                    const answer = std.mem.trim(u8, buf[0..n], " \t\r\n");
-                    const is_yes = std.mem.eql(u8, answer, "y") or std.mem.eql(u8, answer, "Y") or
-                        std.mem.eql(u8, answer, "yes") or std.mem.eql(u8, answer, "YES");
+                    var buf: [common.ANSWER_BYTES_MAX]u8 = undefined;
+                    const answer = try common.readAnswer(io, w, &buf);
+                    const is_yes = std.ascii.eqlIgnoreCase(answer, "y") or
+                        std.ascii.eqlIgnoreCase(answer, "yes");
                     if (!is_yes) {
                         try confirm_skip_list.append(allocator, tn);
                     }
@@ -1042,6 +1041,7 @@ pub fn cmdRun(
         const before_tasks = config.settings.before_all orelse break :before_all_blk;
         if (before_tasks.len == 0) break :before_all_blk;
         try color.printDim(w, use_color, "⟳ Running before_all hooks...\n", .{});
+        try common.showSoFar(w, err_writer);
         var before_r = scheduler.run(io, allocator, &config, before_tasks, .{
             .max_jobs = effective_max_jobs,
             .use_color = use_color,
@@ -1060,6 +1060,7 @@ pub fn cmdRun(
         }
     }
 
+    try common.showSoFar(w, err_writer);
     var sched_result = scheduler.run(io, allocator, &config, &task_names, .{
         .max_jobs = effective_max_jobs,
         .use_color = use_color,
@@ -1192,6 +1193,7 @@ pub fn cmdRun(
         const on_s_tasks = config.settings.on_success orelse break :on_success_blk;
         if (on_s_tasks.len == 0) break :on_success_blk;
         try color.printDim(w, use_color, "⟳ Running on_success hooks...\n", .{});
+        try common.showSoFar(w, err_writer);
         var on_s = scheduler.run(io, allocator, &config, on_s_tasks, .{
             .max_jobs = effective_max_jobs,
             .use_color = use_color,
@@ -1206,6 +1208,7 @@ pub fn cmdRun(
         const on_e_tasks = config.settings.on_error orelse break :on_error_blk;
         if (on_e_tasks.len == 0) break :on_error_blk;
         try color.printDim(w, use_color, "⟳ Running on_error hooks...\n", .{});
+        try common.showSoFar(w, err_writer);
         var on_e = scheduler.run(io, allocator, &config, on_e_tasks, .{
             .max_jobs = effective_max_jobs,
             .use_color = use_color,
@@ -1220,6 +1223,7 @@ pub fn cmdRun(
         const after_tasks = config.settings.after_all orelse break :after_all_blk;
         if (after_tasks.len == 0) break :after_all_blk;
         try color.printDim(w, use_color, "⟳ Running after_all hooks...\n", .{});
+        try common.showSoFar(w, err_writer);
         var after_r = scheduler.run(io, allocator, &config, after_tasks, .{
             .max_jobs = effective_max_jobs,
             .use_color = use_color,
@@ -1401,6 +1405,7 @@ pub fn cmdWatch(
         var changed_path: ?[]const u8 = null;
         if (!first_run) {
             // Wait for a file change.
+            try common.showSoFar(w, err_writer);
             const event = watch.waitForChange(io) catch |err| switch (err) {
                 else => {
                     try color.printError(err_writer, use_color,
@@ -1445,6 +1450,7 @@ pub fn cmdWatch(
         const task_names = [_][]const u8{task_name};
         const watch_max_jobs: u32 = if (max_jobs != 0) max_jobs else (config.settings.jobs orelse 0);
         const watch_default_timeout_ms: ?u64 = if (config.settings.default_timeout) |s| s * 1000 else null;
+        try common.showSoFar(w, err_writer);
         var sched_result = scheduler.run(io, allocator, &config, &task_names, .{
             .max_jobs = watch_max_jobs,
             .filter_options = filter_options,
@@ -1514,11 +1520,10 @@ fn stageMayRun(
 /// Asks whether a stage may run. Only `y` says yes; without an answer the stage is skipped.
 fn askApproval(io: std.Io, stage_name: []const u8, w: *std.Io.Writer, use_color: bool) !bool {
     try color.printWarning(w, use_color, "  Manual approval required. Continue? (y/N): ", .{});
-    var buf: [128]u8 = undefined;
-    const n = fs_util.read(io, std.Io.File.stdin(), &buf) catch 0;
-    const answer = std.mem.trim(u8, buf[0..n], " \t\r\n");
+    var buf: [common.ANSWER_BYTES_MAX]u8 = undefined;
+    const answer = try common.readAnswer(io, w, &buf);
     if (std.ascii.eqlIgnoreCase(answer, "y")) return true;
-    const reason = if (n > 0) "by user" else "(no input)";
+    const reason = if (answer.len > 0) "by user" else "(no input)";
     try color.printDim(w, use_color, "  Stage '{s}' skipped {s}\n", .{ stage_name, reason });
     return false;
 }
@@ -1816,6 +1821,7 @@ pub fn cmdWorkflow(
                 }
             }
 
+            try common.showSoFar(w, err_writer);
             var sched_result = scheduler.run(io, allocator, &config, stage.tasks, .{
                 .inherit_stdio = true,
                 .max_jobs = wf_max_jobs,
@@ -1885,6 +1891,7 @@ pub fn cmdWorkflow(
                 // Execute on_failure task if defined
                 if (stage.on_failure) |failure_task| {
                     try color.printWarning(w, use_color, "  Running on_failure task: {s}\n", .{failure_task});
+                    try common.showSoFar(w, err_writer);
                     var failure_result = scheduler.run(io, allocator, &config, &[_][]const u8{failure_task}, .{
                         .inherit_stdio = true,
                         .max_jobs = wf_max_jobs,

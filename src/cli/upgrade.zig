@@ -2,13 +2,13 @@
 //!
 //! Options: `--check`, `--version <ver>`, `--prerelease`, `--verbose`, `--help`. An unknown
 //! option or a `--version` without a value prints a hint to `ew` and returns exit code 1.
-//! Known gaps: the confirmation reads stdin once into a 256-byte buffer (EOF or any reply other
-//! than `y`/`Y` cancels). `--version <ver>` installs that exact release, older or newer than
-//! the running one; when it is missing from the release list or already running, the command
-//! says so and exits 0. A release without an asset for this platform fails the command.
+//! Any reply other than `y`/`Y` cancels. Known gaps: `--version <ver>` installs that exact release,
+//! older or newer than the running one; when it is missing from the release list or already
+//! running, the command says so and exits 0. A release without an asset for this platform fails the
+//! command.
 
 const std = @import("std");
-const fs_util = @import("../util/fs_util.zig");
+const common = @import("common.zig");
 const output = @import("../output/color.zig");
 const checker = @import("../upgrade/checker.zig");
 const installer = @import("../upgrade/installer.zig");
@@ -79,10 +79,8 @@ fn runUpgrade(io: std.Io, allocator: std.mem.Allocator, options: types.UpgradeOp
         // Confirm before installing
         try w.print("Do you want to upgrade? [y/N]: ", .{});
 
-        const stdin_file = std.Io.File.stdin();
-        var buf: [256]u8 = undefined;
-        const bytes_read = try fs_util.read(io, stdin_file, &buf);
-        const input = std.mem.trim(u8, buf[0..bytes_read], " \t\r\n");
+        var buf: [common.ANSWER_BYTES_MAX]u8 = undefined;
+        const input = try common.readAnswer(io, w, &buf);
 
         if (!std.mem.eql(u8, input, "y") and !std.mem.eql(u8, input, "Y")) {
             try w.print("Upgrade cancelled.\n", .{});
