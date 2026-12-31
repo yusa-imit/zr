@@ -1169,9 +1169,13 @@ test "[settings]" {
             \\
             \\[profiles.live.vars]
             \\mode = "live"
+            \\place = "tokyo"
             \\
             \\[tasks.show]
             \\cmd = "echo {{mode}}"
+            \\
+            \\[tasks.where]
+            \\cmd = "echo in {{place}}"
             \\
             \\[tasks.slow]
             \\cmd = "sleep 5"
@@ -1212,6 +1216,16 @@ test "[settings]" {
         .{ .args = &.{ "run", "show" }, .env = &.{.{ "ZR_PROFILE", "" }}, .stdout =
         \\dev
         \\✓ show (Nms)
+        \\
+        },
+        .{ .args = &.{ "run", "where", "--profile", "live" }, .env = &.{}, .stdout =
+        \\in tokyo
+        \\✓ where (Nms)
+        \\
+        },
+        .{ .args = &.{ "run", "where" }, .env = &.{}, .stdout =
+        \\in {{place}}
+        \\✓ where (Nms)
         \\
         },
         .{ .args = &.{ "run", "slow" }, .env = &.{}, .code = 1, .stderr =

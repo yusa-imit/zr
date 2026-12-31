@@ -146,6 +146,55 @@ test "how many at once" {
     });
 }
 
+test "the settings say how many at once, and an option more than them" {
+    var folder: Folder = try .init(&.{
+        .{
+            "alone",
+            \\mkdir lock || exit 1
+            \\sleep 0.1
+            \\rmdir lock
+            \\echo alone
+            \\
+        },
+        .{
+            "meet",
+            \\touch "met-$1"
+            \\for i in $(seq 100); do
+            \\  test -e met-a && test -e met-b && echo met && exit 0
+            \\  sleep 0.1
+            \\done
+            \\exit 1
+            \\
+        },
+        .{
+            "zr.toml",
+            \\[settings]
+            \\jobs = 1
+            \\[tasks]
+            \\c = { cmd = "sh alone" }
+            \\d = { cmd = "sh alone" }
+            \\one-job = { deps = ["c", "d"] }
+            \\a = { cmd = "sh meet a" }
+            \\b = { cmd = "sh meet b" }
+            \\two-jobs = { deps = ["a", "b"] }
+            \\
+        },
+    });
+    defer folder.deinit();
+    try folder.expectAll(&.{
+        .{ .args = &.{ "run", "one-job", "-q" }, .stdout =
+        \\alone
+        \\alone
+        \\
+        },
+        .{ .args = &.{ "run", "two-jobs", "-q", "-j2" }, .stdout =
+        \\met
+        \\met
+        \\
+        },
+    });
+}
+
 test "a group that is not there" {
     const settings =
         \\[concurrency_groups.none]
