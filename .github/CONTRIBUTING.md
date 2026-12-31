@@ -47,7 +47,7 @@ zr/
 ├── tests/            # Integration tests (42 test modules)
 ├── examples/         # Example projects (11 examples)
 ├── docs/             # Documentation
-│   ├── guides/       # User guides (6 guides)
+│   ├── guides/       # User guides
 │   └── PRD.md        # Product Requirements Document
 └── .github/          # CI workflows, issue/PR templates, this guide
 ```
@@ -293,8 +293,7 @@ All PRs must pass:
 
 CI runs automatically on:
 - Push to `main`
-- Pull requests to `main`
-- Skips runs (both triggers) for `docs/**`, `*.md` changes
+- Pull requests to `main`, also those that only change documents: the tests read them
 
 ---
 

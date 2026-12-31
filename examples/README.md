@@ -314,36 +314,36 @@ Use environment variables for different environments:
 
 ```toml
 [tasks.deploy-dev]
-command = "deploy.sh"
+cmd = "deploy.sh"
 env = { ENV = "development" }
 
 [tasks.deploy-prod]
-command = "deploy.sh"
+cmd = "deploy.sh"
 env = { ENV = "production" }
 ```
 
 ### Pattern: Conditional Execution
 
-Use matrix for conditional logic:
+A task can depend on the machine, the branch or a variable:
 
 ```toml
-[tasks.test]
-command = "npm test"
-matrix.os = ["linux", "macos", "windows"]
+[tasks.install]
+cmd = "apt-get install -y jq"
+condition = "platform.is_linux && env.CI == 'true'"
 ```
 
 ### Pattern: Incremental Builds
 
-Leverage input/output tracking:
+Say what a task reads and what it makes:
 
 ```toml
 [tasks.build]
-command = "build.sh"
-inputs = ["src/**/*.ts"]
-outputs = ["dist/"]
+cmd = "build.sh"
+sources = ["src/**/*.ts"]
+generates = ["dist/app.js"]
 ```
 
-Only rebuilds when `src/` changes.
+It only runs when a source is newer than what it makes.
 
 ## Tips
 
@@ -355,7 +355,8 @@ Only rebuilds when `src/` changes.
 
 ## More Resources
 
-- [PRD](../docs/PRD.md) - Full product requirements and feature specifications
+- [Settings](../docs/guides/configuration.md) - All that can stand in `zr.toml`
+- [Commands](../docs/guides/commands.md) - The help of every command
 
 ## Contributing Examples
 

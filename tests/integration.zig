@@ -24,6 +24,7 @@ comptime {
     _ = @import("integration_dotenv.zig");
     _ = @import("error_recovery_test.zig");
     _ = @import("error_messages_test.zig");
+    _ = @import("docs_test.zig");
     _ = @import("examples_test.zig");
     _ = @import("export_test.zig");
     _ = @import("fail_fast_test.zig");

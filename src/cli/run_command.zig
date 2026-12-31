@@ -254,7 +254,7 @@ fn printHelp(
     ew: *Io.Writer,
 ) !u8 {
     const name = options.target orelse {
-        try color.printInfo(w, options.use_color, "{s}", .{HELP});
+        try w.writeAll(HELP);
         return 0;
     };
     const path = options.config_path;
@@ -288,64 +288,53 @@ fn printHelp(
 }
 
 pub const HELP =
-    \\Usage: zr run [TASK|PATTERN] [OPTIONS] [PARAMS...]
+    \\Usage: zr run <task> [parameter]... [options]
+    \\       zr run --tag=<tag> [options]
     \\
-    \\Run a task and all its dependencies in topological order.
+    \\Runs a task and all that it depends on, side by side where it can.
     \\
-    \\ARGUMENTS:
-    \\  <task>                Task name, glob pattern, or several with commas between them
-    \\  [key=value...]        Named task parameters
-    \\  [value...]            Positional task parameters (in declaration order)
+    \\Instead of one task it can be several with commas between them, `build,lint`, or a pattern,
+    \\`test-*`. Parameters are `name=value`, or values in the order in which the task has them.
     \\
-    \\TASK OPTIONS:
-    \\  --tag=TAG             Filter tasks by tag (repeatable, AND logic)
-    \\  --exclude-tag=TAG     Exclude tasks with tag (repeatable)
-    \\  --dir=PATH            Filter tasks by working directory prefix
-    \\  --skip=TASK           Skip specific tasks (repeatable, comma-separated)
-    \\  --only                Run only this task without its dependencies
-    \\  --explain             Show execution plan without running
-    \\  --notify              Enable desktop notifications for all tasks
-    \\  --fail-fast           Stop on first task failure (default: continue)
-    \\  --param key=value     Set a named task parameter
-    \\  --env KEY=VALUE       Inject environment variable (repeatable, overrides task env)
-    \\  --env-file <path>     Load env vars from a dotenv file (repeatable; --env overrides)
-    \\  --input KEY=VALUE     Provide answer for input_prompt (repeatable)
-    \\  --non-interactive     Ask nothing: take the defaults, and skip tasks that need a yes
-    \\  --yes                 Run the tasks that need a yes without asking
-    \\  --add-tag TAG         Give the tasks a tag for this run (repeatable)
-    \\  --junit <file>        Write JUnit XML test report to file
-    \\  --retry-failed        Re-run only the tasks that failed in the last run
-    \\  --output-on-failure   Suppress output for successful tasks; show for failures
-    \\  --json                Print the result as JSON
-    \\  --summary             Print a formatted summary table after all tasks complete
-    \\  -- <args...>          Pass remaining args through to the task as ZR_ARGS (shell-quoted)
+    \\Which tasks:
+    \\  --tag=<tag>             Those with this tag. With several, those that have all of them
+    \\  --exclude-tag=<tag>     Without this tag
+    \\  --dir=<path>            Those that run in this folder or below
+    \\  --skip=<task>           All but this one. It can be several, with commas between them
+    \\  --only                  Without the tasks that it depends on
+    \\  --retry-failed          Those that failed in the last run
     \\
-    \\GLOBAL OPTIONS:
-    \\  --dry-run, -n         Preview what would run without executing
-    \\  --jobs, -j <N>        Max parallel tasks (default: CPU count)
-    \\  --profile, -p NAME    Activate a named profile
-    \\  --force               Force re-run even if task outputs are up-to-date
-    \\  --show-env            Show effective environment variables
-    \\  --show-outputs        Show captured task outputs (share_output=true) after execution
-    \\  --quiet, -q           Suppress non-error output
-    \\  --verbose, -v         Verbose output
-    \\  -h, --help            Show this help
+    \\What they get:
+    \\  --param <name>=<value>  A parameter
+    \\  --input <name>=<value>  The answer to a question of `input_prompt`
+    \\  --env <NAME>=<value>    A variable. It comes before those in zr.toml
+    \\  --env-file <path>       Variables from a file
+    \\  -- <word>...            The rest of the line, in the variable ZR_ARGS
+    \\  --yes                   Yes to every question of `confirm`
+    \\  --non-interactive       Ask nothing: take the defaults, and leave out what needs a yes
     \\
-    \\EXAMPLES:
-    \\  zr run build                         # Run build task with all its dependencies
-    \\  zr run test --only                   # Run test without running its dependencies
-    \\  zr run build --dry-run               # Preview what would run without executing
-    \\  zr run --tag=backend                 # Run all tasks tagged 'backend'
-    \\  zr run deploy --skip=test,lint       # Deploy but skip test and lint tasks
-    \\  zr run build --jobs=4                # Limit parallel execution to 4 jobs
-    \\  zr run deploy env=production         # Pass 'env=production' as a task parameter
-    \\  zr run test --env DATABASE=test      # Inject env var (override task config)
-    \\  zr run deploy --env KEY=val --env SECRET=xyz  # Multiple env vars
-    \\  zr run deploy --env-file .env.prod   # Load env vars from dotenv file
-    \\  zr run build,test,lint               # Run three tasks in sequence
-    \\  zr run build,test --fail-fast        # Stop on first failure
-    \\  zr run --retry-failed                # Re-run tasks that failed in the last run
-    \\  zr run build,test,lint --summary     # Run tasks and show summary table at the end
-    \\  zr run deploy -- --verbose --dry-run # Forward '--verbose --dry-run' to the task as $ZR_ARGS
+    \\How they run:
+    \\  -n, --dry-run           Show what would run, and run nothing
+    \\  --explain               Show the plan, and run nothing
+    \\  -j, --jobs=<n>          At most n at once (default: as many as there are processors)
+    \\  -p, --profile=<name>    With the settings of a profile
+    \\  --force                 Also what is up to date
+    \\  --fail-fast             Stop as soon as one of several fails
+    \\
+    \\What is shown:
+    \\  --output-on-failure     The output of a task only if it fails
+    \\  --summary               A table of all tasks at the end
+    \\  --show-env              The variables of each task
+    \\  --show-outputs          What tasks with `share_output` hand on
+    \\  --json                  The result as JSON
+    \\  --junit <path>          The result as JUnit XML, in this file
+    \\  --notify                A notification of the system for each task
+    \\  --add-tag=<tag>         A tag for this run, see `zr history --tag`
+    \\  -h, --help              Show this help, or with a task its parameters
+    \\
+    \\Examples:
+    \\  zr run deploy env=production
+    \\  zr run build,test,lint --fail-fast
+    \\  zr run test --only -- --verbose
     \\
 ;

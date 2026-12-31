@@ -51,13 +51,13 @@ ruby-rails/
 zr init --detect
 
 # Install dependencies
-zr install
+zr run install
 
 # Start development server
-zr server
+zr run server
 
 # Run tests
-zr test
+zr run test
 
 # Run linter
 zr run lint
@@ -88,17 +88,17 @@ When detected, `zr init --detect` automatically generates common Ruby/Rails task
 
 ### Development
 ```bash
-zr --profile development server
+zr --profile development run server
 ```
 
 ### Test
 ```bash
-zr --profile test test
+zr --profile test run test
 ```
 
 ### Production
 ```bash
-zr --profile production precompile-assets
+zr --profile production run precompile-assets
 ```
 
 ## Notes

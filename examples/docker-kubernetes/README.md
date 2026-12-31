@@ -45,13 +45,13 @@ This workflow:
 View logs:
 
 ```bash
-zr compose-logs
+zr run compose-logs
 ```
 
 Stop the stack:
 
 ```bash
-zr compose-down
+zr run compose-down
 ```
 
 ### 2. Build and Test Docker Image
@@ -59,7 +59,7 @@ zr compose-down
 Build the Docker image:
 
 ```bash
-zr docker-build
+zr run docker-build
 ```
 
 This creates two tags:
@@ -69,13 +69,13 @@ This creates two tags:
 Scan for vulnerabilities:
 
 ```bash
-zr docker-scan
+zr run docker-scan
 ```
 
 Run integration tests:
 
 ```bash
-zr integration-test
+zr run integration-test
 ```
 
 ### 3. Deploy to Kubernetes
@@ -257,7 +257,7 @@ SERVICE=db zr compose-logs
 Build images for multiple architectures using Docker Buildx:
 
 ```bash
-zr docker-buildx
+zr run docker-buildx
 ```
 
 This builds and pushes images for:
@@ -406,7 +406,7 @@ deploy-staging:
 **Solution**: Clear build cache
 ```bash
 docker builder prune
-zr docker-build
+zr run docker-build
 ```
 
 ### Container Won't Start
@@ -415,7 +415,7 @@ zr docker-build
 
 **Solution**: Check logs
 ```bash
-zr compose-logs
+zr run compose-logs
 # or
 docker logs <container-id>
 ```
@@ -426,7 +426,7 @@ docker logs <container-id>
 
 **Solution**: Check pod logs and events
 ```bash
-zr k8s-logs
+zr run k8s-logs
 kubectl describe pod <pod-name>
 ```
 
@@ -436,7 +436,7 @@ kubectl describe pod <pod-name>
 
 **Solution**: Test health endpoint manually
 ```bash
-zr health-check
+zr run health-check
 # or
 curl http://localhost:3000/health
 ```
@@ -449,7 +449,7 @@ curl http://localhost:3000/health
 ```bash
 docker images | grep myapp
 # Ensure image is pushed
-zr docker-push
+zr run docker-push
 ```
 
 ## Performance Optimization
@@ -460,7 +460,7 @@ Use BuildKit cache for faster builds:
 
 ```bash
 export DOCKER_BUILDKIT=1
-zr docker-build-prod
+zr run docker-build-prod
 ```
 
 The `docker-build-prod` task uses:
@@ -497,7 +497,7 @@ Containers run as user `nodejs` (UID 1001), not root.
 ### 2. Security Scanning
 
 ```bash
-zr docker-scan
+zr run docker-scan
 ```
 
 Uses Docker Scout to detect:

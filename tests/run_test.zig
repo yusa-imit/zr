@@ -3690,9 +3690,9 @@ test "run --help: exits 0 and shows focused run-specific usage" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Must show run-specific usage with task argument and flags
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr run [TASK|PATTERN]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--tag=TAG") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--skip=TASK") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr run <task>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--tag=<tag>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--skip=<task>") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--only") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--notify") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--fail-fast") != null);

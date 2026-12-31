@@ -46,10 +46,10 @@ csharp-dotnet/
 zr init --detect
 
 # Build the project
-zr build
+zr run build
 
 # Run tests
-zr test
+zr run test
 
 # Run with hot reload
 zr watch
@@ -58,7 +58,7 @@ zr watch
 zr workflow ci
 
 # Publish for production
-zr --profile production publish
+zr --profile production run publish
 ```
 
 ## Auto-Detection
@@ -81,7 +81,7 @@ zr --profile development run
 
 ### Production
 ```bash
-zr --profile production publish
+zr --profile production run publish
 ```
 
 ## Notes

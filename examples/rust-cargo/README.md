@@ -256,6 +256,7 @@ condition = "platform.is_linux && env.CI == 'true'"
 The `Cargo.toml` includes optimized release settings:
 
 ```toml
+# Cargo.toml
 [profile.release]
 opt-level = 3        # Maximum optimization
 lto = true           # Link-time optimization
@@ -268,7 +269,7 @@ This produces a ~200KB binary (vs ~2-3MB without strip).
 ## Next Steps
 
 - Read the [Configuration Guide](../../docs/guides/configuration.md) for advanced features
-- See [Workflows](../../docs/guides/getting-started.md#workflows) for complex pipelines
+- See [Workflows](../../docs/guides/configuration.md#workflows) for complex pipelines
 - Explore [Matrix Expansion](../../docs/guides/configuration.md#matrix) for multi-target builds
 - Check [Monorepo Support](../workspace/) for Cargo workspaces
 
@@ -323,8 +324,8 @@ cargo install cargo-edit
 Add tasks:
 ```toml
 [tasks.add-dep]
-cmd = "cargo add ${dep}"
-template.dep = "String"
+cmd = "cargo add {{dep}}"
+params = [{ name = "dep" }]
 
 [tasks.update-deps]
 cmd = "cargo upgrade"
@@ -339,9 +340,10 @@ For multi-crate workspaces, combine with zr's workspace features:
 [workspace]
 members = ["crates/*"]
 
-[tasks.test-all]
-workspace = true
+[workspace.shared_tasks.test]
 cmd = "cargo test"
 ```
+
+`zr workspace run test` runs it in every crate that has a `zr.toml`.
 
 This runs tests across all workspace members with smart caching and affected detection.

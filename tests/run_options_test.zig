@@ -147,7 +147,7 @@ test "run: a preview of --retry-failed leaves the tasks to retry" {
 }
 
 test "run: --help before or after the task" {
-    try expectRun(&.{"--help"}, .{ .stdout = "Usage: zr run [TASK|PATTERN]" });
-    try expectRun(&.{ "--fail-fast", "-h" }, .{ .stdout = "Usage: zr run [TASK|PATTERN]" });
+    try expectRun(&.{"--help"}, .{ .stdout = "Usage: zr run <task>" });
+    try expectRun(&.{ "--fail-fast", "-h" }, .{ .stdout = "Usage: zr run <task>" });
     try expectRun(&.{ "add", "--help" }, .{ .stdout = "Usage: zr run add" });
 }

@@ -154,6 +154,7 @@ zr workflow ci
 If your `pyproject.toml` has Poetry scripts:
 
 ```toml
+# pyproject.toml
 [tool.poetry.scripts]
 myapp = "myapp.cli:main"
 serve = "myapp.server:run"
@@ -236,7 +237,7 @@ condition = "platform.is_linux && env.CI == 'true'"
 ## Next Steps
 
 - Read the [Configuration Guide](../../docs/guides/configuration.md) for advanced features
-- See [Workflows](../../docs/guides/getting-started.md#workflows) for complex pipelines
+- See [Workflows](../../docs/guides/configuration.md#workflows) for complex pipelines
 - Explore [Matrix Expansion](../../docs/guides/configuration.md#matrix) for multi-version testing
 - Check [Monorepo Support](../workspace/) for multi-package Python projects
 

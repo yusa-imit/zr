@@ -102,10 +102,11 @@ To add support for another language (e.g., Java):
 
 ```toml
 [tasks.java-build]
-command = "mvn clean package"
+cmd = "mvn clean package"
 description = "Build Java service"
 cwd = "./java-service"
-outputs = ["java-service/target/"]
+sources = ["src/**/*.java", "pom.xml"]
+generates = ["target/service.jar"]
 
 [tasks.build]
 deps = ["frontend-build", "java-build", "infra-build", "cli-build"]
@@ -117,8 +118,9 @@ Set language-specific environment variables:
 
 ```toml
 [tasks.backend-test]
-env = {
-    PYTHONPATH = "src/",
-    TESTING = "true"
-}
+cmd = "pytest"
+
+[tasks.backend-test.env]
+PYTHONPATH = "src/"
+TESTING = "true"
 ```

@@ -58,21 +58,21 @@ powershell -c "irm bun.sh/install.ps1 | iex"
 
 ### 2. Install Dependencies
 ```bash
-zr install
+zr run install
 # or
 bun install
 ```
 
 ### 3. Run Development Server
 ```bash
-zr dev
+zr run dev
 ```
 
 Visit http://localhost:3000/
 
 ### 4. Run Tests
 ```bash
-zr test
+zr run test
 ```
 
 ## Development Workflows
@@ -116,21 +116,21 @@ test("addition", () => {
 ### 3. Native TypeScript Support
 No transpilation needed:
 ```bash
-zr dev  # Directly runs .ts files
+zr run dev  # Directly runs .ts files
 ```
 
 ### 4. Standalone Compilation
 Compile to single executable:
 ```bash
-zr compile
+zr run compile
 # Creates: dist/server (no Bun runtime needed!)
 ```
 
 ### 5. Package Manager
 Faster than npm/yarn/pnpm:
 ```bash
-zr install     # Uses bun install
-zr outdated    # Check for updates
+zr run install     # Uses bun install
+zr run outdated    # Check for updates
 ```
 
 ## Performance Comparison
@@ -146,12 +146,12 @@ zr outdated    # Check for updates
 
 ### Run Tests
 ```bash
-zr test
+zr run test
 ```
 
 ### Watch Mode
 ```bash
-zr test-watch
+zr run test-watch
 ```
 
 ### Run Benchmarks
@@ -163,13 +163,13 @@ zr run bench
 
 ### Bundle
 ```bash
-zr build
+zr run build
 ```
 Creates optimized bundle in `dist/`.
 
 ### Compile to Binary
 ```bash
-zr compile
+zr run compile
 ```
 Creates standalone executable (no Bun runtime needed):
 ```bash
@@ -192,20 +192,20 @@ Creates standalone executable (no Bun runtime needed):
 
 ```bash
 # Development
-zr install          # Install dependencies
-zr dev              # Start with hot reload
-zr test             # Run tests
-zr test-watch       # Tests in watch mode
+zr run install          # Install dependencies
+zr run dev              # Start with hot reload
+zr run test             # Run tests
+zr run test-watch       # Tests in watch mode
 
 # Quality Checks
-zr check            # Type check
+zr run check            # Type check
 zr run lint         # Lint code
-zr format           # Format code
+zr run format           # Format code
 
 # Production
-zr build            # Bundle for production
-zr compile          # Compile to binary
-zr start            # Run production server
+zr run build            # Bundle for production
+zr run compile          # Compile to binary
+zr run start            # Run production server
 
 # Workflows
 zr workflow ci      # Full CI pipeline
@@ -218,7 +218,7 @@ zr workflow pre-commit  # Pre-commit checks
 Clear Bun cache:
 ```bash
 rm -rf node_modules bun.lockb
-zr install
+zr run install
 ```
 
 ### Type Errors

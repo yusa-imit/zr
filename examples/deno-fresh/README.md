@@ -49,7 +49,7 @@ Deno automatically caches dependencies on first use.
 
 ### 2. Run Development Server
 ```bash
-zr dev
+zr run dev
 # or
 zr run dev
 ```
@@ -58,12 +58,12 @@ Visit http://localhost:8000/
 
 ### 3. Run Tests
 ```bash
-zr test
+zr run test
 ```
 
 ### 4. Format and Lint
 ```bash
-zr fmt
+zr run fmt
 zr run lint
 ```
 
@@ -107,17 +107,17 @@ Modern Deno uses JSR (JavaScript Registry):
 ### 3. Native Compilation
 Compile to standalone binary:
 ```bash
-zr compile
+zr run compile
 # Creates: dist/server (no Deno runtime needed!)
 ```
 
 ### 4. Built-in Tools
 Deno includes formatter, linter, and test runner:
 ```bash
-zr fmt      # deno fmt
+zr run fmt      # deno fmt
 zr run lint # deno lint
-zr test     # deno test
-zr check    # deno check (type checking)
+zr run test     # deno test
+zr run check    # deno check (type checking)
 ```
 
 ## Caching and Performance
@@ -130,7 +130,7 @@ Downloads and caches all dependencies with --reload flag.
 
 ### Incremental Type Checking
 ```bash
-zr check
+zr run check
 ```
 Type checks without execution (fast).
 
@@ -138,12 +138,12 @@ Type checks without execution (fast).
 
 ### Run Tests
 ```bash
-zr test
+zr run test
 ```
 
 ### With Coverage
 ```bash
-zr coverage
+zr run coverage
 ```
 
 ### Run Benchmarks
@@ -167,18 +167,18 @@ zr run bench
 
 ```bash
 # Development
-zr dev              # Start with hot reload
-zr test             # Run tests
-zr fmt              # Format code
+zr run dev              # Start with hot reload
+zr run test             # Run tests
+zr run fmt              # Format code
 zr run lint         # Lint code
 
 # Production Build
-zr bundle           # Bundle to single file
-zr compile          # Compile to binary
+zr run bundle           # Bundle to single file
+zr run compile          # Compile to binary
 
 # Quality Checks
-zr check            # Type check
-zr coverage         # Test coverage
+zr run check            # Type check
+zr run coverage         # Test coverage
 
 # Workflows
 zr workflow ci      # Full CI pipeline
@@ -190,6 +190,7 @@ zr workflow build   # Build pipeline
 ### Permission Errors
 If you get permission errors, check the `--allow-*` flags in tasks:
 ```toml
+[tasks.start]
 cmd = "deno run --allow-net --allow-read main.ts"
 ```
 
