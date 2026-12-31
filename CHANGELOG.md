@@ -79,6 +79,9 @@ has all that is gone.
 - `--focus` of `zr graph` is gone. It never did anything.
 - `zr init --detect` takes the scripts of `package.json` over as `--from-npm` does. It made tasks that call
   `npm run`. With a `uv.lock` or a `poetry.lock`, the tasks for Python begin with `uv run` or `poetry run`.
+- `zr list --recent` shows the task that ran last first, and does not count internal ones and others that it
+  leaves out. `--status` shows one sign and not two, and `--group-by-tags` shows as much of a task as the
+  plain list.
 
 ### Fixed
 - **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they
@@ -371,6 +374,12 @@ has all that is gone.
 - On Windows `zr workspace sync` kept what it found in `.zr` below the folder where it ran, and not in the home
   folder. Without `HOME`, `zr clean` and `zr alias add` stopped with the name of an error. They say what is
   missing now, and `zr clean` deletes what is in the project.
+- `zr list --json` ignored `--search`, `--recent`, `--frequent`, `--slow` and `--sort`. `--sort=name` did
+  nothing after `--frequent` or `--fuzzy`, and `--search` did not look into the command of a task that has a
+  description.
+- `zr list --status` looked for the files of a task in the current folder and not in the `cwd` of the task.
+- `zr list --tree` said that there are no tasks if they depend on each other in a circle.
+- The short name of a task in `zr list` could be the alias of another task, and `zr run` started that one.
 
 ## [1.114.0] - 2026-09-05
 

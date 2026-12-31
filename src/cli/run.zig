@@ -931,59 +931,6 @@ pub fn findTasksByPrefix(
     };
 }
 
-/// Calculate the minimum unique prefix for each task name.
-/// Returns a map from task name to its shortest unique prefix.
-pub fn calculateUniquePrefix(
-    allocator: std.mem.Allocator,
-    tasks: *const std.StringHashMap(@import("../config/types.zig").Task),
-) !std.StringHashMap([]const u8) {
-    var result = std.StringHashMap([]const u8).init(allocator);
-    errdefer result.deinit();
-
-    var task_names_list = std.ArrayList([]const u8).empty;
-    defer task_names_list.deinit(allocator);
-
-    // Collect all task names
-    var iter = tasks.iterator();
-    while (iter.next()) |entry| {
-        try task_names_list.append(allocator, entry.key_ptr.*);
-    }
-
-    const task_names = task_names_list.items;
-
-    // For each task, find its minimum unique prefix
-    for (task_names) |task_name| {
-        var prefix_len: usize = 1;
-        while (prefix_len <= task_name.len) : (prefix_len += 1) {
-            const prefix = task_name[0..prefix_len];
-
-            // Count how many tasks match this prefix
-            var match_count: usize = 0;
-            for (task_names) |other_name| {
-                if (std.mem.startsWith(u8, other_name, prefix)) {
-                    match_count += 1;
-                }
-            }
-
-            // If only one match, this is the unique prefix
-            if (match_count == 1) {
-                const owned_prefix = try allocator.dupe(u8, prefix);
-                try result.put(task_name, owned_prefix);
-                break;
-            }
-        }
-
-        // If we didn't find a unique prefix (all prefixes match multiple tasks),
-        // use the full name
-        if (result.get(task_name) == null) {
-            const full_name = try allocator.dupe(u8, task_name);
-            try result.put(task_name, full_name);
-        }
-    }
-
-    return result;
-}
-
 test "printDryRunPlan: empty plan" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
