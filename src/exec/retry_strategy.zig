@@ -84,6 +84,24 @@ pub const RetryStrategy = struct {
     }
 };
 
+/// How many retries all tasks of a run have together.
+pub const Budget = struct {
+    left: std.atomic.Value(u32),
+
+    pub fn init(count: u32) Budget {
+        return .{ .left = .init(count) };
+    }
+
+    /// False if none is left.
+    pub fn take(self: *Budget) bool {
+        var left = self.left.load(.monotonic);
+        while (left > 0) {
+            left = self.left.cmpxchgWeak(left, left - 1, .monotonic, .monotonic) orelse return true;
+        }
+        return false;
+    }
+};
+
 // ============================================================================
 // Tests
 // ============================================================================
@@ -457,4 +475,12 @@ test "RetryStrategy: single pattern in list" {
 
     try std.testing.expect(strategy.shouldRetryOnOutput("timeout"));
     try std.testing.expect(!strategy.shouldRetryOnOutput("error"));
+}
+
+test "Budget: no more than what it had" {
+    var none: Budget = .init(0);
+    try std.testing.expect(!none.take());
+    var two: Budget = .init(2);
+    try std.testing.expect(two.take() and two.take());
+    try std.testing.expect(!two.take());
 }

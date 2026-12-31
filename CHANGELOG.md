@@ -143,6 +143,17 @@ has all that is gone.
 - A task whose `output_if` is false hung for ever once it had printed 64 KiB, because nobody read them. If
   zr reads the output of a task or hides it, the task has an empty input now and not a closed one, so
   `cat` and the like no longer fail.
+- The hooks of a task run like the task now. Until now the secrets of the task could be seen in what a hook
+  printed, a hook did not get the `env` of the task or `{{name}}`, and `${HOME}` in its `cmd` was empty,
+  because zr replaced all of `${...}` itself. What a hook prints comes at once and not at its end, and zr says
+  when a hook has failed. In a `before` hook `${EXIT_CODE}` is empty and no longer `N/A`.
+- The hooks of a task without `cmd` never ran, except for `before`.
+- A task that can't start says why, for example that the folder in `cwd` is not there. It ended with `exit: 1`
+  and not a word.
+- A task without `cmd` did not hand on that a task it needs had something to do. What needs it, with
+  `generates`, was left out although it was out of date.
+- With `:` or another sign in the name of a task, no shell could read its `ZR_OUTPUT_NAME`. All but letters
+  and digits is `_` there now.
 - In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
 - `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.
 - `zr list --show-cache` did not find the results of a task with `secrets`, `{{name}}` or `$NAME` in it.

@@ -1046,3 +1046,31 @@ test "960: default output_mode (no config) streams task output to terminal" {
     const log_file_result = tmp.dir.openFile(io, "default_mode.log", .{});
     try std.testing.expectError(error.FileNotFound, log_file_result);
 }
+
+test "capture: the variable for a task with a sign in its name" {
+    const settings =
+        \\[tasks."make:the.one-two"]
+        \\cmd = "echo made"
+        \\share_output = true
+        \\
+        \\[tasks.uses]
+        \\cmd = "echo got $ZR_OUTPUT_MAKE_THE_ONE_TWO"
+        \\deps = ["make:the.one-two"]
+    ;
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = settings });
+    const path = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(path);
+    const cases = [_][3][]const u8{
+        .{ "run", "uses", "got made\n" },
+        .{ "explain", "make:the.one-two", "Share output: ZR_OUTPUT_MAKE_THE_ONE_TWO\n" },
+    };
+    for (cases) |case| {
+        var result = try helpers.runZr(gpa, case[0..2], path);
+        defer result.deinit();
+        errdefer std.debug.print("{s}|{s}\n", .{ result.stdout, result.stderr });
+        try std.testing.expect(std.mem.find(u8, result.stdout, case[2]) != null);
+    }
+}

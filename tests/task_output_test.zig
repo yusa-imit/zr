@@ -189,6 +189,16 @@ test "task output: nothing to read for a task whose output zr reads" {
     }
 }
 
+test "task output: a task that can't start says why" {
+    const settings = "[tasks.t]\ncmd = \"echo ran\"\ncwd = \"nowhere\"\n";
+    var project: Project = try .init(settings);
+    defer project.deinit();
+    var result = try project.run(&.{"t"});
+    defer result.deinit();
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expectEqual(1, count(&result, "nowhere can't be used: FileNotFound"));
+}
+
 test "task output: a silent task that fails shows both streams" {
     const settings = "[tasks.t]\ncmd = \"echo to-out; echo to-err >&2; exit 1\"\nsilent = true\n";
     var project: Project = try .init(settings);
