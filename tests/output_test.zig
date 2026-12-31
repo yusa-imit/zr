@@ -259,7 +259,7 @@ test "whose output is shown" {
             \\
             \\[tasks.hidden]
             \\cmd = "echo out; echo err >&2"
-            \\output_if = "env.CI"
+            \\output_if = "env.OUTPUT_IS_SHOWN"
             \\
             \\[tasks.nowhere]
             \\cmd = "echo out"
@@ -311,7 +311,7 @@ test "whose output is shown" {
         .{ .args = &.{ "run", "stream" }, .stdout = "✓ stream (Nms)\n" },
         .{ .args = &.{ "run", "hidden" }, .stdout = "✓ hidden (Nms)\n" },
         .{
-            .args = &.{ "run", "hidden", "--env", "CI=1" },
+            .args = &.{ "run", "hidden", "--env", "OUTPUT_IS_SHOWN=1" },
             .stdout =
             \\out
             \\✓ hidden (Nms)
