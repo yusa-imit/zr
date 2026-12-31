@@ -2,69 +2,13 @@
 
 const std = @import("std");
 const helpers = @import("helpers.zig");
+const Folder = @import("folder.zig").Folder;
 
 const gpa = std.testing.allocator;
 const io = std.testing.io;
 
 const Text = []const u8;
 const Texts = []const Text;
-
-/// A folder with files.
-const Folder = struct {
-    tmp: std.testing.TmpDir,
-    path: [:0]u8,
-
-    fn init(files: []const [2]Text) !Folder {
-        var tmp = std.testing.tmpDir(.{});
-        errdefer tmp.cleanup();
-        for (files) |file| {
-            if (std.fs.path.dirname(file[0])) |parent| try tmp.dir.createDirPath(io, parent);
-            try tmp.dir.writeFile(io, .{ .sub_path = file[0], .data = file[1] });
-        }
-        return .{ .tmp = tmp, .path = try tmp.dir.realPathFileAlloc(io, ".", gpa) };
-    }
-
-    fn deinit(self: *Folder) void {
-        gpa.free(self.path);
-        self.tmp.cleanup();
-    }
-
-    fn expect(self: *Folder, args: Texts, code: u8, stdout: Text, stderr: Text) !void {
-        var result = try helpers.runZr(gpa, args, self.path);
-        defer result.deinit();
-        errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
-        try std.testing.expectEqualStrings(stdout, result.stdout);
-        try std.testing.expectEqualStrings(stderr, result.stderr);
-        try std.testing.expectEqual(code, result.exit_code);
-    }
-
-    /// Runs `args` and compares what the tasks print.
-    fn expectOutput(self: *Folder, args: Texts, output: Text) !void {
-        var result = try helpers.runZr(gpa, args, self.path);
-        defer result.deinit();
-        errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
-        var text: std.ArrayList(u8) = .empty;
-        defer text.deinit(gpa);
-        var lines = std.mem.splitScalar(u8, result.stdout, '\n');
-        while (lines.next()) |line| {
-            const is_own = line.len == 0 or std.mem.startsWith(u8, line, "✓") or
-                std.mem.find(u8, line, " passed  (") != null;
-            if (!is_own) try text.print(gpa, "{s}\n", .{line});
-        }
-        try std.testing.expectEqualStrings(output, text.items);
-        try std.testing.expectEqual(0, result.exit_code);
-    }
-
-    fn expectFile(self: *Folder, name: Text, content: Text) !void {
-        const found = try self.tmp.dir.readFileAlloc(io, name, gpa, .limited(1 << 20));
-        defer gpa.free(found);
-        try std.testing.expectEqualStrings(content, found);
-    }
-
-    fn expectNoFile(self: *Folder, name: Text) !void {
-        try std.testing.expectError(error.FileNotFound, self.tmp.dir.access(io, name, .{}));
-    }
-};
 
 test "a new file" {
     var folder: Folder = try .init(&.{});

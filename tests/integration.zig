@@ -15,7 +15,6 @@ comptime {
     _ = @import("confirm_test.zig");
     _ = @import("dry_run_test.zig");
     _ = @import("explain_test.zig");
-    _ = @import("enhanced_discovery_test.zig");
     _ = @import("env_test.zig");
     _ = @import("env_file_test.zig");
     _ = @import("env_export_test.zig");
@@ -41,7 +40,6 @@ comptime {
     _ = @import("integration_windows.zig");
     _ = @import("integration_windows_paths.zig");
     _ = @import("list_test.zig");
-    _ = @import("list_sort_test.zig");
     _ = @import("misc_test.zig");
     _ = @import("mixin_test.zig");
     _ = @import("closed_output_test.zig");

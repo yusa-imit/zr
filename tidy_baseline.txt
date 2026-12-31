@@ -32,11 +32,6 @@ src/cli/graph.zig:renderTasksDot:85
 src/cli/graph.zig:renderTasksJson:92
 src/cli/help.zig:cmdHelp:101
 src/cli/help.zig:line-length:2
-src/cli/list.zig:cmdGraph:110
-src/cli/list.zig:cmdList:920
-src/cli/list.zig:doc-header:1
-src/cli/list.zig:line-length:25
-src/cli/list.zig:printVerboseMetadata:84
 src/cli/repo.zig:line-length:1
 src/cli/run.zig:ban-list:13
 src/cli/run.zig:cmdHistory:138
@@ -120,7 +115,6 @@ tests/42000_task_args_test.zig:line-length:13
 tests/affected_test.zig:line-length:25
 tests/concurrency_groups_test.zig:line-length:5
 tests/confirm_test.zig:line-length:10
-tests/enhanced_discovery_test.zig:line-length:4
 tests/env_export_test.zig:line-length:17
 tests/env_file_test.zig:line-length:4
 tests/env_test.zig:line-length:5
@@ -140,8 +134,6 @@ tests/integration_path.zig:line-length:1
 tests/integration_path_separator.zig:line-length:27
 tests/integration_windows_paths.zig:ban-list:4
 tests/integration_windows_paths.zig:line-length:4
-tests/list_sort_test.zig:line-length:1
-tests/list_test.zig:line-length:17
 tests/misc_test.zig:line-length:4
 tests/mixin_test.zig:line-length:2
 tests/output_capture_test.zig:line-length:12

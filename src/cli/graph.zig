@@ -7,7 +7,7 @@ const loader = @import("../config/loader.zig");
 const workspace = @import("workspace.zig");
 const affected_mod = @import("../util/affected.zig");
 const synthetic = @import("../multirepo/synthetic.zig");
-const list = @import("list.zig");
+const graph_levels = @import("graph_levels.zig");
 const options = @import("options.zig");
 
 /// Output format for graph visualization
@@ -899,9 +899,9 @@ pub fn graphCommand(
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
     const is_ascii = given.has("ascii");
-    const count = given.parser.values.count();
-    if (count == @intFromBool(is_ascii)) {
-        return list.cmdGraph(io, allocator, config_path, as_json, is_ascii, w, ew, use_color);
+    if (given.parser.values.count() == @intFromBool(is_ascii)) {
+        const shape: graph_levels.Shape = if (as_json) .json else if (is_ascii) .tree else .text;
+        return graph_levels.write(io, allocator, config_path, shape, w, ew, use_color);
     }
     const format = if (is_ascii) .ascii else given.choice(GraphFormat, "format") orelse .ascii;
     const type_explicit = given.has("type");

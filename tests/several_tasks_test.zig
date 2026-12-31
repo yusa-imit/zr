@@ -222,7 +222,7 @@ test "several tasks: hooks around all of them, and one line in the history" {
     try project.expectText(&.{"history"}, 0, "", "a,b");
     try project.expectText(&.{"!!"}, 0, runs, "Re-running: a,b");
     // Each of them counts as run.
-    try project.expectText(&.{ "list", "--recent" }, 0, "", " b ");
+    try project.expectText(&.{ "list", "--recent" }, 0, "", "Tasks:\n  → b\n  → a\n");
 }
 
 test "several tasks: a group obeys the options of a run" {
