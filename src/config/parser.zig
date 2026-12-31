@@ -570,10 +570,9 @@ const Builder = struct {
         result.retry_on_codes = (task.retry_on_codes orelse retry.on_codes).items;
         result.retry_on_patterns = task.retry_on_patterns orelse retry.on_patterns;
         if (task.watch) |watch| result.watch = .{
-            .debounce_ms = msOf(watch.debounce, watch.debounce_ms) orelse 300,
-            .patterns = watch.patterns,
-            .exclude_patterns = watch.exclude_patterns,
-            .mode = watch.mode,
+            .debounce_ms = msOf(watch.table.debounce, watch.table.debounce_ms) orelse 300,
+            .patterns = watch.table.patterns,
+            .exclude_patterns = watch.table.exclude_patterns,
         };
 
         const own = [_][]const values.Params.Param{ task.params.own, task.task_params };

@@ -45,6 +45,62 @@ pub fn findDirs(
     return search(.folders, io, gpa, base_dir, pattern);
 }
 
+/// Paths, each of them once.
+pub const Found = std.StringHashMapUnmanaged(void);
+
+/// Adds the files to `found` that `pattern` names and no pattern of `without`. What can't be read
+/// is left out too. All that it takes is from `arena`.
+pub fn findWithout(
+    io: std.Io,
+    arena: Allocator,
+    base_dir: std.Io.Dir,
+    pattern: []const u8,
+    without: []const []const u8,
+    found: *Found,
+) Error!void {
+    var finder: Finder = .{
+        .io = io,
+        .arena = arena,
+        .kind = .files,
+        .without = without,
+        .is_lenient = true,
+        .found = found.*,
+    };
+    defer found.* = finder.found;
+    try finder.start(base_dir, pattern);
+}
+
+/// Whether `find` gives a file with this path for `pattern`, if there is one.
+pub fn fits(pattern: []const u8, path: []const u8) bool {
+    return isNamed(pattern, path, .files);
+}
+
+/// For `.folders`: whether `pattern` names all files in the folder `path`.
+fn isNamed(pattern: []const u8, path: []const u8, kind: Kind) bool {
+    if (std.fs.path.isAbsolute(pattern) != std.fs.path.isAbsolute(path)) return false;
+    const names = std.mem.tokenizeAny(u8, pattern, SEPARATORS);
+    return fitsFrom(names, std.mem.tokenizeAny(u8, path, SEPARATORS), kind, false);
+}
+
+const Parts = std.mem.TokenIterator(u8, .any);
+
+/// `is_whole` says whether what came before in the pattern names a folder with all that is in it.
+fn fitsFrom(pattern: Parts, path: Parts, kind: Kind, is_whole: bool) bool {
+    var names = pattern;
+    var parts = path;
+    const name = names.next() orelse
+        return is_whole or (kind == .files and parts.peek() == null);
+    if (std.mem.eql(u8, name, ".")) return fitsFrom(names, parts, kind, true);
+    if (!isAnyDepth(name)) {
+        const part = parts.next() orelse return false;
+        return match(name, part) and fitsFrom(names, parts, kind, !hasWildcards(name));
+    }
+    while (!fitsFrom(names, parts, kind, names.peek() == null)) {
+        _ = parts.next() orelse return false;
+    }
+    return true;
+}
+
 pub fn free(gpa: Allocator, paths: []const []const u8) void {
     for (paths) |path| gpa.free(path);
     gpa.free(paths);
@@ -59,26 +115,8 @@ fn search(
 ) Error![][]const u8 {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const root = pattern[0..rootLength(pattern)];
-    var names: std.ArrayList([]const u8) = .empty;
-    var rest = std.mem.tokenizeAny(u8, pattern, SEPARATORS);
-    rest.index = root.len;
-    while (rest.next()) |name| {
-        if (std.mem.eql(u8, name, ".")) continue;
-        // `**/**` names nothing else than `**`.
-        const last = if (names.items.len == 0) "" else names.items[names.items.len - 1];
-        if (isAnyDepth(name) and isAnyDepth(last)) continue;
-        try names.append(arena.allocator(), name);
-    }
-
     var finder: Finder = .{ .io = io, .arena = arena.allocator(), .kind = kind };
-    var dir = try base_dir.openDir(io, if (root.len == 0) "." else root, .{ .iterate = true });
-    defer dir.close(io);
-    if (names.items.len == 0 and kind == .folders) {
-        try finder.add(if (root.len == 0) "." else root);
-    } else {
-        try finder.visit(dir, root, names.items);
-    }
+    try finder.start(base_dir, pattern);
     return finder.toSorted(gpa);
 }
 
@@ -95,8 +133,35 @@ const Finder = struct {
     io: std.Io,
     arena: Allocator,
     kind: Kind,
+    /// Patterns. What they name is left out.
+    without: []const []const u8 = &.{},
+    /// Whether what can't be read is left out too.
+    is_lenient: bool = false,
     /// Two ways can lead to one path: `**/a/**` names `a/a/b` twice.
-    found: std.StringHashMapUnmanaged(void) = .empty,
+    found: Found = .empty,
+
+    fn start(self: *Finder, base_dir: std.Io.Dir, pattern: []const u8) Error!void {
+        const root = pattern[0..rootLength(pattern)];
+        var names: std.ArrayList([]const u8) = .empty;
+        var rest = std.mem.tokenizeAny(u8, pattern, SEPARATORS);
+        rest.index = root.len;
+        while (rest.next()) |name| {
+            if (std.mem.eql(u8, name, ".")) continue;
+            // `**/**` names nothing else than `**`.
+            const last = if (names.items.len == 0) "" else names.items[names.items.len - 1];
+            if (isAnyDepth(name) and isAnyDepth(last)) continue;
+            try names.append(self.arena, name);
+        }
+
+        const folder = if (root.len == 0) "." else root;
+        var dir = try base_dir.openDir(self.io, folder, .{ .iterate = true });
+        defer dir.close(self.io);
+        if (names.items.len == 0 and self.kind == .folders) {
+            try self.add(folder);
+        } else {
+            try self.visit(dir, root, names.items);
+        }
+    }
 
     /// Adds what `names` name in `dir`, whose own path is `path`.
     fn visit(self: *Finder, dir: std.Io.Dir, path: []const u8, names: []const []const u8) Error!void {
@@ -143,7 +208,7 @@ const Finder = struct {
         path: []const u8,
         names: []const []const u8,
     ) Error!void {
-        const kind = try kindOf(self.io, dir, names[0]) orelse return;
+        const kind = try self.kindOf(dir, names[0]) orelse return;
         if (kind == .directory) return self.enter(dir, path, names[0], names[1..]);
         if (names.len == 1 and self.kind == .files) try self.add(try self.join(path, names[0]));
     }
@@ -164,7 +229,7 @@ const Finder = struct {
                 try self.enter(dir, path, entry.name, names[1..]);
             } else {
                 const kind = switch (entry.kind) {
-                    .sym_link, .unknown => try kindOf(self.io, dir, entry.name) orelse continue,
+                    .sym_link, .unknown => try self.kindOf(dir, entry.name) orelse continue,
                     else => entry.kind,
                 };
                 if (kind == .file) try self.add(try self.join(path, entry.name));
@@ -179,13 +244,15 @@ const Finder = struct {
         name: []const u8,
         names: []const []const u8,
     ) Error!void {
+        const own_path = try self.join(path, name);
+        if (self.isLeftOut(own_path, .folders)) return;
         var folder = dir.openDir(self.io, name, .{ .iterate = true }) catch |err| switch (err) {
             // It can go while the search runs.
             error.FileNotFound, error.NotDir => return,
-            else => return err,
+            else => |e| return if (!self.is_lenient) e,
         };
         defer folder.close(self.io);
-        try self.visit(folder, try self.join(path, name), names);
+        try self.visit(folder, own_path, names);
     }
 
     fn join(self: *Finder, path: []const u8, name: []const u8) error{OutOfMemory}![]const u8 {
@@ -193,8 +260,23 @@ const Finder = struct {
         return std.fs.path.join(self.arena, &.{ path, name });
     }
 
+    /// What `name` is in `dir`, or what it leads to. Null if there is nothing.
+    fn kindOf(self: *const Finder, dir: std.Io.Dir, name: []const u8) Error!?std.Io.File.Kind {
+        const stat = dir.statFile(self.io, name, .{}) catch |err| switch (err) {
+            error.FileNotFound, error.NotDir => return null,
+            error.IsDir => return .directory,
+            else => |e| return if (self.is_lenient) null else e,
+        };
+        return stat.kind;
+    }
+
     fn add(self: *Finder, path: []const u8) error{OutOfMemory}!void {
-        try self.found.put(self.arena, path, {});
+        if (!self.isLeftOut(path, self.kind)) try self.found.put(self.arena, path, {});
+    }
+
+    fn isLeftOut(self: *const Finder, path: []const u8, kind: Kind) bool {
+        for (self.without) |pattern| if (isNamed(pattern, path, kind)) return true;
+        return false;
     }
 
     fn toSorted(self: *const Finder, gpa: Allocator) error{OutOfMemory}![][]const u8 {
@@ -210,16 +292,6 @@ const Finder = struct {
         return paths.toOwnedSlice(gpa);
     }
 };
-
-/// What `name` is in `dir`, or what it leads to. Null if there is nothing.
-fn kindOf(io: std.Io, dir: std.Io.Dir, name: []const u8) Error!?std.Io.File.Kind {
-    const stat = dir.statFile(io, name, .{}) catch |err| switch (err) {
-        error.FileNotFound, error.NotDir => return null,
-        error.IsDir => return .directory,
-        else => return err,
-    };
-    return stat.kind;
-}
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -264,6 +336,19 @@ test "match - edge cases" {
     try std.testing.expect(match("**", "anything"));
 }
 
+test "fits: what find gives no example for" {
+    const Case = struct { []const u8, []const u8, bool };
+    const cases = [_]Case{
+        .{ "src*", "src/a", false },
+        .{ "**/node_modules", "a/node_modules/b/c.js", true },
+        .{ "/src", "src", false },
+        .{ "/src/*", "/src/a", true },
+    };
+    for (cases) |case| {
+        try std.testing.expectEqualDeep(case, Case{ case[0], case[1], fits(case[0], case[1]) });
+    }
+}
+
 const TREE = [_][]const u8{
     "README.md",           ".hidden/no.zig",      "src/.dot.zig",             "src/main.zig",
     "src/a/one.zig",       "src/a/b/two.zig",     "src/a/b/other.c",          "src/x/a/b/three.zig",
@@ -288,6 +373,14 @@ fn expectFound(kind: Kind, pattern: []const u8, expected: []const []const u8) !v
     const wanted = try std.mem.join(gpa, "\n", expected);
     defer gpa.free(wanted);
     try std.testing.expectEqualStrings(wanted, found);
+    if (kind == .folders) return;
+    for (TREE) |path| {
+        if (path[0] == '.' and pattern[0] != '.') continue;
+        const is_wanted = for (expected) |other| {
+            if (std.mem.eql(u8, path, other)) break true;
+        } else false;
+        if (fits(pattern, path) != is_wanted) try std.testing.expectEqualStrings(pattern, path);
+    }
 }
 
 test "find: in one folder" {
@@ -325,6 +418,32 @@ test "find: a folder means all files in it" {
     try expectFound(.files, "src/a", &all);
     try expectFound(.files, "src/a/", &all);
     try expectFound(.files, "src/a/**", &all);
+}
+
+test "findWithout" {
+    const io = std.testing.io;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for ([_][]const u8{ "a.txt", "b.log", "out/c.txt", "in/out/d.txt", "in/e/f.txt" }) |path| {
+        if (std.fs.path.dirnamePosix(path)) |folder| try tmp.dir.createDirPath(io, folder);
+        try tmp.dir.writeFile(io, .{ .sub_path = path, .data = "" });
+    }
+    const cases = [_]struct { []const []const u8, []const []const u8 }{
+        .{ &.{ "out", "*.log" }, &.{ "a.txt", "in/out/d.txt", "in/e/f.txt" } },
+        .{ &.{ "**/out/**", "in/e/*" }, &.{ "a.txt", "b.log" } },
+        .{ &.{"**"}, &.{} },
+    };
+    for (cases) |case| {
+        var found: Found = .empty;
+        const patterns = [_][]const u8{ "**", "a.txt" };
+        for (patterns) |pattern| {
+            try findWithout(io, arena.allocator(), tmp.dir, pattern, case[0], &found);
+        }
+        try std.testing.expectEqual(case[1].len, found.count());
+        for (case[1]) |path| try std.testing.expect(found.contains(path));
+    }
 }
 
 test "findDirs" {

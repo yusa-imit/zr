@@ -5,10 +5,10 @@
 const std = @import("std");
 const values = @import("file_values.zig");
 
-/// What no version ever read. `zr init` wrote `global` into every file, and the documents told of
+/// What no version ever used. `zr init` wrote `global` into every file, and the documents told of
 /// the others.
 const without_effect = [_][]const u8{
-    "aliases", "circuit_breaker", "global", "local_dir", "project",
+    "aliases", "circuit_breaker", "global", "local_dir", "mode", "project",
 };
 
 pub const of_file = [_][]const u8{
@@ -17,6 +17,8 @@ pub const of_file = [_][]const u8{
 };
 
 pub const of_cache = [_][]const u8{ "local_dir", "remote" };
+
+pub const of_watch = [_][]const u8{"mode"};
 
 pub const of_task = [_][]const u8{
     "artifact_retention",

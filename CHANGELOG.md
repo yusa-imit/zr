@@ -154,6 +154,13 @@ has all that is gone.
   `generates`, was left out although it was out of date.
 - With `:` or another sign in the name of a task, no shell could read its `ZR_OUTPUT_NAME`. All but letters
   and digits is `_` there now.
+- `zr watch` ran every task again and again without an end: after each run it wrote `.zr_history` and took
+  that for a change. With `patterns` or `exclude_patterns` it crashed. It could miss a change that came
+  together with one that did not count, looked into every folder in `node_modules`, and on macOS did not see
+  a file any more once an editor had replaced it. It looks at the files itself now, the same way on all
+  systems, and tells what the task writes from what you change (see the guide).
+- `zr watch` runs a task as `zr run` does, with its questions and the tasks of `before_all` and the like, and
+  finds it by an alias or the start of its name. `watch.mode` never had an effect and is an error now.
 - In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
 - `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.
 - `zr list --show-cache` did not find the results of a task with `secrets`, `{{name}}` or `$NAME` in it.

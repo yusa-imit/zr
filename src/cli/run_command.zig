@@ -183,7 +183,7 @@ fn choose(
         const found = if (isPattern(word))
             try findAll(arena, config, word)
         else
-            &.{try findOne(arena, config, word, options, ew) orelse return null};
+            &.{try findOne(arena, config, word, "run", options.use_color, ew) orelse return null};
         var names: std.ArrayList([]const u8) = .empty;
         for (found) |name| {
             if (!isWanted(config.tasks.getPtr(name).?, options)) continue;
@@ -257,11 +257,12 @@ fn hasTag(task: *const types.Task, tag: []const u8) bool {
 
 /// The name of the task that `word` stands for: its name, an alias, or how only one task starts. If
 /// there is none, says so and returns null.
-fn findOne(
+pub fn findOne(
     arena: Allocator,
     config: *const loader.Config,
     word: []const u8,
-    options: *const RunOptions,
+    command: []const u8,
+    use_color: bool,
     ew: *Io.Writer,
 ) !?[]const u8 {
     const match = try run_cmd.findTasksByPrefix(arena, word, &config.tasks);
@@ -269,18 +270,18 @@ fn findOne(
     const names = match.prefix_matches;
     if (names.len == 1) {
         const text = "Resolved '{s}' → '{s}'\n";
-        try color.printDim(ew, options.use_color, text, .{ word, names[0] });
+        try color.printDim(ew, use_color, text, .{ word, names[0] });
         return names[0];
     }
     if (names.len > 1) {
         std.mem.sort([]const u8, names, {}, isBefore);
-        const text = "run: Ambiguous task prefix '{s}'\n\n  Matching tasks:\n";
-        try color.printError(ew, options.use_color, text, .{word});
+        const text = "{s}: Ambiguous task prefix '{s}'\n\n  Matching tasks:\n";
+        try color.printError(ew, use_color, text, .{ command, word });
         for (names) |name| try ew.print("    {s}\n", .{name});
         try ew.writeAll("\n  Hint: Use a more specific prefix or full task name\n");
         return null;
     }
-    try color.printError(ew, options.use_color, "run: Task '{s}' not found\n", .{word});
+    try color.printError(ew, use_color, "{s}: Task '{s}' not found\n", .{ command, word });
     const all = try findAll(arena, config, "**");
     const like = try levenshtein.findClosestMatches(arena, word, all, 3, 3);
     if (like.len == 0) {

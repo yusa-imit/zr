@@ -57,10 +57,9 @@ src/cli/repo.zig:line-length:1
 src/cli/run.zig:ban-list:13
 src/cli/run.zig:cmdHistory:138
 src/cli/run.zig:cmdHistoryStats:75
-src/cli/run.zig:cmdWatch:177
 src/cli/run.zig:cmdWorkflow:376
 src/cli/run.zig:doc-header:1
-src/cli/run.zig:line-length:64
+src/cli/run.zig:line-length:55
 src/cli/run.zig:printDryRunPlan:122
 src/cli/run.zig:printRunSummaryTable:105
 src/cli/shell_hook.zig:doc-header:1
@@ -184,12 +183,6 @@ src/util/error_codes.zig:line-length:1
 src/util/glob.zig:line-length:5
 src/util/levenshtein.zig:line-length:3
 src/util/pager.zig:doc-header:1
-src/watch/native.zig:ban-list:2
-src/watch/native.zig:doc-header:1
-src/watch/native.zig:line-length:11
-src/watch/watcher.zig:ban-list:6
-src/watch/watcher.zig:doc-header:1
-src/watch/watcher.zig:line-length:5
 tests/21000_settings_test.zig:line-length:3
 tests/22000_settings_jobs_test.zig:line-length:1
 tests/23000_groups_test.zig:line-length:2

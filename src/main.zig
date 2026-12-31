@@ -19,7 +19,7 @@ const color = @import("output/color.zig");
 const progress = @import("output/progress.zig");
 const filter_mod = @import("output/filter.zig");
 const history = @import("history/store.zig");
-const watcher = @import("watch/watcher.zig");
+const watch_cmd = @import("cli/watch.zig");
 const cache = @import("exec/cache.zig");
 const types = @import("config/types.zig");
 const project = @import("cli/project.zig");
@@ -107,7 +107,8 @@ comptime {
     _ = color;
     _ = progress;
     _ = history;
-    _ = watcher;
+    _ = @import("watch/watcher.zig");
+    _ = watch_cmd;
     _ = cache;
     _ = types;
     _ = common;
@@ -773,7 +774,7 @@ fn runAfter(
     if (eql(u8, cmd, "run")) {
         return run_command.run(io, allocator, words, run_settings, effective_w, ew);
     } else if (eql(u8, cmd, "watch")) {
-        return run_cmd.cmdWatch(io, allocator, words, &run_settings, effective_w, ew);
+        return watch_cmd.run(io, allocator, words, &run_settings, effective_w, ew);
     } else if (eql(u8, cmd, "workflow")) {
         return run_cmd.cmdWorkflow(io, allocator, words, &run_settings, effective_w, ew);
     } else if (eql(u8, cmd, "list")) {

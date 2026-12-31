@@ -177,7 +177,7 @@ pub const Task = struct {
     aliases: Texts = &.{},
     silent: bool = false,
     internal: bool = false,
-    watch: ?Watch = null,
+    watch: ?Without(&removed.of_watch, Watch) = null,
     hooks: []Hook = &.{},
     template: ?Text = null,
     params: values.Params = .{},
@@ -216,7 +216,6 @@ pub const Watch = struct {
     debounce_ms: ?u64 = null,
     patterns: Texts = &.{},
     exclude_patterns: Texts = &.{},
-    mode: ?Text = null,
 };
 
 pub const Hook = struct {
