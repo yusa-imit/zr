@@ -161,6 +161,9 @@ has all that is gone.
   systems, and tells what the task writes from what you change (see the guide).
 - `zr watch` runs a task as `zr run` does, with its questions and the tasks of `before_all` and the like, and
   finds it by an alias or the start of its name. `watch.mode` never had an effect and is an error now.
+- `zr cd` printed a path that counts from the folder of the project, so `cd "$(zr cd web)"` went astray in any
+  other folder. It prints the whole path. It also reads the file of `--config`, and if two members have the
+  same name it names both and does not take the first.
 - In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
 - `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.
 - `zr list --show-cache` did not find the results of a task with `secrets`, `{{name}}` or `$NAME` in it.

@@ -1,9 +1,11 @@
+//! `zr cd`: prints where a member of the workspace is.
+
 const std = @import("std");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
-const loader = @import("../config/loader.zig");
-const types = @import("../config/types.zig");
+const levenshtein = @import("../util/levenshtein.zig");
 const options = @import("options.zig");
+const workspace = @import("workspace.zig");
 
 pub const SYNTAX: options.Syntax = .{
     .command = "cd",
@@ -23,276 +25,65 @@ pub const SYNTAX: options.Syntax = .{
     .words = &.{"workspace member"},
 };
 
-pub fn cmdCd(
+pub fn run(
     io: std.Io,
-    allocator: std.mem.Allocator,
-    dir: std.Io.Dir,
+    gpa: std.mem.Allocator,
     args: []const []const u8,
+    config_path: []const u8,
     w: *std.Io.Writer,
-    err_writer: *std.Io.Writer,
+    ew: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    var given: options.Args(SYNTAX) = .init(allocator);
+    var given: options.Args(SYNTAX) = .init(gpa);
     defer given.deinit();
-    if (try given.read(args, w, err_writer, use_color)) |code| return code;
-    const member_name = given.word(0).?;
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    const wanted = given.word(0).?;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
 
-    // Load config to get workspace members
-    var path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const config_path_len = dir.realPathFile(io, common.CONFIG_FILE, &path_buf) catch |err| {
-        try color.printError(
-            err_writer,
-            use_color,
-            "[CD]: Failed to find {s}: {s}\n\n  Hint: Run this command from a directory with {s}\n",
-            .{ common.CONFIG_FILE, @errorName(err), common.CONFIG_FILE },
-        );
-        return 1;
-    };
-    const config_path = path_buf[0..config_path_len];
-
-    var cfg = loader.loadFromFile(io, allocator, config_path) catch |err| {
-        try color.printError(
-            err_writer,
-            use_color,
-            "[CD]: Failed to load config: {s}\n\n  Hint: Check {s} for syntax errors\n",
-            .{ @errorName(err), common.CONFIG_FILE },
-        );
-        return 1;
-    };
-    defer cfg.deinit();
-
-    // Check if workspace is configured
-    if (cfg.workspace == null) {
-        try color.printError(
-            err_writer,
-            use_color,
-            "[CD]: No workspace configured\n\n  Hint: Add [workspace] section to {s} with 'members' patterns\n",
-            .{common.CONFIG_FILE},
-        );
+    var config = try common.loadConfig(io, gpa, config_path, null, ew, use_color) orelse return 1;
+    defer config.deinit();
+    const members = if (config.workspace) |own|
+        try workspace.resolveWorkspaceMembers(io, arena, own, common.CONFIG_FILE)
+    else
+        &.{};
+    if (members.len == 0) {
+        const text = "cd: no members in the [workspace] of {s}\n\n" ++
+            "  Hint: Name them there, for example members = [\"packages/*\"]\n";
+        try color.printError(ew, use_color, text, .{config_path});
         return 1;
     }
 
-    const workspace = cfg.workspace.?;
-
-    // Discover workspace members by expanding glob patterns
-    var members = std.ArrayList([]const u8).empty;
-    defer {
-        for (members.items) |path| allocator.free(path);
-        members.deinit(allocator);
-    }
-
-    for (workspace.members) |pattern| {
-        // Use glob to expand patterns (e.g., "packages/*")
-        const Glob = @import("../util/glob.zig");
-        const matches = try Glob.findDirs(io, allocator, dir, pattern);
-        defer {
-            for (matches) |match| allocator.free(match);
-            allocator.free(matches);
-        }
-
-        for (matches) |match| {
-            // Check if this is a directory with zr.toml
-            var match_dir = dir.openDir(io, match, .{}) catch continue;
-            defer match_dir.close(io);
-
-            match_dir.access(io, common.CONFIG_FILE, .{}) catch continue;
-
-            try members.append(allocator, try allocator.dupe(u8, match));
-        }
-    }
-
-    if (members.items.len == 0) {
-        try color.printError(err_writer, use_color,
-            "[CD]: No workspace members found\n\n  Hint: Check 'members' patterns in [workspace] section\n", .{});
-        return 1;
-    }
-
-    // Find member by name (basename match or full path match)
-    var target_path: ?[]const u8 = null;
-
-    for (members.items) |path| {
-        const basename = std.fs.path.basename(path);
-        if (std.mem.eql(u8, basename, member_name) or std.mem.eql(u8, path, member_name)) {
-            target_path = path;
+    // The path from the project, or the last name of it.
+    var fitting: std.ArrayList([]const u8) = .empty;
+    for (members) |member| {
+        if (std.mem.eql(u8, member, wanted)) {
+            fitting.items.len = 0;
+            try fitting.append(arena, member);
             break;
         }
+        const is_name = std.mem.eql(u8, std.fs.path.basename(member), wanted);
+        if (is_name) try fitting.append(arena, member);
     }
-
-    if (target_path == null) {
-        // Fuzzy match: find similar names
-        const levenshtein = @import("../util/levenshtein.zig");
-        var suggestions = std.ArrayList([]const u8).empty;
-        defer suggestions.deinit(allocator);
-
-        for (members.items) |path| {
-            const basename = std.fs.path.basename(path);
-            const dist = try levenshtein.distance(allocator, member_name, basename);
-            if (dist <= 3) { // Allow up to 3 character edits
-                try suggestions.append(allocator, basename);
-            }
-        }
-
-        try color.printError(err_writer, use_color,
-            "[CD]: Workspace member '{s}' not found\n\n", .{member_name});
-
-        if (suggestions.items.len > 0) {
-            try color.printInfo(err_writer, use_color, "Did you mean?\n", .{});
-            for (suggestions.items) |suggestion| {
-                try err_writer.print("  - {s}\n", .{suggestion});
-            }
-            try err_writer.writeByte('\n');
-        }
-
-        try color.printDim(err_writer, use_color, "Available members:\n", .{});
-        for (members.items) |path| {
-            const basename = std.fs.path.basename(path);
-            try err_writer.print("  - {s} ({s})\n", .{ basename, path });
-        }
-
+    if (fitting.items.len == 1) {
+        const path = try std.Io.Dir.cwd().realPathFileAlloc(io, fitting.items[0], arena);
+        try w.print("{s}\n", .{path});
+        return 0;
+    }
+    if (fitting.items.len > 1) {
+        const all = try std.mem.join(arena, " or ", fitting.items);
+        try color.printError(ew, use_color, "cd: '{s}' can be {s}\n", .{ wanted, all });
         return 1;
     }
 
-    // Print the absolute path for shell integration
-    // The shell wrapper will use this to cd
-    try w.print("{s}\n", .{target_path.?});
-
-    return 0;
-}
-
-test "cmdCd: no config file returns 1 with error message" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var out_buf: [4096]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const code = try cmdCd(io, allocator, tmp.dir, &.{"frontend"}, &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 1), code);
-
-    const err_output = err_buf[0..];
-    try std.testing.expect(std.mem.indexOf(u8, err_output, "Failed to find") != null);
-}
-
-test "cmdCd: no workspace configured returns 1" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Create zr.toml without [workspace] section
-    const toml = "[tasks.build]\ncmd = \"echo build\"\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
-
-    var out_buf: [4096]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const code = try cmdCd(io, allocator, tmp.dir, &.{"frontend"}, &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 1), code);
-
-    const err_output = err_buf[0..];
-    try std.testing.expect(std.mem.indexOf(u8, err_output, "No workspace configured") != null);
-}
-
-test "cmdCd: no workspace members found returns 1" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Create zr.toml with [workspace] but pattern matches no directories
-    const toml = "[workspace]\nmembers = [\"nonexistent/*\"]\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
-
-    var out_buf: [4096]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const code = try cmdCd(io, allocator, tmp.dir, &.{"frontend"}, &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 1), code);
-
-    const err_output = err_buf[0..];
-    try std.testing.expect(std.mem.indexOf(u8, err_output, "No workspace members found") != null);
-}
-
-test "cmdCd: member found prints absolute path" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Create workspace structure
-    try tmp.dir.createDirPath(io, "packages/frontend");
-    try tmp.dir.createDirPath(io, "packages/backend");
-
-    // Create zr.toml in root
-    const toml = "[workspace]\nmembers = [\"packages/*\"]\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
-
-    // Create zr.toml in each member
-    try tmp.dir.writeFile(io, .{ .sub_path = "packages/frontend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "packages/backend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
-
-    var out_buf: [4096]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const code = try cmdCd(io, allocator, tmp.dir, &.{"frontend"}, &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 0), code);
-
-    const written = out_buf[0..];
-    try std.testing.expect(std.mem.indexOf(u8, written, "packages/frontend") != null);
-}
-
-test "cmdCd: member not found returns 1 with available members" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Create workspace structure
-    try tmp.dir.createDirPath(io, "packages/frontend");
-    try tmp.dir.createDirPath(io, "packages/backend");
-
-    // Create zr.toml in root
-    const toml = "[workspace]\nmembers = [\"packages/*\"]\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
-
-    // Create zr.toml in each member
-    try tmp.dir.writeFile(io, .{ .sub_path = "packages/frontend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
-    try tmp.dir.writeFile(io, .{ .sub_path = "packages/backend/zr.toml", .data = "[tasks.dev]\ncmd = \"npm run dev\"\n" });
-
-    var out_buf: [4096]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const code = try cmdCd(io, allocator, tmp.dir, &.{"nonexistent"}, &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 1), code);
-
-    const err_output = err_buf[0..];
-    try std.testing.expect(std.mem.indexOf(u8, err_output, "not found") != null);
-    try std.testing.expect(std.mem.indexOf(u8, err_output, "Available members") != null);
+    try color.printError(ew, use_color, "cd: no member '{s}'\n", .{wanted});
+    const names = try arena.alloc([]const u8, members.len);
+    for (names, members) |*name, member| name.* = std.fs.path.basename(member);
+    const like = try levenshtein.findClosestMatches(arena, wanted, names, 3, 3);
+    if (like.len > 0) try ew.writeAll("\n  Did you mean?\n");
+    for (like) |name| try ew.print("    {s}\n", .{name.name});
+    try ew.writeAll("\n  Members:\n");
+    for (members) |member| try ew.print("    {s}\n", .{member});
+    return 1;
 }

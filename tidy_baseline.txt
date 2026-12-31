@@ -17,9 +17,6 @@ build.zig:line-length:1
 src/cli/affected.zig:cmdAffected:172
 src/cli/affected.zig:doc-header:1
 src/cli/affected.zig:line-length:10
-src/cli/cd.zig:cmdCd:135
-src/cli/cd.zig:doc-header:1
-src/cli/cd.zig:line-length:11
 src/cli/common.zig:doc-header:1
 src/cli/common.zig:line-length:6
 src/cli/explain.zig:cmdExplain:125
@@ -152,7 +149,7 @@ src/lang/zig.zig:doc-header:1
 src/lang/zig.zig:line-length:1
 src/main.zig:doc-header:1
 src/main.zig:line-length:44
-src/main.zig:runAfter:397
+src/main.zig:runAfter:396
 src/migrate/justfile.zig:doc-header:1
 src/migrate/justfile.zig:line-length:6
 src/migrate/justfile.zig:parseToZrToml:95
