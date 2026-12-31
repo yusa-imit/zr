@@ -864,7 +864,7 @@ test "--verbose shows the commands" {
             \\[build] $ echo started
             \\[build] $ echo *** $KEY && exit $CODE
             \\[build] $ echo *** $KEY && exit $CODE
-            \\✗ build (exit: 3)
+            \\✗ build (exit: 3, 2 tries)
             \\
             ,
         },

@@ -52,6 +52,8 @@ has all that is gone.
   for hooks and each further try too. It did nothing in a run before.
 - The value of an option with a single letter can stand right behind it, as in `-j4`, and several such
   options can share a dash, as in `-nv`.
+- The result of a task that was tried again says how often it ran, as in `✗ fetch (exit: 1, 3 tries)`, and has
+  `tries` in JSON.
 
 ### Changed
 - `zr init --dry-run` prints the new file and nothing else on stdout. What there is to say about it goes to
@@ -106,10 +108,24 @@ has all that is gone.
 - `--verbose` prints no line `[verbose mode]`.
 - `zr show` and the JSON of `zr graph` have `env` as it stands in `zr.toml`, with `${NAME}` in it, and without
   what is only in `.env`. `zr env --task NAME` shows the values.
+- `--fail-fast` names the tasks that it has left out, and `--retry-failed` runs them too. It leaves out
+  those with `allow_failure`.
+- `zr show` prints the retries as one table, `retry = { max = 3 }`.
 - `--show-outputs` has the tasks in the order of their names.
 - A name that no variable can have, such as an empty one or `A=B`, is an error in `env`.
 
 ### Fixed
+- **A task with `confirm` ran without a question if it is in `before_all`, `on_success`, `on_error` or
+  `after_all` of `[settings]`.** Without a yes to one of `before_all`, nothing else runs. Parameters of
+  these tasks have their defaults now, and `--silent`, `--env`, `--skip` and `--grep` count for them too.
+- **zr crashed with a `backoff_multiplier` below 0, or a very long `delay` with `jitter`.** The first one is
+  an error in the file now.
+- `delay = "5m"` waited only one minute, because `max_backoff` was a minute if nothing else was said. The
+  limit is not below `delay` now.
+- `on_codes` and `on_patterns` in the `retry` of a mixin were an error. A task takes each setting of `retry`
+  that it doesn't have from its mixins and its template, and can say `max = 0` or `jitter = false`.
+- `--fail-fast` said that it had stopped because of a task with `allow_failure`, and did not.
+- With `--silent` and `--output-on-failure`, what hooks print is only shown if they fail.
 - **`--show-outputs` showed values that `secrets` hides**, and so did a task that prints what another one with
   `share_output` has printed. They are `***` there too.
 - `--grep=` without a text showed no line at all. It asks for nothing now, as `--grep-v=` does.

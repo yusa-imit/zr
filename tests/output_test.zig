@@ -136,14 +136,14 @@ test "the output of more than one try" {
         \\one
         \\one
         \\[one
-        \\✓ version (Nms)
+        \\✓ version (Nms, 2 tries)
         \\✓ uses (Nms)
         \\2 tasks  v 2 passed  (Nms)
         \\
         },
         .{
             .args = &.{ "run", "connect" },
-            .stdout = "✓ connect (Nms)\n",
+            .stdout = "✓ connect (Nms, 3 tries)\n",
             .stderr =
             \\connection refused
             \\connection refused

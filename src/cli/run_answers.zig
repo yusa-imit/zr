@@ -95,31 +95,23 @@ pub const Answers = struct {
         config: *const loader.Config,
         options: *const RunOptions,
     ) error{OutOfMemory}!scheduler.SchedulerConfig {
+        const settings = &config.settings;
         const skipped = [_]Names{ options.skip.items, answers.refused };
-        var result = optionsForHooks(config, options);
-        result.filter_options = options.filter;
-        result.silent_override = options.silent;
-        result.force_run = options.force;
-        result.skip_tasks = try std.mem.concat(arena, []const u8, &skipped);
-        return result;
+        return .{
+            .max_jobs = if (options.max_jobs != 0) options.max_jobs else settings.jobs orelse 0,
+            .keeps_stdout_clean = options.as_json,
+            .use_color = options.use_color,
+            .shows_commands = options.is_verbose,
+            .default_timeout_ms = if (settings.default_timeout) |count| count * 1000 else null,
+            .project_root = common.folderOf(options.config_path),
+            .filter_options = options.filter,
+            .silent_override = options.silent,
+            .output_on_failure = options.output_on_failure,
+            .force_run = options.force,
+            .skip_tasks = try std.mem.concat(arena, []const u8, &skipped),
+        };
     }
 };
-
-/// How to run tasks that nobody has asked for by name.
-pub fn optionsForHooks(
-    config: *const loader.Config,
-    options: *const RunOptions,
-) scheduler.SchedulerConfig {
-    const settings = &config.settings;
-    return .{
-        .max_jobs = if (options.max_jobs != 0) options.max_jobs else settings.jobs orelse 0,
-        .keeps_stdout_clean = options.as_json,
-        .use_color = options.use_color,
-        .shows_commands = options.is_verbose,
-        .default_timeout_ms = if (settings.default_timeout) |count| count * 1000 else null,
-        .project_root = common.folderOf(options.config_path),
-    };
-}
 
 /// Finds out what the tasks of `groups` need. If something is wrong, says what and returns null.
 /// `command` comes before that.

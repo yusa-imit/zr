@@ -57,11 +57,7 @@ test "zr show" {
         \\share_output = true # in ZR_OUTPUT_A_B_C
         \\timeout_ms = 5000
         \\allow_failure = true
-        \\retry_max = 2
-        \\retry_delay_ms = 1000
-        \\retry_backoff = true
-        \\retry_backoff_multiplier = 1.5
-        \\retry_on_codes = [3, 4]
+        \\retry = { max = 2, delay_ms = 1000, backoff_multiplier = 1.5, on_codes = [3, 4] }
         \\cache = true
         \\tags = ["ci", "test"]
         \\watch = { debounce_ms = 50, patterns = ["*.c"] }

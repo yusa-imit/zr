@@ -147,7 +147,7 @@ test "several tasks: --fail-fast starts nothing after a failure" {
     var project: Project = try .init(SETTINGS);
     defer project.deinit();
     const args = [_][]const u8{ "run", "after_bad,a", "--fail-fast" };
-    try project.expectText(&args, 1, "bad\n", "run: Task 'bad' failed");
+    try project.expectText(&args, 1, "bad\n", "has left out after_bad, a");
 }
 
 test "several tasks: nothing runs if something is wrong with one of them" {

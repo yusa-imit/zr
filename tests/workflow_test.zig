@@ -501,7 +501,7 @@ test "tasks of different stages: retries and outputs" {
         \\
         \\✗ Workflow 'flaky' finished with failures (Nms)
         \\
-        , .stderr = "  ✗ flaky (exit: 1)\n  ✗ flaky (exit: 1)\n" },
+        , .stderr = "  ✗ flaky (exit: 1, 3 tries)\n  ✗ flaky (exit: 1, 2 tries)\n" },
         .{ .args = &.{ "workflow", "version" }, .stdout =
         \\Workflow: version
         \\

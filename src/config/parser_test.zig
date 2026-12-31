@@ -178,42 +178,69 @@ test "parse env from toml" {
     try std.testing.expect(found_debug);
 }
 
-test "parse retry from toml inline table" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const toml_content =
-        \\[tasks.deploy]
-        \\cmd = "deploy.sh"
+test "retry: of the task, its mixins and its template" {
+    const gpa = std.testing.allocator;
+    var config = try parseToml(std.testing.io, gpa,
+        \\[tasks.inline]
+        \\cmd = "x"
         \\retry = { max = 3, delay = "5s", backoff = "exponential" }
-    ;
-
-    var config = try parseToml(io, allocator, toml_content);
+        \\
+        \\[tasks.old]
+        \\cmd = "x"
+        \\retry_max = 1
+        \\retry_backoff = false
+        \\retry = { max = 3, delay_ms = 7, backoff = true }
+        \\
+        \\[templates.t]
+        \\cmd = "x"
+        \\[templates.t.retry]
+        \\max = 3
+        \\delay = "2s"
+        \\backoff_multiplier = 2.5
+        \\jitter = true
+        \\max_backoff = "30s"
+        \\on_codes = [1, 2]
+        \\on_patterns = ["timeout", "connection refused"]
+        \\
+        \\[tasks.of-template]
+        \\template = "t"
+        \\
+        \\[mixins.m]
+        \\retry = { max = 9, delay = "1s", backoff = "linear", on_codes = [7], on_patterns = [] }
+        \\
+        \\[tasks.of-all]
+        \\template = "t"
+        \\mixins = ["m"]
+        \\retry = { max = 0, jitter = false }
+    );
     defer config.deinit();
-
-    const task = config.tasks.get("deploy").?;
-    try std.testing.expectEqual(@as(u32, 3), task.retry_max);
-    try std.testing.expectEqual(@as(u64, 5_000), task.retry_delay_ms);
-    try std.testing.expect(task.retry_backoff);
-}
-
-test "parse retry with no backoff" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const toml_content =
-        \\[tasks.fetch]
-        \\cmd = "curl https://example.com"
-        \\retry = { max = 2, delay = "1s" }
-    ;
-
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-
-    const task = config.tasks.get("fetch").?;
-    try std.testing.expectEqual(@as(u32, 2), task.retry_max);
-    try std.testing.expectEqual(@as(u64, 1_000), task.retry_delay_ms);
-    try std.testing.expect(!task.retry_backoff);
+    const Case = struct { []const u8, types.Retry };
+    const patterns = [_][]const u8{ "timeout", "connection refused" };
+    for ([_]Case{
+        .{ "inline", .{ .max = 3, .delay_ms = 5_000, .backoff_multiplier = 2 } },
+        .{ "old", .{ .max = 1, .delay_ms = 7, .backoff_multiplier = 1 } },
+        .{ "of-template", .{
+            .max = 3,
+            .delay_ms = 2_000,
+            .backoff_multiplier = 2.5,
+            .jitter = true,
+            .max_backoff_ms = 30_000,
+            .on_codes = &.{ 1, 2 },
+            .on_patterns = &patterns,
+        } },
+        .{ "of-all", .{
+            .max = 0,
+            .delay_ms = 1_000,
+            .backoff_multiplier = 1,
+            .jitter = false,
+            .max_backoff_ms = 30_000,
+            .on_codes = &.{7},
+            .on_patterns = &.{},
+        } },
+    }) |case| {
+        const found: Case = .{ case[0], config.tasks.get(case[0]).?.retry };
+        try std.testing.expectEqualDeep(case, found);
+    }
 }
 
 test "parse condition from toml" {
@@ -1413,51 +1440,6 @@ test "parse missing load_dotenv defaults to true" {
     defer config.deinit();
 
     try std.testing.expectEqual(true, config.load_dotenv);
-}
-
-test "parseToml: task inherits advanced retry fields from its template" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[templates.retrying]
-        \\cmd = "echo hi"
-        \\
-        \\[templates.retrying.retry]
-        \\max = 3
-        \\delay = "2s"
-        \\backoff_multiplier = 2.5
-        \\jitter = true
-        \\max_backoff = "30s"
-        \\on_codes = [1, 2]
-        \\on_patterns = ["timeout", "connection refused"]
-        \\
-        \\[tasks.build]
-        \\template = "retrying"
-    ;
-
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-
-    const task = config.tasks.get("build").?;
-
-    // Basic retry fields already worked via templates before this test; keep them as a
-    // sanity check that the template was applied at all.
-    try std.testing.expectEqual(@as(u32, 3), task.retry_max);
-    try std.testing.expectEqual(@as(u64, 2_000), task.retry_delay_ms);
-
-    // The 5 advanced retry fields must be inherited from the template too, not silently
-    // dropped to their zero values.
-    try std.testing.expect(task.retry_backoff_multiplier != null);
-    try std.testing.expectEqual(@as(f64, 2.5), task.retry_backoff_multiplier.?);
-    try std.testing.expect(task.retry_jitter);
-    try std.testing.expect(task.max_backoff_ms != null);
-    try std.testing.expectEqual(@as(u64, 30_000), task.max_backoff_ms.?);
-    try std.testing.expectEqual(@as(usize, 2), task.retry_on_codes.len);
-    try std.testing.expectEqual(@as(u8, 1), task.retry_on_codes[0]);
-    try std.testing.expectEqual(@as(u8, 2), task.retry_on_codes[1]);
-    try std.testing.expectEqual(@as(usize, 2), task.retry_on_patterns.len);
-    try std.testing.expectEqualStrings("timeout", task.retry_on_patterns[0]);
-    try std.testing.expectEqualStrings("connection refused", task.retry_on_patterns[1]);
 }
 
 test "a comment after a value is not part of it" {
