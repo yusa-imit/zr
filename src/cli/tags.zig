@@ -2,9 +2,33 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
-const types = @import("../config/types.zig");
+const options = @import("options.zig");
 
 const SortMode = enum { name, count };
+
+const SYNTAX: options.Syntax = .{
+    .command = "tags",
+    .help =
+    \\Usage: zr tags [tag] [options]
+    \\
+    \\Lists all tags, or the tasks with one tag.
+    \\
+    \\Options:
+    \\  --sort=<key>    name (default), or count, which puts the most used tag first
+    \\  --json          Print JSON
+    \\  -h, --help      Show this help
+    \\
+    \\Examples:
+    \\  zr tags
+    \\  zr tags ci
+    \\  zr tags --sort=count
+    \\
+    ,
+    .flags = &.{ .{ .name = "sort", .type = .string }, .{ .name = "json", .type = .bool } },
+    .choices = &.{.{ .flag = "sort", .of = SortMode }},
+    .words = &.{"tag"},
+    .optional = 1,
+};
 
 const TagEntry = struct {
     tag: []const u8,
@@ -29,39 +53,17 @@ pub fn cmdTags(
     allocator: Allocator,
     args: []const []const u8,
     config_path: []const u8,
+    as_json: bool,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    var json_output = false;
-    var sort_mode = SortMode.name;
-    var filter_tag: ?[]const u8 = null;
-
-    for (args) |arg| {
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try w.print("Usage: zr tags [<tag>] [options]\n\n", .{});
-            try w.print("List all tags used in the project, or show tasks for a specific tag.\n\n", .{});
-            try w.print("Options:\n", .{});
-            try w.print("  --json              Output in JSON format\n", .{});
-            try w.print("  --sort=name         Sort tags alphabetically (default)\n", .{});
-            try w.print("  --sort=count        Sort tags by task count (descending)\n", .{});
-            try w.print("  --help              Show this help message\n\n", .{});
-            try w.print("Examples:\n", .{});
-            try w.print("  zr tags                # List all tags\n", .{});
-            try w.print("  zr tags ci             # Show tasks tagged 'ci'\n", .{});
-            try w.print("  zr tags --sort=count   # Sort by number of tasks\n", .{});
-            try w.print("  zr tags --json         # JSON output\n", .{});
-            return 0;
-        } else if (std.mem.eql(u8, arg, "--json")) {
-            json_output = true;
-        } else if (std.mem.eql(u8, arg, "--sort=count")) {
-            sort_mode = .count;
-        } else if (std.mem.eql(u8, arg, "--sort=name")) {
-            sort_mode = .name;
-        } else if (!std.mem.startsWith(u8, arg, "--")) {
-            filter_tag = arg;
-        }
-    }
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, err_writer, use_color)) |code| return code;
+    const json_output = as_json or given.has("json");
+    const sort_mode = given.choice(SortMode, "sort") orelse .name;
+    const filter_tag = given.word(0);
 
     var config = (try common.loadConfig(io, allocator, config_path, null, err_writer, use_color)) orelse return 1;
     defer config.deinit();

@@ -48,10 +48,9 @@ pub fn run(
     else
         names;
     if (options.explain) {
-        const form: Names = if (options.as_json) &.{"--json"} else &.{};
-        const words = try std.mem.concat(arena, []const u8, &.{ chosen, form });
         const path = options.config_path;
-        return explain.cmdExplain(io, gpa, words, path, w, ew, options.use_color);
+        const as_json = options.as_json;
+        return explain.cmdExplain(io, gpa, chosen, path, as_json, w, ew, options.use_color);
     }
     if (is_selection) {
         return runEach(io, gpa, "Selected {d} task(s):\n", chosen, &options, w, ew);

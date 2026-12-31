@@ -1110,7 +1110,7 @@ test "workflow --help: exits 0 and shows focused workflow usage" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Must show workflow-specific usage, not the global help
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr workflow <NAME>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Usage: zr workflow <name>") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--matrix-show") != null);
     // Must not show unrelated command descriptions
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "cache clear") == null);

@@ -3,7 +3,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const Parser = @import("sailor").arg.Parser;
 const color = @import("../output/color.zig");
 const repos_parser = @import("../config/repos.zig");
 const types = @import("../config/types.zig");
@@ -26,6 +25,107 @@ pub const Globals = struct {
     use_color: bool,
 };
 
+const HELP =
+    \\Usage: zr repo <command> [options]
+    \\
+    \\Several repositories, which a zr-repos.toml names.
+    \\
+    \\  sync      Clone those that are missing, and pull the others
+    \\  status    Show the state of all of them
+    \\  graph     Show how they depend on each other
+    \\  run       Run a task in all of them
+    \\
+    \\`zr repo <command> --help` tells more about one.
+    \\
+;
+
+const SYNC: options.Syntax = .{
+    .command = "repo sync",
+    .help =
+    \\Usage: zr repo sync [options]
+    \\
+    \\Clones the repositories that are missing, and pulls the others.
+    \\
+    \\Options:
+    \\  --clone-missing        Leave those alone that are there
+    \\  --no-pull              Pull nothing
+    \\  -c, --config <path>    The file with the repositories (default: zr-repos.toml)
+    \\  -h, --help             Show this help
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "clone-missing", .type = .bool },
+        .{ .name = "no-pull", .type = .bool },
+        .{ .name = "config", .short = 'c', .type = .string },
+    },
+};
+
+const STATUS: options.Syntax = .{
+    .command = "repo status",
+    .help =
+    \\Usage: zr repo status [options]
+    \\
+    \\Shows the branch and the changes of every repository.
+    \\
+    \\Options:
+    \\  -c, --config <path>    The file with the repositories (default: zr-repos.toml)
+    \\  -h, --help             Show this help
+    \\
+    ,
+    .flags = &.{.{ .name = "config", .short = 'c', .type = .string }},
+};
+
+const GraphFormat = enum { ascii, dot, json };
+
+const GRAPH: options.Syntax = .{
+    .command = "repo graph",
+    .help =
+    \\Usage: zr repo graph [options]
+    \\
+    \\Shows how the repositories depend on each other.
+    \\
+    \\Options:
+    \\  -f, --format <name>    ascii (default), dot or json
+    \\  --tags <tags>          Only those with one of these tags, which have commas between them
+    \\  -c, --config <path>    The file with the repositories (default: zr-repos.toml)
+    \\  -h, --help             Show this help
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "format", .short = 'f', .type = .string },
+        .{ .name = "tags", .type = .string },
+        .{ .name = "config", .short = 'c', .type = .string },
+    },
+    .choices = &.{.{ .flag = "format", .of = GraphFormat }},
+};
+
+const RUN: options.Syntax = .{
+    .command = "repo run",
+    .help =
+    \\Usage: zr repo run <task> [options]
+    \\
+    \\Runs a task in the repositories, in the order of their dependencies.
+    \\
+    \\Options:
+    \\  --affected [<ref>]     Only those that have changed since this commit or branch
+    \\  --repos <names>        Only these, which have commas between them
+    \\  --tags <tags>          Only those with one of these tags
+    \\  -j, --jobs <n>         Run at most n tasks at once
+    \\  -n, --dry-run          Show what would run, and run nothing
+    \\  -c, --config <path>    The file with the repositories (default: zr-repos.toml)
+    \\  -h, --help             Show this help
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "affected", .type = .string },
+        .{ .name = "repos", .type = .string },
+        .{ .name = "tags", .type = .string },
+        .{ .name = "dry-run", .short = 'n', .type = .bool },
+        .{ .name = "config", .short = 'c', .type = .string },
+    },
+    .words = &.{"task name"},
+};
+
 /// `args` begins with the subcommand.
 pub fn cmdRepo(
     io: Io,
@@ -35,39 +135,24 @@ pub fn cmdRepo(
     w: *Io.Writer,
     ew: *Io.Writer,
 ) !u8 {
-    const sub = if (args.len == 0) "" else args[0];
-    const rest = if (args.len == 0) args else args[1..];
-    for (rest) |arg| {
-        if (!std.mem.eql(u8, arg, "--help") and !std.mem.eql(u8, arg, "-h")) continue;
-        return cmdRepo(io, gpa, &.{ "help", sub }, globals, w, ew);
-    }
-    const commands = .{
-        .{ "sync", cmdRepoSync, printSyncHelp },
-        .{ "status", cmdRepoStatus, printStatusHelp },
-        .{ "graph", cmdRepoGraph, printGraphHelp },
-        .{ "run", cmdRepoRun, printRunHelp },
-    };
-    inline for (commands) |command| {
-        const name, const run, const printHelpOf = command;
-        if (std.mem.eql(u8, sub, name)) return run(io, gpa, rest, globals, w, ew);
-        const is_help = std.mem.eql(u8, sub, "help") and rest.len > 0;
-        if (is_help and std.mem.eql(u8, rest[0], name)) {
-            try printHelpOf(w, globals.use_color);
-            return 0;
-        }
-    }
-    for ([_][]const u8{ "", "help", "--help", "-h" }) |name| {
-        if (!std.mem.eql(u8, sub, name)) continue;
-        try printHelp(w, globals.use_color);
+    const sub = if (args.len == 0) "help" else args[0];
+    const is_help = std.mem.eql(u8, sub, "help") or options.isHelp(sub);
+    if (is_help and args.len < 2) {
+        try w.writeAll(HELP);
         return 0;
     }
-    try color.printError(
-        ew,
-        globals.use_color,
-        "repo: unknown subcommand '{s}'\n\n" ++
-            "  Hint: zr repo sync | zr repo status | zr repo graph | zr repo run\n",
-        .{sub},
-    );
+    if (is_help) return cmdRepo(io, gpa, &.{ args[1], "--help" }, globals, w, ew);
+    const commands = .{
+        .{ "sync", cmdRepoSync },
+        .{ "status", cmdRepoStatus },
+        .{ "graph", cmdRepoGraph },
+        .{ "run", cmdRepoRun },
+    };
+    inline for (commands) |command| {
+        if (std.mem.eql(u8, sub, command[0])) return command[1](io, gpa, args[1..], globals, w, ew);
+    }
+    const text = "repo: unknown subcommand '{s}'\n\n  Hint: sync, status, graph or run\n";
+    try color.printError(ew, globals.use_color, text, .{sub});
     return 1;
 }
 
@@ -98,19 +183,15 @@ fn cmdRepoSync(
     w: *Io.Writer,
     ew: *Io.Writer,
 ) !u8 {
-    var parser: Parser(&.{
-        .{ .name = "clone-missing", .type = .bool },
-        .{ .name = "no-pull", .type = .bool },
-        .{ .name = "config", .short = 'c', .type = .string },
-    }) = .init(gpa);
-    defer parser.deinit();
-    if (!try options.read(&parser, args, "repo sync", ew, globals.use_color)) return 1;
+    var given: options.Args(SYNC) = .init(gpa);
+    defer given.deinit();
+    if (try given.read(args, w, ew, globals.use_color)) |code| return code;
     const how: sync.Options = .{
-        .only_missing = parser.getBool("clone-missing", false),
-        .should_pull = !parser.getBool("no-pull", false),
+        .only_missing = given.has("clone-missing"),
+        .should_pull = !given.has("no-pull"),
     };
-    const given = if (parser.get("config")) |value| try value.asString() else globals.config;
-    var config = try load(io, gpa, given, ew, globals.use_color) orelse return 1;
+    const path = given.text("config") orelse globals.config;
+    var config = try load(io, gpa, path, ew, globals.use_color) orelse return 1;
     defer config.deinit(gpa);
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -175,11 +256,11 @@ fn cmdRepoStatus(
     w: *Io.Writer,
     ew: *Io.Writer,
 ) !u8 {
-    var parser: Parser(&.{.{ .name = "config", .short = 'c', .type = .string }}) = .init(gpa);
-    defer parser.deinit();
-    if (!try options.read(&parser, args, "repo status", ew, globals.use_color)) return 1;
-    const given = if (parser.get("config")) |value| try value.asString() else globals.config;
-    var config = try load(io, gpa, given, ew, globals.use_color) orelse return 1;
+    var given: options.Args(STATUS) = .init(gpa);
+    defer given.deinit();
+    if (try given.read(args, w, ew, globals.use_color)) |code| return code;
+    const path = given.text("config") orelse globals.config;
+    var config = try load(io, gpa, path, ew, globals.use_color) orelse return 1;
     defer config.deinit(gpa);
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -235,27 +316,18 @@ fn cmdRepoGraph(
     w: *Io.Writer,
     ew: *Io.Writer,
 ) !u8 {
-    var parser: Parser(&.{
-        .{ .name = "format", .short = 'f', .type = .string },
-        .{ .name = "tags", .type = .string },
-        .{ .name = "config", .short = 'c', .type = .string },
-    }) = .init(gpa);
-    defer parser.deinit();
-    if (!try options.read(&parser, args, "repo graph", ew, globals.use_color)) return 1;
-    const Format = enum { ascii, dot, json };
-    const name = parser.getString("format", if (globals.as_json) "json" else "ascii");
-    const format = std.meta.stringToEnum(Format, name) orelse {
-        const unknown = "Unknown format: {s} (use ascii, dot, or json)\n";
-        try color.printError(ew, globals.use_color, unknown, .{name});
-        return 1;
-    };
-    const given = if (parser.get("config")) |value| try value.asString() else globals.config;
-    var config = try load(io, gpa, given, ew, globals.use_color) orelse return 1;
+    var given: options.Args(GRAPH) = .init(gpa);
+    defer given.deinit();
+    if (try given.read(args, w, ew, globals.use_color)) |code| return code;
+    const default: GraphFormat = if (globals.as_json) .json else .ascii;
+    const format = given.choice(GraphFormat, "format") orelse default;
+    const path = given.text("config") orelse globals.config;
+    var config = try load(io, gpa, path, ew, globals.use_color) orelse return 1;
     defer config.deinit(gpa);
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const filter: Filter = .{ .tags = parser.getString("tags", "") };
+    const filter: Filter = .{ .tags = given.text("tags") orelse "" };
     const repos = try choose(arena.allocator(), &config, filter, ew, globals.use_color) orelse
         return 1;
     switch (format) {
@@ -277,28 +349,17 @@ fn cmdRepoRun(
 ) !u8 {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    var parser: Parser(&.{
-        .{ .name = "affected", .type = .string },
-        .{ .name = "repos", .type = .string },
-        .{ .name = "tags", .type = .string },
-        .{ .name = "dry-run", .short = 'n', .type = .bool },
-        .{ .name = "config", .short = 'c', .type = .string },
-    }) = .init(gpa);
-    defer parser.deinit();
     const all = try withBase(arena.allocator(), args);
-    if (!try options.read(&parser, all, "repo run", ew, globals.use_color)) return 1;
-    if (parser.positional.items.len != 1) {
-        const usage = "repo run: one task is needed\n\n  Hint: zr repo run <task> [options]\n";
-        try color.printError(ew, globals.use_color, usage, .{});
-        return 1;
-    }
-    const given = if (parser.get("config")) |value| try value.asString() else globals.config;
-    var config = try load(io, gpa, given, ew, globals.use_color) orelse return 1;
+    var given: options.Args(RUN) = .init(gpa);
+    defer given.deinit();
+    if (try given.read(all, w, ew, globals.use_color)) |code| return code;
+    const path = given.text("config") orelse globals.config;
+    var config = try load(io, gpa, path, ew, globals.use_color) orelse return 1;
     defer config.deinit(gpa);
 
     const filter: Filter = .{
-        .repos = parser.getString("repos", ""),
-        .tags = parser.getString("tags", ""),
+        .repos = given.text("repos") orelse "",
+        .tags = given.text("tags") orelse "",
     };
     const chosen = try choose(arena.allocator(), &config, filter, ew, globals.use_color) orelse
         return 1;
@@ -307,8 +368,7 @@ fn cmdRepoRun(
     for (chosen) |repo| {
         // The run says it if there is no such folder.
         const is_there = if (Io.Dir.cwd().access(io, repo.path, .{})) true else |_| false;
-        if (is_there) if (parser.get("affected")) |value| {
-            const base = try value.asString();
+        if (is_there) if (given.text("affected")) |base| {
             const has_changed = affected.hasChanged(io, gpa, base, repo.path) catch |err| {
                 const failed = "{s}: cannot compare with {s}: {s}\n";
                 const words = .{ repo.name, base, @errorName(err) };
@@ -325,13 +385,13 @@ fn cmdRepoRun(
         return 0;
     }
     return members_run.run(io, gpa, .{
-        .task = parser.positional.items[0],
+        .task = given.word(0).?,
         .members = folders.items,
         .names = names.items,
         .noun = "repositories",
         .hint = "\n  Hint: zr repo sync --clone-missing\n",
         .max_jobs = globals.max_jobs,
-        .is_dry = parser.getBool("dry-run", false),
+        .is_dry = given.has("dry-run"),
         .as_json = globals.as_json,
         .use_color = globals.use_color,
     }, w, ew);
@@ -477,82 +537,6 @@ fn printJsonGraph(
     };
     const json = std.json.fmt(.{ .repositories = nodes }, .{ .whitespace = .indent_2 });
     try w.print("{f}\n", .{json});
-}
-
-fn printHelp(w: *Io.Writer, use_color: bool) !void {
-    try color.printBold(w, use_color, "zr repo", .{});
-    try w.print(" - Multi-repository management\n\n", .{});
-    try color.printBold(w, use_color, "Usage:\n", .{});
-    try w.print("  zr repo <command> [options]\n\n", .{});
-    try color.printBold(w, use_color, "Commands:\n", .{});
-    try w.print("  sync         Sync all repositories (clone missing, pull updates)\n", .{});
-    try w.print("  status       Show git status of all repositories\n", .{});
-    try w.print("  graph        Show cross-repo dependency graph\n", .{});
-    try w.print("  run          Run a task across multiple repositories\n", .{});
-    try w.print("\n", .{});
-    try color.printDim(w, use_color, "For more help on a command: zr repo <command> --help\n", .{});
-}
-
-fn printSyncHelp(w: *Io.Writer, use_color: bool) !void {
-    try color.printBold(w, use_color, "zr repo sync", .{});
-    try w.print(" - Sync all repositories\n\n", .{});
-    try color.printBold(w, use_color, "Usage:\n", .{});
-    try w.print("  zr repo sync [options]\n\n", .{});
-    try color.printBold(w, use_color, "Options:\n", .{});
-    try w.print("  --clone-missing     Only clone repos that don't exist (skip pull)\n", .{});
-    try w.print("  --no-pull           Don't pull updates for existing repos\n", .{});
-    try w.print("  --config, -c <path> Path to zr-repos.toml (default: zr-repos.toml)\n", .{});
-    try w.print("  --help, -h          Show this help message\n", .{});
-}
-
-fn printStatusHelp(w: *Io.Writer, use_color: bool) !void {
-    try color.printBold(w, use_color, "zr repo status", .{});
-    try w.print(" - Show git status of all repositories\n\n", .{});
-    try color.printBold(w, use_color, "Usage:\n", .{});
-    try w.print("  zr repo status [options]\n\n", .{});
-    try color.printBold(w, use_color, "Options:\n", .{});
-    try w.print("  --config, -c <path> Path to zr-repos.toml (default: zr-repos.toml)\n", .{});
-    try w.print("  --help, -h          Show this help message\n", .{});
-}
-
-fn printGraphHelp(w: *Io.Writer, use_color: bool) !void {
-    try color.printBold(w, use_color, "zr repo graph", .{});
-    try w.print(" - Show cross-repo dependency graph\n\n", .{});
-    try color.printBold(w, use_color, "Usage:\n", .{});
-    try w.print("  zr repo graph [options]\n\n", .{});
-    try color.printBold(w, use_color, "Options:\n", .{});
-    try w.print("  --format, -f <fmt>  Output format: ascii (default), dot, json\n", .{});
-    try w.print("  --tags <tags>       Filter repos by tags (comma-separated)\n", .{});
-    try w.print("  --config, -c <path> Path to zr-repos.toml (default: zr-repos.toml)\n", .{});
-    try w.print("  --help, -h          Show this help message\n", .{});
-    try w.print("\n", .{});
-    try color.printBold(w, use_color, "Examples:\n", .{});
-    try w.print("  zr repo graph              # ASCII tree view\n", .{});
-    try w.print("  zr repo graph -f dot       # Graphviz DOT format\n", .{});
-    try w.print("  zr repo graph -f json      # JSON format\n", .{});
-    try w.print("  zr repo graph --tags=api   # Only repos tagged 'api'\n", .{});
-}
-
-fn printRunHelp(w: *Io.Writer, use_color: bool) !void {
-    try color.printBold(w, use_color, "zr repo run", .{});
-    try w.print(" - Run a task across multiple repositories\n\n", .{});
-    try color.printBold(w, use_color, "Usage:\n", .{});
-    try w.print("  zr repo run <task> [options]\n\n", .{});
-    try color.printBold(w, use_color, "Options:\n", .{});
-    try w.print("  --affected [ref]    Only run on affected repositories (git diff-based)\n", .{});
-    try w.print("  --repos <list>      Filter to specific repositories (comma-separated)\n", .{});
-    try w.print("  --tags <tags>       Filter by tags (comma-separated)\n", .{});
-    try w.print("  --jobs, -j <n>      Number of parallel jobs (default: auto)\n", .{});
-    try w.print("  --dry-run, -n       Show execution plan without running\n", .{});
-    try w.print("  --config, -c <path> Path to zr-repos.toml (default: zr-repos.toml)\n", .{});
-    try w.print("  --help, -h          Show this help message\n", .{});
-    try w.print("\n", .{});
-    try color.printBold(w, use_color, "Examples:\n", .{});
-    try w.print("  zr repo run build                        # Run 'build' in all repos\n", .{});
-    try w.print("  zr repo run test --affected              # Run 'test' only in affected repos\n", .{});
-    try w.print("  zr repo run lint --repos=api,frontend    # Run 'lint' in specific repos\n", .{});
-    try w.print("  zr repo run deploy --tags=backend        # Run 'deploy' in repos tagged 'backend'\n", .{});
-    try w.print("  zr repo run build --dry-run              # Show execution order without running\n", .{});
 }
 
 // ============================================================================

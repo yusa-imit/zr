@@ -1,20 +1,42 @@
 const std = @import("std");
-const fs_util = @import("../util/fs_util.zig");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
+const options = @import("options.zig");
 
-/// Handle `zr cd <member>` command — print path to workspace member for shell integration
+const SYNTAX: options.Syntax = .{
+    .command = "cd",
+    .help =
+    \\Usage: zr cd <member>
+    \\
+    \\Prints the path of a workspace member. A program cannot change the folder of its shell, so
+    \\let the shell do it.
+    \\
+    \\Options:
+    \\  -h, --help    Show this help
+    \\
+    \\Examples:
+    \\  cd "$(zr cd frontend)"
+    \\
+    ,
+    .words = &.{"workspace member"},
+};
+
 pub fn cmdCd(
     io: std.Io,
     allocator: std.mem.Allocator,
     dir: std.Io.Dir,
-    member_name: []const u8,
-    w: anytype,
-    err_writer: anytype,
+    args: []const []const u8,
+    w: *std.Io.Writer,
+    err_writer: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, err_writer, use_color)) |code| return code;
+    const member_name = given.word(0).?;
+
     // Load config to get workspace members
     var path_buf: [std.fs.max_path_bytes]u8 = undefined;
     const config_path_len = dir.realPathFile(io, common.CONFIG_FILE, &path_buf) catch |err| {
@@ -59,9 +81,6 @@ pub fn cmdCd(
         members.deinit(allocator);
     }
 
-    const cwd_path = try fs_util.realpathAlloc(io, dir, allocator, ".");
-    defer allocator.free(cwd_path);
-
     for (workspace.members) |pattern| {
         // Use glob to expand patterns (e.g., "packages/*")
         const Glob = @import("../util/glob.zig");
@@ -78,9 +97,7 @@ pub fn cmdCd(
 
             match_dir.access(io, common.CONFIG_FILE, .{}) catch continue;
 
-            // This is a valid workspace member
-            const member_path = try allocator.dupe(u8, match);
-            try members.append(allocator, member_path);
+            try members.append(allocator, try allocator.dupe(u8, match));
         }
     }
 
@@ -156,7 +173,7 @@ test "cmdCd: no config file returns 1 with error message" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdCd(io, allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCd(io, allocator, tmp.dir, &.{"frontend"}, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const err_output = err_buf[0..];
@@ -181,7 +198,7 @@ test "cmdCd: no workspace configured returns 1" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdCd(io, allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCd(io, allocator, tmp.dir, &.{"frontend"}, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const err_output = err_buf[0..];
@@ -206,7 +223,7 @@ test "cmdCd: no workspace members found returns 1" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdCd(io, allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCd(io, allocator, tmp.dir, &.{"frontend"}, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const err_output = err_buf[0..];
@@ -239,7 +256,7 @@ test "cmdCd: member found prints absolute path" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdCd(io, allocator, tmp.dir, "frontend", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCd(io, allocator, tmp.dir, &.{"frontend"}, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..];
@@ -272,7 +289,7 @@ test "cmdCd: member not found returns 1 with available members" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdCd(io, allocator, tmp.dir, "nonexistent", &out_w.interface, &err_w.interface, false);
+    const code = try cmdCd(io, allocator, tmp.dir, &.{"nonexistent"}, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const err_output = err_buf[0..];

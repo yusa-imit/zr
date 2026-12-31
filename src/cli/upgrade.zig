@@ -13,37 +13,48 @@ const output = @import("../output/color.zig");
 const checker = @import("../upgrade/checker.zig");
 const installer = @import("../upgrade/installer.zig");
 const types = @import("../upgrade/types.zig");
+const Args = @import("options.zig").Args;
+const Syntax = @import("options.zig").Syntax;
 
-pub fn cmdUpgrade(io: std.Io, allocator: std.mem.Allocator, args: []const []const u8, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
-    var options = types.UpgradeOptions{};
+const SYNTAX: Syntax = .{
+    .command = "upgrade",
+    .help =
+    \\Usage: zr upgrade [options]
+    \\
+    \\Replaces zr by its latest version, after a question.
+    \\
+    \\Options:
+    \\  --check            Only say whether there is a newer version
+    \\  --version <ver>    Take this version, as in 1.114.0
+    \\  --prerelease       Also look at versions that are not final
+    \\  -h, --help         Show this help
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "check", .type = .bool },
+        .{ .name = "version", .type = .string },
+        .{ .name = "prerelease", .type = .bool },
+    },
+};
 
-    // Parse arguments
-    var i: usize = 0;
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try printHelp(ew);
-            return 0;
-        } else if (std.mem.eql(u8, arg, "--check")) {
-            options.check_only = true;
-        } else if (std.mem.eql(u8, arg, "--version")) {
-            if (i + 1 >= args.len) {
-                try ew.print("✗ [Upgrade]: --version requires a value\n", .{});
-                return 1;
-            }
-            i += 1;
-            options.version = args[i];
-        } else if (std.mem.eql(u8, arg, "--prerelease")) {
-            options.include_prerelease = true;
-        } else if (std.mem.eql(u8, arg, "--verbose") or std.mem.eql(u8, arg, "-v")) {
-            options.verbose = true;
-        } else {
-            try ew.print("✗ [Upgrade]: Unknown option '{s}'\n\n  Hint: Run 'zr upgrade --help' to see valid options\n", .{arg});
-            return 1;
-        }
-    }
-
-    return try runUpgrade(io, allocator, options, w, ew);
+pub fn cmdUpgrade(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    verbose: bool,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) !u8 {
+    var given: Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    return runUpgrade(io, allocator, .{
+        .check_only = given.has("check"),
+        .version = given.text("version"),
+        .include_prerelease = given.has("prerelease"),
+        .verbose = verbose,
+    }, w, ew);
 }
 
 fn runUpgrade(io: std.Io, allocator: std.mem.Allocator, options: types.UpgradeOptions, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
@@ -112,80 +123,10 @@ fn runUpgrade(io: std.Io, allocator: std.mem.Allocator, options: types.UpgradeOp
     }
 }
 
-fn printHelp(ew: *std.Io.Writer) !void {
-    try ew.print(
-        \\Usage: zr upgrade [OPTIONS]
-        \\
-        \\Upgrade zr to the latest version.
-        \\
-        \\Options:
-        \\  --help, -h         Show this help message
-        \\  --check            Check for updates without installing
-        \\  --version <ver>    Upgrade to specific version (e.g., 0.0.5)
-        \\  --prerelease       Include prerelease versions
-        \\  --verbose, -v      Show detailed progress
-        \\
-        \\Examples:
-        \\  zr upgrade                    # Upgrade to latest stable version
-        \\  zr upgrade --check            # Check for updates only
-        \\  zr upgrade --version 0.0.5    # Upgrade to specific version
-        \\  zr upgrade --prerelease       # Include beta/rc versions
-        \\
-    , .{});
-}
-
-test "cmdUpgrade help" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var out_buf: [4096]u8 = undefined;
-    var err_buf: [1024]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-    const args = [_][]const u8{"--help"};
-    const exit_code = try cmdUpgrade(io, allocator, &args, &out_w.interface, &err_w.interface);
-    try std.testing.expectEqual(@as(u8, 0), exit_code);
-}
-
 test "UpgradeOptions defaults" {
     const options = types.UpgradeOptions{};
     try std.testing.expect(!options.check_only);
     try std.testing.expect(!options.include_prerelease);
     try std.testing.expect(!options.verbose);
     try std.testing.expect(options.version == null);
-}
-
-test "cmdUpgrade writes help to writer when --help provided" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var out_buf: [4096]u8 = undefined;
-    var err_buf: [1024]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const args = &[_][]const u8{"--help"};
-
-    // This should FAIL until cmdUpgrade is refactored to accept writers
-    const code = try cmdUpgrade(io, allocator, args, &out_w.interface, &err_w.interface);
-    try std.testing.expectEqual(@as(u8, 0), code);
-}
-
-test "cmdUpgrade writes error to ew when unknown option provided" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var out_buf: [4096]u8 = undefined;
-    var err_buf: [1024]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const args = &[_][]const u8{"--unknown-option"};
-
-    // This should FAIL until cmdUpgrade is refactored to accept writers
-    const code = try cmdUpgrade(io, allocator, args, &out_w.interface, &err_w.interface);
-    try std.testing.expectEqual(@as(u8, 1), code);
 }

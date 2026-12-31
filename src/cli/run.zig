@@ -19,7 +19,10 @@ const types = @import("../config/types.zig");
 const expr = @import("../config/expr.zig");
 const input_prompt_mod = @import("input_prompt.zig");
 const junit = @import("junit.zig");
+const project = @import("project.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
+const Args = @import("options.zig").Args;
+const Syntax = @import("options.zig").Syntax;
 
 /// Substitute {{...}} placeholders in a confirm_if expression using runtime params.
 /// Returns an allocated string (caller must free).
@@ -1230,27 +1233,58 @@ pub fn appendLastFailureName(io: std.Io, allocator: std.mem.Allocator, config_pa
     file.writeStreamingAll(io, "\n") catch {};
 }
 
+const WATCH: Syntax = .{
+    .command = "watch",
+    .help =
+    \\Usage: zr watch <task> [path]... [options]
+    \\
+    \\Runs a task, and again each time a file changes.
+    \\
+    \\  path                   What to watch (default: the folder of the project)
+    \\
+    \\Options:
+    \\  -j, --jobs <n>         Run at most n tasks at once
+    \\  -p, --profile <name>   Use a profile
+    \\  -h, --help             Show this help
+    \\
+    \\Examples:
+    \\  zr watch build
+    \\  zr watch test src tests
+    \\
+    ,
+    .words = &.{"task name"},
+    .takes_more = true,
+};
+
 pub fn cmdWatch(
     io: std.Io,
     allocator: std.mem.Allocator,
-    task_name: []const u8,
-    watch_paths: []const []const u8,
-    profile_name: ?[]const u8,
-    max_jobs: u32,
-    config_path: []const u8,
+    args: []const []const u8,
+    settings: *const RunOptions,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
-    use_color: bool,
-    filter_options: filter_mod.FilterOptions,
-    silent_override: bool,
-    skip_tasks: []const []const u8,
-    runtime_tags: []const []const u8,
 ) !u8 {
+    const use_color = settings.use_color;
+    var given: Args(WATCH) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, err_writer, use_color)) |code| return code;
+    const task_name = given.word(0).?;
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    var paths: std.ArrayList([]const u8) = .empty;
+    for (given.parser.positional.items[1..]) |path| {
+        try paths.append(arena.allocator(), try project.pathOfArgument(arena.allocator(), path));
+    }
+    if (paths.items.len == 0) try paths.append(arena.allocator(), ".");
+
     // Verify task exists and extract WatchConfig before starting the watch loop (v1.17.0).
     var watch_options = watcher.WatcherOptions{};
     var use_adaptive_debounce = false;
     {
-        var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
+        const path = settings.config_path;
+        const profile = settings.profile;
+        var config = (try common.loadConfig(io, allocator, path, profile, err_writer, use_color)) orelse
+            return 1;
         defer config.deinit();
         if (config.tasks.get(task_name)) |task| {
             // Extract WatchConfig from task if present (v1.17.0)
@@ -1299,7 +1333,7 @@ pub fn cmdWatch(
 
     // Use native file watching (inotify/kqueue/ReadDirectoryChangesW) with 500ms polling fallback
     // v1.17.0: Use WatchConfig from task if available
-    var watch = watcher.Watcher.init(io, allocator, watch_paths, .native, 500, watch_options) catch |err| {
+    var watch = watcher.Watcher.init(io, allocator, paths.items, .native, 500, watch_options) catch |err| {
         try color.printError(err_writer, use_color,
             "watch: Failed to initialize watcher: {s}\n", .{@errorName(err)});
         return 1;
@@ -1377,7 +1411,9 @@ pub fn cmdWatch(
         first_run = false;
 
         // Reload config in case zr.toml changed.
-        var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse {
+        const path = settings.config_path;
+        const profile = settings.profile;
+        var config = (try common.loadConfig(io, allocator, path, profile, err_writer, use_color)) orelse {
             try color.printError(err_writer, use_color,
                 "watch: Config error — waiting for next change...\n", .{});
             continue;
@@ -1394,16 +1430,15 @@ pub fn cmdWatch(
 
         const start_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
         const task_names = [_][]const u8{task_name};
-        const watch_max_jobs: u32 = if (max_jobs != 0) max_jobs else (config.settings.jobs orelse 0);
+        const watch_max_jobs: u32 = if (settings.max_jobs != 0) settings.max_jobs else (config.settings.jobs orelse 0);
         const watch_default_timeout_ms: ?u64 = if (config.settings.default_timeout) |s| s * 1000 else null;
         try common.showSoFar(w, err_writer);
         var sched_result = scheduler.run(io, allocator, &config, &task_names, .{
             .max_jobs = watch_max_jobs,
-            .filter_options = filter_options,
-            .silent_override = silent_override,
-            .skip_tasks = skip_tasks,
+            .filter_options = settings.filter,
+            .silent_override = settings.silent,
             .default_timeout_ms = watch_default_timeout_ms,
-            .project_root = std.fs.path.dirname(config_path),
+            .project_root = std.fs.path.dirname(settings.config_path),
         }) catch |err| {
             try common.explainFailure(io, allocator, &config, &task_names, err, "watch", err_writer, use_color);
             continue;
@@ -1424,19 +1459,7 @@ pub fn cmdWatch(
             }
         }
 
-        // Build runtime tags string (comma-separated)
-        const tags_str: ?[]const u8 = if (runtime_tags.len > 0) blk: {
-            var buf = std.ArrayList(u8).empty;
-            defer buf.deinit(allocator);
-            for (runtime_tags, 0..) |tag, i| {
-                if (i > 0) try buf.append(allocator, ',');
-                try buf.appendSlice(allocator, tag);
-            }
-            break :blk try buf.toOwnedSlice(allocator);
-        } else null;
-        defer if (tags_str) |t| allocator.free(t);
-
-        recordHistory(io, allocator, task_name, sched_result.total_success, elapsed_ms, @intCast(sched_result.results.items.len), total_retries, tags_str, null);
+        recordHistory(io, allocator, task_name, sched_result.total_success, elapsed_ms, @intCast(sched_result.results.items.len), total_retries, null, null);
 
         try color.printDim(w, use_color, "Watching for changes (Ctrl+C to stop)...\n", .{});
     }
@@ -1485,27 +1508,45 @@ fn noteTasks(
     }
 }
 
+const WORKFLOW: Syntax = .{
+    .command = "workflow",
+    .help =
+    \\Usage: zr workflow <name> [options]
+    \\       zr w/<name>
+    \\
+    \\Runs a workflow of the settings.
+    \\
+    \\Options:
+    \\  --matrix-show          Show the combinations of the matrix, and run nothing
+    \\  -n, --dry-run          Show what would run, and run nothing
+    \\  -j, --jobs <n>         Run at most n tasks at once
+    \\  -p, --profile <name>   Use a profile
+    \\  -h, --help             Show this help
+    \\
+    ,
+    .flags = &.{.{ .name = "matrix-show", .type = .bool }},
+    .words = &.{"workflow name"},
+};
+
 pub fn cmdWorkflow(
     io: std.Io,
     allocator: std.mem.Allocator,
-    wf_name: []const u8,
-    profile_name: ?[]const u8,
-    dry_run: bool,
-    max_jobs: u32,
-    config_path: []const u8,
-    matrix_show: bool,
+    args: []const []const u8,
+    settings: *const RunOptions,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
-    use_color: bool,
-    filter_options: filter_mod.FilterOptions,
-    silent_override: bool,
-    skip_tasks: []const []const u8,
 ) !u8 {
-    var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
+    const use_color = settings.use_color;
+    var given: Args(WORKFLOW) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, err_writer, use_color)) |code| return code;
+    const wf_name = given.word(0).?;
+    var config = (try common.loadConfig(io, allocator, settings.config_path, settings.profile, err_writer, use_color)) orelse return 1;
     defer config.deinit();
 
     // [settings] overrides apply to workflow execution
-    const wf_max_jobs: u32 = if (max_jobs != 0) max_jobs else (config.settings.jobs orelse 0);
+    const wf_max_jobs: u32 =
+        if (settings.max_jobs != 0) settings.max_jobs else config.settings.jobs orelse 0;
     const wf_default_timeout_ms: ?u64 = if (config.settings.default_timeout) |s| s * 1000 else null;
 
     const wf = config.workflows.get(wf_name) orelse {
@@ -1559,7 +1600,7 @@ pub fn cmdWorkflow(
     }
 
     // If --matrix-show, display all combinations and exit
-    if (matrix_show) {
+    if (given.has("matrix-show")) {
         if (wf.matrix == null) {
             try color.printWarning(err_writer, use_color, "workflow '{s}' has no matrix configuration\n", .{wf_name});
             return 0;
@@ -1608,7 +1649,7 @@ pub fn cmdWorkflow(
     }
 
     // Dry-run: show per-stage execution plans without running.
-    if (dry_run) {
+    if (settings.is_dry) {
         try color.printBold(w, use_color, "Dry run — workflow: {s}\n", .{wf_name});
         if (wf.description) |desc| {
             try color.printDim(w, use_color, "  {s}\n", .{desc});
@@ -1763,11 +1804,10 @@ pub fn cmdWorkflow(
                 .max_jobs = wf_max_jobs,
                 .retry_budget = wf.retry_budget,
                 .extra_env = extra_env_slice,
-                .filter_options = filter_options,
-                .silent_override = silent_override,
-                .skip_tasks = skip_tasks,
+                .filter_options = settings.filter,
+                .silent_override = settings.silent,
                 .default_timeout_ms = wf_default_timeout_ms,
-                .project_root = std.fs.path.dirname(config_path),
+                .project_root = std.fs.path.dirname(settings.config_path),
                 .runtime_params = &stage_runtime_params,
                 .ran_before = &ran_before,
             }) catch |err| {
@@ -1820,11 +1860,10 @@ pub fn cmdWorkflow(
                         .inherit_stdio = true,
                         .max_jobs = wf_max_jobs,
                         .extra_env = extra_env_slice,
-                        .filter_options = filter_options,
-                        .silent_override = silent_override,
-                        .skip_tasks = skip_tasks,
+                        .filter_options = settings.filter,
+                        .silent_override = settings.silent,
                         .default_timeout_ms = wf_default_timeout_ms,
-                        .project_root = std.fs.path.dirname(config_path),
+                        .project_root = std.fs.path.dirname(settings.config_path),
                         .ran_before = &ran_before,
                     }) catch |err| {
                         try color.printError(err_writer, use_color, "workflow: on_failure task '{s}' failed: {s}\n", .{ failure_task, @errorName(err) });
@@ -1889,60 +1928,56 @@ pub fn formatRelativeTime(timestamp: i64, now: i64, buf: []u8) []const u8 {
     }
 }
 
+const HISTORY: Syntax = .{
+    .command = "history",
+    .help =
+    \\Usage: zr history [stats|clear] [options]
+    \\
+    \\Shows what has run in this project.
+    \\
+    \\  stats          Show how often each task has run, and how long it took
+    \\  clear          Delete the history
+    \\
+    \\Options:
+    \\  --limit=<n>    Show the last n runs (default: 20)
+    \\  --tag=<tag>    Show only runs with this tag, see `zr run --add-tag`
+    \\  --json         Print JSON
+    \\  -h, --help     Show this help
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "limit", .type = .int },
+        .{ .name = "tag", .type = .string },
+        .{ .name = "json", .type = .bool },
+    },
+    .words = &.{"subcommand"},
+    .optional = 1,
+};
+
 pub fn cmdHistory(
     io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
-    json_output: bool,
+    as_json: bool,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    _ = err_writer;
-
-    // Parse flags and subcommands
-    var limit: usize = 20;
-    var show_stats = false;
-    var do_clear = false;
-    var filter_tag: ?[]const u8 = null;
-    var i_arg: usize = 0;
-    while (i_arg < args.len) : (i_arg += 1) {
-        const arg = args[i_arg];
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try w.writeAll("Usage: zr history [options] [subcommand]\n\n");
-            try w.writeAll("Show recent task run history or aggregated statistics.\n\n");
-            try w.writeAll("Subcommands:\n");
-            try w.writeAll("  stats               Show per-task aggregated statistics\n");
-            try w.writeAll("  clear               Delete all history records\n\n");
-            try w.writeAll("Options:\n");
-            try w.writeAll("  --limit=N           Number of recent runs to show (default: 20)\n");
-            try w.writeAll("  --tag=TAG           Filter runs by runtime tag (v1.104.0+)\n");
-            try w.writeAll("  --tag TAG           Filter runs by runtime tag (space form)\n");
-            try w.writeAll("  --json              Output as JSON\n");
-            try w.writeAll("  -h, --help          Show this help\n\n");
-            try w.writeAll("Examples:\n");
-            try w.writeAll("  zr history              # Show last 20 runs\n");
-            try w.writeAll("  zr history --limit=50   # Show last 50 runs\n");
-            try w.writeAll("  zr history --tag ci     # Show only runs tagged with 'ci'\n");
-            try w.writeAll("  zr history stats        # Show per-task statistics\n");
-            try w.writeAll("  zr history clear        # Clear all history\n");
-            return 0;
-        } else if (std.mem.eql(u8, arg, "stats")) {
-            show_stats = true;
-        } else if (std.mem.eql(u8, arg, "clear")) {
-            do_clear = true;
-        } else if (std.mem.startsWith(u8, arg, "--limit=")) {
-            const n = std.fmt.parseInt(usize, arg["--limit=".len..], 10) catch 20;
-            limit = n;
-        } else if (std.mem.startsWith(u8, arg, "--tag=")) {
-            filter_tag = arg["--tag=".len..];
-        } else if (std.mem.eql(u8, arg, "--tag")) {
-            i_arg += 1;
-            if (i_arg < args.len) {
-                filter_tag = args[i_arg];
-            }
+    var given: Args(HISTORY) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, err_writer, use_color)) |code| return code;
+    const json_output = as_json or given.has("json");
+    const limit = given.number("limit") orelse 20;
+    const filter_tag = given.text("tag");
+    const Subcommand = enum { stats, clear };
+    const subcommand: ?Subcommand = if (given.word(0)) |word|
+        std.meta.stringToEnum(Subcommand, word) orelse {
+            const text = "history: unexpected argument '{s}'\n\n  Hint: zr history --help\n";
+            try color.printError(err_writer, use_color, text, .{word});
+            return 1;
         }
-    }
+    else
+        null;
 
     const hist_path = try history.defaultHistoryPath(allocator);
     defer allocator.free(hist_path);
@@ -1950,7 +1985,7 @@ pub fn cmdHistory(
     var store = try history.Store.init(allocator, hist_path);
     defer store.deinit();
 
-    if (do_clear) {
+    if (subcommand == .clear) {
         const cleared = try store.clear(io);
         if (cleared) {
             try color.printSuccess(w, use_color, "History cleared.\n", .{});
@@ -1960,7 +1995,7 @@ pub fn cmdHistory(
         return 0;
     }
 
-    if (show_stats) {
+    if (subcommand == .stats) {
         return cmdHistoryStats(io, allocator, &store, w, use_color);
     }
 

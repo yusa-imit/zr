@@ -8,17 +8,37 @@ const std = @import("std");
 const fs_util = @import("../util/fs_util.zig");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
-const loader = @import("../config/loader.zig");
+const options = @import("options.zig");
+
+const SYNTAX: options.Syntax = .{
+    .command = "which",
+    .help =
+    \\Usage: zr which <task>
+    \\
+    \\Shows which file defines a task, and what is in it.
+    \\
+    \\Options:
+    \\  --config <path>    The file with the settings (default: zr.toml)
+    \\  -h, --help         Show this help
+    \\
+    ,
+    .words = &.{"task name"},
+};
 
 pub fn cmdWhich(
     io: std.Io,
     allocator: std.mem.Allocator,
-    task_name: []const u8,
+    args: []const []const u8,
     config_path: []const u8,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, err_writer, use_color)) |code| return code;
+    const task_name = given.word(0).?;
+
     var config = (try common.loadConfig(io, allocator, config_path, null, err_writer, use_color)) orelse return 1;
     defer config.deinit();
 
@@ -103,7 +123,7 @@ test "cmdWhich: shows task location and details" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdWhich(io, allocator, "build", config_path, &out_w, &err_w, false);
+    const code = try cmdWhich(io, allocator, &.{"build"}, config_path, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -136,7 +156,7 @@ test "cmdWhich: nonexistent task returns error" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdWhich(io, allocator, "nonexistent", config_path, &out_w, &err_w, false);
+    const code = try cmdWhich(io, allocator, &.{"nonexistent"}, config_path, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const err_written = err_buf[0..err_w.end];

@@ -11,6 +11,7 @@ const taskfile_migrate = @import("../migrate/taskfile.zig");
 const npm_migrate = @import("../migrate/npm.zig");
 const migrate_report = @import("../migrate/report.zig");
 const toml = @import("../migrate/toml.zig");
+const options = @import("options.zig");
 
 /// Generate a migration report based on source file and converted tasks
 fn generateMigrationReport(
@@ -178,6 +179,59 @@ pub const MigrateMode = enum {
     justfile,
     taskfile,
 };
+
+const SYNTAX: options.Syntax = .{
+    .command = "init",
+    .help =
+    \\Usage: zr init [options]
+    \\
+    \\Makes a zr.toml in this folder.
+    \\
+    \\Options:
+    \\  --detect         Make tasks that fit the languages in the folder
+    \\  --from-npm       Take over the scripts of package.json
+    \\  --from-make      Take over the targets of a Makefile
+    \\  --from-just      Take over the recipes of a justfile
+    \\  --from-task      Take over the tasks of a Taskfile.yml
+    \\  -n, --dry-run    Show what would be in the file, and make none
+    \\  -h, --help       Show this help
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "detect", .type = .bool },
+        .{ .name = "from-npm", .type = .bool },
+        .{ .name = "from-make", .type = .bool },
+        .{ .name = "from-just", .type = .bool },
+        .{ .name = "from-task", .type = .bool },
+    },
+};
+
+/// `zr init`.
+pub fn run(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    dry_run: bool,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) !u8 {
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    const mode: MigrateMode = if (given.has("from-npm"))
+        .npm
+    else if (given.has("from-make"))
+        .makefile
+    else if (given.has("from-just"))
+        .justfile
+    else if (given.has("from-task"))
+        .taskfile
+    else
+        .none;
+    const dir = std.Io.Dir.cwd();
+    return cmdInit(io, allocator, dir, given.has("detect"), mode, dry_run, w, ew, use_color);
+}
 
 pub fn cmdInit(
     io: std.Io,

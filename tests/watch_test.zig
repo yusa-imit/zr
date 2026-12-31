@@ -22,7 +22,7 @@ test "watch: missing task name shows error" {
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "missing task name") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Hint: zr watch <task-name>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Hint: zr watch --help") != null);
 }
 
 test "watch: nonexistent task shows error" {
@@ -267,8 +267,7 @@ test "watch --help: exits 0 and shows focused watch usage" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Must show watch-specific usage, not the global help
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr watch <TASK>") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Watch files for changes") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Usage: zr watch <task>") != null);
     // Must not show unrelated command descriptions
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr run <task>") == null);
 }

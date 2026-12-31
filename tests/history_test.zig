@@ -150,36 +150,6 @@ test "187: history with --format json outputs JSON array" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "[") != null);
 }
 
-test "214: history --since filters by time range" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create simple task
-    const history_toml =
-        \\[tasks.test]
-        \\cmd = "echo test run"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, history_toml);
-
-    // Run task to create history
-    var result1 = try runZr(allocator, &.{ "run", "test" }, tmp_path);
-    defer result1.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result1.exit_code);
-
-    // Check history with --since flag
-    var result2 = try runZr(allocator, &.{ "history", "--since", "1h" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
-}
-
 test "227: history with corrupted data file handles gracefully" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -313,36 +283,6 @@ test "268: history with binary corruption recovers gracefully" {
     var result = try runZr(allocator, &.{ "history" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "297: history with --format=csv outputs comma-separated values" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const simple_toml =
-        \\[tasks.quick]
-        \\cmd = "echo done"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, simple_toml);
-
-    // Run task to create history
-    var run_result = try runZr(allocator, &.{ "run", "quick" }, tmp_path);
-    defer run_result.deinit();
-
-    // --format=csv is not recognized by history (not a global format) — silently ignored
-    var result = try runZr(allocator, &.{ "history", "--format=csv" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Falls back to text output containing the task name
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "quick") != null);
 }
 
 test "326: history command with --format=json and multiple past runs" {
@@ -531,39 +471,6 @@ test "433: history with --format=csv outputs comma-separated values" {
     try std.testing.expect(output.len > 0);
 }
 
-test "473: history with --format=csv outputs CSV format" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const history_toml =
-        \\[tasks.logged]
-        \\cmd = "echo logged"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, history_toml);
-
-    // Run a task first to create history
-    var run_result = try runZr(allocator, &.{ "run", "logged" }, tmp_path);
-    run_result.deinit();
-
-    var result = try runZr(allocator, &.{ "history", "--format=csv" }, tmp_path);
-    defer result.deinit();
-    // Should succeed with exit code 0 (CSV format may show regular format if not implemented)
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-    // Should show some history output
-    try std.testing.expect(std.mem.indexOf(u8, output, "Recent") != null or
-        std.mem.indexOf(u8, output, "task") != null);
-}
-
 test "482: history --limit with --format json outputs limited records" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -697,34 +604,6 @@ test "583: history with corrupted JSON file recovers gracefully" {
     defer result2.deinit();
     try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result2.stdout, "test") != null);
-}
-
-test "595: history with --format yaml shows unsupported format or fallback" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Run task first to generate history
-    var run_result = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
-    defer run_result.deinit();
-
-    // YAML format not recognized by history command — silently falls back to text output
-    var result = try runZr(allocator, &.{ "--config", config, "history", "--format", "yaml" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Outputs normal text history (not YAML), containing the task name
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "build") != null);
 }
 
 test "609: history with --format json and --limit combined shows valid JSON object" {

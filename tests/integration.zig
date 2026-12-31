@@ -8,6 +8,7 @@ comptime {
     _ = @import("cache_test.zig");
     _ = @import("cd_test.zig");
     _ = @import("clean_test.zig");
+    _ = @import("command_options_test.zig");
     _ = @import("completion_test.zig");
     _ = @import("concurrency_groups_test.zig");
     _ = @import("conditional_test.zig");

@@ -4,20 +4,48 @@ const sailor = @import("sailor");
 const loader = @import("../config/loader.zig");
 const common = @import("common.zig");
 const members_run = @import("members_run.zig");
+const options = @import("options.zig");
 const color = @import("../output/color.zig");
 const run_cmd = @import("run.zig");
 const workspace_mod = @import("workspace.zig");
 const affected_util = @import("../util/affected.zig");
 
+const SYNTAX: options.Syntax = .{
+    .command = "affected",
+    .help =
+    \\Usage: zr affected <task> [options]
+    \\       zr affected --list [options]
+    \\
+    \\Runs a task in the workspace members that have changed.
+    \\
+    \\Options:
+    \\  --base <ref>              Compare with this commit or branch (default: HEAD)
+    \\  --include-dependents      Also the members that depend on a changed one
+    \\  --include-dependencies    Also the members that a changed one depends on
+    \\  --exclude-self            Not the changed ones themselves
+    \\  --list                    Only list the members
+    \\  -h, --help                Show this help
+    \\
+    \\Examples:
+    \\  zr affected test --base origin/main
+    \\  zr affected lint --include-dependents
+    \\  zr affected --list --base main
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "base", .type = .string },
+        .{ .name = "include-dependents", .type = .bool },
+        .{ .name = "include-dependencies", .type = .bool },
+        .{ .name = "exclude-self", .type = .bool },
+        .{ .name = "list", .type = .bool },
+    },
+    .words = &.{"task name"},
+    .optional = 1,
+};
+
 /// `zr affected <task> [options]`
 /// Run a task on affected workspace members based on git changes.
 ///
-/// Options:
-///   --base <ref>               Git reference to compare against (default: HEAD)
-///   --include-dependents       Also run on projects that depend on affected ones
-///   --exclude-self             Exclude directly affected projects (only run on dependents)
-///   --include-dependencies     Also run on dependencies of affected projects
-///   --list                     Only list affected projects without running tasks
 pub fn cmdAffected(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -31,56 +59,18 @@ pub fn cmdAffected(
     ew: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    if (args.len < 1) {
-        try printHelp(ew, use_color);
-        return 1;
-    }
-
-    // Parse options
-    var base_ref: []const u8 = "HEAD";
-    var include_dependents = false;
-    var exclude_self = false;
-    var include_dependencies = false;
-    var list_only = false;
-    var task_name: ?[]const u8 = null;
-
-    var i: usize = 0;
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (std.mem.eql(u8, arg, "--base")) {
-            if (i + 1 >= args.len) {
-                try color.printError(ew, use_color, "[Affected]: --base requires a git reference\n\n  Hint: zr affected build --base origin/main\n", .{});
-                return 1;
-            }
-            i += 1;
-            base_ref = args[i];
-        } else if (std.mem.eql(u8, arg, "--include-dependents")) {
-            include_dependents = true;
-        } else if (std.mem.eql(u8, arg, "--exclude-self")) {
-            exclude_self = true;
-        } else if (std.mem.eql(u8, arg, "--include-dependencies")) {
-            include_dependencies = true;
-        } else if (std.mem.eql(u8, arg, "--list")) {
-            list_only = true;
-        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try printHelp(w, use_color);
-            return 0;
-        } else if (!std.mem.startsWith(u8, arg, "-")) {
-            // This is the task name
-            if (task_name == null) {
-                task_name = arg;
-            } else {
-                try color.printError(ew, use_color, "[Affected]: unexpected argument '{s}'\n\n  Hint: zr affected <task> [options]\n", .{arg});
-                return 1;
-            }
-        } else {
-            try color.printError(ew, use_color, "[Affected]: unknown option '{s}'\n\n  Hint: run 'zr affected --help' for usage\n", .{arg});
-            return 1;
-        }
-    }
-
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    const base_ref = given.text("base") orelse "HEAD";
+    const include_dependents = given.has("include-dependents");
+    const include_dependencies = given.has("include-dependencies");
+    const exclude_self = given.has("exclude-self");
+    const list_only = given.has("list");
+    const task_name = given.word(0);
     if (task_name == null and !list_only) {
-        try color.printError(ew, use_color, "[Affected]: missing task name\n\n  Hint: zr affected <task> [options]\n  Or:   zr affected --list [options]\n", .{});
+        const text = "affected: missing task name\n\n  Hint: zr affected --help\n";
+        try color.printError(ew, use_color, text, .{});
         return 1;
     }
 
@@ -227,103 +217,4 @@ pub fn cmdAffected(
         .as_json = json_output,
         .use_color = use_color,
     }, w, ew);
-}
-
-fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
-    try color.printHeader(w, use_color, "zr affected — Run tasks on affected workspace members\n\n", .{});
-    try w.print(
-        \\Usage:
-        \\  zr affected <task> [options]
-        \\  zr affected --list [options]
-        \\
-        \\Options:
-        \\  --base <ref>               Git reference to compare against (default: HEAD)
-        \\  --include-dependents       Also run on projects that depend on affected ones
-        \\  --exclude-self             Exclude directly affected projects (only run on dependents)
-        \\  --include-dependencies     Also run on dependencies of affected projects
-        \\  --list                     Only list affected projects without running tasks
-        \\  --help, -h                 Show this help message
-        \\
-        \\Examples:
-        \\  zr affected build                          # Run build on projects changed since HEAD
-        \\  zr affected test --base origin/main        # Run test on projects changed since origin/main
-        \\  zr affected lint --include-dependents      # Run lint on affected + their dependents
-        \\  zr affected deploy --exclude-self          # Run deploy only on dependents of affected
-        \\  zr affected --list --base main             # Just list affected projects
-        \\
-        \\Global flags (before 'affected'):
-        \\  --jobs, -j <N>            Max parallel tasks
-        \\  --dry-run, -n             Show what would run without executing
-        \\  --profile, -p <name>      Activate a named profile
-        \\  --config <path>           Config file path
-        \\  --format, -f <fmt>        Output format: text or json
-        \\
-    , .{});
-}
-
-test "affected: help prints output without colors" {
-    const io = std.testing.io;
-    // Use temp file for capturing output
-    const temp_path = "/tmp/zr_test_affected_help.txt";
-    const test_file = std.Io.Dir.createFileAbsolute(io, temp_path, .{}) catch return;
-    defer {
-        test_file.close(io);
-        std.Io.Dir.deleteFileAbsolute(io, temp_path) catch {};
-    }
-
-    var buf: [1024]u8 = undefined;
-    var writer = test_file.writer(io, &buf);
-
-    // Call printHelp with color disabled
-    try printHelp(&writer.interface, false);
-
-    // Read back what was written
-    const file = std.Io.Dir.openFileAbsolute(io, temp_path, .{}) catch return;
-    defer file.close(io);
-
-    const content = fs_util.readToEndAlloc(io, file, std.testing.allocator, 4096) catch return;
-    defer std.testing.allocator.free(content);
-
-    // Verify output is not empty
-    try std.testing.expect(content.len > 0);
-
-    // Verify essential help content is present
-    try std.testing.expect(std.mem.indexOf(u8, content, "zr affected") != null);
-    try std.testing.expect(std.mem.indexOf(u8, content, "Usage:") != null);
-    try std.testing.expect(std.mem.indexOf(u8, content, "--base") != null);
-    try std.testing.expect(std.mem.indexOf(u8, content, "--include-dependents") != null);
-    try std.testing.expect(std.mem.indexOf(u8, content, "--exclude-self") != null);
-    try std.testing.expect(std.mem.indexOf(u8, content, "Examples:") != null);
-}
-
-test "affected: help with colors produces output" {
-    const io = std.testing.io;
-    // Use temp file for capturing output
-    const temp_path = "/tmp/zr_test_affected_help_color.txt";
-    const test_file = std.Io.Dir.createFileAbsolute(io, temp_path, .{}) catch return;
-    defer {
-        test_file.close(io);
-        std.Io.Dir.deleteFileAbsolute(io, temp_path) catch {};
-    }
-
-    var buf: [1024]u8 = undefined;
-    var writer = test_file.writer(io, &buf);
-
-    // Call printHelp with color enabled
-    try printHelp(&writer.interface, true);
-
-    // Read back what was written
-    const file = std.Io.Dir.openFileAbsolute(io, temp_path, .{}) catch return;
-    defer file.close(io);
-
-    const content = fs_util.readToEndAlloc(io, file, std.testing.allocator, 4096) catch return;
-    defer std.testing.allocator.free(content);
-
-    // Verify output is not empty
-    try std.testing.expect(content.len > 0);
-
-    // Verify help content is present (color codes may be interspersed)
-    try std.testing.expect(std.mem.indexOf(u8, content, "Usage:") != null);
-    try std.testing.expect(std.mem.indexOf(u8, content, "--list") != null);
-    try std.testing.expect(std.mem.indexOf(u8, content, "Global flags") != null);
 }

@@ -10,9 +10,50 @@ const std = @import("std");
 const sailor = @import("sailor");
 const config_types = @import("../config/types.zig");
 const man_gen = @import("../output/man.zig");
+const common = @import("common.zig");
+const options = @import("options.zig");
 
 const Config = config_types.Config;
 const Task = config_types.Task;
+
+/// `zr help` and `zr man`.
+pub fn run(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    comptime command: enum { help, man },
+    args: []const []const u8,
+    config_path: []const u8,
+    profile: ?[]const u8,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) !u8 {
+    const what = if (command == .help) "Shows what a task does" else "Prints a man page for a task";
+    const name = @tagName(command);
+    const syntax: options.Syntax = .{
+        .command = name,
+        .help = "Usage: zr " ++ name ++ " <task>\n\n" ++ what ++
+            ", with its parameters and examples.\n",
+        .words = &.{"task name"},
+    };
+    var given: options.Args(syntax) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    var config = (try common.loadConfig(io, allocator, config_path, profile, ew, use_color)) orelse
+        return 1;
+    defer config.deinit();
+    const task_name = given.word(0).?;
+    const result = switch (command) {
+        .help => cmdHelp(&config, task_name, use_color, w, ew),
+        .man => cmdMan(io, allocator, &config, task_name, w, ew),
+    };
+    result catch |err| switch (err) {
+        // It has said so.
+        error.TaskNotFound => return 1,
+        else => |e| return e,
+    };
+    return 0;
+}
 
 pub fn cmdHelp(
     config: *const Config,

@@ -2,6 +2,44 @@ const std = @import("std");
 const environ = @import("../util/environ.zig");
 const fs_util = @import("../util/fs_util.zig");
 const color = @import("../output/color.zig");
+const options = @import("options.zig");
+
+const SYNTAX: options.Syntax = .{
+    .command = "completion",
+    .help =
+    \\Usage: zr completion <bash|zsh|fish|powershell> [options]
+    \\
+    \\Prints the script with which a shell completes the commands of zr.
+    \\
+    \\Options:
+    \\  --install     Put it into the settings of bash, zsh or fish
+    \\  -h, --help    Show this help
+    \\
+    \\Examples:
+    \\  zr completion bash >> ~/.bashrc
+    \\  zr completion zsh --install
+    \\
+    ,
+    .flags = &.{.{ .name = "install", .type = .bool }},
+    .words = &.{"shell"},
+};
+
+/// `zr completion`.
+pub fn run(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) !u8 {
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    const shell = given.word(0).?;
+    if (!given.has("install")) return cmdCompletion(shell, w, ew, use_color);
+    return installCompletion(io, allocator, shell, w, ew, use_color);
+}
 
 pub const BASH_COMPLETION =
     \\_zr_completion() {
@@ -338,7 +376,7 @@ pub const POWERSHELL_COMPLETION =
     \\
 ;
 
-pub fn cmdCompletion(
+fn cmdCompletion(
     shell: []const u8,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
@@ -356,16 +394,13 @@ pub fn cmdCompletion(
     } else if (std.mem.eql(u8, shell, "powershell") or std.mem.eql(u8, shell, "pwsh")) {
         try w.writeAll(POWERSHELL_COMPLETION);
         return 0;
-    } else if (shell.len == 0) {
-        try color.printError(err_writer, use_color, "completion: missing shell name\n\n  Hint: zr completion <bash|zsh|fish|powershell>\n", .{});
-        return 1;
     } else {
         try color.printError(err_writer, use_color, "completion: unknown shell '{s}'\n\n  Hint: supported shells: bash, zsh, fish, powershell\n", .{shell});
         return 1;
     }
 }
 
-pub fn installCompletion(
+fn installCompletion(
     io: std.Io,
     allocator: std.mem.Allocator,
     shell: []const u8,
@@ -389,9 +424,6 @@ pub fn installCompletion(
         return try installLine(io, allocator, home, "zsh", ".zshrc", w);
     } else if (std.mem.eql(u8, shell, "fish")) {
         return try installFishCompletion(io, allocator, home, w, err_writer, use_color);
-    } else if (shell.len == 0) {
-        try color.printError(err_writer, use_color, "completion --install: missing shell name\n\n  Hint: zr completion --install <bash|zsh|fish>\n", .{});
-        return 1;
     } else {
         try color.printError(err_writer, use_color, "completion --install: unknown shell '{s}'\n\n  Hint: supported shells: bash, zsh, fish\n", .{shell});
         return 1;

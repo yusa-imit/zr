@@ -6,19 +6,17 @@ test "upgrade: show help" {
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Help goes to stderr
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "upgrade") != null or
-        std.mem.indexOf(u8, result.stderr, "Upgrade") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "--check") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "--version") != null);
+    try std.testing.expect(std.mem.startsWith(u8, result.stdout, "Usage: zr upgrade"));
 }
 
 test "upgrade: unknown option returns error" {
-    var result = try helpers.runZr(std.testing.allocator, &.{ "upgrade", "--invalid-option" }, null);
+    const args = [_][]const u8{ "upgrade", "--invalid-option" };
+    var result = try helpers.runZr(std.testing.allocator, &args, null);
     defer result.deinit();
 
     try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Unknown option") != null);
+    const text = "upgrade: unknown option --invalid-option";
+    try std.testing.expect(std.mem.find(u8, result.stderr, text) != null);
 }
 
 test "upgrade: --version without value returns error" {
@@ -26,7 +24,8 @@ test "upgrade: --version without value returns error" {
     defer result.deinit();
 
     try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "--version requires") != null);
+    const text = "upgrade: missing value after --version";
+    try std.testing.expect(std.mem.find(u8, result.stderr, text) != null);
 }
 
 test "upgrade: --check completes without crashing" {

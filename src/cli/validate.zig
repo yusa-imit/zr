@@ -6,6 +6,8 @@ const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const expr = @import("../config/expr.zig");
+const Args = @import("options.zig").Args;
+const Syntax = @import("options.zig").Syntax;
 
 pub const ValidateOptions = struct {
     /// Enable strict mode (treat warnings as errors)
@@ -15,6 +17,48 @@ pub const ValidateOptions = struct {
     /// Show include tree with file paths and task counts (v1.99.0)
     show_includes: bool = false,
 };
+
+const SYNTAX: Syntax = .{
+    .command = "validate",
+    .help =
+    \\Usage: zr validate [options]
+    \\
+    \\Checks the settings, and says what is wrong with them.
+    \\
+    \\Options:
+    \\  --strict           Count warnings as errors
+    \\  --schema           Show all sections and settings that there are
+    \\  --show-includes    Show the files that the settings include
+    \\  --config <path>    The file with the settings (default: zr.toml)
+    \\  -h, --help         Show this help
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "strict", .type = .bool },
+        .{ .name = "schema", .type = .bool },
+        .{ .name = "show-includes", .type = .bool },
+    },
+};
+
+/// `zr validate`.
+pub fn run(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    config_path: []const u8,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) !u8 {
+    var given: Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    return cmdValidate(io, allocator, config_path, .{
+        .strict = given.has("strict"),
+        .show_schema = given.has("schema"),
+        .show_includes = given.has("show-includes"),
+    }, w, ew, use_color);
+}
 
 /// Validate the configuration file.
 pub fn cmdValidate(

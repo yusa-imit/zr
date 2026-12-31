@@ -185,7 +185,7 @@ test "which --help: exits 0 and shows focused which usage" {
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr which <TASK>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Usage: zr which <task>") != null);
     // Must not try to find a task named "--help"
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "not found") == null);
 }

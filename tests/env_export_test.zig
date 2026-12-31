@@ -179,5 +179,5 @@ test "env --export with invalid shell type returns error" {
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "unknown shell type") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "unknown shell") != null);
 }

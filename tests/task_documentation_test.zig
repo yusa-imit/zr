@@ -772,13 +772,14 @@ test "documentation: list verbose respects other filter options" {
     defer allocator.free(tmp_path);
 
     // List verbose with tag filter
-    var result = try runZr(allocator, &.{ "--config", config, "list", "--verbose", "--tag=fast" }, tmp_path);
+    var result = try runZr(allocator, &.{ "--config", config, "list", "--verbose", "--tags=fast" }, tmp_path);
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should list only fast tasks
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "quick_build") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "test") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "full_build") == null);
 }
 
 test "documentation: help for task in workspace config" {

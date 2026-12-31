@@ -8,6 +8,7 @@ const types = @import("../config/types.zig");
 const sailor = @import("sailor");
 const pager = @import("../util/pager.zig");
 const stdx = @import("../stdx.zig");
+const options = @import("options.zig");
 
 const assert = stdx.assert;
 
@@ -489,6 +490,62 @@ fn followOutput(
             }
         }
     }
+}
+
+const SYNTAX: options.Syntax = .{
+    .command = "show",
+    .help =
+    \\Usage: zr show <task> [options]
+    \\
+    \\Shows all settings of a task, or what it has written into its `output_file`.
+    \\
+    \\Options:
+    \\  --output           Show what the task has written
+    \\  -h, --help         Show this help
+    \\
+    \\Options for --output:
+    \\  --search <text>    Only lines with this text, and mark it
+    \\  --filter <text>    Only lines with this text
+    \\  --head <n>         Only the first n lines
+    \\  --tail <n>         Only the last n lines
+    \\  --follow           Go on while the file grows
+    \\  --no-pager         Print a long text at once
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "output", .type = .bool },
+        .{ .name = "search", .type = .string },
+        .{ .name = "filter", .type = .string },
+        .{ .name = "head", .type = .int },
+        .{ .name = "tail", .type = .int },
+        .{ .name = "follow", .type = .bool },
+        .{ .name = "no-pager", .type = .bool },
+    },
+    .words = &.{"task name"},
+};
+
+/// `zr show`.
+pub fn run(
+    io: std.Io,
+    allocator: Allocator,
+    args: []const []const u8,
+    config_path: []const u8,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) !u8 {
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    const name = given.word(0).?;
+    return cmdShow(io, allocator, name, config_path, w, ew, use_color, given.has("output"), .{
+        .search_pattern = given.text("search"),
+        .filter_regex = given.text("filter"),
+        .tail_lines = given.number("tail"),
+        .head_lines = given.number("head"),
+        .follow = given.has("follow"),
+        .no_pager = given.has("no-pager"),
+    });
 }
 
 pub fn cmdShow(

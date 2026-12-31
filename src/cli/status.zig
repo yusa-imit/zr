@@ -1,112 +1,94 @@
 const std = @import("std");
-const fs_util = @import("../util/fs_util.zig");
+const color = @import("../output/color.zig");
 const common = @import("common.zig");
+const options = @import("options.zig");
 
-pub const StatusOptions = struct {
-    config_path: ?[]const u8 = null,
-    json_output: bool = false,
-    use_color: bool = true,
+const SYNTAX: options.Syntax = .{
+    .command = "status",
+    .help =
+    \\Usage: zr status [options]
+    \\
+    \\Shows the file with the settings, the number of tasks, and what failed in the last run.
+    \\
+    \\Options:
+    \\  --json             Print JSON
+    \\  --config <path>    The file with the settings (default: zr.toml)
+    \\  -h, --help         Show this help
+    \\
+    ,
+    .flags = &.{.{ .name = "json", .type = .bool }},
 };
 
-pub fn cmdStatus(io: std.Io, allocator: std.mem.Allocator, options: StatusOptions, w: *std.Io.Writer, ew: *std.Io.Writer) !u8 {
-    const config_path = options.config_path orelse "zr.toml";
+pub fn cmdStatus(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    config_path: []const u8,
+    as_json: bool,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) !u8 {
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
 
-    // Check if config exists
-    const config_exists = blk: {
-        std.Io.Dir.cwd().access(io, config_path, .{}) catch {
-            break :blk false;
-        };
-        break :blk true;
-    };
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
 
-    if (!config_exists) {
-        if (options.use_color) {
-            try ew.print("\x1b[31m✗\x1b[0m No zr.toml found\n\n", .{});
-        } else {
-            try ew.print("✗ No zr.toml found\n\n", .{});
-        }
-        try ew.print("  Hint: run \x1b[1mzr init\x1b[0m to create a config file\n", .{});
-        return 1;
-    }
-
-    // Load config to count tasks
-    const loader = @import("../config/loader.zig");
-    var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
-        try ew.print("✗ Failed to load {s}: {}\n", .{ config_path, err });
+    std.Io.Dir.cwd().access(io, config_path, .{}) catch {
+        const text = "No zr.toml found\n\n  Hint: zr init makes one\n";
+        try color.printError(ew, use_color, text, .{});
         return 1;
     };
+    var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse
+        return 1;
     defer config.deinit();
+    const count = config.tasks.count();
+    const failures = try readFailures(io, arena, std.fs.path.dirname(config_path) orelse ".");
 
-    const task_count = config.tasks.count();
-    const project_root = std.fs.path.dirname(config_path) orelse ".";
-
-    // Read .zr/last-failures.txt
-    const failures_path = try std.fmt.allocPrint(allocator, "{s}/.zr/last-failures.txt", .{project_root});
-    defer allocator.free(failures_path);
-
-    var failed_tasks = std.ArrayList([]const u8).empty;
-    defer {
-        for (failed_tasks.items) |t| allocator.free(t);
-        failed_tasks.deinit(allocator);
+    if (as_json or given.has("json")) {
+        const json = std.json.fmt(.{
+            .config = config_path,
+            .task_count = count,
+            .has_run_history = failures != null,
+            .last_failures = failures orelse &.{},
+        }, .{ .whitespace = .indent_2 });
+        try w.print("{f}\n", .{json});
+        return 0;
     }
-
-    var has_run_history = false;
-
-    if (std.Io.Dir.cwd().openFile(io, failures_path, .{})) |file| {
-        defer file.close(io);
-        has_run_history = true;
-        const content = fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024) catch "";
-        defer allocator.free(content);
-
-        var lines = std.mem.splitScalar(u8, content, '\n');
-        while (lines.next()) |line| {
-            const trimmed = std.mem.trim(u8, line, " \t\r");
-            if (trimmed.len > 0) {
-                try failed_tasks.append(allocator, try allocator.dupe(u8, trimmed));
-            }
-        }
-    } else |_| {}
-
-    if (options.json_output) {
-        return printStatusJson(w, config_path, task_count, failed_tasks.items, has_run_history);
+    try w.print("zr.toml  {s}\nTasks    {d}\n\n", .{ config_path, count });
+    const failed = failures orelse {
+        try w.writeAll("No run history\n");
+        return 0;
+    };
+    if (failed.len == 0) {
+        try w.writeAll("All tasks succeeded\n");
+        return 0;
     }
-
-    return printStatusText(w, config_path, task_count, failed_tasks.items, has_run_history, options.use_color);
-}
-
-fn printStatusText(w: *std.Io.Writer, config_path: []const u8, task_count: usize, failed_tasks: []const []const u8, has_run_history: bool, use_color: bool) !u8 {
-    _ = use_color;
-
-    try w.print("zr.toml  {s}\n", .{config_path});
-    try w.print("Tasks    {d}\n\n", .{task_count});
-
-    if (!has_run_history) {
-        try w.print("No run history\n", .{});
-    } else if (failed_tasks.len == 0) {
-        try w.print("All tasks succeeded\n", .{});
-    } else {
-        try w.print("Last run failures ({d}):\n", .{failed_tasks.len});
-        for (failed_tasks) |task| {
-            try w.print("  ✗ {s}\n", .{task});
-        }
-        try w.print("\n  Hint: run \x1b[1mzr run --retry-failed\x1b[0m to retry\n", .{});
-    }
-
+    try w.print("Last run failures ({d}):\n", .{failed.len});
+    for (failed) |task| try w.print("  ✗ {s}\n", .{task});
+    try w.writeAll("\n  Hint: zr run --retry-failed runs them again\n");
     return 0;
 }
 
-fn printStatusJson(w: *std.Io.Writer, config_path: []const u8, task_count: usize, failed_tasks: []const []const u8, has_run_history: bool) !u8 {
-    try w.print("{{\n", .{});
-    try w.print("  \"config\": \"{s}\",\n", .{config_path});
-    try w.print("  \"task_count\": {d},\n", .{task_count});
-    try w.print("  \"has_run_history\": {s},\n", .{if (has_run_history) "true" else "false"});
-    try w.print("  \"last_failures\": [", .{});
-    for (failed_tasks, 0..) |task, i| {
-        if (i > 0) try w.print(", ", .{});
-        try w.print("\"{s}\"", .{task});
-    }
-    try w.print("]\n}}\n", .{});
-    return 0;
+/// The tasks that failed in the last run. Null if there was none.
+fn readFailures(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    folder: []const u8,
+) !?[]const []const u8 {
+    const path = try std.fs.path.join(arena, &.{ folder, ".zr", "last-failures.txt" });
+    const cwd = std.Io.Dir.cwd();
+    const text = cwd.readFileAlloc(io, path, arena, .limited(1 << 20)) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        else => return null,
+    };
+    var names: std.ArrayList([]const u8) = .empty;
+    var lines = std.mem.tokenizeAny(u8, text, "\r\n");
+    while (lines.next()) |line| try names.append(arena, line);
+    return names.items;
 }
 
 test "cmdStatus: text output with no run history" {
@@ -136,8 +118,7 @@ test "cmdStatus: text output with no run history" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const options = StatusOptions{ .config_path = config_path, .json_output = false, .use_color = false };
-    const code = try cmdStatus(io, allocator, options, &out_w, &err_w);
+    const code = try cmdStatus(io, allocator, &.{}, config_path, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -177,8 +158,7 @@ test "cmdStatus: text output with run history and failures" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const options = StatusOptions{ .config_path = config_path, .json_output = false, .use_color = false };
-    const code = try cmdStatus(io, allocator, options, &out_w, &err_w);
+    const code = try cmdStatus(io, allocator, &.{}, config_path, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -215,8 +195,7 @@ test "cmdStatus: text output with run history but all succeeded" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const options = StatusOptions{ .config_path = config_path, .json_output = false, .use_color = false };
-    const code = try cmdStatus(io, allocator, options, &out_w, &err_w);
+    const code = try cmdStatus(io, allocator, &.{}, config_path, false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -254,8 +233,7 @@ test "cmdStatus: json output format" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const options = StatusOptions{ .config_path = config_path, .json_output = true, .use_color = false };
-    const code = try cmdStatus(io, allocator, options, &out_w, &err_w);
+    const code = try cmdStatus(io, allocator, &.{}, config_path, true, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -275,8 +253,7 @@ test "cmdStatus: missing config file returns error" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const options = StatusOptions{ .config_path = "/nonexistent/path/zr.toml", .json_output = false, .use_color = false };
-    const code = try cmdStatus(io, allocator, options, &out_w, &err_w);
+    const code = try cmdStatus(io, allocator, &.{}, "/nonexistent/path/zr.toml", false, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 
     const written_err = err_buf[0..err_w.end];
