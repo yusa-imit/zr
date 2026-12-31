@@ -288,16 +288,14 @@ const Run = struct {
         var retries: u32 = 0;
         for (results) |one| retries += one.retry_count;
         const tags = self.options.tags_added.items;
-        const joined = if (tags.len > 0) try std.mem.join(self.arena, ",", tags) else null;
-        const store: history.Store = try .init(self.arena, history.PATH);
-        try store.append(self.io, .{
+        try history.append(self.io, self.arena, &.{
             .timestamp = Io.Timestamp.now(self.io, .real).toSeconds(),
             .task_name = self.title,
             .success = result.total_success,
             .duration_ms = elapsed,
             .task_count = @intCast(results.len),
             .retry_count = retries,
-            .runtime_tags = joined,
+            .runtime_tags = try std.mem.join(self.arena, ",", tags),
             .params = try self.givenValues(),
         });
     }

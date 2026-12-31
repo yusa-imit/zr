@@ -123,8 +123,7 @@ pub fn runAgain(
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    const store: history.Store = try .init(arena, history.PATH);
-    const records = (try store.loadLast(io, arena, back)).items;
+    const records = try history.readLast(io, arena, back);
     if (records.len == 0) {
         const text = "No task history found\n\n  Hint: Run a task first to populate history\n";
         try color.printError(ew, settings.use_color, text, .{});

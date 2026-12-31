@@ -6,6 +6,7 @@ const cache = @import("cache.zig");
 const help = @import("help.zig");
 const options = @import("options.zig");
 const repo = @import("repo.zig");
+const history = @import("history.zig");
 const run = @import("run.zig");
 const run_command = @import("run_command.zig");
 const run_options = @import("run_options.zig");
@@ -31,9 +32,9 @@ pub const all = [_]Syntax{
     @import("export.zig").SYNTAX,
     @import("graph.zig").SYNTAX,
     help.syntaxOf(.help),
-    run.HISTORY,
-    .{ .command = "history clear", .help = run.HISTORY.help },
-    .{ .command = "history stats", .help = run.HISTORY.help },
+    history.SYNTAX,
+    .{ .command = "history clear", .help = history.SYNTAX.help },
+    .{ .command = "history stats", .help = history.SYNTAX.help },
     @import("init.zig").SYNTAX,
     @import("list.zig").SYNTAX,
     help.syntaxOf(.man),

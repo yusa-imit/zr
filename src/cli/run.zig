@@ -1,11 +1,12 @@
 const std = @import("std");
 const environ = @import("../util/environ.zig");
-const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const history = @import("../history/store.zig");
+const Duration = @import("../history/stats.zig").Duration;
+const Times = @import("../history/stats.zig").Times;
 const Report = @import("run_report.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const matrix = @import("../exec/matrix.zig");
@@ -438,299 +439,6 @@ pub fn cmdWorkflow(
     }
 }
 
-/// Format a Unix timestamp as a human-readable relative time string.
-/// Writes into buf (must be at least 16 bytes) and returns the written slice.
-pub fn formatRelativeTime(timestamp: i64, now: i64, buf: []u8) []const u8 {
-    const diff = now - timestamp;
-    if (diff < 60) {
-        const s = "just now";
-        @memcpy(buf[0..s.len], s);
-        return buf[0..s.len];
-    } else if (diff < 3600) {
-        const mins = @divTrunc(diff, 60);
-        return std.fmt.bufPrint(buf, "{d}m ago", .{mins}) catch buf[0..0];
-    } else if (diff < 86400) {
-        const hours = @divTrunc(diff, 3600);
-        return std.fmt.bufPrint(buf, "{d}h ago", .{hours}) catch buf[0..0];
-    } else if (diff < 604800) {
-        const days = @divTrunc(diff, 86400);
-        return std.fmt.bufPrint(buf, "{d}d ago", .{days}) catch buf[0..0];
-    } else {
-        const weeks = @divTrunc(diff, 604800);
-        return std.fmt.bufPrint(buf, "{d}w ago", .{weeks}) catch buf[0..0];
-    }
-}
-
-pub const HISTORY: Syntax = .{
-    .command = "history",
-    .help =
-    \\Usage: zr history [stats|clear] [options]
-    \\
-    \\Shows what has run in this project.
-    \\
-    \\  stats          Show how often each task has run, and how long it took
-    \\  clear          Delete the history
-    \\
-    \\Options:
-    \\  --limit=<n>    Show the last n runs (default: 20)
-    \\  --tag=<tag>    Show only runs with this tag, see `zr run --add-tag`
-    \\  --json         Print JSON
-    \\  -h, --help     Show this help
-    \\
-    ,
-    .flags = &.{
-        .{ .name = "limit", .type = .int },
-        .{ .name = "tag", .type = .string },
-        .{ .name = "json", .type = .bool },
-    },
-    .words = &.{"subcommand"},
-    .optional = 1,
-};
-
-pub fn cmdHistory(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    args: []const []const u8,
-    as_json: bool,
-    w: *std.Io.Writer,
-    err_writer: *std.Io.Writer,
-    use_color: bool,
-) !u8 {
-    var given: Args(HISTORY) = .init(allocator);
-    defer given.deinit();
-    if (try given.read(args, w, err_writer, use_color)) |code| return code;
-    const json_output = as_json or given.has("json");
-    const limit = given.number("limit") orelse 20;
-    const filter_tag = given.text("tag");
-    const Subcommand = enum { stats, clear };
-    const subcommand: ?Subcommand = if (given.word(0)) |word|
-        std.meta.stringToEnum(Subcommand, word) orelse {
-            const text = "history: unexpected argument '{s}'\n\n  Hint: zr history --help\n";
-            try color.printError(err_writer, use_color, text, .{word});
-            return 1;
-        }
-    else
-        null;
-
-    const hist_path = try history.defaultHistoryPath(allocator);
-    defer allocator.free(hist_path);
-
-    var store = try history.Store.init(allocator, hist_path);
-    defer store.deinit();
-
-    if (subcommand == .clear) {
-        const cleared = try store.clear(io);
-        if (cleared) {
-            try color.printSuccess(w, use_color, "History cleared.\n", .{});
-        } else {
-            try color.printDim(w, use_color, "No history to clear.\n", .{});
-        }
-        return 0;
-    }
-
-    if (subcommand == .stats) {
-        return cmdHistoryStats(io, allocator, &store, w, use_color);
-    }
-
-    // Load more records when filtering (so we can get `limit` results after filtering)
-    const load_count = if (filter_tag != null) @max(limit * 20, 500) else limit;
-    var all_records = try store.loadLast(io, allocator, load_count);
-    defer {
-        for (all_records.items) |r| r.deinit(allocator);
-        all_records.deinit(allocator);
-    }
-
-    // Apply tag filter if requested (v1.104.0)
-    var records = std.ArrayList(history.Record).empty;
-    defer records.deinit(allocator);
-    if (filter_tag) |tag| {
-        var added: usize = 0;
-        var ri = all_records.items.len;
-        while (ri > 0 and added < limit) {
-            ri -= 1;
-            const rec = all_records.items[ri];
-            if (rec.runtime_tags) |tags| {
-                // Check if tag is present as a comma-separated element
-                var tag_it = std.mem.splitScalar(u8, tags, ',');
-                while (tag_it.next()) |t| {
-                    if (std.mem.eql(u8, t, tag)) {
-                        try records.append(allocator, rec);
-                        added += 1;
-                        break;
-                    }
-                }
-            }
-        }
-        // Reverse so oldest matching is first (consistent with unfiltered display)
-        std.mem.reverse(history.Record, records.items);
-    } else {
-        // No filter — use all_records directly (already limited to `limit`)
-        try records.appendSlice(allocator, all_records.items);
-    }
-
-    if (json_output) {
-        const JsonArr = sailor.fmt.JsonArray(*std.Io.Writer);
-        try w.writeAll("{\"runs\":");
-        var runs_arr = try JsonArr.init(w);
-        for (records.items) |rec| {
-            var obj = try runs_arr.beginObject();
-            try obj.addString("task", rec.task_name);
-            try obj.addBool("success", rec.success);
-            try obj.addNumber("duration_ms", rec.duration_ms);
-            try obj.addNumber("task_count", rec.task_count);
-            try obj.addNumber("timestamp", rec.timestamp);
-            if (rec.params) |p| try obj.addString("params", p);
-            try obj.end();
-        }
-        try runs_arr.end();
-        try w.writeAll("}\n");
-        return 0;
-    }
-
-    if (records.items.len == 0) {
-        try color.printDim(w, use_color, "No history yet. Run a task with 'zr run <task>'.\n", .{});
-        return 0;
-    }
-
-    try color.printHeader(w, use_color, "Recent Runs:", .{});
-    try w.print("\n", .{});
-
-    const now = std.Io.Timestamp.now(io, .real).toSeconds();
-    var time_buf: [16]u8 = undefined;
-    for (records.items) |rec| {
-        if (rec.success) {
-            try color.printSuccess(w, use_color, " ", .{});
-        } else {
-            try color.printError(w, use_color, " ", .{});
-        }
-        try color.printInfo(w, use_color, "{s:<20}", .{rec.task_name});
-        const rel_time = formatRelativeTime(rec.timestamp, now, &time_buf);
-        try color.printDim(w, use_color, "  {d}ms  ({d} task(s))  {s}", .{
-            rec.duration_ms,
-            rec.task_count,
-            rel_time,
-        });
-        // Display runtime tags if present
-        if (rec.runtime_tags) |tags| {
-            try w.print("  ", .{});
-            try color.printDim(w, use_color, "[{s}]", .{tags});
-        }
-        // Display resolved task params if present
-        if (rec.params) |params| {
-            try w.print("  ", .{});
-            try color.printDim(w, use_color, "({s})", .{params});
-        }
-        try w.print("\n", .{});
-    }
-
-    return 0;
-}
-
-fn cmdHistoryStats(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    store: *history.Store,
-    w: *std.Io.Writer,
-    use_color: bool,
-) !u8 {
-    const stats_module = @import("../history/stats.zig");
-
-    // Load up to 10000 records for stats aggregation
-    var records = try store.loadLast(io, allocator, 10000);
-    defer {
-        for (records.items) |r| r.deinit(allocator);
-        records.deinit(allocator);
-    }
-
-    if (records.items.len == 0) {
-        try color.printDim(w, use_color, "No history yet. Run a task with 'zr run <task>'.\n", .{});
-        return 0;
-    }
-
-    // Collect unique task names and success counts
-    var task_runs = std.StringHashMap(struct { total: u32, success: u32 }).init(allocator);
-    defer task_runs.deinit();
-
-    for (records.items) |rec| {
-        const entry = try task_runs.getOrPut(rec.task_name);
-        if (!entry.found_existing) {
-            entry.value_ptr.* = .{ .total = 0, .success = 0 };
-        }
-        entry.value_ptr.total += 1;
-        if (rec.success) entry.value_ptr.success += 1;
-    }
-
-    try color.printHeader(w, use_color, "Task Statistics", .{});
-    try w.print(" ({d} total runs)\n\n", .{records.items.len});
-    try color.printDim(w, use_color, "  {s:<20}  {s:>5}  {s:>7}  {s:>7}  {s:>7}  {s:>7}\n", .{
-        "Task", "Runs", "Success", "Avg", "P90", "P99",
-    });
-    try color.printDim(w, use_color, "  {s:-<20}  {s:->5}  {s:->7}  {s:->7}  {s:->7}  {s:->7}\n", .{
-        "", "", "", "", "", "",
-    });
-
-    var it = task_runs.iterator();
-    while (it.next()) |entry| {
-        const task_name = entry.key_ptr.*;
-        const counts = entry.value_ptr.*;
-        const success_pct = @as(u32, @intFromFloat(@as(f64, @floatFromInt(counts.success)) / @as(f64, @floatFromInt(counts.total)) * 100.0));
-
-        var avg_str: [16]u8 = undefined;
-        var p90_str: [16]u8 = undefined;
-        var p99_str: [16]u8 = undefined;
-
-        const avg_s = if (try stats_module.calculateStats(records.items, task_name, allocator)) |s| blk: {
-            break :blk std.fmt.bufPrint(&avg_str, "{d}ms", .{s.avg_ms}) catch "?";
-        } else "?";
-        const p90_s = if (try stats_module.calculateStats(records.items, task_name, allocator)) |s| blk: {
-            break :blk std.fmt.bufPrint(&p90_str, "{d}ms", .{s.p90_ms}) catch "?";
-        } else "?";
-        const p99_s = if (try stats_module.calculateStats(records.items, task_name, allocator)) |s| blk: {
-            break :blk std.fmt.bufPrint(&p99_str, "{d}ms", .{s.p99_ms}) catch "?";
-        } else "?";
-
-        try w.print("  {s:<20}  {d:>5}  {d:>6}%  {s:>7}  {s:>7}  {s:>7}\n", .{
-            task_name,
-            counts.total,
-            success_pct,
-            avg_s,
-            p90_s,
-            p99_s,
-        });
-    }
-
-    return 0;
-}
-
-pub fn recordHistory(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    task_name: []const u8,
-    success: bool,
-    duration_ms: u64,
-    task_count: u32,
-    retry_count: u32,
-    runtime_tags: ?[]const u8,
-    params: ?[]const u8,
-) void {
-    const hist_path = history.defaultHistoryPath(allocator) catch return;
-    defer allocator.free(hist_path);
-
-    var store = history.Store.init(allocator, hist_path) catch return;
-    defer store.deinit();
-
-    store.append(io, .{
-        .timestamp = std.Io.Timestamp.now(io, .real).toSeconds(),
-        .task_name = task_name,
-        .success = success,
-        .duration_ms = duration_ms,
-        .task_count = task_count,
-        .retry_count = retry_count,
-        .runtime_tags = runtime_tags,
-        .params = params,
-    }) catch {};
-}
-
 /// Get up-to-date status symbol for a task.
 /// Returns: "✓" (up-to-date), "✗" (stale), or "?" (never-run/no generates).
 fn getTaskStatus(io: std.Io, allocator: std.mem.Allocator, task: loader.Task) ![]const u8 {
@@ -744,18 +452,11 @@ fn getTaskStatus(io: std.Io, allocator: std.mem.Allocator, task: loader.Task) ![
 
 /// Print a formatted dry-run plan showing execution levels, task names, and up-to-date status.
 pub fn printDryRunPlan(io: std.Io, allocator: std.mem.Allocator, w: *std.Io.Writer, use_color: bool, plan: scheduler.DryRunPlan, config: *const loader.Config) !void {
-    // Load history for duration estimates
-    const history_path = try history.defaultHistoryPath(allocator);
-    defer allocator.free(history_path);
-
-    const hist_store = try history.Store.init(allocator, history_path);
-    defer hist_store.deinit();
-
-    var records_list = hist_store.loadLast(io, allocator, 1000) catch std.ArrayList(history.Record).empty;
-    defer {
-        for (records_list.items) |r| r.deinit(allocator);
-        records_list.deinit(allocator);
-    }
+    // One can plan without a history
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const records = history.readLast(io, arena, 1000) catch &.{};
 
     try color.printBold(w, use_color, "Dry run — execution plan:\n", .{});
     if (plan.levels.len == 0) {
@@ -771,14 +472,8 @@ pub fn printDryRunPlan(io: std.Io, allocator: std.mem.Allocator, w: *std.Io.Writ
         // For each level, find the longest estimated task (since they run in parallel)
         var level_max_ms: ?u64 = null;
         for (level.tasks) |task_name| {
-            if (records_list.items.len > 0) {
-                const stats_module = @import("../history/stats.zig");
-                if (try stats_module.calculateStats(records_list.items, task_name, allocator)) |stats| {
-                    if (level_max_ms == null or stats.avg_ms > level_max_ms.?) {
-                        level_max_ms = stats.avg_ms;
-                    }
-                }
-            }
+            const times = try Times.of(arena, records, task_name) orelse continue;
+            level_max_ms = @max(level_max_ms orelse 0, times.avg_ms);
         }
 
         if (level_max_ms) |max_ms| {
@@ -805,13 +500,8 @@ pub fn printDryRunPlan(io: std.Io, allocator: std.mem.Allocator, w: *std.Io.Writ
             try color.printInfo(w, use_color, "{s}", .{level.tasks[0]});
 
             // Show duration estimate
-            if (records_list.items.len > 0) {
-                const stats_module = @import("../history/stats.zig");
-                if (try stats_module.calculateStats(records_list.items, level.tasks[0], allocator)) |stats| {
-                    const estimate = try stats_module.formatEstimate(stats, allocator);
-                    defer allocator.free(estimate);
-                    try color.printDim(w, use_color, "  [{s}]", .{estimate});
-                }
+            if (try Times.of(arena, records, level.tasks[0])) |times| {
+                try color.printDim(w, use_color, "  [{f}]", .{times});
             }
             try w.print("\n", .{});
         } else {
@@ -830,13 +520,8 @@ pub fn printDryRunPlan(io: std.Io, allocator: std.mem.Allocator, w: *std.Io.Writ
                 try color.printInfo(w, use_color, "{s}", .{t});
 
                 // Show duration estimate
-                if (records_list.items.len > 0) {
-                    const stats_module = @import("../history/stats.zig");
-                    if (try stats_module.calculateStats(records_list.items, t, allocator)) |stats| {
-                        const estimate = try stats_module.formatEstimate(stats, allocator);
-                        defer allocator.free(estimate);
-                        try color.printDim(w, use_color, "  [{s}]", .{estimate});
-                    }
+                if (try Times.of(arena, records, t)) |times| {
+                    try color.printDim(w, use_color, "  [{f}]", .{times});
                 }
                 try w.print("\n", .{});
             }
@@ -848,18 +533,8 @@ pub fn printDryRunPlan(io: std.Io, allocator: std.mem.Allocator, w: *std.Io.Writ
         try w.print("\n", .{});
         try color.printDim(w, use_color, "Estimated total time: ", .{});
 
-        // Format total duration
-        const formatted_total = if (total_ms < 1000)
-            try std.fmt.allocPrint(allocator, "{d}ms", .{total_ms})
-        else if (total_ms < 60000)
-            try std.fmt.allocPrint(allocator, "{d:.1}s", .{@as(f64, @floatFromInt(total_ms)) / 1000.0})
-        else if (total_ms < 3600000)
-            try std.fmt.allocPrint(allocator, "{d:.1}m", .{@as(f64, @floatFromInt(total_ms)) / 60000.0})
-        else
-            try std.fmt.allocPrint(allocator, "{d:.1}h", .{@as(f64, @floatFromInt(total_ms)) / 3600000.0});
-        defer allocator.free(formatted_total);
-
-        try color.printInfo(w, use_color, "{s}", .{formatted_total});
+        const total: Duration = .{ .ms = total_ms };
+        try color.printInfo(w, use_color, "{f}", .{total});
         try w.print("\n", .{});
     }
 
@@ -946,98 +621,4 @@ test "printDryRunPlan: empty plan" {
 
     // printDryRunPlan should return without error on empty plan
     try printDryRunPlan(io, allocator, &out_w.interface, false, plan, &config);
-}
-
-test "cmdHistory: returns 0 even with large history" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    // Note: This test may use the real .zr_history file if it exists.
-    // The output can be large (1MB+), so we use /dev/null as writer
-    // to avoid buffer overflow while still testing the return code.
-    const builtin = @import("builtin");
-    const devnull = try std.Io.Dir.openFileAbsolute(io, if (builtin.os.tag == .windows) "NUL" else "/dev/null", .{ .mode = .write_only });
-    defer devnull.close(io);
-
-    var out_buf: [4096]u8 = undefined;
-    var out_w = devnull.writer(io, &out_buf);
-    var err_buf: [4096]u8 = undefined;
-    var err_w = devnull.writer(io, &err_buf);
-
-    // cmdHistory should always return 0 regardless of history content
-    const result = try cmdHistory(
-        io,
-        allocator,
-        &.{},
-        false,
-        &out_w.interface,
-        &err_w.interface,
-        false,
-    );
-    try std.testing.expectEqual(@as(u8, 0), result);
-}
-
-test "formatRelativeTime: just now" {
-    var buf: [16]u8 = undefined;
-    const now: i64 = 1000;
-    const timestamp: i64 = 970; // 30 seconds ago
-    const result = formatRelativeTime(timestamp, now, &buf);
-    try std.testing.expectEqualStrings("just now", result);
-}
-
-test "formatRelativeTime: minutes ago" {
-    var buf: [16]u8 = undefined;
-    const now: i64 = 1000;
-    const timestamp: i64 = 910; // 90 seconds ago
-    const result = formatRelativeTime(timestamp, now, &buf);
-    try std.testing.expectEqualStrings("1m ago", result);
-}
-
-test "formatRelativeTime: hours ago" {
-    var buf: [16]u8 = undefined;
-    const now: i64 = 5000;
-    const timestamp: i64 = 1339; // 3661 seconds ago
-    const result = formatRelativeTime(timestamp, now, &buf);
-    try std.testing.expectEqualStrings("1h ago", result);
-}
-
-test "formatRelativeTime: days ago" {
-    var buf: [16]u8 = undefined;
-    const now: i64 = 100000;
-    const timestamp: i64 = 13599; // 86401 seconds ago (1 day + 1 second)
-    const result = formatRelativeTime(timestamp, now, &buf);
-    try std.testing.expectEqualStrings("1d ago", result);
-}
-
-test "formatRelativeTime: weeks ago" {
-    var buf: [16]u8 = undefined;
-    const now: i64 = 1000000;
-    const timestamp: i64 = 395200; // 604800 seconds ago (exactly 7 days)
-    const result = formatRelativeTime(timestamp, now, &buf);
-    try std.testing.expectEqualStrings("1w ago", result);
-}
-
-test "cmdHistory with args: returns 0 on --help" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const builtin = @import("builtin");
-    const devnull = try std.Io.Dir.openFileAbsolute(io, if (builtin.os.tag == .windows) "NUL" else "/dev/null", .{ .mode = .write_only });
-    defer devnull.close(io);
-
-    var out_buf: [4096]u8 = undefined;
-    var out_w = devnull.writer(io, &out_buf);
-    var err_buf: [4096]u8 = undefined;
-    var err_w = devnull.writer(io, &err_buf);
-
-    const result = try cmdHistory(
-        io,
-        allocator,
-        &.{"--help"},
-        false,
-        &out_w.interface,
-        &err_w.interface,
-        false,
-    );
-    try std.testing.expectEqual(@as(u8, 0), result);
 }

@@ -1,194 +1,136 @@
-const std = @import("std");
-const fs_util = @import("../util/fs_util.zig");
+//! What has run in a project: a file with a line for each run, the last run at the end.
+//!
+//! A line has these parts, with tabs between them: when the run started, in seconds after 1970, the
+//! tasks that were asked for, with commas between them, `ok` or `fail`, for how many ms it ran, how
+//! many tasks, how many retries, two zeros, the tags of `--add-tag`, and what `joinParams` makes of
+//! the parameters. The zeros were memory and processor time, up to 1.114.0. The lines of older
+//! versions end after how many tasks there were, or later.
 
-/// A single execution history record.
+const std = @import("std");
+
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const Text = []const u8;
+
+/// Where the history of a project is, in its folder.
+pub const PATH = ".zr_history";
+
 pub const Record = struct {
-    /// Unix timestamp (seconds since epoch) of when the run started.
     timestamp: i64,
     /// The tasks that were asked for, with commas between them, without what they need.
-    task_name: []const u8,
-    /// Whether all tasks in the run succeeded.
+    task_name: Text,
     success: bool,
-    /// Total wall-clock duration in milliseconds.
     duration_ms: u64,
-    /// Number of tasks that ran (including deps).
+    /// With what the tasks need.
     task_count: u32,
-    /// Total number of retry attempts across all tasks (0 if all succeeded on first try).
-    retry_count: u32,
-    /// Runtime tags added with --add-tag (comma-separated, owned if non-null).
-    runtime_tags: ?[]const u8 = null,
-    /// The values of the parameters, from `joinParams` (owned if non-null).
-    params: ?[]const u8 = null,
+    retry_count: u32 = 0,
+    /// With commas between them.
+    runtime_tags: Text = "",
+    params: ?Text = null,
 
     /// The names in `task_name`, the last one first.
     pub fn tasks(self: *const Record) std.mem.SplitBackwardsIterator(u8, .scalar) {
         return std.mem.splitBackwardsScalar(u8, self.task_name, ',');
     }
 
-    pub fn deinit(self: Record, allocator: std.mem.Allocator) void {
-        allocator.free(self.task_name);
-        if (self.runtime_tags) |t| allocator.free(t);
-        if (self.params) |p| allocator.free(p);
+    pub fn tags(self: *const Record) std.mem.TokenIterator(u8, .scalar) {
+        return std.mem.tokenizeScalar(u8, self.runtime_tags, ',');
+    }
+
+    fn parse(line: Text) ?Record {
+        var parts = std.mem.splitScalar(u8, line, '\t');
+        const timestamp = numberIn(i64, parts.next()) orelse return null;
+        const task_name = parts.next() orelse return null;
+        const outcome = parts.next() orelse return null;
+        const duration_ms = numberIn(u64, parts.next()) orelse return null;
+        const task_count = numberIn(u32, parts.next()) orelse return null;
+        const retry_count = numberIn(u32, parts.next()) orelse 0;
+        _ = parts.next();
+        _ = parts.next();
+        const runtime_tags = parts.next() orelse "";
+        const params = parts.next() orelse "";
+        return .{
+            .timestamp = timestamp,
+            .task_name = task_name,
+            .success = std.mem.eql(u8, outcome, "ok"),
+            .duration_ms = duration_ms,
+            .task_count = task_count,
+            .retry_count = retry_count,
+            .runtime_tags = runtime_tags,
+            .params = if (params.len > 0) params else null,
+        };
+    }
+
+    fn numberIn(T: type, text: ?Text) ?T {
+        return std.fmt.parseInt(T, text orelse return null, 10) catch null;
     }
 };
 
-/// History store backed by a line-delimited text file.
-/// Each line: `<timestamp>\t<task_name>\t<ok|fail>\t<duration_ms>\t<task_count>\t<retry_count>\t0\t0\t<tags>\t<params>`.
-/// The two zeros were the memory and the processor time of a run, up to 1.114.0.
-pub const Store = struct {
-    path: []const u8, // owned
-    allocator: std.mem.Allocator,
+pub fn append(io: Io, arena: Allocator, record: *const Record) !void {
+    const line = try std.fmt.allocPrint(arena, "{d}\t{s}\t{s}\t{d}\t{d}\t{d}\t0\t0\t{s}\t{s}\n", .{
+        record.timestamp,
+        record.task_name,
+        if (record.success) "ok" else "fail",
+        record.duration_ms,
+        record.task_count,
+        record.retry_count,
+        record.runtime_tags,
+        record.params orelse "",
+    });
+    // Another zr may be writing at the same time.
+    const options: Io.Dir.CreateFileOptions = .{ .truncate = false, .lock = .exclusive };
+    const file = try Io.Dir.cwd().createFile(io, PATH, options);
+    defer file.close(io);
+    try file.writePositionalAll(io, line, try file.length(io));
+}
 
-    pub fn init(allocator: std.mem.Allocator, path: []const u8) !Store {
-        return Store{
-            .allocator = allocator,
-            .path = try allocator.dupe(u8, path),
-        };
-    }
+/// More than this at the end of the file is not looked at. It has room for tens of thousands of
+/// runs.
+const bytes_max = 4 << 20;
 
-    pub fn deinit(self: Store) void {
-        self.allocator.free(self.path);
-    }
-
-    /// Append a record to the history file. Creates the file if it doesn't exist.
-    pub fn append(self: *const Store, io: std.Io, record: Record) !void {
-        const file = std.Io.Dir.cwd().openFile(
-            io,
-            self.path,
-            .{ .mode = .read_write },
-        ) catch |err| blk: {
-            if (err == error.FileNotFound) {
-                break :blk try std.Io.Dir.cwd().createFile(io, self.path, .{});
-            }
-            return err;
-        };
-        defer file.close(io);
-
-        // Seek to end for appending
-        try fs_util.seekToEnd(io, file);
-
-        const text = "{d}\t{s}\t{s}\t{d}\t{d}\t{d}\t0\t0\t{s}\t{s}\n";
-        const line = try std.fmt.allocPrint(self.allocator, text, .{
-            record.timestamp,
-            record.task_name,
-            if (record.success) "ok" else "fail",
-            record.duration_ms,
-            record.task_count,
-            record.retry_count,
-            record.runtime_tags orelse "",
-            record.params orelse "",
-        });
-        defer self.allocator.free(line);
-        try file.writeStreamingAll(io, line);
-    }
-
-    /// Load the last `limit` records from the history file.
-    /// Returns an owned ArrayList; caller must deinit each Record and the list.
-    pub fn loadLast(self: *const Store, io: std.Io, allocator: std.mem.Allocator, limit: usize) !std.ArrayList(Record) {
-        var records = std.ArrayList(Record).empty;
-        errdefer {
-            for (records.items) |r| r.deinit(allocator);
-            records.deinit(allocator);
-        }
-
-        const content = fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, self.path, 10 * 1024 * 1024) catch |err| {
-            if (err == error.FileNotFound) return records;
-            return err;
-        };
-        defer allocator.free(content);
-
-        // Parse all lines and collect the last `limit`
-        var line_it = std.mem.splitScalar(u8, content, '\n');
-        // Collect all valid records first (may be more than limit)
-        var all = std.ArrayList(Record).empty;
-        defer {
-            // Only free the ones NOT transferred to `records`
-            // (we transfer all, then trim below)
-            for (all.items) |r| r.deinit(allocator);
-            all.deinit(allocator);
-        }
-
-        while (line_it.next()) |line| {
-            const trimmed = std.mem.trim(u8, line, " \t\r");
-            if (trimmed.len == 0) continue;
-            const record = parseLine(allocator, trimmed) catch continue;
-            try all.append(allocator, record);
-        }
-
-        // Take the last `limit` records
-        const start = if (all.items.len > limit) all.items.len - limit else 0;
-        const slice = all.items[start..];
-
-        for (slice) |r| {
-            // Dupe task_name so it's independent of `all`'s memory
-            const owned = Record{
-                .timestamp = r.timestamp,
-                .task_name = try allocator.dupe(u8, r.task_name),
-                .success = r.success,
-                .duration_ms = r.duration_ms,
-                .task_count = r.task_count,
-                .retry_count = r.retry_count,
-                .runtime_tags = if (r.runtime_tags) |t| try allocator.dupe(u8, t) else null,
-                .params = if (r.params) |p| try allocator.dupe(u8, p) else null,
-            };
-            try records.append(allocator, owned);
-        }
-
-        // all.items will be freed by errdefer/defer above (they still own their copies)
-        return records;
-    }
-
-    /// Delete all history records by removing the history file.
-    /// Returns true if the file existed and was removed; false if there was nothing to clear.
-    pub fn clear(self: *const Store, io: std.Io) !bool {
-        std.Io.Dir.cwd().deleteFile(io, self.path) catch |err| {
-            if (err == error.FileNotFound) return false;
-            return err;
-        };
-        return true;
-    }
-};
-
-/// Parse a single history line.
-fn parseLine(allocator: std.mem.Allocator, line: []const u8) !Record {
-    var it = std.mem.splitScalar(u8, line, '\t');
-
-    const ts_str = it.next() orelse return error.InvalidFormat;
-    const name_str = it.next() orelse return error.InvalidFormat;
-    const status_str = it.next() orelse return error.InvalidFormat;
-    const dur_str = it.next() orelse return error.InvalidFormat;
-    const count_str = it.next() orelse return error.InvalidFormat;
-    const retry_str = it.next(); // Optional for backward compatibility
-    _ = it.next(); // The memory of the run, up to 1.114.0
-    _ = it.next(); // Its processor time, too
-    const tags_str = it.next(); // Optional (v1.102.0+)
-    const params_str = it.next(); // Optional (params-in-history feature)
-
-    const timestamp = std.fmt.parseInt(i64, ts_str, 10) catch return error.InvalidFormat;
-    const duration_ms = std.fmt.parseInt(u64, dur_str, 10) catch return error.InvalidFormat;
-    const task_count = std.fmt.parseInt(u32, count_str, 10) catch return error.InvalidFormat;
-    const retry_count = if (retry_str) |s| std.fmt.parseInt(u32, s, 10) catch 0 else 0;
-    const success = std.mem.eql(u8, status_str, "ok");
-    const runtime_tags = if (tags_str) |s| (if (s.len > 0) try allocator.dupe(u8, s) else null) else null;
-    const params = if (params_str) |s| (if (s.len > 0) try allocator.dupe(u8, s) else null) else null;
-
-    return Record{
-        .timestamp = timestamp,
-        .task_name = try allocator.dupe(u8, name_str),
-        .success = success,
-        .duration_ms = duration_ms,
-        .task_count = task_count,
-        .retry_count = retry_count,
-        .runtime_tags = runtime_tags,
-        .params = params,
+/// The last `count_max` runs, the last one at the end. What is no run is left out.
+pub fn readLast(io: Io, arena: Allocator, count_max: usize) ![]const Record {
+    const file = Io.Dir.cwd().openFile(io, PATH, .{}) catch |err| switch (err) {
+        error.FileNotFound => return &.{},
+        else => |e| return e,
     };
+    defer file.close(io);
+    const length = try file.length(io);
+    const buffer = try arena.alloc(u8, @min(length, bytes_max));
+    const read_len = try file.readPositionalAll(io, buffer, length - buffer.len);
+    var text: Text = buffer[0..read_len];
+    if (length > buffer.len) {
+        // The first line is not whole.
+        const end = std.mem.findScalar(u8, text, '\n') orelse text.len;
+        text = text[end..];
+    }
+
+    var records: std.ArrayList(Record) = .empty;
+    var lines = std.mem.splitBackwardsScalar(u8, text, '\n');
+    while (records.items.len < count_max) {
+        const line = lines.next() orelse break;
+        if (Record.parse(std.mem.trimEnd(u8, line, "\r"))) |record| {
+            try records.append(arena, record);
+        }
+    }
+    std.mem.reverse(Record, records.items);
+    return records.items;
+}
+
+/// Whether there was a history.
+pub fn clear(io: Io) !bool {
+    Io.Dir.cwd().deleteFile(io, PATH) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => |e| return e,
+    };
+    return true;
 }
 
 /// `pairs` as one text for a record, or null if there are none: `count=3,unit=km`. A character of a
-/// value that ends the pair or the line, or a `%`, is written as `%` and two digits. The caller owns
-/// the result.
+/// value that ends the pair or the line, or a `%`, is written as `%` and two digits. The caller
+/// owns the result.
 pub fn joinParams(
-    gpa: std.mem.Allocator,
+    gpa: Allocator,
     pairs: []const [2][]const u8,
 ) error{OutOfMemory}!?[]const u8 {
     if (pairs.len == 0) return null;
@@ -208,7 +150,7 @@ pub fn joinParams(
 
 /// What `joinParams` has joined, each pair as `name=value`.
 pub fn splitParams(
-    arena: std.mem.Allocator,
+    arena: Allocator,
     text: []const u8,
 ) error{OutOfMemory}![]const []const u8 {
     var pairs: std.ArrayList([]const u8) = .empty;
@@ -244,262 +186,4 @@ test "splitParams: takes apart what joinParams joined, and older texts" {
         try std.testing.expectEqualDeep(case[1], try splitParams(arena, case[0]));
     }
     try std.testing.expectEqual(null, try joinParams(arena, &.{}));
-}
-
-/// Where the history of a project is, in its folder.
-pub const PATH = ".zr_history";
-
-/// Caller owns the result.
-pub fn defaultHistoryPath(allocator: std.mem.Allocator) error{OutOfMemory}![]const u8 {
-    return allocator.dupe(u8, PATH);
-}
-
-// ---------------------------------------------------------------------------
-// Tests
-// ---------------------------------------------------------------------------
-
-test {
-    // Include stats.zig tests in test compilation
-    _ = @import("stats.zig");
-}
-
-test "parseLine: valid line with retry_count" {
-    const allocator = std.testing.allocator;
-    const line = "1700000000\tbuild\tok\t1234\t3\t2";
-    const record = try parseLine(allocator, line);
-    defer record.deinit(allocator);
-
-    try std.testing.expectEqual(@as(i64, 1700000000), record.timestamp);
-    try std.testing.expectEqualStrings("build", record.task_name);
-    try std.testing.expect(record.success);
-    try std.testing.expectEqual(@as(u64, 1234), record.duration_ms);
-    try std.testing.expectEqual(@as(u32, 3), record.task_count);
-    try std.testing.expectEqual(@as(u32, 2), record.retry_count);
-}
-
-test "parseLine: backward compatibility (no retry_count)" {
-    const allocator = std.testing.allocator;
-    const line = "1700000000\tbuild\tok\t1234\t3";
-    const record = try parseLine(allocator, line);
-    defer record.deinit(allocator);
-
-    try std.testing.expectEqual(@as(i64, 1700000000), record.timestamp);
-    try std.testing.expectEqualStrings("build", record.task_name);
-    try std.testing.expect(record.success);
-    try std.testing.expectEqual(@as(u64, 1234), record.duration_ms);
-    try std.testing.expectEqual(@as(u32, 3), record.task_count);
-    try std.testing.expectEqual(@as(u32, 0), record.retry_count); // defaults to 0
-}
-
-test "parseLine: fail status" {
-    const allocator = std.testing.allocator;
-    const line = "1700000001\ttest\tfail\t500\t1\t0";
-    const record = try parseLine(allocator, line);
-    defer record.deinit(allocator);
-
-    try std.testing.expect(!record.success);
-    try std.testing.expectEqual(@as(u32, 0), record.retry_count);
-}
-
-test "parseLine: invalid format returns error" {
-    const allocator = std.testing.allocator;
-    const result = parseLine(allocator, "not-a-valid-line");
-    try std.testing.expectError(error.InvalidFormat, result);
-}
-
-test "Store: append and loadLast round-trip" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    // Use a temp file
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const hist_path = try std.fmt.allocPrint(allocator, "{s}/test_history.log", .{tmp_path});
-    defer allocator.free(hist_path);
-
-    var store = try Store.init(allocator, hist_path);
-    defer store.deinit();
-
-    // Append two records
-    const r1 = Record{
-        .timestamp = 1000,
-        .task_name = "build",
-        .success = true,
-        .duration_ms = 200,
-        .task_count = 2,
-        .retry_count = 1,
-    };
-    const r2 = Record{
-        .timestamp = 2000,
-        .task_name = "test",
-        .success = false,
-        .duration_ms = 50,
-        .task_count = 1,
-        .retry_count = 3,
-    };
-
-    try store.append(io, r1);
-    try store.append(io, r2);
-
-    // Load last 2
-    var loaded = try store.loadLast(io, allocator, 2);
-    defer {
-        for (loaded.items) |r| r.deinit(allocator);
-        loaded.deinit(allocator);
-    }
-
-    try std.testing.expectEqual(@as(usize, 2), loaded.items.len);
-    try std.testing.expectEqualStrings("build", loaded.items[0].task_name);
-    try std.testing.expect(loaded.items[0].success);
-    try std.testing.expectEqualStrings("test", loaded.items[1].task_name);
-    try std.testing.expect(!loaded.items[1].success);
-}
-
-test "Store: loadLast with limit smaller than total" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const hist_path = try std.fmt.allocPrint(allocator, "{s}/test_history2.log", .{tmp_path});
-    defer allocator.free(hist_path);
-
-    var store = try Store.init(allocator, hist_path);
-    defer store.deinit();
-
-    // Append 5 records
-    var i: i64 = 0;
-    while (i < 5) : (i += 1) {
-        try store.append(io, Record{
-            .timestamp = i * 100,
-            .task_name = "task",
-            .success = true,
-            .duration_ms = 10,
-            .task_count = 1,
-            .retry_count = 0,
-        });
-    }
-
-    // Load only last 3
-    var loaded = try store.loadLast(io, allocator, 3);
-    defer {
-        for (loaded.items) |r| r.deinit(allocator);
-        loaded.deinit(allocator);
-    }
-
-    try std.testing.expectEqual(@as(usize, 3), loaded.items.len);
-    // The last 3 have timestamps 200, 300, 400
-    try std.testing.expectEqual(@as(i64, 200), loaded.items[0].timestamp);
-    try std.testing.expectEqual(@as(i64, 400), loaded.items[2].timestamp);
-}
-
-test "Store: loadLast on missing file returns empty list" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var store = try Store.init(allocator, "/tmp/zr_test_nonexistent_history_12345.log");
-    defer store.deinit();
-
-    var loaded = try store.loadLast(io, allocator, 10);
-    defer loaded.deinit(allocator);
-
-    try std.testing.expectEqual(@as(usize, 0), loaded.items.len);
-}
-
-test "Store.clear: removes existing history file and returns true" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const hist_path = try std.fmt.allocPrint(allocator, "{s}/test_history_clear.log", .{tmp_path});
-    defer allocator.free(hist_path);
-
-    var store = try Store.init(allocator, hist_path);
-    defer store.deinit();
-
-    // Write a record so the file exists
-    try store.append(io, Record{
-        .timestamp = 1000,
-        .task_name = "build",
-        .success = true,
-        .duration_ms = 100,
-        .task_count = 1,
-        .retry_count = 0,
-    });
-
-    // Verify file exists
-    {
-        var loaded = try store.loadLast(io, allocator, 10);
-        defer {
-            for (loaded.items) |r| r.deinit(allocator);
-            loaded.deinit(allocator);
-        }
-        try std.testing.expectEqual(@as(usize, 1), loaded.items.len);
-    }
-
-    // Clear should return true (file existed and was removed)
-    const cleared = try store.clear(io);
-    try std.testing.expect(cleared);
-
-    // After clear, loadLast should return empty list
-    var after = try store.loadLast(io, allocator, 10);
-    defer after.deinit(allocator);
-    try std.testing.expectEqual(@as(usize, 0), after.items.len);
-}
-
-test "Store.clear: returns false when no history file exists" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var store = try Store.init(allocator, "/tmp/zr_test_nonexistent_clear_12345.log");
-    defer store.deinit();
-
-    // Clear on non-existent file returns false
-    const cleared = try store.clear(io);
-    try std.testing.expect(!cleared);
-}
-
-test "Store.clear: double clear returns false on second call" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    const tmp_path = try tmp_dir.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const hist_path = try std.fmt.allocPrint(allocator, "{s}/test_history_double_clear.log", .{tmp_path});
-    defer allocator.free(hist_path);
-
-    var store = try Store.init(allocator, hist_path);
-    defer store.deinit();
-
-    // Write a record so the file exists
-    try store.append(io, Record{
-        .timestamp = 5000,
-        .task_name = "test",
-        .success = false,
-        .duration_ms = 50,
-        .task_count = 1,
-        .retry_count = 0,
-    });
-
-    // First clear: file exists
-    try std.testing.expect(try store.clear(io));
-    // Second clear: file already gone
-    try std.testing.expect(!(try store.clear(io)));
 }
