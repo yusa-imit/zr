@@ -289,8 +289,6 @@ const Builder = struct {
     }
 
     fn mixinOf(self: Builder, name: Text, mixin: *const file.Mixin) Error!types.Mixin {
-        const retry = &mixin.retry;
-        const doubling: ?f64 = if (retry.backoff.is_exponential) 2.0 else null;
         return .{
             .name = name,
             .env = mixin.env.items,
@@ -303,11 +301,7 @@ const Builder = struct {
             .deps_if = mixin.deps_if,
             .tags = mixin.tags,
             .timeout_ms = msOf(mixin.timeout, mixin.timeout_ms),
-            .retry_max = retry.max,
-            .retry_delay_ms = msOf(retry.delay, retry.delay_ms) orelse 0,
-            .retry_backoff_multiplier = retry.backoff_multiplier orelse doubling,
-            .retry_jitter = retry.jitter,
-            .max_backoff_ms = msOf(retry.max_backoff, retry.max_backoff_ms),
+            .retry = retryOf(&mixin.retry),
             .hooks = try self.hooksOf(mixin.hooks),
             .template = mixin.template,
             .mixins = mixin.mixins,
@@ -456,13 +450,8 @@ const Builder = struct {
                 if (mixin.description) |text| task.description = .{ .string = text };
             }
             task.env = try std.mem.concat(self.arena, [2]Text, &.{ mixin.env, task.env });
-            if (task.retry_max == 0) task.retry_max = mixin.retry_max;
-            if (task.retry_delay_ms == 0) task.retry_delay_ms = mixin.retry_delay_ms;
-            task.retry_jitter = task.retry_jitter or mixin.retry_jitter;
-            inline for (.{
-                "cwd",                      "timeout_ms",     "template",
-                "retry_backoff_multiplier", "max_backoff_ms",
-            }) |name| {
+            task.retry.fill(&mixin.retry);
+            inline for (.{ "cwd", "timeout_ms", "template" }) |name| {
                 @field(task, name) = @field(task, name) orelse @field(mixin, name);
             }
         }
@@ -576,18 +565,18 @@ const Builder = struct {
 
     /// The settings of `task` that are tables of their own.
     fn addTables(self: Builder, result: *types.Task, task: *const file.Task) Error!void {
-        const retry = &task.retry;
-        result.retry_max = task.retry_max orelse retry.max;
-        result.retry_delay_ms = task.retry_delay_ms orelse
-            msOf(retry.delay, retry.delay_ms) orelse 0;
-        result.retry_backoff = (task.retry_backoff orelse retry.backoff).is_exponential;
-        result.retry_backoff_multiplier = task.retry_backoff_multiplier orelse
-            retry.backoff_multiplier;
-        result.retry_jitter = task.retry_jitter orelse retry.jitter;
-        result.max_backoff_ms = task.max_backoff_ms orelse
-            msOf(retry.max_backoff, retry.max_backoff_ms);
-        result.retry_on_codes = (task.retry_on_codes orelse retry.on_codes).items;
-        result.retry_on_patterns = task.retry_on_patterns orelse retry.on_patterns;
+        // The names that came before the table `retry`.
+        result.retry = retryOf(&.{
+            .max = task.retry_max,
+            .delay_ms = task.retry_delay_ms,
+            .backoff = task.retry_backoff,
+            .backoff_multiplier = task.retry_backoff_multiplier,
+            .jitter = task.retry_jitter,
+            .max_backoff_ms = task.max_backoff_ms,
+            .on_codes = task.retry_on_codes,
+            .on_patterns = task.retry_on_patterns,
+        });
+        result.retry.fill(&retryOf(&task.retry));
         if (task.watch) |watch| result.watch = .{
             .debounce_ms = msOf(watch.table.debounce, watch.table.debounce_ms) orelse 300,
             .patterns = watch.table.patterns,
@@ -644,8 +633,20 @@ fn isGroup(name: Text, task: *const file.Task) bool {
     return has_default and !does_something;
 }
 
+fn retryOf(retry: *const file.Retry) types.Retry {
+    const of_backoff = if (retry.backoff) |backoff| backoff.multiplier else null;
+    return .{
+        .max = retry.max,
+        .delay_ms = msOf(retry.delay, retry.delay_ms),
+        .backoff_multiplier = if (retry.backoff_multiplier) |given| given.is else of_backoff,
+        .jitter = retry.jitter,
+        .max_backoff_ms = msOf(retry.max_backoff, retry.max_backoff_ms),
+        .on_codes = if (retry.on_codes) |codes| codes.items else null,
+        .on_patterns = retry.on_patterns,
+    };
+}
+
 fn templateOf(name: Text, template: *const file.Template) types.TaskTemplate {
-    const retry = &template.retry;
     return .{
         .name = name,
         .cmd = template.cmd,
@@ -657,14 +658,7 @@ fn templateOf(name: Text, template: *const file.Template) types.TaskTemplate {
         .deps = template.deps,
         .deps_serial = template.deps_serial,
         .env = template.env.items,
-        .retry_max = retry.max,
-        .retry_delay_ms = msOf(retry.delay, retry.delay_ms) orelse 0,
-        .retry_backoff = retry.backoff.is_exponential,
-        .retry_backoff_multiplier = retry.backoff_multiplier,
-        .retry_jitter = retry.jitter,
-        .max_backoff_ms = msOf(retry.max_backoff, retry.max_backoff_ms),
-        .retry_on_codes = retry.on_codes.items,
-        .retry_on_patterns = retry.on_patterns,
+        .retry = retryOf(&template.retry),
         .max_concurrent = template.max_concurrent,
         .cache = template.cache,
         .params = template.params,

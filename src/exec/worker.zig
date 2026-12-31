@@ -7,7 +7,6 @@ const notification = @import("notification.zig");
 const owned = @import("../config/owned.zig");
 const placeholders = @import("../config/placeholders.zig");
 const process = @import("process.zig");
-const retry_strategy = @import("retry_strategy.zig");
 const task_env = @import("../config/task_env.zig");
 const task_output = @import("task_output.zig");
 const types = @import("../config/types.zig");
@@ -69,6 +68,24 @@ pub const TaskResult = struct {
     retry_count: u32 = 0,
 };
 
+/// How many retries all tasks of a run have together.
+pub const Budget = struct {
+    left: std.atomic.Value(u32),
+
+    pub fn init(count: u32) Budget {
+        return .{ .left = .init(count) };
+    }
+
+    /// False if none is left.
+    fn take(self: *Budget) bool {
+        var left = self.left.load(.monotonic);
+        while (left > 0) {
+            left = self.left.cmpxchgWeak(left, left - 1, .monotonic, .monotonic) orelse return true;
+        }
+        return false;
+    }
+};
+
 /// `Refused` is for a task that can't run. The worker has said why.
 const Error = error{ OutOfMemory, Refused };
 
@@ -83,7 +100,7 @@ pub const Shared = struct {
     has_failed: std.atomic.Value(bool) = .init(false),
     /// The tasks that had something to do. What needs one of them has something to do too.
     news: std.StringHashMap(void),
-    retry_budget: ?retry_strategy.Budget,
+    retry_budget: ?Budget,
 
     /// Adds the result of `task`. Without memory for it the run has failed.
     pub fn note(shared: *Shared, task: *const types.Task, result: TaskResult, is_news: bool) void {
@@ -369,7 +386,7 @@ fn outputOptions(self: *Worker) error{OutOfMemory}!?task_output.Options {
     const is_quiet = self.isQuiet();
     const is_visible = try self.isVisible();
     const keeps = task.share_output or self.hasCache() or is_quiet or
-        task.retry_on_patterns.len > 0;
+        task.retry.needsOutput();
     const has_filter = options.filter_options.isEnabled();
     const is_gone = task.output_mode == .discard or task.output_file != null;
     const is_plain = !is_gone and !keeps and !has_filter and self.secrets.len == 0;
@@ -400,17 +417,9 @@ fn runWithRetries(self: *Worker, output: ?*TaskOutput) error{OutOfMemory}!TaskRe
     const cmd = try self.context.command(self.arena);
     const folder = try self.context.folder(self.arena);
     const timeout_ms = task.timeout_ms orelse shared.options.default_timeout_ms;
-    const strategy: retry_strategy.RetryStrategy = .{
-        .backoff_multiplier = task.retry_backoff_multiplier orelse
-            if (task.retry_backoff) 2.0 else 1.0,
-        .jitter = task.retry_jitter,
-        .max_backoff_ms = task.max_backoff_ms orelse 60_000,
-        .retry_on_codes = task.retry_on_codes,
-        .retry_on_patterns = task.retry_on_patterns,
-    };
+    const retry = &task.retry;
     const seed = std.Io.Timestamp.now(shared.io, .real).toNanoseconds();
     var generator: std.Random.DefaultPrng = .init(@truncate(@abs(seed)));
-    var random = generator.random();
     var result: TaskResult = .{ .task_name = task.name };
     while (true) : (result.retry_count += 1) {
         const ended = self.runProcess(cmd, folder, self.env, timeout_ms, output);
@@ -418,16 +427,14 @@ fn runWithRetries(self: *Worker, output: ?*TaskOutput) error{OutOfMemory}!TaskRe
         result.exit_code = ended.exit_code;
         result.duration_ms = ended.duration_ms;
         result.has_timed_out = ended.has_timed_out;
-        if (ended.success or result.retry_count == task.retry_max) return result;
-        const has_patterns = task.retry_on_patterns.len > 0;
-        const text = if (has_patterns) try output.?.text(null) else "";
-        defer if (has_patterns) shared.gpa.free(text);
-        if (!strategy.shouldRetry(ended.exit_code, text)) return result;
+        if (ended.success or result.retry_count == retry.max orelse 0) return result;
+        const text = if (retry.needsOutput()) try output.?.text(null) else "";
+        defer if (retry.needsOutput()) shared.gpa.free(text);
+        if (!retry.isWorthIt(ended.exit_code, text)) return result;
         if (shared.retry_budget) |*budget| if (!budget.take()) return result;
-        const delay_ms =
-            strategy.calculateDelay(task.retry_delay_ms, result.retry_count, &random);
-        const delay: std.Io.Duration = .fromMilliseconds(std.math.lossyCast(i64, delay_ms));
-        shared.io.sleep(delay, .awake) catch return result;
+        const wait_ms = retry.waitMs(result.retry_count, generator.random());
+        const wait: std.Io.Duration = .fromMilliseconds(std.math.lossyCast(i64, wait_ms));
+        shared.io.sleep(wait, .awake) catch return result;
         if (output) |one| one.restart();
     }
 }
@@ -515,10 +522,13 @@ fn runHook(
     for (hook.env) |pair| {
         try env.append(arena, .{ pair[0], try placeholders.fill(arena, pair[1], values) });
     }
+    const run_options = self.shared.options;
+    const is_quiet = run_options.silent_override or run_options.output_on_failure;
     const options: task_output.Options = .{
-        .is_shown = self.shared.options.inherit_stdio,
-        .keeps_stdout_clean = self.shared.options.keeps_stdout_clean,
-        .use_color = self.shared.options.use_color,
+        .is_shown = run_options.inherit_stdio and !is_quiet,
+        .keeps = is_quiet,
+        .keeps_stdout_clean = run_options.keeps_stdout_clean,
+        .use_color = run_options.use_color,
         .secrets = self.secrets,
     };
     const is_plain = options.is_shown and options.secrets.len == 0;
@@ -527,7 +537,12 @@ fn runHook(
     const given = hook.working_dir orelse ".";
     const folder = try self.context.path(arena, try placeholders.fill(arena, given, values));
     const cmd = try placeholders.fill(arena, hook.cmd, values);
-    return self.runProcess(cmd, folder, env.items, null, if (output) |*one| one else null);
+    const out = if (output) |*one| one else null;
+    const result_of_hook = self.runProcess(cmd, folder, env.items, null, out);
+    if (is_quiet and !result_of_hook.success) out.?.showKept() catch {
+        // Nobody listens.
+    };
+    return result_of_hook;
 }
 
 fn join(arena: Allocator, start: []const u8, end: []const u8) error{OutOfMemory}![]const u8 {
@@ -573,4 +588,11 @@ fn keepOutput(
     place.save(output, result.duration_ms) catch |err| {
         self.tell("⚠ [{s}]: the result can't be kept in " ++ cache.FOLDER ++ ": {t}", .{err});
     };
+}
+
+test "Budget: no more than what it had" {
+    var budget: Budget = .init(2);
+    for ([_]bool{ true, true, false, false }) |is_there| {
+        try std.testing.expectEqual(is_there, budget.take());
+    }
 }

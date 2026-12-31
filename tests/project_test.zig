@@ -71,7 +71,7 @@ test "zr status" {
         \\Tasks     3
         \\Last run  ✗ good,bad,other, just now
         \\
-        \\Failed:
+        \\Failed or left out:
         \\  bad
         \\  other
         \\
@@ -95,7 +95,7 @@ test "zr status" {
         \\Tasks     3
         \\Last run  ✗ good,bad,other, just now
         \\
-        \\Failed:
+        \\Failed or left out:
         \\  bad
         \\  other
         \\

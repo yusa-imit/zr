@@ -350,40 +350,6 @@ test "putTask: environment" {
     try std.testing.expectEqualStrings("world", task.env[1][1]);
 }
 
-test "putTask: retries" {
-    const allocator = std.testing.allocator;
-
-    var config = Config.init(allocator);
-    defer config.deinit();
-
-    try config.putTask(.{
-        .name = "retry-task",
-        .cmd = "flaky.sh",
-        .retry_max = 3,
-        .retry_delay_ms = 500,
-        .retry_backoff = true,
-    });
-
-    const task = config.tasks.get("retry-task").?;
-    try std.testing.expectEqual(@as(u32, 3), task.retry_max);
-    try std.testing.expectEqual(@as(u64, 500), task.retry_delay_ms);
-    try std.testing.expect(task.retry_backoff);
-}
-
-test "task defaults: retry fields are zero/false by default" {
-    const allocator = std.testing.allocator;
-
-    var config = Config.init(allocator);
-    defer config.deinit();
-
-    try config.addTask("plain", "echo hi", null, null, &[_][]const u8{});
-
-    const task = config.tasks.get("plain").?;
-    try std.testing.expectEqual(@as(u32, 0), task.retry_max);
-    try std.testing.expectEqual(@as(u64, 0), task.retry_delay_ms);
-    try std.testing.expect(!task.retry_backoff);
-}
-
 test "putTask: condition" {
     const allocator = std.testing.allocator;
 

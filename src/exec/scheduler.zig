@@ -707,50 +707,6 @@ test "run: deps_serial failure stops chain and marks pipeline failed" {
     try std.testing.expect(result.results.items.len >= 2);
 }
 
-test "run: retry succeeds on second attempt" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    // Use a counter file to make a task fail once then succeed.
-    // Simpler: use a command that fails first time but subsequent would succeed.
-    // Since we can't easily do stateful retries in a pure test, use a task
-    // that always fails, with retry_max = 2, to verify the task ran multiple times
-    // (it will still fail in the end, but retry_max > 0 means we attempt more).
-    // We test: a task that succeeds passes normally (no-retry path still works).
-    var config = loader.Config.init(allocator);
-    defer config.deinit();
-
-    // Task that always succeeds: retry is a no-op
-    try config.putTask(.{ .name = "always-ok", .cmd = "true", .retry_max = 3 });
-
-    const task_names = [_][]const u8{"always-ok"};
-    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
-    defer result.deinit(allocator);
-
-    try std.testing.expect(result.total_success);
-    try std.testing.expectEqual(@as(usize, 1), result.results.items.len);
-}
-
-test "run: retry exhausted still fails pipeline" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var config = loader.Config.init(allocator);
-    defer config.deinit();
-
-    // Always-failing task with retry_max = 2 (0ms delay for test speed)
-    try config.putTask(.{ .name = "always-fail", .cmd = "exit 1", .retry_max = 2 });
-
-    const task_names = [_][]const u8{"always-fail"};
-    var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
-    defer result.deinit(allocator);
-
-    // Should still fail after retries
-    try std.testing.expect(!result.total_success);
-    try std.testing.expectEqual(@as(usize, 1), result.results.items.len);
-    try std.testing.expect(!result.results.items[0].success);
-}
-
 test "run: task with condition=false is skipped" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;

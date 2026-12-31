@@ -146,7 +146,7 @@ fn writeSetting(
     task: *const types.Task,
     comptime field: []const u8,
 ) !void {
-    const Special = enum { confirm, env, input_prompts, retry_on_codes, none };
+    const Special = enum { confirm, env, input_prompts, none };
     const special: Special = comptime std.meta.stringToEnum(Special, field) orelse .none;
     try w.writeAll(if (special == .input_prompts) "input_prompt = " else field ++ " = ");
     switch (special) {
@@ -155,12 +155,6 @@ fn writeSetting(
             try if (question.len > 0) writeValue(w, question) else w.writeAll("true");
         },
         .env => try writePairs(w, try task_env.merge(arena, task.env), task),
-        .retry_on_codes => {
-            for (task.retry_on_codes, 0..) |code, index| {
-                try w.print("{s}{d}", .{ if (index == 0) "[" else ", ", code });
-            }
-            try w.writeByte(']');
-        },
         .input_prompts, .none => try writeValue(w, @field(task, field)),
     }
 }
@@ -212,7 +206,17 @@ fn writeTable(w: *Writer, table: anytype) Writer.Error!void {
             try w.print("{s}{s} = ", .{ before, field });
             const is_default = comptime std.mem.eql(u8, field, "default");
             const is_secret = T == types.InputPrompt and is_default and @field(table, "secret");
-            try if (is_secret) w.writeAll("\"***\"") else writeValue(w, value);
+            if (is_secret) {
+                try w.writeAll("\"***\"");
+            } else if (comptime T == types.Retry and std.mem.eql(u8, field, "on_codes")) {
+                // As a slice of bytes it would be a text.
+                for (value.?, 0..) |code, index| {
+                    try w.print("{s}{d}", .{ if (index == 0) "[" else ", ", code });
+                }
+                try w.writeAll(if (value.?.len == 0) "[]" else "]");
+            } else {
+                try writeValue(w, value);
+            }
             before = ", ";
         }
     }

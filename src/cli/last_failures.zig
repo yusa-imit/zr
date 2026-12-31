@@ -3,7 +3,6 @@
 
 const std = @import("std");
 const fs_util = @import("../util/fs_util.zig");
-const TaskResult = @import("../exec/scheduler.zig").TaskResult;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -29,12 +28,10 @@ pub fn read(io: Io, arena: Allocator, config_path: []const u8) ![]const []const 
     return names.items;
 }
 
-/// Keeps those of `results` that have failed, and those that did not get their turn.
-pub fn save(io: Io, arena: Allocator, config_path: []const u8, results: []const TaskResult) !void {
+/// Keeps the names of those that have failed or did not get their turn.
+pub fn save(io: Io, arena: Allocator, config_path: []const u8, names: []const []const u8) !void {
     var text: std.ArrayList(u8) = .empty;
-    for (results) |result| {
-        if (!result.success) try text.print(arena, "{s}\n", .{result.task_name});
-    }
+    for (names) |name| try text.print(arena, "{s}\n", .{name});
     const folder = try folderOf(arena, config_path);
     if (text.items.len > 0) try Io.Dir.cwd().createDirPath(io, folder);
     const path = try std.fs.path.join(arena, &.{ folder, FILE });

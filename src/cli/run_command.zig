@@ -397,7 +397,7 @@ pub const HELP =
     \\  --dir=<path>            Those that run in this folder or below
     \\  --skip=<task>           All but this one. It can be several, with commas between them
     \\  --only                  Without the tasks that it depends on
-    \\  --retry-failed          Those that failed in the last run
+    \\  --retry-failed          Those that failed in the last run, or were left out for that
     \\
     \\What they get:
     \\  --param <name>=<value>  A parameter

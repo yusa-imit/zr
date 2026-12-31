@@ -76,7 +76,7 @@ pub fn run(
         try w.writeAll("none yet\n");
     }
     if (failed.len == 0) return 0;
-    try w.writeAll("\nFailed:\n");
+    try w.writeAll("\nFailed or left out:\n");
     for (failed) |task| try w.print("  {s}\n", .{task});
     try w.writeAll("\n  Hint: zr run --retry-failed runs them again\n");
     return 0;

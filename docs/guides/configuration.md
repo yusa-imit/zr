@@ -219,8 +219,8 @@ on_patterns = ["timed out"]
 | `retry.max` | How many times to try again |
 | `retry.delay` | How long to wait before that |
 | `retry.backoff` | `"exponential"` doubles the wait each time |
-| `retry.backoff_multiplier` | Multiplies it by another number |
-| `retry.max_backoff` | The longest wait |
+| `retry.backoff_multiplier` | Multiplies it by another number, such as `1.5` |
+| `retry.max_backoff` | The longest wait. Without it a wait gets no longer than a minute, or than `delay` |
 | `retry.jitter` | `true` makes each wait up to a quarter longer or shorter |
 | `retry.on_codes` | Try again only after these exit codes |
 | `retry.on_patterns` | Try again only if one of these texts is in the output |
@@ -277,10 +277,11 @@ env = { REASON = "deploy" }
 `point` is `before`, `after`, `success`, `failure` or `timeout`. `after` is for every end of the task, and
 comes first. After a `timeout` the ones for `timeout` run and then the ones for `failure`.
 
-A hook runs in the folder of the project, or in `working_dir`. It has the variables of the task and those of
-its own `env`, and `{{name}}` works as in `cmd`. In addition it gets `ZR_TASK_NAME` and, once the task has
-ended, `ZR_EXIT_CODE`, `ZR_DURATION_MS` and, after a failure, `ZR_ERROR_MESSAGE`. The secrets of the task are
-hidden in what it prints. A hook for `before` may write an `env_file` of the task.
+With [retries](#time-and-retries) they run before the first try and after the last one. A hook runs in the
+folder of the project, or in `working_dir`. It has the variables of the task and those of its own `env`, and
+`{{name}}` works as in `cmd`. In addition it gets `ZR_TASK_NAME` and, once the task has ended, `ZR_EXIT_CODE`,
+`ZR_DURATION_MS` and, after a failure, `ZR_ERROR_MESSAGE`. The secrets of the task are hidden in what it
+prints. A hook for `before` may write an `env_file` of the task.
 
 If a hook fails, zr says so and the task goes on. With `failure_strategy = "abort_task"` a hook for `before`
 ends the task instead.
@@ -584,7 +585,7 @@ env = { DEBUG = "1" }
 | `default_profile` | The profile if neither `--profile` nor `ZR_PROFILE` names one |
 | `jobs` | How many tasks run at once if there is no `--jobs`. As many as the machine has processors otherwise |
 | `default_timeout` | The time in seconds for tasks without a `timeout` |
-| `before_all` | Tasks that run before all others. If one fails, nothing else runs |
+| `before_all` | Tasks that run before all others with `zr run`. If one fails or gets no yes, nothing else runs |
 | `on_success`, `on_error` | Tasks that run afterwards, if all went well or if something failed |
 | `after_all` | Tasks that run at the end in any case |
 

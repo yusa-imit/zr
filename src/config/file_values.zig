@@ -169,22 +169,38 @@ pub const Codes = struct {
     pub const sigilStringify = neverWritten(Codes);
 };
 
-/// Whether the time between two tries doubles: "exponential" or true.
+/// "exponential" or true if the time between two tries doubles, and otherwise "linear" or false.
 pub const Backoff = struct {
-    is_exponential: bool = false,
+    multiplier: f64,
 
     pub const examples = [_]Text{ "\"exponential\"", "\"linear\"" };
 
     pub fn sigilParse(context: *Context, value: Value) ParseError!Backoff {
-        if (value == .bool) return .{ .is_exponential = value.bool };
+        if (value == .bool) return .{ .multiplier = if (value.bool) 2 else 1 };
         const text = if (value == .string) value.string else "";
-        if (std.mem.eql(u8, text, "exponential")) return .{ .is_exponential = true };
-        if (std.mem.eql(u8, text, "linear")) return .{ .is_exponential = false };
+        if (std.mem.eql(u8, text, "exponential")) return .{ .multiplier = 2 };
+        if (std.mem.eql(u8, text, "linear")) return .{ .multiplier = 1 };
         const expected = "expected \"exponential\", \"linear\", true or false";
         return context.fail(error.InvalidValue, expected, .{});
     }
 
     pub const sigilStringify = neverWritten(Backoff);
+};
+
+/// By what a time is multiplied.
+pub const Multiplier = struct {
+    is: f64,
+
+    pub const examples = [_]Text{"2.0"};
+
+    pub fn sigilParse(context: *Context, value: Value) ParseError!Multiplier {
+        const number = try read(f64, context, value);
+        // `nan` is not at least 0 either.
+        if (number >= 0) return .{ .is = number };
+        return context.fail(error.InvalidValue, "expected 0 or a number above it", .{});
+    }
+
+    pub const sigilStringify = neverWritten(Multiplier);
 };
 
 /// A text, or a short and a long one.

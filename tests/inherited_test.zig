@@ -78,10 +78,7 @@ test "mixins" {
                 "env = { ONLY = \"base\", MINE = \"base\", INNER = \"inner\"," ++
                 " LEVEL = \"outer\" }\n" ++
                 "timeout_ms = 1000\n" ++
-                "retry_max = 3\n" ++
-                "retry_delay_ms = 100\n" ++
-                "retry_backoff_multiplier = 2\n" ++
-                "retry_jitter = true\n" ++
+                "retry = { max = 3, delay_ms = 100, backoff_multiplier = 2, jitter = true }\n" ++
                 "tags = [\"base\", \"all\", \"inner\", \"outer\"]\n" ++
                 "hooks = [{ cmd = \"echo hook-base\", point = \"before\" }," ++
                 " { cmd = \"echo hook-outer\", point = \"after\" }]\n" ++
@@ -100,10 +97,7 @@ test "mixins" {
                 "env = { INNER = \"inner\", LEVEL = \"base\", ONLY = \"base\"," ++
                 " MINE = \"own\" }\n" ++
                 "timeout_ms = 2000\n" ++
-                "retry_max = 1\n" ++
-                "retry_delay_ms = 100\n" ++
-                "retry_backoff_multiplier = 2\n" ++
-                "retry_jitter = true\n" ++
+                "retry = { max = 1, delay_ms = 100, backoff_multiplier = 2, jitter = true }\n" ++
                 "tags = [\"inner\", \"outer\", \"all\", \"base\", \"own\"]\n" ++
                 "hooks = [{ cmd = \"echo hook-outer\", point = \"after\" }," ++
                 " { cmd = \"echo hook-base\", point = \"before\" }," ++

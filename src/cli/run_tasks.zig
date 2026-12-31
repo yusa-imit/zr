@@ -78,7 +78,7 @@ pub fn run(
     if (options.show_env) if (!try one.printEnv()) return 1;
     if (options.is_dry) {
         run_preview.print(io, arena, config, &answers, options, w) catch |err|
-            return one.explain(err);
+            return one.explain("run", one.names, err);
         return 0;
     }
     return one.run();
@@ -107,12 +107,12 @@ const Run = struct {
         run_options.only_mode = options.only;
         run_options.keep_going = self.names.len > 1 and !options.fail_fast;
         run_options.task_outputs = &outputs;
-        run_options.output_on_failure = options.output_on_failure;
         const steps = self.answers.steps;
         const start = Io.Timestamp.now(self.io, .real);
         try common.showSoFar(self.w, self.ew);
         const started = scheduler.runSteps(self.io, self.gpa, self.config, steps, run_options);
-        var result = started catch |err| return self.explain(err);
+        var result = started catch |err|
+            return self.explain("run", self.names, err);
         defer result.deinit(self.gpa);
         const elapsed: u64 =
             @intCast(@max(0, start.durationTo(.now(self.io, .real)).toMilliseconds()));
@@ -133,12 +133,12 @@ const Run = struct {
         return if (result.total_success) 0 else 1;
     }
 
-    /// Says why the tasks could not start.
-    fn explain(self: *Run, err: anytype) !u8 {
+    /// Says why the tasks called `names` could not start.
+    fn explain(self: *Run, where: []const u8, names: Names, err: anyerror) !u8 {
         const use_color = self.options.use_color;
-        const names = self.names;
         const ew = self.ew;
-        try common.explainFailure(self.io, self.gpa, self.config, names, err, "run", ew, use_color);
+        const config = self.config;
+        try common.explainFailure(self.io, self.gpa, config, names, err, where, ew, use_color);
         return 1;
     }
 
@@ -146,22 +146,51 @@ const Run = struct {
     fn runHook(self: *Run, comptime moment: []const u8, tasks: ?Names) !bool {
         const names = tasks orelse return true;
         if (names.len == 0) return true;
+        const is_first = comptime std.mem.eql(u8, moment, "before_all");
         const use_color = self.options.use_color;
         if (!self.options.as_json) {
             try color.printDim(self.w, use_color, "⟳ Running " ++ moment ++ " hooks...\n", .{});
         }
+        const where = "run: " ++ moment;
+        const answers = try self.askForHook(where, names) orelse return false;
         try common.showSoFar(self.w, self.ew);
-        const run_options = run_answers.optionsForHooks(self.config, self.options);
-        var result = scheduler.run(self.io, self.gpa, self.config, names, run_options) catch |err| {
-            const text = "run: the tasks of " ++ moment ++ " can't start: {t}\n";
-            try color.printError(self.ew, use_color, text, .{err});
+        const run_options = try answers.schedulerOptions(self.arena, self.config, self.options);
+        const started =
+            scheduler.runSteps(self.io, self.gpa, self.config, answers.steps, run_options);
+        var result = started catch |err| {
+            _ = try self.explain(where, names, err);
             return false;
         };
         defer result.deinit(self.gpa);
-        if (result.total_success) return true;
-        const text = "run: a task of " ++ moment ++ " has failed\n";
-        try color.printError(self.ew, use_color, text, .{});
+        const problem = if (!result.total_success)
+            "a task of " ++ moment ++ " has failed"
+        else if (is_first and answers.refused.len > 0)
+            "nothing runs without a yes to the tasks of " ++ moment
+        else
+            return true;
+        try color.printError(self.ew, use_color, "run: {s}\n", .{problem});
         return false;
+    }
+
+    /// What `tasks` need to know. The parameters that are given are for the tasks of the run.
+    fn askForHook(self: *Run, where: []const u8, tasks: Names) !?run_answers.Answers {
+        var options = self.options.*;
+        options.params = .empty;
+        options.values = .empty;
+        options.only = false;
+        options.are_inputs_shared = true;
+        const groups = [_]run_answers.Group{.{ .names = tasks }};
+        const w = if (options.as_json) self.ew else self.w;
+        return run_answers.collect(
+            self.io,
+            self.arena,
+            self.config,
+            &groups,
+            &options,
+            where,
+            w,
+            self.ew,
+        );
     }
 
     /// Shows the variables of each task. False if one can't run with them.
@@ -201,11 +230,12 @@ const Run = struct {
         } else {
             try about.printLines("", self.w, self.ew, options.use_color);
         }
-        if (options.fail_fast and self.names.len > 1) for (results) |one| {
-            if (one.success) continue;
-            const text = "run: Task '{s}' failed — stopping (--fail-fast)\n";
-            try color.printError(self.ew, options.use_color, text, .{one.task_name});
-        };
+        const left_out = try self.leftOut(results);
+        if (options.fail_fast and left_out.len > 0) {
+            const text = "run: --fail-fast has left out {s}\n";
+            const list = try std.mem.join(self.arena, ", ", left_out);
+            try color.printError(self.ew, options.use_color, text, .{list});
+        }
         if (options.show_outputs and outputs.count() > 0) {
             try color.printDim(self.w, options.use_color, "\nCaptured outputs:\n", .{});
             for (try stdx.sortedKeys(self.arena, outputs.*)) |name| {
@@ -226,6 +256,17 @@ const Run = struct {
         }
     }
 
+    /// The wanted tasks that did not get their turn because another one has failed.
+    fn leftOut(self: *Run, results: []const scheduler.TaskResult) error{OutOfMemory}!Names {
+        var names: std.ArrayList([]const u8) = .empty;
+        for (self.names) |name| {
+            for (results) |result| {
+                if (std.mem.eql(u8, result.task_name, name)) break;
+            } else try names.append(self.arena, name);
+        }
+        return names.items;
+    }
+
     fn writeXml(self: *Run, about: *const Report, path: []const u8) !void {
         const file = try Io.Dir.cwd().createFile(self.io, path, .{});
         defer file.close(self.io);
@@ -238,8 +279,14 @@ const Run = struct {
     /// Writes down what has run, for `zr history` and `--retry-failed`.
     fn note(self: *Run, result: *const scheduler.ScheduleResult, elapsed: u64) !void {
         const results = result.results.items;
-        const failed = if (result.total_success) &.{} else results;
-        try last_failures.save(self.io, self.arena, self.options.config_path, failed);
+        var failed: std.ArrayList([]const u8) = .empty;
+        for (results) |one| {
+            const task = self.config.tasks.getPtr(one.task_name).?;
+            if (one.success or task.allow_failure) continue;
+            try failed.append(self.arena, one.task_name);
+        }
+        try failed.appendSlice(self.arena, try self.leftOut(results));
+        try last_failures.save(self.io, self.arena, self.options.config_path, failed.items);
         var retries: u32 = 0;
         for (results) |one| retries += one.retry_count;
         const tags = self.options.tags_added.items;

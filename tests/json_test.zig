@@ -26,7 +26,7 @@ const SETTINGS =
     \\redact = ["HOME"]
     \\
     \\[settings]
-    \\before_all = ["c"]
+    \\before_all = ["filtered"]
     \\
     \\[workspace]
     \\members = ["member"]

@@ -1,6 +1,7 @@
 const std = @import("std");
 const owned = @import("owned.zig");
 const placeholders = @import("placeholders.zig");
+pub const Retry = @import("retry.zig");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
 
@@ -152,16 +153,7 @@ pub const Mixin = struct {
     description: ?[]const u8 = null,
     /// Timeout inherited by tasks (milliseconds).
     timeout_ms: ?u64 = null,
-    /// Maximum retry attempts inherited by tasks.
-    retry_max: u32 = 0,
-    /// Retry delay inherited by tasks (milliseconds).
-    retry_delay_ms: u64 = 0,
-    /// Retry backoff multiplier inherited by tasks (v1.47.0).
-    retry_backoff_multiplier: ?f64 = null,
-    /// Retry jitter inherited by tasks (v1.47.0).
-    retry_jitter: bool = false,
-    /// Maximum backoff inherited by tasks (v1.47.0).
-    max_backoff_ms: ?u64 = null,
+    retry: Retry = .{},
     /// Hooks inherited by tasks (owned).
     hooks: []const TaskHook = &.{},
     /// Template inherited by tasks (owned).
@@ -320,7 +312,7 @@ pub const Config = struct {
         result.allow_failure = task.allow_failure or template.allow_failure;
         if (task.max_concurrent == 0) result.max_concurrent = template.max_concurrent;
         result.cache = task.cache or template.cache;
-        takeRetries(&result, &template);
+        result.retry.fill(&template.retry);
         result.deps = try std.mem.concat(arena, []const u8, &.{ task.deps, template.deps });
         const serial = [_][]const []const u8{ task.deps_serial, template.deps_serial };
         result.deps_serial = try std.mem.concat(arena, []const u8, &serial);
@@ -347,21 +339,6 @@ pub const Config = struct {
         });
     }
 };
-
-/// The retries of `template` where `task` says nothing of its own. The first three belong together.
-fn takeRetries(task: *Task, template: *const TaskTemplate) void {
-    if (task.retry_max == 0) {
-        task.retry_max = template.retry_max;
-        task.retry_delay_ms = template.retry_delay_ms;
-        task.retry_backoff = template.retry_backoff;
-    }
-    task.retry_backoff_multiplier = task.retry_backoff_multiplier orelse
-        template.retry_backoff_multiplier;
-    task.retry_jitter = task.retry_jitter or template.retry_jitter;
-    task.max_backoff_ms = task.max_backoff_ms orelse template.max_backoff_ms;
-    if (task.retry_on_codes.len == 0) task.retry_on_codes = template.retry_on_codes;
-    if (task.retry_on_patterns.len == 0) task.retry_on_patterns = template.retry_on_patterns;
-}
 
 fn hasKey(pairs: []const [2][]const u8, key: []const u8) bool {
     for (pairs) |pair| {
@@ -408,20 +385,7 @@ pub const TaskTemplate = struct {
     timeout_ms: ?u64 = null,
     /// Default allow_failure flag.
     allow_failure: bool = false,
-    /// Default retry configuration.
-    retry_max: u32 = 0,
-    retry_delay_ms: u64 = 0,
-    retry_backoff: bool = false,
-    /// Default retry backoff multiplier (v1.47.0). Null means the task-level default applies.
-    retry_backoff_multiplier: ?f64 = null,
-    /// Default retry jitter flag (v1.47.0).
-    retry_jitter: bool = false,
-    /// Default maximum backoff in milliseconds (v1.47.0). Null means no cap.
-    max_backoff_ms: ?u64 = null,
-    /// Default HTTP-style exit codes that trigger a retry (v1.47.0, owned, duped).
-    retry_on_codes: []const u8 = &[_]u8{},
-    /// Default output substrings that trigger a retry (v1.47.0, owned, duped strings).
-    retry_on_patterns: []const []const u8 = &[_][]const u8{},
+    retry: Retry = .{},
     /// Default condition expression.
     condition: ?[]const u8 = null,
     /// Default max_concurrent.
@@ -628,25 +592,7 @@ pub const Task = struct {
     timeout_ms: ?u64 = null,
     /// If true, a non-zero exit code is treated as success for dependency purposes.
     allow_failure: bool = false,
-    /// Maximum number of retry attempts after the first failure (0 = no retry).
-    retry_max: u32 = 0,
-    /// Delay between retry attempts in milliseconds.
-    retry_delay_ms: u64 = 0,
-    /// If true, delay doubles on each retry attempt (exponential backoff).
-    /// DEPRECATED in v1.47.0: use retry_backoff_multiplier instead.
-    retry_backoff: bool = false,
-    /// Backoff multiplier for retry delays (v1.47.0).
-    /// 1.0 = linear (constant delay), 2.0 = exponential (double each time), 1.5 = moderate growth.
-    /// If null, uses legacy retry_backoff behavior (multiplier = 2.0 if true, 1.0 if false).
-    retry_backoff_multiplier: ?f64 = null,
-    /// If true, add random jitter (±25%) to retry delays to prevent thundering herd (v1.47.0).
-    retry_jitter: bool = false,
-    /// Maximum delay between retries in milliseconds (ceiling for backoff calculation) (v1.47.0).
-    max_backoff_ms: ?u64 = null,
-    /// If non-empty, only retry when exit code matches one of these codes (v1.47.0).
-    retry_on_codes: []const u8 = &[_]u8{},
-    /// If non-empty, only retry when stdout/stderr contains one of these patterns (v1.47.0).
-    retry_on_patterns: []const []const u8 = &[_][]const u8{},
+    retry: Retry = .{},
     /// Optional condition expression. If null, task always runs.
     /// If set, evaluated before the task runs; task is skipped if false.
     condition: ?[]const u8 = null,
@@ -1181,14 +1127,14 @@ test "withTemplate: what the task says itself counts" {
         .deps = &.{"build"},
         .env = &.{ .{ "CI", "1" }, .{ "LEVEL", "template" } },
         .timeout_ms = 30_000,
-        .retry_max = 5,
-        .retry_on_codes = &.{75},
+        .retry = .{ .max = 5, .delay_ms = 10, .on_codes = &.{75} },
     }, .{
         .name = "unit",
         .cmd = "jest",
         .deps = &.{"lint"},
         .env = &.{.{ "LEVEL", "task" }},
         .timeout_ms = 120_000,
+        .retry = .{ .delay_ms = 20 },
         .template = "test",
     });
     try testing.expectEqualStrings("jest", task.cmd);
@@ -1197,6 +1143,6 @@ test "withTemplate: what the task says itself counts" {
     // The last value of a name counts, and can name the one before.
     const env = [_][2][]const u8{ .{ "CI", "1" }, .{ "LEVEL", "template" }, .{ "LEVEL", "task" } };
     try testing.expectEqualDeep(&env, task.env);
-    try testing.expectEqual(5, task.retry_max);
-    try testing.expectEqualSlices(u8, &.{75}, task.retry_on_codes);
+    const retry: Retry = .{ .max = 5, .delay_ms = 20, .on_codes = &.{75} };
+    try testing.expectEqualDeep(retry, task.retry);
 }

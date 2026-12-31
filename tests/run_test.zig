@@ -84,7 +84,7 @@ test "one task" {
             .args = &.{ "run", "again" },
             .code = 1,
             .stdout = "try\ntry\ntry\n",
-            .stderr = "✗ again (exit: 1)\n",
+            .stderr = "✗ again (exit: 1, 3 tries)\n",
         },
         .{ .args = &.{ "run", "slow" }, .code = 1, .stderr =
         \\✗ [slow]: stopped after its timeout of Nms

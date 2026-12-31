@@ -75,8 +75,12 @@ const Reason = struct {
     pub fn format(self: Reason, w: *Writer) Error!void {
         const result = self.result;
         if (result.skipped) |skipped| return w.writeAll(skipped.text());
-        if (result.success) return w.print("{d}ms", .{result.duration_ms});
-        try w.print("exit: {d}", .{result.exit_code});
+        if (result.success) {
+            try w.print("{d}ms", .{result.duration_ms});
+        } else {
+            try w.print("exit: {d}", .{result.exit_code});
+        }
+        if (result.retry_count > 0) try w.print(", {d} tries", .{result.retry_count + 1});
     }
 };
 
@@ -99,6 +103,10 @@ pub fn writeJson(self: *const Report, w: *Writer) Error!void {
         try json.write(result.exit_code);
         try json.objectField("duration_ms");
         try json.write(result.duration_ms);
+        if (result.retry_count > 0) {
+            try json.objectField("tries");
+            try json.write(result.retry_count + 1);
+        }
         try json.objectField("skipped");
         try json.write(result.skipped != null);
         if (result.skipped) |skipped| {

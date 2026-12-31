@@ -116,21 +116,10 @@ pub const Mixin = struct {
     tags: Texts = &.{},
     timeout: ?Duration = null,
     timeout_ms: ?u64 = null,
-    retry: @This().Retry = .{},
+    retry: Retry = .{},
     hooks: []Hook = &.{},
     template: ?Text = null,
     mixins: Texts = &.{},
-
-    const Retry = struct {
-        max: u32 = 0,
-        delay: ?Duration = null,
-        delay_ms: ?u64 = null,
-        backoff: Backoff = .{},
-        backoff_multiplier: ?f64 = null,
-        jitter: bool = false,
-        max_backoff: ?Duration = null,
-        max_backoff_ms: ?u64 = null,
-    };
 };
 
 pub const Task = struct {
@@ -157,7 +146,7 @@ pub const Task = struct {
     retry_max: ?u32 = null,
     retry_delay_ms: ?u64 = null,
     retry_backoff: ?Backoff = null,
-    retry_backoff_multiplier: ?f64 = null,
+    retry_backoff_multiplier: ?values.Multiplier = null,
     retry_jitter: ?bool = null,
     max_backoff_ms: ?u64 = null,
     retry_on_codes: ?Codes = null,
@@ -200,16 +189,16 @@ pub const Task = struct {
 };
 
 pub const Retry = struct {
-    max: u32 = 0,
+    max: ?u32 = null,
     delay: ?Duration = null,
     delay_ms: ?u64 = null,
-    backoff: Backoff = .{},
-    backoff_multiplier: ?f64 = null,
-    jitter: bool = false,
+    backoff: ?Backoff = null,
+    backoff_multiplier: ?values.Multiplier = null,
+    jitter: ?bool = null,
     max_backoff: ?Duration = null,
     max_backoff_ms: ?u64 = null,
-    on_codes: Codes = .{},
-    on_patterns: Texts = &.{},
+    on_codes: ?Codes = null,
+    on_patterns: ?Texts = null,
 };
 
 pub const Watch = struct {
