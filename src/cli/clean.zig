@@ -1,7 +1,7 @@
 const std = @import("std");
 const color = @import("../output/color.zig");
 const platform = @import("../util/platform.zig");
-const cache_store = @import("../cache/store.zig");
+const cache = @import("../exec/cache.zig");
 const history = @import("../history/store.zig");
 const multirepo_synthetic = @import("../multirepo/synthetic.zig");
 
@@ -76,41 +76,9 @@ pub fn cmdClean(
 
     // Clean cache
     if (opts.cache) {
-        try color.printBold(w, use_color, "Cleaning cache...\n", .{});
-
-        if (opts.dry_run) {
-            var store = cacheForPreview(allocator) catch |err| {
-                try color.printError(ew, use_color, "clean: Failed to access cache: {}\n", .{err});
-                return 1;
-            };
-            defer store.deinit();
-
-            const stats = store.getStats(io) catch |err| {
-                try color.printError(ew, use_color, "clean: Failed to read cache stats: {}\n", .{err});
-                return 1;
-            };
-
-            try color.printDim(w, use_color, "  Would remove {d} cache entries ({d} bytes)\n", .{stats.total_entries, stats.total_size_bytes});
-            total_removed += stats.total_entries;
-            total_size += stats.total_size_bytes;
-        } else {
-            var store = cache_store.CacheStore.init(io, allocator) catch |err| {
-                try color.printError(ew, use_color, "clean: Failed to open cache: {}\n", .{err});
-                return 1;
-            };
-            defer store.deinit();
-
-            const removed = store.clearAll(io) catch |err| {
-                try color.printError(ew, use_color, "clean: Error clearing cache: {}\n", .{err});
-                return 1;
-            };
-
-            try color.printSuccess(w, use_color, "  Removed {d} cache entries\n", .{removed});
-            total_removed += removed;
-
-            // Also clean local project cache (ignore if doesn't exist)
-            _ = std.Io.Dir.cwd().deleteTree(io, ".zr/cache") catch {};
-        }
+        const size = try cleanCache(io, allocator, opts.dry_run, w, use_color);
+        total_removed += size.entries;
+        if (opts.dry_run) total_size += size.size_bytes;
     }
 
     // Clean history
@@ -280,13 +248,30 @@ pub fn cmdClean(
     return 0;
 }
 
-/// The cache that `clean` would clear. Does not create a missing directory, as `CacheStore.init`
-/// does. The caller calls `deinit` on the result.
-fn cacheForPreview(allocator: std.mem.Allocator) !cache_store.CacheStore {
-    const home = platform.getenv("HOME") orelse platform.getenv("USERPROFILE") orelse
-        return error.HomeDirectoryNotFound;
-    const dir_path = try std.fs.path.join(allocator, &.{ home, ".zr", "cache" });
-    return .{ .dir_path = dir_path, .allocator = allocator };
+fn cleanCache(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    is_dry: bool,
+    w: *std.Io.Writer,
+    use_color: bool,
+) !cache.Size {
+    try color.printBold(w, use_color, "Cleaning cache...\n", .{});
+    const size = try cache.sizeOf(io, allocator, ".");
+    // Up to 1.114.0, zr had a second one for all projects.
+    const old_path = try std.fs.path.join(allocator, &.{ platform.getHome(), ".zr", "cache" });
+    defer allocator.free(old_path);
+    if (is_dry) {
+        const text = "  Would remove {d} cache entries ({d} bytes)\n";
+        try color.printDim(w, use_color, text, .{ size.entries, size.size_bytes });
+        std.Io.Dir.cwd().access(io, old_path, .{}) catch return size;
+        const old_text = "  Would remove {s}, which only an older zr uses\n";
+        try color.printDim(w, use_color, old_text, .{old_path});
+        return size;
+    }
+    _ = try cache.clear(io, allocator, ".", null);
+    try std.Io.Dir.cwd().deleteTree(io, old_path);
+    try color.printSuccess(w, use_color, "  Removed {d} cache entries\n", .{size.entries});
+    return size;
 }
 
 fn estimateDirSize(io: std.Io, dir: std.Io.Dir) !usize {

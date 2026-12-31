@@ -193,6 +193,7 @@ fn addHomeData(sandbox: *Sandbox) !void {
     try sandbox.write("home/.zr/toolchains/node-20/bin/node", "node");
     try sandbox.write("home/.zr/plugins/demo/plugin.toml", "name = \"demo\"\n");
     try sandbox.write("home/.zr/cache/0123456789abcdef.ok", "");
+    try sandbox.write("project/.zr/cache/build/0-1/manifest.json", "{}");
 }
 
 test "dry-run: clean --all deletes nothing and lists what it would delete" {
@@ -211,6 +212,7 @@ test "dry-run: clean --all deletes nothing and lists what it would delete" {
         defer preview.deinit();
         try std.testing.expectEqual(@as(u8, 0), preview.exit_code);
         try expectContains(preview.stdout, "Would remove 1 cache entries");
+        try expectContains(preview.stdout, "/home/.zr/cache");
         try expectContains(preview.stdout, "Would remove history file");
         try expectContains(preview.stdout, "Would remove 1 toolchain(s)");
         try expectContains(preview.stdout, "Would remove 1 plugin(s)");
@@ -220,6 +222,8 @@ test "dry-run: clean --all deletes nothing and lists what it would delete" {
         defer real.deinit();
         try std.testing.expect(!sandbox.exists("home/.zr/toolchains"));
         try std.testing.expect(!sandbox.exists("home/.zr/plugins"));
+        try std.testing.expect(!sandbox.exists("home/.zr/cache"));
+        try std.testing.expect(!sandbox.exists("project/.zr/cache"));
     }
 }
 

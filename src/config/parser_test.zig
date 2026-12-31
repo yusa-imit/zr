@@ -541,19 +541,12 @@ test "cache defaults to false" {
     try std.testing.expect(!task.cache);
 }
 
-test "parse cache config with local only" {
+test "parse cache config" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
-    const toml_content =
-        \\[cache]
-        \\enabled = true
-        \\local_dir = ".cache"
-    ;
-    var config = try parseToml(io, allocator, toml_content);
+    var config = try parseToml(io, allocator, "[cache]\nenabled = false\n");
     defer config.deinit();
-    try std.testing.expect(config.cache.enabled);
-    try std.testing.expect(config.cache.local_dir != null);
-    try std.testing.expectEqualStrings(".cache", config.cache.local_dir.?);
+    try std.testing.expect(!config.cache.enabled);
 }
 
 test "parse workflow with approval and on_failure" {

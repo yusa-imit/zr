@@ -39,6 +39,27 @@ pub fn dependencies(
     return names.items;
 }
 
+/// The tasks of `names` that are there, all that they need, and so on.
+pub fn withDependencies(
+    io: std.Io,
+    arena: Allocator,
+    config: *const types.Config,
+    names: []const []const u8,
+) error{OutOfMemory}![]const *const types.Task {
+    var tasks: std.array_hash_map.String(*const types.Task) = .empty;
+    var next = names;
+    var index: usize = 0;
+    // Each task is there once, so this ends.
+    while (true) : (index += 1) {
+        for (next) |name| {
+            const task = config.tasks.getPtr(name) orelse continue;
+            try tasks.put(arena, name, task);
+        }
+        if (index == tasks.count()) return tasks.values();
+        next = try dependencies(io, arena, config, tasks.values()[index]);
+    }
+}
+
 /// The tasks called `names` and all that they need, each with an edge to those that have to be done
 /// before it. With `is_alone`, no task but `names`.
 pub fn graphOf(

@@ -8,7 +8,6 @@ const task_graph = @import("../graph/task_graph.zig");
 const topo_sort = @import("../graph/topo_sort.zig");
 const process = @import("process.zig");
 const expr = @import("../config/expr.zig");
-const cache_store = @import("../cache/store.zig");
 const hooks = @import("hooks.zig");
 const types = @import("../config/types.zig");
 const task_output = @import("task_output.zig");
@@ -17,7 +16,7 @@ const retry_strategy = @import("retry_strategy.zig");
 const filter_mod = @import("../output/filter.zig");
 const uptodate = @import("uptodate.zig");
 const env_loader = @import("../config/env_loader.zig");
-const cache_storage = @import("cache_store.zig");
+const cache = @import("cache.zig");
 const notification = @import("notification.zig");
 
 pub const SchedulerError = error{
@@ -522,10 +521,10 @@ const WorkerCtx = struct {
     task_semaphore: ?*std.Io.Semaphore,
     /// Set to true if any task fails; checked before launching new tasks.
     failed: *std.atomic.Value(bool),
-    /// If true, check/update the cache for this task.
+    /// Whether the result of the task is kept, and taken from there if nothing has changed.
     cache: bool,
-    /// Pre-computed cache key (owned by worker, freed in defer).
-    cache_key: ?[]u8,
+    /// For the tasks before this one.
+    config: *const loader.Config,
     /// Whether to use color in what a task prints.
     use_color: bool,
     /// Conditional output expression (v1.18.0) — if specified and evaluates to false, suppress task output.
@@ -814,9 +813,9 @@ fn pathIn(arena: std.mem.Allocator, folder: ?[]const u8, path: []const u8) ![]co
     return std.fs.path.join(arena, &.{ root, path });
 }
 
-/// The folder that a task runs in.
-fn folderOf(arena: std.mem.Allocator, ctx: *const WorkerCtx) ![]const u8 {
-    const given = ctx.cwd orelse return ctx.project_root orelse ".";
+/// The folder that a task with `path` as its `cwd` runs in.
+fn folderOf(arena: std.mem.Allocator, ctx: *const WorkerCtx, path: ?[]const u8) ![]const u8 {
+    const given = path orelse return ctx.project_root orelse ".";
     const cwd = try interpolateParams(
         arena,
         given,
@@ -838,7 +837,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         if (ctx.task_semaphore) |ts| ts.post(io);
         ctx.semaphore.post(io);
         ctx.allocator.free(ctx.task_name);
-        if (ctx.cache_key) |k| ctx.allocator.free(k);
         ctx.allocator.free(ctx.task_deps);
     }
 
@@ -1031,11 +1029,12 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     const merged_env = joinEnv(task_allocator, env_with_files orelse ctx.env, effective_extra_env);
     defer if (merged_env) |env| freeEnv(task_allocator, env);
 
-    const cwd = folderOf(arena.allocator(), &ctx) catch return;
+    const cwd = folderOf(arena.allocator(), &ctx, ctx.cwd) catch return;
 
     // Check if task is up-to-date (v1.74.0) — skip if generates are newer than sources
-    // AND no dependencies were executed (dependency propagation)
-    if (!ctx.force_run and ctx.generates.len > 0) {
+    // AND no dependencies were executed (dependency propagation). The cache looks at the contents.
+    const has_cache = ctx.cache and ctx.sources.len > 0;
+    if (!ctx.force_run and !has_cache and ctx.generates.len > 0) {
         // First check if any dependencies actually executed (not skipped)
         // If a dependency ran, we must run too (dependency propagation)
         var any_dep_executed = false;
@@ -1058,66 +1057,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 cwd,
             ) catch false; // On error, assume not up-to-date and run the task
 
-            if (is_up_to_date) {
-                // Task is up-to-date: record a skipped success result
-                const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-                ctx.results_mutex.lockUncancelable(io);
-                defer ctx.results_mutex.unlock(io);
-                ctx.results.append(task_allocator, .{
-                    .task_name = owned_name,
-                    .success = true,
-                    .exit_code = 0,
-                    .duration_ms = 0,
-                    .skipped = true,
-                }) catch task_allocator.free(owned_name);
-
-                return;
-            }
-        }
-    }
-
-    // Check cache hit — skip execution if already succeeded with same cmd+env
-    if (ctx.cache) {
-        if (ctx.cache_key) |key| {
-            // Try to retrieve cached entry
-            var store = cache_storage.CacheStore.init(task_allocator);
-            defer store.deinit();
-            var cached_entry = store.retrieve(io, key) catch null;
-
-            // If cache hit, restore outputs and skip execution
-            if (cached_entry) |*entry| {
-                defer entry.deinit(task_allocator);
-
-                // Write cached stdout if not empty
-                if (entry.stdout.len > 0) {
-                    const stdout_f = std.Io.File.stdout();
-                    if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(
-                        io,
-                        "\r\x1b[K",
-                    ) catch {};
-                    stdout_f.writeStreamingAll(io, entry.stdout) catch {};
-                }
-
-                // Write cached stderr if not empty
-                if (entry.stderr.len > 0) {
-                    std.Io.File.stderr().writeStreamingAll(io, entry.stderr) catch {};
-                }
-
-                // Record success with cached metadata
-                const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-                ctx.results_mutex.lockUncancelable(io);
-                defer ctx.results_mutex.unlock(io);
-                ctx.results.append(task_allocator, .{
-                    .task_name = owned_name,
-                    .success = true,
-                    .exit_code = entry.manifest.exit_code,
-                    .duration_ms = entry.manifest.duration_ms,
-                    .skipped = true, // Mark as skipped (cache hit)
-                }) catch task_allocator.free(owned_name);
-                return;
-            }
-
-            // Cache miss — continue with execution
+            if (is_up_to_date) return recordSkipped(io, &ctx, 0);
         }
     }
 
@@ -1189,6 +1129,18 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         };
     }
     defer if (output) |*one| one.deinit();
+    const slot = if (ctx.cache)
+        slotOf(io, arena.allocator(), &ctx, effective_cmd, effective_env orelse &.{}, cwd)
+    else
+        null;
+    if (!ctx.force_run) if (slot) |*one| {
+        const hit = one.restore(&output.?) catch return;
+        if (hit) |result| {
+            if (ctx.share_output) shareOutput(io, &ctx, &output.?) catch {};
+            if (result.has_changed_files) recordExecuted(io, &ctx);
+            return recordSkipped(io, &ctx, result.duration_ms);
+        }
+    };
     const process_config: process.ProcessConfig = .{
         .cmd = effective_cmd,
         .cwd = cwd,
@@ -1325,6 +1277,14 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
             one.showKept() catch {};
         }
         if (ctx.share_output and proc_result.success) shareOutput(io, &ctx, one) catch {};
+        // The tasks after it would get `***` from the cache.
+        const is_whole = !(ctx.share_output and one.has_hidden);
+        if (proc_result.success and is_whole) if (slot) |*place| {
+            place.save(one, proc_result.duration_ms) catch |err| {
+                const text = "⚠ [{s}]: the result can't be kept in " ++ cache.FOLDER ++ ": {t}\n";
+                std.debug.print(text, .{ ctx.task_name, err });
+            };
+        };
     }
 
     // Allocate an owned copy of the name for TaskResult
@@ -1359,38 +1319,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     // Only propagate failure to global flag if allow_failure is not set
     if (!proc_result.success and !ctx.allow_failure) {
         ctx.failed.store(true, .release);
-    }
-
-    // Record cache entry on success
-    if (proc_result.success and ctx.cache) {
-        if (ctx.cache_key) |key| {
-            // Write to global cache (hit marker)
-            var store = cache_store.CacheStore.init(io, task_allocator) catch null;
-            if (store) |*s| {
-                defer s.deinit();
-                s.recordHit(io, key) catch {};
-            }
-            // Write to local project cache (.zr/cache/<key>/manifest.json)
-            var local_store = cache_storage.CacheStore.init(task_allocator);
-            defer local_store.deinit();
-            var cached_stdout: []const u8 = &[_]u8{};
-            var cached_stdout_needs_free = false;
-            var cached_stderr: []const u8 = &[_]u8{};
-            var cached_stderr_needs_free = false;
-            defer if (cached_stdout_needs_free) task_allocator.free(cached_stdout);
-            defer if (cached_stderr_needs_free) task_allocator.free(cached_stderr);
-            if (output) |*one| {
-                if (one.text(.out, .hidden)) |buf| {
-                    cached_stdout = buf;
-                    cached_stdout_needs_free = true;
-                } else |_| {}
-                if (one.text(.err, .hidden)) |buf| {
-                    cached_stderr = buf;
-                    cached_stderr_needs_free = true;
-                } else |_| {}
-            }
-            local_store.store(io, key, ctx.task_name, proc_result.exit_code, proc_result.duration_ms, cached_stdout, cached_stderr) catch {};
-        }
     }
 }
 
@@ -1517,7 +1445,7 @@ fn shouldRetry(
     output: *?TaskOutput,
 ) bool {
     const one = if (output.*) |*one| one else return strategy.shouldRetry(exit_code, "");
-    const text = one.text(null, .visible) catch return false;
+    const text = one.text(null) catch return false;
     defer one.gpa.free(text);
     return strategy.shouldRetry(exit_code, text);
 }
@@ -1526,7 +1454,7 @@ fn shouldRetry(
 fn shareOutput(io: std.Io, ctx: *const WorkerCtx, output: *TaskOutput) error{OutOfMemory}!void {
     const outputs = ctx.task_outputs orelse return;
     const gpa = ctx.allocator;
-    const all = try output.text(.out, .visible);
+    const all = try output.text(.out);
     defer gpa.free(all);
     const text = try gpa.dupe(u8, std.mem.trimEnd(u8, all, " \t\r\n"));
     errdefer gpa.free(text);
@@ -1540,6 +1468,87 @@ fn shareOutput(io: std.Io, ctx: *const WorkerCtx, output: *TaskOutput) error{Out
         gpa.free(old.value);
     }
     outputs.putAssumeCapacity(name, text);
+}
+
+/// Where the result of the task is kept. Says why if that can't be told.
+fn slotOf(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    ctx: *const WorkerCtx,
+    cmd: []const u8,
+    env: []const [2][]const u8,
+    folder: []const u8,
+) ?cache.Slot {
+    const slot = findSlot(io, arena, ctx, cmd, env, folder) catch |err| {
+        std.debug.print("⚠ [{s}]: a source can't be read: {t}\n", .{ ctx.task_name, err });
+        return null;
+    };
+    if (slot == null) {
+        const text = "⚠ [{s}]: `cache` has no effect, because `sources` names no file\n";
+        std.debug.print(text, .{ctx.task_name});
+    }
+    return slot;
+}
+
+fn findSlot(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    ctx: *const WorkerCtx,
+    cmd: []const u8,
+    env: []const [2][]const u8,
+    folder: []const u8,
+) !?cache.Slot {
+    var variables: std.ArrayList([2][]const u8) = .empty;
+    try variables.appendSlice(arena, env);
+    // The settings say that the task needs these of the shell.
+    for ([_][]const []const u8{ ctx.required_env, ctx.secrets, ctx.redact_names }) |names| {
+        for (names) |name| {
+            const value = environ.getOwned(arena, name) catch |err| switch (err) {
+                error.OutOfMemory => |e| return e,
+                else => continue,
+            };
+            try variables.append(arena, .{ name, value });
+        }
+    }
+    const tasks = try task_graph.withDependencies(io, arena, ctx.config, ctx.task_deps);
+    const before = try arena.alloc(cache.Files, tasks.len);
+    for (before, tasks) |*files, task| files.* = .{
+        .folder = try folderOf(arena, ctx, task.cwd),
+        .patterns = task.generates,
+    };
+    return cache.Slot.init(io, arena, .{
+        .project = ctx.project_root orelse ".",
+        .task = ctx.task_name,
+        .folder = folder,
+        .cmd = cmd,
+        .env = variables.items,
+        .sources = ctx.sources,
+        .generates = ctx.generates,
+        .before = before,
+    });
+}
+
+/// Records that the task has changed something, so that the tasks after it run too.
+fn recordExecuted(io: std.Io, ctx: *const WorkerCtx) void {
+    // The list lives longer than the name of this worker.
+    const name = ctx.allocator.dupe(u8, ctx.task_name) catch return;
+    ctx.results_mutex.lockUncancelable(io);
+    defer ctx.results_mutex.unlock(io);
+    ctx.executed_tasks.put(name, {}) catch ctx.allocator.free(name);
+}
+
+/// Records that there was nothing to do.
+fn recordSkipped(io: std.Io, ctx: *const WorkerCtx, duration_ms: u64) void {
+    const name = ctx.allocator.dupe(u8, ctx.task_name) catch return;
+    ctx.results_mutex.lockUncancelable(io);
+    defer ctx.results_mutex.unlock(io);
+    ctx.results.append(ctx.allocator, .{
+        .task_name = name,
+        .success = true,
+        .exit_code = 0,
+        .duration_ms = duration_ms,
+        .skipped = true,
+    }) catch ctx.allocator.free(name);
 }
 
 /// Records that the task did not run because something is wrong.
@@ -1809,19 +1818,7 @@ pub fn run(
             // Dupe task_name so the worker owns it (freed in workerFn defer)
             const owned_task_name = try allocator.dupe(u8, task_name);
 
-            // Compute cache key for all tasks (Phase 2 - Cache Key Generation stores all executions)
             const task_env_slice: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
-            const cache_key: ?[]u8 = if (task.sources.len > 0)
-                cache_store.CacheStore.computeKeyWithSources(
-                    io,
-                    allocator,
-                    task.cmd,
-                    task_env_slice,
-                    task.sources,
-                    sched_config.project_root orelse ".",
-                ) catch null
-            else
-                cache_store.CacheStore.computeKey(allocator, task.cmd, task_env_slice) catch null;
 
             // Initialize circuit breaker for this task if configured (v1.30.0)
             var circuit_breaker_ptr: ?*CircuitBreakerState = null;
@@ -1867,8 +1864,8 @@ pub fn run(
                 .semaphore = concurrency_sem,
                 .task_semaphore = task_sem_ptr,
                 .failed = &failed,
-                .cache = task.cache,
-                .cache_key = cache_key,
+                .cache = task.cache and config.cache.enabled,
+                .config = config,
                 .use_color = sched_config.use_color,
                 .output_if = task.output_if,
                 .task_hooks = task.hooks,
@@ -1904,7 +1901,6 @@ pub fn run(
                 if (task_sem_ptr) |ts| ts.post(io);
                 concurrency_sem.post(io);
                 allocator.free(owned_task_name);
-                if (cache_key) |k| allocator.free(k);
                 allocator.free(owned_task_deps);
                 failed.store(true, .release);
                 break;

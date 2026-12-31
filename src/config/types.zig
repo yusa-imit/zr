@@ -83,14 +83,8 @@ pub const GroupConfig = struct {
 
 /// Cache configuration from [cache] section.
 pub const CacheConfig = struct {
-    /// Enable caching (default: false).
-    enabled: bool = false,
-    /// Local cache directory (default: "$HOME/.zr/cache", owned).
-    local_dir: ?[]const u8 = null,
-
-    pub fn deinit(self: *CacheConfig, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    /// Whether tasks with `cache = true` use the cache.
+    enabled: bool = true,
 };
 
 /// Repository configuration from [repos.NAME] section (PRD §5.9 Phase 7).
@@ -240,7 +234,6 @@ pub const Config = struct {
         }
         owned.free(gpa, self.vars);
         if (self.workspace) |*workspace| workspace.deinit(gpa);
-        self.cache.deinit(gpa);
         self.settings.deinit(gpa);
         owned.free(gpa, self.imports);
     }

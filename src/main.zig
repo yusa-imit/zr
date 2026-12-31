@@ -21,7 +21,7 @@ const filter_mod = @import("output/filter.zig");
 const history = @import("history/store.zig");
 const watcher = @import("watch/watcher.zig");
 const debounce = @import("watch/debounce.zig");
-const cache_store = @import("cache/store.zig");
+const cache = @import("exec/cache.zig");
 const types = @import("config/types.zig");
 const toml_highlight = @import("config/toml_highlight.zig");
 const error_display = @import("config/error_display.zig");
@@ -36,6 +36,7 @@ const help_cmd = @import("cli/help.zig");
 const task_selector = @import("cli/task_selector.zig");
 const validate_cmd = @import("cli/validate.zig");
 const graph_cmd = @import("cli/graph.zig");
+const cache_cmd = @import("cli/cache.zig");
 const repo_cmd = @import("cli/repo.zig");
 const which_cmd = @import("cli/which.zig");
 const cd_cmd = @import("cli/cd.zig");
@@ -104,7 +105,7 @@ comptime {
     _ = history;
     _ = watcher;
     _ = debounce;
-    _ = cache_store;
+    _ = cache;
     _ = types;
     _ = toml_highlight;
     _ = error_display;
@@ -116,6 +117,7 @@ comptime {
     _ = list_cmd;
     _ = validate_cmd;
     _ = graph_cmd;
+    _ = cache_cmd;
     _ = repo_cmd;
     _ = platform;
     _ = semver;
@@ -1999,7 +2001,7 @@ fn run(
             return 1;
         }
     } else if (std.mem.eql(u8, cmd, "cache")) {
-        return list_cmd.cmdCache(io, allocator, effective_args, config_path, effective_w, ew, effective_color);
+        return cache_cmd.cmdCache(io, allocator, effective_args[2..], config_path, json_output, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "graph")) {
         const graph_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return graph_cmd.graphCommand(io, allocator, graph_args, effective_w, ew, effective_color);

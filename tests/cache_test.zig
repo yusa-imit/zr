@@ -1,1367 +1,370 @@
+//! `cache = true`: a task that ran with the same command, variables and sources before does not run
+//! again. What it printed and made then is there as if it had.
+
 const std = @import("std");
 const io = std.testing.io;
-const builtin = @import("builtin");
+const gpa = std.testing.allocator;
 const helpers = @import("helpers.zig");
-const runZr = helpers.runZr;
-const writeTmpConfig = helpers.writeTmpConfig;
 
-test "26: cache status shows cache info" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
+/// Each run of a task here writes a line into `runs.txt`.
+const Project = struct {
+    tmp: std.testing.TmpDir,
 
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "cache", "status" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "99: cache clear command with invalid subcommand fails" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\local_dir = ".zr/cache"
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, cache_toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "cache", "invalid-subcommand" }, tmp_path);
-    defer result.deinit();
-    // Should fail with invalid subcommand
-    try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "unknown") != null or std.mem.indexOf(u8, result.stderr, "invalid") != null);
-}
-
-test "111: cache status command shows cache statistics" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{"cache", "status"}, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Cache status should display without errors
-}
-
-test "153: cache clear command clears task results cache" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\local_dir = ".zr/cache"
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, cache_toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Clear cache (should succeed even if no cache exists)
-    var result = try runZr(allocator, &.{ "cache", "clear" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Either "Cleared N cached task result(s)" or "No cached entries found." is valid
-    const has_cleared = std.mem.indexOf(u8, result.stdout, "Cleared") != null;
-    const has_no_entries = std.mem.indexOf(u8, result.stdout, "No cached") != null;
-    try std.testing.expect(has_cleared or has_no_entries);
-}
-
-test "211: cache status command executes successfully" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create config with cache-enabled task
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.build]
-        \\cmd = "echo cached build"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // Check cache status command works
-    var result = try runZr(allocator, &.{ "cache", "status" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "243: cache with custom hash keys includes environment variables" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.build]
-        \\cmd = "echo test"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // First run creates cache
-    var result1 = try runZr(allocator, &.{ "run", "build" }, tmp_path);
-    defer result1.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result1.exit_code);
-
-    // Second run should use cache
-    var result2 = try runZr(allocator, &.{ "run", "build" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
-}
-
-test "257: cache with dependencies updates when dep output changes" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[tasks.build]
-        \\cmd = "echo build-v1 > output.txt"
-        \\cache = true
-        \\
-        \\[tasks.test]
-        \\cmd = "cat output.txt"
-        \\deps = ["build"]
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // First run
-    var result1 = try runZr(allocator, &.{ "run", "test" }, tmp_path);
-    defer result1.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result1.exit_code);
-
-    // Modify build task
-    const cache_toml_v2 =
-        \\[tasks.build]
-        \\cmd = "echo build-v2 > output.txt"
-        \\cache = true
-        \\
-        \\[tasks.test]
-        \\cmd = "cat output.txt"
-        \\deps = ["build"]
-        \\cache = true
-        \\
-    ;
-    const zr_toml_v2 = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml_v2.close(io);
-    try zr_toml_v2.writeStreamingAll(io, cache_toml_v2);
-
-    // Second run should detect change
-    var result2 = try runZr(allocator, &.{ "run", "test" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
-}
-
-test "267: cache with read-only directory handles error gracefully" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[tasks.cached]
-        \\cmd = "echo cached"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // Create .zr directory with restrictive permissions
-    try tmp.dir.createDir(io, ".zr", .default_dir);
-    try tmp.dir.createDir(io, ".zr/cache", .default_dir);
-
-    // Make cache directory read-only (may not work on all systems)
-    const cache_path = try std.fs.path.join(allocator, &.{ tmp_path, ".zr", "cache" });
-    defer allocator.free(cache_path);
-
-    if (builtin.os.tag != .windows) {
-        var cache_dir = try std.Io.Dir.openDirAbsolute(io, cache_path, .{});
-        defer cache_dir.close(io);
-        // This may or may not work, but we test graceful handling
+    fn init(settings: []const u8) !Project {
+        var self: Project = .{ .tmp = std.testing.tmpDir(.{}) };
+        try self.write("zr.toml", settings);
+        try self.write("in.txt", "one");
+        return self;
     }
 
-    var result = try runZr(allocator, &.{ "run", "cached" }, tmp_path);
-    defer result.deinit();
-    // Should either succeed without cache or report error gracefully
-    try std.testing.expect(result.exit_code <= 1);
+    fn deinit(self: *Project) void {
+        self.tmp.cleanup();
+    }
+
+    fn write(self: *Project, path: []const u8, text: []const u8) !void {
+        if (std.fs.path.dirname(path)) |folder| try self.tmp.dir.createDirPath(io, folder);
+        try self.tmp.dir.writeFile(io, .{ .sub_path = path, .data = text });
+    }
+
+    fn zr(self: *Project, args: []const []const u8) !helpers.ZrResult {
+        const path = try self.tmp.dir.realPathFileAlloc(io, ".", gpa);
+        defer gpa.free(path);
+        return helpers.runZr(gpa, args, path);
+    }
+
+    /// Runs zr and fails unless `stdout` is what it prints there.
+    fn expect(self: *Project, args: []const []const u8, stdout: []const u8) !void {
+        var result = try self.zr(args);
+        defer result.deinit();
+        errdefer std.debug.print("{s}|{s}\n", .{ result.stdout, result.stderr });
+        try std.testing.expectEqual(0, result.exit_code);
+        try std.testing.expect(std.mem.startsWith(u8, result.stdout, stdout));
+    }
+
+    fn expectFile(self: *Project, path: []const u8, text: []const u8) !void {
+        const found = try self.tmp.dir.readFileAlloc(io, path, gpa, .limited(1 << 16));
+        defer gpa.free(found);
+        try std.testing.expectEqualStrings(text, found);
+    }
+
+    fn expectRuns(self: *Project, count: usize) !void {
+        const path = "runs.txt";
+        const found = self.tmp.dir.readFileAlloc(io, path, gpa, .limited(1 << 16)) catch "";
+        defer gpa.free(found);
+        try std.testing.expectEqual(count, std.mem.count(u8, found, "\n"));
+    }
+
+    fn has(self: *Project, path: []const u8) bool {
+        return if (self.tmp.dir.access(io, path, .{})) true else |_| false;
+    }
+};
+
+const COPY =
+    \\[tasks.t]
+    \\cmd = "echo >> runs.txt; echo made $(cat in.txt); cp in.txt out.txt; chmod +x out.txt"
+    \\cache = true
+    \\sources = ["in.txt"]
+    \\generates = ["out.txt"]
+    \\
+;
+
+test "cache: the result fits the contents of the sources" {
+    var project: Project = try .init(COPY);
+    defer project.deinit();
+    try project.expect(&.{ "run", "t" }, "made one\n");
+    try project.expect(&.{ "run", "t" }, "made one\n");
+    try project.expectRuns(1);
+    try project.write("in.txt", "two");
+    try project.expect(&.{ "run", "t" }, "made two\n");
+    try project.expectFile("out.txt", "two");
+    try project.expectRuns(2);
+
+    // The older result comes back, with its file.
+    try project.write("in.txt", "one");
+    try project.expect(&.{ "run", "t" }, "made one\n");
+    try project.expectFile("out.txt", "one");
+    try project.tmp.dir.deleteFile(io, "out.txt");
+    try project.expect(&.{ "run", "t" }, "made one\n");
+    try project.expectFile("out.txt", "one");
+    try project.write("out.txt", "changed by hand");
+    try project.expect(&.{ "run", "t" }, "made one\n");
+    try project.expectFile("out.txt", "one");
+    try project.expectRuns(2);
+    if (@import("builtin").os.tag == .windows) return;
+    const stat = try project.tmp.dir.statFile(io, "out.txt", .{});
+    try std.testing.expect(stat.permissions.toMode() & 0o100 != 0);
 }
 
-test "284: cache with sequential runs stores and retrieves results" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.cached]
-        \\cmd = "echo cached-output"
+test "cache: the result fits the command and its variables" {
+    var project: Project = try .init(
+        \\[tasks.t]
+        \\cmd = "echo >> runs.txt; echo hello {{who}} $FROM_FILE $FROM_SHELL"
+        \\params = [{ name = "who", default = "you" }]
         \\cache = true
+        \\sources = ["in.txt"]
+        \\required_env = ["PATH"]
         \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // First run - execute and populate cache
-    var result1 = try runZr(allocator, &.{ "run", "cached" }, tmp_path);
-    defer result1.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result1.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result1.stdout, "cached-output") != null);
-
-    // Second run - cache hit: zr restores cached stdout without re-executing the command
-    var result2 = try runZr(allocator, &.{ "run", "cached" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result2.stdout, "cached-output") != null);
+    );
+    defer project.deinit();
+    try project.expect(&.{ "run", "t", "who=ann" }, "hello ann\n");
+    try project.expect(&.{ "run", "t", "who=bob" }, "hello bob\n");
+    try project.expect(&.{ "run", "t", "who=ann" }, "hello ann\n");
+    try project.expectRuns(2);
+    try project.write(".env", "FROM_FILE=file\n");
+    try project.expect(&.{ "run", "t", "who=ann" }, "hello ann file\n");
+    try project.expect(&.{ "run", "t", "who=ann", "--env", "FROM_SHELL=x" }, "hello ann file x\n");
+    try project.expectRuns(4);
 }
 
-test "308: cache with corrupted cache file recovers gracefully" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+test "cache: without sources, the task runs and zr says why" {
+    for ([_][]const u8{ "", "sources = [\"absent/*.txt\"]\n" }) |sources| {
+        const task = "[tasks.t]\ncmd = \"echo >> runs.txt; echo hi\"\ncache = true\n";
+        const settings = try std.mem.concat(gpa, u8, &.{ task, sources });
+        defer gpa.free(settings);
+        var project: Project = try .init(settings);
+        defer project.deinit();
+        for (0..2) |_| {
+            var result = try project.zr(&.{ "run", "t" });
+            defer result.deinit();
+            try std.testing.expectEqual(0, result.exit_code);
+            try std.testing.expect(std.mem.find(u8, result.stderr, "sources") != null);
+        }
+        try project.expectRuns(2);
+        try std.testing.expect(!project.has(".zr/cache"));
+    }
+}
 
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.cacheable]
-        \\cmd = "echo cached"
+test "cache: what the tasks before it make counts too" {
+    var project: Project = try .init(
+        \\[tasks.gen]
+        \\cmd = "cp seed.txt gen.txt"
+        \\generates = ["gen.txt"]
+        \\[tasks.all-gen]
+        \\deps = ["gen"]
+        \\[tasks.t]
+        \\cmd = "echo >> runs.txt; cat gen.txt"
+        \\deps = ["all-gen"]
         \\cache = true
+        \\sources = ["in.txt"]
         \\
-    ;
+    );
+    defer project.deinit();
+    try project.write("seed.txt", "a\n");
+    try project.expect(&.{ "run", "t", "--force" }, "a\n");
+    try project.expect(&.{ "run", "t" }, "a\n");
+    try project.expectRuns(1);
+    try project.write("seed.txt", "b\n");
+    try project.tmp.dir.deleteFile(io, "gen.txt");
+    try project.expect(&.{ "run", "t" }, "b\n");
+    try project.expectRuns(2);
+}
 
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // Run once to create cache
-    var run1 = try runZr(allocator, &.{ "run", "cacheable" }, tmp_path);
-    defer run1.deinit();
-
-    // Corrupt cache directory (if it exists)
-    tmp.dir.createDir(io, ".zr", .default_dir) catch {};
-    tmp.dir.createDir(io, ".zr/cache", .default_dir) catch {};
-    const corrupt_file = tmp.dir.createFile(io, ".zr/cache/corrupt.dat", .{}) catch |err| {
-        if (err == error.FileNotFound) return; // Skip if cache doesn't exist
-        return err;
+test "cache: results that are not kept" {
+    // Fails, does not make what it names, changes a source, and has too much to say.
+    const commands = [_][]const u8{
+        "echo >> runs.txt; touch out.txt; exit 1",
+        "echo >> runs.txt",
+        "echo >> runs.txt; touch out.txt; echo >> in.txt",
+        "echo >> runs.txt; touch out.txt; yes 0123456789abcdef | head -n 700000",
     };
-    defer corrupt_file.close(io);
-    try corrupt_file.writeStreamingAll(io, "corrupted binary data \\x00\\xff\\xfe");
-
-    // Should recover from corruption: cache miss triggers re-execution of the task
-    var run2 = try runZr(allocator, &.{ "run", "cacheable" }, tmp_path);
-    defer run2.deinit();
-    try std.testing.expectEqual(@as(u8, 0), run2.exit_code);
-    // Task output reproduced — confirms command was re-executed (not served from corrupt cache)
-    try std.testing.expect(std.mem.indexOf(u8, run2.stdout, "cached") != null);
+    for (commands) |command| {
+        const more = "cache = true\nsources = [\"in.txt\"]\ngenerates = [\"out.txt\"]\n";
+        const parts = [_][]const u8{ "[tasks.t]\ncmd = '", command, "'\n", more };
+        const settings = try std.mem.concat(gpa, u8, &parts);
+        defer gpa.free(settings);
+        var project: Project = try .init(settings);
+        defer project.deinit();
+        errdefer std.debug.print("{s}\n", .{command});
+        for (0..2) |_| {
+            var result = try project.zr(&.{ "run", "t" });
+            defer result.deinit();
+        }
+        try project.expectRuns(2);
+        var names = try project.tmp.dir.openDir(io, ".", .{ .iterate = true });
+        defer names.close(io);
+        var walker = try names.walk(gpa);
+        defer walker.deinit();
+        while (try walker.next(io)) |entry| {
+            try std.testing.expect(std.mem.find(u8, entry.path, "manifest") == null);
+        }
+    }
 }
 
-test "334: cache clear followed by cache status shows empty" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.cacheable]
-        \\cmd = "echo cached"
+test "cache: what the task printed comes back as it was shown" {
+    var project: Project = try .init(
+        \\[tasks.a]
+        \\cmd = "echo >> runs.txt; echo out; echo err >&2; echo key=$KEY"
+        \\env = { KEY = "hidden-value" }
+        \\secrets = ["KEY"]
         \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // Run task to populate cache
-    var run_result = try runZr(allocator, &.{ "run", "cacheable" }, tmp_path);
-    defer run_result.deinit();
-    try std.testing.expect(run_result.exit_code == 0);
-
-    // Clear cache
-    var clear_result = try runZr(allocator, &.{"cache", "clear"}, tmp_path);
-    defer clear_result.deinit();
-    try std.testing.expect(clear_result.exit_code == 0);
-
-    // Check status - should show empty or 0 entries
-    var status_result = try runZr(allocator, &.{"cache", "status"}, tmp_path);
-    defer status_result.deinit();
-    try std.testing.expect(status_result.exit_code == 0);
-    const output = if (status_result.stdout.len > 0) status_result.stdout else status_result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "0") != null or
-        std.mem.indexOf(u8, output, "empty") != null or
-        std.mem.indexOf(u8, output, "no") != null);
-}
-
-test "349: cache clear with --dry-run previews what would be deleted" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cached_task_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cached_task_toml);
-
-    // Run to potentially create cache
-    var run_result = try runZr(allocator, &.{ "run", "build" }, tmp_path);
-    defer run_result.deinit();
-
-    // Dry run clear
-    var result = try runZr(allocator, &.{ "cache", "clear", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should indicate what would be cleared or say cache is clear
-    try std.testing.expect(output.len > 0);
-}
-
-test "392: cache clear followed by cache status shows empty cache" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io,
-        \\[tasks.build]
-        \\cmd = "echo build"
+        \\sources = ["in.txt"]
+        \\[tasks.b]
+        \\cmd = "echo >> runs.txt; echo shared"
+        \\share_output = true
+        \\silent = true
         \\cache = true
+        \\sources = ["in.txt"]
+        \\[tasks.c]
+        \\cmd = "echo got $ZR_OUTPUT_B"
+        \\deps = ["b"]
         \\
     );
-
-    // Run task to populate cache
-    var run_result = try runZr(allocator, &.{ "run", "build" }, tmp_path);
-    defer run_result.deinit();
-
-    // Clear cache
-    var clear_result = try runZr(allocator, &.{ "cache", "clear" }, tmp_path);
-    defer clear_result.deinit();
-
-    // Check status
-    var status_result = try runZr(allocator, &.{ "cache", "status" }, tmp_path);
-    defer status_result.deinit();
-    const output = if (status_result.stdout.len > 0) status_result.stdout else status_result.stderr;
-    try std.testing.expect(output.len > 0);
+    defer project.deinit();
+    for (0..2) |_| {
+        var result = try project.zr(&.{ "run", "a" });
+        defer result.deinit();
+        try std.testing.expect(std.mem.startsWith(u8, result.stdout, "out\nkey=***\n"));
+        try std.testing.expect(std.mem.startsWith(u8, result.stderr, "err\n"));
+        try project.expect(&.{ "run", "c" }, "got shared\n");
+    }
+    try project.expectRuns(2);
+    try project.expect(&.{ "run", "a", "--grep=key" }, "key=***\n");
+    var tree = try project.tmp.dir.openDir(io, ".zr", .{ .iterate = true });
+    defer tree.close(io);
+    var walker = try tree.walk(gpa);
+    defer walker.deinit();
+    while (try walker.next(io)) |entry| {
+        if (entry.kind != .file) continue;
+        const text = try tree.readFileAlloc(io, entry.path, gpa, .limited(1 << 16));
+        defer gpa.free(text);
+        try std.testing.expect(std.mem.find(u8, text, "hidden-value") == null);
+    }
 }
 
-test "402: cache status after sequential runs shows cache hits" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+test "cache: --force runs, and `enabled = false` turns it off" {
+    var project: Project = try .init(COPY);
+    defer project.deinit();
+    try project.expect(&.{ "run", "t" }, "made one\n");
+    try project.expect(&.{ "run", "t", "--force" }, "made one\n");
+    try project.expectRuns(2);
+    try project.write("zr.toml", "[cache]\nenabled = false\n" ++ COPY);
+    try project.write("in.txt", "two");
+    try project.expect(&.{ "run", "t" }, "made two\n");
+    try project.write("zr.toml", COPY);
+    try project.write("out.txt", "changed by hand");
+    try project.expect(&.{ "run", "t" }, "made two\n");
+    try project.expectRuns(4);
+}
 
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
+test "cache: an entry that zr can't read is as good as none" {
+    var project: Project = try .init(COPY);
+    defer project.deinit();
+    try project.expect(&.{ "run", "t" }, "made one\n");
+    var folder = try project.tmp.dir.openDir(io, ".zr/cache/t", .{ .iterate = true });
+    defer folder.close(io);
+    var entries = folder.iterate();
+    const name = try gpa.dupe(u8, (try entries.next(io)).?.name);
+    defer gpa.free(name);
+    const manifest = try std.fs.path.join(gpa, &.{ name, "manifest.json" });
+    defer gpa.free(manifest);
+    try folder.writeFile(io, .{ .sub_path = manifest, .data = "{\"files\":[" });
+    try project.expect(&.{ "run", "t" }, "made one\n");
+    try project.expect(&.{ "run", "t" }, "made one\n");
+    try project.expectRuns(2);
+}
 
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io,
-        \\[tasks.cached-task]
-        \\cmd = "echo cached"
+test "cache: the last ten results of a task stay" {
+    var project: Project = try .init(COPY);
+    defer project.deinit();
+    for (0..12) |number| {
+        var buffer: [8]u8 = undefined;
+        try project.write("in.txt", try std.fmt.bufPrint(&buffer, "{d}", .{number}));
+        try project.expect(&.{ "run", "t" }, "made ");
+    }
+    try project.expectRuns(12);
+    try project.write("in.txt", "2");
+    try project.expect(&.{ "run", "t" }, "made 2\n");
+    try project.expectRuns(12);
+    try project.write("in.txt", "0");
+    try project.expect(&.{ "run", "t" }, "made 0\n");
+    try project.expectRuns(13);
+}
+
+test "cache: paths count from the folder of the task and its settings" {
+    var project: Project = try .init("[workspace]\nmembers = [\"app\", \"lib\"]\n");
+    defer project.deinit();
+    const task = "[tasks.\"a:b\"]\ncwd = \"sub\"\n" ++ COPY["[tasks.t]\n".len..];
+    for ([_][2][]const u8{
+        .{ "app/zr.toml", task }, .{ "app/sub/in.txt", "one" },
+        .{ "lib/zr.toml", task }, .{ "lib/sub/in.txt", "one" },
+    }) |file| try project.write(file[0], file[1]);
+    for (0..2) |_| try project.expect(&.{ "workspace", "run", "a:b" }, "");
+    try project.expectFile("app/sub/runs.txt", "\n");
+    try project.expectFile("lib/sub/out.txt", "one");
+    try std.testing.expect(project.has("app/.zr/cache") and !project.has(".zr/cache"));
+
+    try project.expect(&.{ "cache", "clear", "--member", "app" }, "");
+    try std.testing.expect(!project.has("app/.zr/cache") and project.has("lib/.zr/cache"));
+    try project.expect(&.{ "cache", "clear", "--workspace" }, "");
+    try std.testing.expect(!project.has("lib/.zr/cache"));
+}
+
+test "cache: status and clear" {
+    var project: Project = try .init(COPY ++
+        \\[tasks.other]
+        \\cmd = "echo other"
         \\cache = true
+        \\sources = ["in.txt"]
         \\
     );
+    defer project.deinit();
+    try project.expect(&.{ "cache", "status" }, "");
+    try project.expect(&.{ "run", "t" }, "made one\n");
+    try project.expect(&.{ "run", "other" }, "other\n");
+    var status = try project.zr(&.{ "cache", "status", "--format", "json" });
+    defer status.deinit();
+    const Status = struct { location: []const u8, entries: usize, size_bytes: u64 };
+    const parsed = try std.json.parseFromSlice(Status, gpa, status.stdout, .{});
+    defer parsed.deinit();
+    try std.testing.expectEqual(2, parsed.value.entries);
+    try std.testing.expect(parsed.value.size_bytes > 0);
 
-    // First run
-    var run1 = try runZr(allocator, &.{ "run", "cached-task" }, tmp_path);
-    defer run1.deinit();
+    var list = try project.zr(&.{ "list", "--show-cache" });
+    defer list.deinit();
+    try std.testing.expectEqual(2, std.mem.count(u8, list.stdout, "cached"));
 
-    // Second run (should hit cache)
-    var run2 = try runZr(allocator, &.{ "run", "cached-task" }, tmp_path);
-    defer run2.deinit();
-
-    // Check cache status
-    var result = try runZr(allocator, &.{ "cache", "status" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "414: cache clear with --dry-run flag shows what would be cleared" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cached_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cached_toml);
-
-    // Run task to create cache
-    var run_result = try runZr(allocator, &.{ "run", "build" }, tmp_path);
-    defer run_result.deinit();
-
-    // `cache clear` has no preview, so it must refuse the flag instead of clearing the cache.
-    var result = try runZr(allocator, &.{ "cache", "clear", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "has no preview") != null);
-}
-
-test "441: cache clear followed by cache status shows empty cache" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, cache_toml);
-    defer allocator.free(config);
-
-    // First run to populate cache
-    {
-        var result1 = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
-        defer result1.deinit();
-        try std.testing.expect(result1.exit_code == 0);
-    }
-
-    // Clear cache
-    {
-        var result2 = try runZr(allocator, &.{ "cache", "clear" }, tmp_path);
-        defer result2.deinit();
-        try std.testing.expect(result2.exit_code == 0);
-    }
-
-    // Check status
-    {
-        var result3 = try runZr(allocator, &.{ "cache", "status" }, tmp_path);
-        defer result3.deinit();
-        try std.testing.expect(result3.exit_code == 0);
-        const output = if (result3.stdout.len > 0) result3.stdout else result3.stderr;
-        try std.testing.expect(output.len > 0);
-    }
-}
-
-test "495: cache status with --format json after operations shows detailed stats" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.cached]
-        \\cmd = "echo cached"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // Run task to populate cache
-    var run_result = try runZr(allocator, &.{ "run", "cached" }, tmp_path);
-    run_result.deinit();
-
-    var result = try runZr(allocator, &.{ "cache", "status", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "518: cache status after clear shows zero entries" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, toml);
-
-    // Run to populate cache
-    {
-        var result = try runZr(allocator, &.{ "run", "build" }, tmp_path);
+    // What it does not know clears nothing.
+    for ([_][]const u8{ "typo", "--typo", "../cache" }) |word| {
+        var result = try project.zr(&.{ "cache", "clear", word });
         defer result.deinit();
+        try std.testing.expectEqual(1, result.exit_code);
+        try std.testing.expect(std.mem.find(u8, result.stderr, word) != null);
     }
+    try project.expect(&.{ "cache", "clear", "t" }, "");
+    try std.testing.expect(!project.has(".zr/cache/t") and project.has(".zr/cache/other"));
+    try project.expect(&.{ "clean", "--cache", "--dry-run" }, "");
+    try std.testing.expect(project.has(".zr/cache/other"));
+    try project.expect(&.{ "clean", "--cache" }, "");
+    try std.testing.expect(!project.has(".zr/cache"));
+    try project.expect(&.{ "cache", "clear" }, "");
 
-    // Clear cache
-    {
-        var result = try runZr(allocator, &.{ "cache", "clear" }, tmp_path);
+    try project.write("in.txt", "two");
+    var none = try project.zr(&.{ "list", "--show-cache" });
+    defer none.deinit();
+    try std.testing.expectEqual(0, std.mem.count(u8, none.stdout, "cached"));
+}
+
+test "cache: tasks side by side" {
+    var settings: std.Io.Writer.Allocating = .init(gpa);
+    defer settings.deinit();
+    for (0..8) |number| {
+        const task = "[tasks.t{d}]\ncmd = \"echo >> runs.txt; echo {d}\"\ncache = true\n" ++
+            "sources = [\"in.txt\"]\n";
+        try settings.writer.print(task, .{ number, number });
+    }
+    try settings.writer.writeAll("[tasks.all]\ndeps = [");
+    for (0..8) |number| try settings.writer.print("\"t{d}\",", .{number});
+    try settings.writer.writeAll("]\n");
+    var project: Project = try .init(settings.written());
+    defer project.deinit();
+    for (0..2) |_| {
+        var result = try project.zr(&.{ "run", "all" });
         defer result.deinit();
+        try std.testing.expectEqual(0, result.exit_code);
+        for ("01234567") |digit| {
+            const line = [_]u8{ digit, '\n' };
+            try std.testing.expect(std.mem.find(u8, result.stdout, &line) != null);
+        }
     }
-
-    // Check status shows zero
-    var result = try runZr(allocator, &.{ "cache", "status" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "574: cache clear with --selective flag removes only specified cache entries" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\cache = true
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Run tasks to populate cache
-    var run1 = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
-    run1.deinit();
-    var run2 = try runZr(allocator, &.{ "--config", config, "run", "test" }, tmp_path);
-    run2.deinit();
-
-    // --selective is not a recognized flag; cache clear ignores it and clears all entries
-    var result = try runZr(allocator, &.{ "--config", config, "cache", "clear", "--selective=build" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Output confirms entries were cleared
-    const has_cleared = std.mem.indexOf(u8, result.stdout, "Cleared") != null;
-    const has_no_entries = std.mem.indexOf(u8, result.stdout, "No cached") != null;
-    try std.testing.expect(has_cleared or has_no_entries);
-}
-
-test "578: cache with expired entries (old timestamps) triggers rebuild" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build-$(date +%s)"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // First run to create cache
-    var result1 = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
-    defer result1.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result1.exit_code);
-
-    // Wait a moment
-    try io.sleep(.fromNanoseconds(100_000_000), .awake); // 100ms
-
-    // Second run should use cache (same key)
-    var result2 = try runZr(allocator, &.{ "--config", config, "run", "build" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
-}
-
-test "640: cache with --format json outputs cache statistics" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "cache", "status", "--format", "json" }, tmp_path);
-    defer result.deinit();
-
-    // Should output JSON cache stats (may be unimplemented, just check no crash)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "660: cache with very rapid sequential runs maintains consistency" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.cacheable]
-        \\cmd = "echo cached"
-        \\cache = true
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Run multiple times rapidly
-    var i: u8 = 0;
-    while (i < 3) : (i += 1) {
-        var result = try runZr(allocator, &.{ "--config", config, "run", "cacheable" }, tmp_path);
-        defer result.deinit();
-        try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    }
-
-    // Verify cache status is consistent
-    var status_result = try runZr(allocator, &.{ "--config", config, "cache", "status" }, tmp_path);
-    defer status_result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), status_result.exit_code);
-}
-
-test "690: cache with concurrent writes from parallel tasks maintains integrity" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.task1]
-        \\cmd = "echo task1"
-        \\cache = true
-        \\
-        \\[tasks.task2]
-        \\cmd = "echo task2"
-        \\cache = true
-        \\
-        \\[tasks.task3]
-        \\cmd = "echo task3"
-        \\cache = true
-        \\
-        \\[tasks.parallel]
-        \\cmd = "echo parallel"
-        \\deps = ["task1", "task2", "task3"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "parallel", "--jobs", "3" }, tmp_path);
-    defer result.deinit();
-
-    // Should handle concurrent cache writes without corruption
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Run again - should hit cache for all tasks (atomic write prevents race condition)
-    var result2 = try runZr(allocator, &.{ "--config", config, "run", "parallel", "--jobs", "3" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
-}
-
-test "870: cache clear --workspace clears cache for all workspace members" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create root workspace config
-    const root_toml =
-        \\[workspace]
-        \\members = ["member1", "member2"]
-        \\
-        \\[tasks.root-task]
-        \\cmd = "echo root"
-        \\cache = true
-        \\
-    ;
-
-    const root_config = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer root_config.close(io);
-    try root_config.writeStreamingAll(io, root_toml);
-
-    // Create workspace members
-    try tmp.dir.createDir(io, "member1", .default_dir);
-    try tmp.dir.createDir(io, "member2", .default_dir);
-
-    const member1_toml =
-        \\[tasks.build]
-        \\cmd = "echo member1-build"
-        \\cache = true
-        \\
-    ;
-
-    const member1_config = try tmp.dir.createFile(io, "member1/zr.toml", .{});
-    defer member1_config.close(io);
-    try member1_config.writeStreamingAll(io, member1_toml);
-
-    const member2_toml =
-        \\[tasks.test]
-        \\cmd = "echo member2-test"
-        \\cache = true
-        \\
-    ;
-
-    const member2_config = try tmp.dir.createFile(io, "member2/zr.toml", .{});
-    defer member2_config.close(io);
-    try member2_config.writeStreamingAll(io, member2_toml);
-
-    // Run tasks to populate cache
-    {
-        var result = try runZr(allocator, &.{ "run", "root-task" }, tmp_path);
-        defer result.deinit();
-    }
-
-    // Clear workspace cache
-    var clear_result = try runZr(allocator, &.{ "cache", "clear", "--workspace" }, tmp_path);
-    defer clear_result.deinit();
-
-    // Should succeed and mention workspace members
-    try std.testing.expectEqual(@as(u8, 0), clear_result.exit_code);
-    const output = if (clear_result.stdout.len > 0) clear_result.stdout else clear_result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "workspace") != null or
-        std.mem.indexOf(u8, output, "member") != null);
-}
-
-test "871: cache clear --member <path> clears cache for specific member" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create workspace member
-    try tmp.dir.createDir(io, "member1", .default_dir);
-
-    const member1_toml =
-        \\[tasks.build]
-        \\cmd = "echo member1-build"
-        \\cache = true
-        \\
-    ;
-
-    const member1_config = try tmp.dir.createFile(io, "member1/zr.toml", .{});
-    defer member1_config.close(io);
-    try member1_config.writeStreamingAll(io, member1_toml);
-
-    // Clear cache for specific member
-    const member1_path = try std.fmt.allocPrint(allocator, "{s}/member1", .{tmp_path});
-    defer allocator.free(member1_path);
-
-    var result = try runZr(allocator, &.{ "cache", "clear", "--member", member1_path }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "member") != null);
-}
-
-test "872: cache clear --member without path returns error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "cache", "clear", "--member" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail with helpful error
-    try std.testing.expect(result.exit_code != 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "requires") != null or
-        std.mem.indexOf(u8, output, "argument") != null);
-}
-
-test "873: cache clear --workspace without workspace config returns error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create config without workspace section
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-    ;
-
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, toml);
-
-    var result = try runZr(allocator, &.{ "cache", "clear", "--workspace" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail with helpful error
-    try std.testing.expect(result.exit_code != 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "workspace") != null);
-}
-
-// New cache CLI tests (Cycle 196)
-
-test "874: cache clear removes all cache entries" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create cache directory with dummy entries
-    try tmp.dir.createDirPath(io, ".zr/cache/entry1");
-    try tmp.dir.createDirPath(io, ".zr/cache/entry2");
-
-    // Create dummy manifest files
-    const manifest1 = try tmp.dir.createFile(io, ".zr/cache/entry1/manifest.json", .{});
-    defer manifest1.close(io);
-    try manifest1.writeStreamingAll(io, "{\"task_name\":\"test\"}");
-
-    const manifest2 = try tmp.dir.createFile(io, ".zr/cache/entry2/manifest.json", .{});
-    defer manifest2.close(io);
-    try manifest2.writeStreamingAll(io, "{\"task_name\":\"build\"}");
-
-    // Run cache clear (not "clean" — the subcommand is "clear")
-    var result = try runZr(allocator, &.{ "cache", "clear" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "Cleared") != null or
-        std.mem.indexOf(u8, output, "cleared") != null);
-}
-
-test "875: cache status shows empty cache when no entries exist" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Run cache status without any cache entries
-    var result = try runZr(allocator, &.{ "cache", "status" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed and show empty cache
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "empty") != null or
-        std.mem.indexOf(u8, output, "0") != null);
-}
-
-test "876: cache status shows statistics with existing entries" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
-    // Create cache directory with dummy entries
-    try tmp.dir.createDirPath(io, ".zr/cache/abc123");
-    try tmp.dir.createDirPath(io, ".zr/cache/def456");
-
-    // Create manifests with task names
-    const manifest1 = try tmp.dir.createFile(io, ".zr/cache/abc123/manifest.json", .{});
-    defer manifest1.close(io);
-    try manifest1.writeStreamingAll(io, "{\"task_name\":\"build\",\"timestamp\":\"2026-05-02T00:00:00Z\",\"cache_key\":\"abc123\",\"exit_code\":0,\"duration_ms\":100}");
-
-    const manifest2 = try tmp.dir.createFile(io, ".zr/cache/def456/manifest.json", .{});
-    defer manifest2.close(io);
-    try manifest2.writeStreamingAll(io, "{\"task_name\":\"test\",\"timestamp\":\"2026-05-02T00:00:00Z\",\"cache_key\":\"def456\",\"exit_code\":0,\"duration_ms\":200}");
-
-    // Create dummy output files
-    const stdout1 = try tmp.dir.createFile(io, ".zr/cache/abc123/stdout", .{});
-    defer stdout1.close(io);
-    try stdout1.writeStreamingAll(io, "build output");
-
-    const stdout2 = try tmp.dir.createFile(io, ".zr/cache/def456/stdout", .{});
-    defer stdout2.close(io);
-    try stdout2.writeStreamingAll(io, "test output");
-
-    // Run cache status
-    var result = try runZr(allocator, &.{ "cache", "status" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed and show statistics
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Output has "Entries:" (capital E) and shows the count
-    try std.testing.expect(std.mem.indexOf(u8, output, "Entries") != null or
-        std.mem.indexOf(u8, output, "entries") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "2") != null); // 2 entries
-}
-
-test "877: cache clear <task> removes entries for specific task" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
-    // Create cache entries for different tasks
-    try tmp.dir.createDirPath(io, ".zr/cache/build-key-1");
-    try tmp.dir.createDirPath(io, ".zr/cache/test-key-1");
-
-    const manifest1 = try tmp.dir.createFile(io, ".zr/cache/build-key-1/manifest.json", .{});
-    defer manifest1.close(io);
-    try manifest1.writeStreamingAll(io, "{\"task_name\":\"build\",\"timestamp\":\"2026-05-02T00:00:00Z\",\"cache_key\":\"build-key-1\",\"exit_code\":0,\"duration_ms\":100}");
-
-    const manifest2 = try tmp.dir.createFile(io, ".zr/cache/test-key-1/manifest.json", .{});
-    defer manifest2.close(io);
-    try manifest2.writeStreamingAll(io, "{\"task_name\":\"test\",\"timestamp\":\"2026-05-02T00:00:00Z\",\"cache_key\":\"test-key-1\",\"exit_code\":0,\"duration_ms\":200}");
-
-    // Clear cache for 'build' task
-    var result = try runZr(allocator, &.{ "cache", "clear", "build" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "Cleared") != null or
-        std.mem.indexOf(u8, output, "build") != null);
-}
-
-test "878: cache clear with non-existent task shows helpful message" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Run cache clear on non-existent task
-    var result = try runZr(allocator, &.{ "cache", "clear", "nonexistent" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed (no error) but show no entries found
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "No cache") != null or
-        std.mem.indexOf(u8, output, "not found") != null or
-        std.mem.indexOf(u8, output, "empty") != null);
-}
-
-test "879: cache help shows usage information" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Run cache help
-    var result = try runZr(allocator, &.{ "cache", "help" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed and show usage
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "Usage") != null or
-        std.mem.indexOf(u8, output, "Commands") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "status") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "clear") != null);
-}
-
-test "880: cache with no subcommand shows usage" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Run cache without subcommand
-    var result = try runZr(allocator, &.{"cache"}, tmp_path);
-    defer result.deinit();
-
-    // Should fail and show a hint about available subcommands
-    try std.testing.expect(result.exit_code != 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "Usage") != null or
-        std.mem.indexOf(u8, output, "Commands") != null or
-        std.mem.indexOf(u8, output, "Hint") != null or
-        std.mem.indexOf(u8, output, "missing") != null or
-        std.mem.indexOf(u8, output, "subcommand") != null);
-}
-
-test "881: cache restore displays cached stdout on cache hit" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.output-test]
-        \\cmd = "echo 'Hello from cached task'"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // First run - populate cache
-    var result1 = try runZr(allocator, &.{ "run", "output-test" }, tmp_path);
-    defer result1.deinit();
-    try std.testing.expect(result1.exit_code == 0);
-    try std.testing.expect(std.mem.indexOf(u8, result1.stdout, "Hello from cached task") != null);
-
-    // Second run - should restore cached output
-    var result2 = try runZr(allocator, &.{ "run", "output-test" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expect(result2.exit_code == 0);
-    // Verify cached output is displayed
-    try std.testing.expect(std.mem.indexOf(u8, result2.stdout, "Hello from cached task") != null);
-}
-
-test "882: cache restore displays cached stderr on cache hit" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.stderr-test]
-        \\cmd = "echo 'Error message' >&2"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // First run - populate cache
-    var result1 = try runZr(allocator, &.{ "run", "stderr-test" }, tmp_path);
-    defer result1.deinit();
-    try std.testing.expect(result1.exit_code == 0);
-    try std.testing.expect(std.mem.indexOf(u8, result1.stderr, "Error message") != null);
-
-    // Second run - should restore cached stderr
-    var result2 = try runZr(allocator, &.{ "run", "stderr-test" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expect(result2.exit_code == 0);
-    // Verify cached stderr is displayed
-    try std.testing.expect(std.mem.indexOf(u8, result2.stderr, "Error message") != null);
-}
-
-test "883: cache restore handles both stdout and stderr" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.mixed-output]
-        \\cmd = "echo 'stdout message' && echo 'stderr message' >&2"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // First run - populate cache
-    var result1 = try runZr(allocator, &.{ "run", "mixed-output" }, tmp_path);
-    defer result1.deinit();
-    try std.testing.expect(result1.exit_code == 0);
-
-    // Second run - should restore both stdout and stderr
-    var result2 = try runZr(allocator, &.{ "run", "mixed-output" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expect(result2.exit_code == 0);
-    try std.testing.expect(std.mem.indexOf(u8, result2.stdout, "stdout message") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result2.stderr, "stderr message") != null);
-}
-
-test "884: list --show-cache displays cache status for cached tasks" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.build]
-        \\cmd = "echo 'building'"
-        \\cache = true
-        \\
-        \\[tasks.test]
-        \\cmd = "echo 'testing'"
-        \\cache = true
-        \\
-        \\[tasks.deploy]
-        \\cmd = "echo 'deploying'"
-        \\cache = false
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // Run build task to populate cache
-    var result1 = try runZr(allocator, &.{ "run", "build" }, tmp_path);
-    defer result1.deinit();
-    try std.testing.expect(result1.exit_code == 0);
-
-    // List with --show-cache should show [cached] for build task
-    var result2 = try runZr(allocator, &.{ "list", "--show-cache" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expect(result2.exit_code == 0);
-    try std.testing.expect(std.mem.indexOf(u8, result2.stdout, "build") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result2.stdout, "[cached]") != null);
-
-    // Run test task to populate its cache
-    var result3 = try runZr(allocator, &.{ "run", "test" }, tmp_path);
-    defer result3.deinit();
-    try std.testing.expect(result3.exit_code == 0);
-
-    // List again - both build and test should show [cached]
-    var result4 = try runZr(allocator, &.{ "list", "--show-cache" }, tmp_path);
-    defer result4.deinit();
-    try std.testing.expect(result4.exit_code == 0);
-
-    // Count [cached] occurrences - should be 2 (build + test)
-    var count: usize = 0;
-    var search_start: usize = 0;
-    while (std.mem.indexOfPos(u8, result4.stdout, search_start, "[cached]")) |pos| {
-        count += 1;
-        search_start = pos + "[cached]".len;
-    }
-    try std.testing.expectEqual(@as(usize, 2), count);
-}
-
-test "885: list --show-cache without cached tasks shows no cache markers" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.build]
-        \\cmd = "echo 'building'"
-        \\cache = true
-        \\
-        \\[tasks.test]
-        \\cmd = "echo 'testing'"
-        \\cache = true
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // List without running any tasks - no cache should exist
-    var result = try runZr(allocator, &.{ "list", "--show-cache" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "[cached]") == null);
-}
-
-test "886: list --show-cache works with --group-by-tags" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const cache_toml =
-        \\[cache]
-        \\enabled = true
-        \\
-        \\[tasks.build]
-        \\cmd = "echo 'building'"
-        \\cache = true
-        \\tags = ["ci"]
-        \\
-        \\[tasks.test]
-        \\cmd = "echo 'testing'"
-        \\cache = true
-        \\tags = ["ci"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, cache_toml);
-
-    // Run build task to populate cache
-    var result1 = try runZr(allocator, &.{ "run", "build" }, tmp_path);
-    defer result1.deinit();
-    try std.testing.expect(result1.exit_code == 0);
-
-    // List with --show-cache and --group-by-tags
-    var result2 = try runZr(allocator, &.{ "list", "--show-cache", "--group-by-tags" }, tmp_path);
-    defer result2.deinit();
-    try std.testing.expect(result2.exit_code == 0);
-    try std.testing.expect(std.mem.indexOf(u8, result2.stdout, "[cached]") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result2.stdout, "[ci]") != null);
-}
-
-test "cache --help: exits 0 and shows usage" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "cache", "--help" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "cache") != null);
+    try project.expectRuns(8);
 }
