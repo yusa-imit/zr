@@ -1,77 +1,14 @@
 const std = @import("std");
 const provider = @import("provider.zig");
-const types = @import("../toolchain/types.zig");
-const ToolVersion = types.ToolVersion;
 const LanguageProvider = provider.LanguageProvider;
-const DownloadSpec = provider.DownloadSpec;
-const PlatformInfo = provider.PlatformInfo;
 const ProjectInfo = provider.ProjectInfo;
 
 // C# (.NET) language provider for .csproj and .sln projects
 pub const CSharpProvider: LanguageProvider = .{
     .name = "csharp",
-    .resolveDownloadUrl = resolveDownloadUrl,
-    .fetchLatestVersion = fetchLatestVersion,
-    .getBinaryPath = getBinaryPath,
-    .getEnvironmentVars = null,
     .detectProject = detectProject,
     .extractTasks = extractTasks,
 };
-
-fn resolveDownloadUrl(allocator: std.mem.Allocator, version: ToolVersion, platform: PlatformInfo) !DownloadSpec {
-    const version_str = try version.toString(allocator);
-    defer allocator.free(version_str);
-
-    // .NET SDK download URLs
-    const dotnet_platform = if (std.mem.eql(u8, platform.os, "darwin"))
-        "osx"
-    else if (std.mem.eql(u8, platform.os, "win"))
-        "win"
-    else if (std.mem.eql(u8, platform.os, "linux"))
-        "linux"
-    else
-        return error.UnsupportedPlatform;
-
-    const dotnet_arch = if (std.mem.eql(u8, platform.arch, "x64"))
-        "x64"
-    else if (std.mem.eql(u8, platform.arch, "arm64"))
-        "arm64"
-    else
-        return error.UnsupportedArchitecture;
-
-    const archive_ext = if (std.mem.eql(u8, platform.os, "win")) "zip" else "tar.gz";
-    const archive_type: provider.ArchiveType = if (std.mem.eql(u8, platform.os, "win")) .zip else .tar_gz;
-
-    // .NET SDK download URL format
-    const url = try std.fmt.allocPrint(allocator, "https://download.visualstudio.microsoft.com/download/pr/dotnet-sdk-{s}-{s}-{s}.{s}", .{
-        version_str,
-        dotnet_platform,
-        dotnet_arch,
-        archive_ext,
-    });
-
-    return .{ .url = url, .archive_type = archive_type };
-}
-
-fn fetchLatestVersion(io: std.Io, allocator: std.mem.Allocator) !ToolVersion {
-    // Fetch latest LTS version from .NET release metadata
-    const url = "https://dotnetcli.blob.core.windows.net/dotnet/release-metadata/releases-index.json";
-    const content = try provider.fetchUrl(io, allocator, url);
-    defer allocator.free(content);
-
-    // Parse JSON to find latest-sdk version
-    // For simplicity, we'll default to 9.0 (latest LTS as of 2026)
-    // A full implementation would parse the JSON response
-    return ToolVersion.parse("9.0") catch return error.InvalidVersion;
-}
-
-fn getBinaryPath(allocator: std.mem.Allocator, platform: PlatformInfo) ![]const u8 {
-    if (std.mem.eql(u8, platform.os, "win")) {
-        return try allocator.dupe(u8, "dotnet.exe");
-    } else {
-        return try allocator.dupe(u8, "dotnet");
-    }
-}
 
 fn detectProject(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) !ProjectInfo {
     var dir = std.Io.Dir.openDirAbsolute(io, dir_path, .{ .iterate = true }) catch {
@@ -185,20 +122,6 @@ fn extractTasks(io: std.Io, allocator: std.mem.Allocator, dir_path: []const u8) 
 
 test "CSharpProvider basic" {
     try std.testing.expectEqualStrings("csharp", CSharpProvider.name);
-}
-
-test "CSharpProvider getBinaryPath" {
-    const allocator = std.testing.allocator;
-
-    const platform_unix = PlatformInfo{ .os = "linux", .arch = "x64" };
-    const bin_path_unix = try CSharpProvider.getBinaryPath(allocator, platform_unix);
-    defer allocator.free(bin_path_unix);
-    try std.testing.expectEqualStrings("dotnet", bin_path_unix);
-
-    const platform_win = PlatformInfo{ .os = "win", .arch = "x64" };
-    const bin_path_win = try CSharpProvider.getBinaryPath(allocator, platform_win);
-    defer allocator.free(bin_path_win);
-    try std.testing.expectEqualStrings("dotnet.exe", bin_path_win);
 }
 
 test "CSharpProvider extractTasks" {

@@ -43,17 +43,6 @@ Shows how to orchestrate builds across different programming languages.
 
 ---
 
-### [Toolchain Management](./toolchain/)
-Demonstrates built-in toolchain version management.
-
-- Declarative version specification
-- Automatic installation
-- Per-project isolation
-- Matrix testing across versions
-
-**When to use:** Teams needing reproducible builds, multiple Node/Python/Go versions
-
----
 
 ### [Java Maven](./java-maven/)
 Shows integration with Java/Maven projects using auto-detection.

@@ -19,7 +19,6 @@ This document describes the complete `zr.toml` configuration schema.
   - [Workspace-Level Task Inheritance](#workspace-level-task-inheritance-v1630)
 - [Resource Limits](#resource-limits)
 - [Concurrency Groups](#concurrency-groups-v1620)
-- [Toolchains](#toolchains)
 - [Aliases](#aliases)
 - [Schedules](#schedules)
 - [Mixins](#mixins-v1670)
@@ -71,7 +70,6 @@ cmd = "npm run build"
 | `max_memory` | integer | ❌ | null | Max memory in bytes |
 | `cpu_affinity` | array | ❌ | [] | Bind task to specific CPU cores (e.g., `[0, 1, 2]`) |
 | `numa_node` | integer | ❌ | null | Bind task to specific NUMA node |
-| `toolchain` | array | ❌ | [] | Required toolchains (e.g., `["node@20"]`) |
 | `tags` | array | ❌ | [] | Categorization tags |
 | `watch` | table | ❌ | null | Watch mode configuration (v1.17.0, see [Watch Mode Configuration](#watch-mode-configuration-v1170)) |
 | `hooks` | array | ❌ | [] | Execution hooks (v1.24.0, see [Execution Hooks](#execution-hooks-v1240)) |
@@ -1077,14 +1075,6 @@ concurrency_group = "api_calls"
 - Works in workflows and stages
 - Independent of `--jobs` flag (groups have their own limits)
 
-### Toolchain Requirements
-
-```toml
-[tasks.node-build]
-cmd = "npm run build"
-toolchain = ["node@20.11"]  # auto-install if missing
-```
-
 ### Tags
 
 ```toml
@@ -1904,30 +1894,6 @@ cat /proc/<pid>/numa_maps | grep bind
 
 ---
 
-## Toolchains
-
-Configure automatic toolchain installation.
-
-```toml
-[toolchains.node]
-version = "20.11"
-auto_install = true
-
-[toolchains.python]
-version = "3.12"
-auto_install = true
-```
-
-Or per-task:
-
-```toml
-[tasks.build]
-cmd = "npm run build"
-toolchain = ["node@20.11"]
-```
-
----
-
 ## Aliases
 
 Define command aliases for common task patterns.
@@ -2200,12 +2166,10 @@ mixins = ["deploy-base", "production-env"]
 ```toml
 [mixins.node-project]
 env = { NODE_ENV = "production" }
-toolchain = ["node@20"]
 tags = ["node"]
 
 [mixins.python-project]
 env = { PYTHONUNBUFFERED = "1" }
-toolchain = ["python@3.12"]
 tags = ["python"]
 
 [tasks.frontend-build]
@@ -2328,7 +2292,7 @@ Templates support the same fields as tasks:
 - **Basic**: `cmd`, `description`, `cwd`
 - **Dependencies**: `deps`, `deps_serial`, `deps_if`, `deps_optional`
 - **Execution**: `timeout`, `allow_failure`, `retry`, `condition`
-- **Environment**: `env`, `toolchain`
+- **Environment**: `env`
 - **Resources**: `max_cpu`, `max_memory`, `max_concurrent`
 - **Cache**: `cache`, `cache_policy`
 - **Hooks**: `on_before`, `on_after`, `on_success`, `on_failure`, `on_timeout`

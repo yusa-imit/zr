@@ -6,11 +6,12 @@ const helpers = @import("helpers.zig");
 test "a command that was removed says so" {
     const allocator = std.testing.allocator;
     for ([_][]const u8{
-        "add", "analytics", "artifacts", "bench", "ci",
-        "codeowners", "conformance", "context", "edit", "estimate",
-        "interactive", "interactive-run", "irun", "lint", "live",
-        "lsp", "mcp", "monitor", "plugin", "publish",
-        "registry", "schedule", "secrets", "template",
+        "add",        "analytics",   "artifacts",   "bench",           "ci",
+        "codeowners", "conformance", "context",     "deps",            "doctor",
+        "edit",       "estimate",    "interactive", "interactive-run", "irun",
+        "lint",       "live",        "lsp",         "mcp",             "monitor",
+        "plugin",     "publish",     "registry",    "schedule",        "secrets",
+        "setup",      "template",    "tools",
     }) |command| {
         var result = try helpers.runZr(allocator, &.{ command, "--help" }, null);
         defer result.deinit();
@@ -61,8 +62,9 @@ fn expectRefused(file: []const u8, words: []const u8) !void {
 
 test "a section that was removed is an error that names it" {
     inline for (.{
-        "[plugins.env]",         "[[constraints]]", "[metadata]", "[versioning]", "[conformance]",
-        "[[conformance.rules]]",
+        "[plugins.env]", "[[constraints]]", "[metadata]",
+        "[versioning]", "[conformance]", "[[conformance.rules]]",
+        "[tools]", "[tasks.build.toolchain]",
     }) |section| {
         const file = "[tasks.build]\ncmd = \"echo built\"\n\n" ++ section ++ "\na = 1\n";
         const words = "zr.toml:4: the section [" ++ comptime std.mem.trim(u8, section, "[]") ++
@@ -73,7 +75,8 @@ test "a section that was removed is an error that names it" {
 
 test "a setting of a task that was removed is an error that names the task" {
     inline for (.{
-        "artifacts = [\"a\"]", "artifact_retention = \"7d\"", "compress_artifacts = false",
+        "artifacts = [\"a\"]",       "artifact_retention = \"7d\"",  "compress_artifacts = false",
+        "toolchain = [\"node@20\"]", "requires = { node = \"20\" }",
     }) |line| {
         const file = "[tasks.build]\ncmd = \"echo built\"\n" ++ line ++ "\n";
         const key = line[0..comptime std.mem.findScalar(u8, line, ' ').?];
@@ -133,4 +136,28 @@ test "zr graph refuses the views that were removed" {
         try std.testing.expectEqual(1, result.exit_code);
         try std.testing.expectEqualStrings("", result.stdout);
     }
+}
+
+test "a setting that was removed is an error in a template and in a shared task too" {
+    const text = "cmd = \"echo built\"\ntoolchain = [\"node@20\"]\n";
+    const refused = "the task 'build' uses toolchain, which was removed in 2.0.0";
+    try expectRefused("[templates.build]\n" ++ text, refused);
+    const shared = "[workspace]\nmembers = []\n[workspace.shared_tasks.build]\n";
+    try expectRefused(shared ++ text, refused);
+}
+
+test "a task can set its own PATH" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const config = try helpers.writeTmpConfig(allocator, tmp.dir,
+        \\[tasks.build]
+        \\cmd = "echo $PATH"
+        \\env = { PATH = "/usr/bin:/bin:/of/this/task" }
+        \\
+    );
+    defer allocator.free(config);
+    var result = try helpers.runZr(allocator, &.{ "--config", config, "run", "build" }, null);
+    defer result.deinit();
+    try std.testing.expect(std.mem.find(u8, result.stdout, "/bin:/of/this/task") != null);
 }

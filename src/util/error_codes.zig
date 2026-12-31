@@ -29,11 +29,6 @@ pub const ErrorCode = enum(u16) {
     workflow_invalid_stage = 201,
     workflow_matrix_error = 202,
 
-    // Toolchain errors (E400-E499)
-    toolchain_not_found = 400,
-    toolchain_download_failed = 401,
-    toolchain_invalid_version = 402,
-
     // System errors (E500-E599)
     system_io_error = 500,
     system_permission_denied = 501,

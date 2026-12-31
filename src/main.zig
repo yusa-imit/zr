@@ -42,15 +42,12 @@ const list_cmd = @import("cli/list.zig");
 const help_cmd = @import("cli/help.zig");
 const task_selector = @import("cli/task_selector.zig");
 const validate_cmd = @import("cli/validate.zig");
-const tools_cmd = @import("cli/tools.zig");
 const graph_cmd = @import("cli/graph.zig");
 const repo_cmd = @import("cli/repo.zig");
-const doctor_cmd = @import("cli/doctor.zig");
 const which_cmd = @import("cli/which.zig");
 const cd_cmd = @import("cli/cd.zig");
 const shell_hook_cmd = @import("cli/shell_hook.zig");
 const abbreviations = @import("cli/abbreviations.zig");
-const setup_cmd = @import("cli/setup.zig");
 const env_cmd = @import("cli/env.zig");
 const export_cmd = @import("cli/export.zig");
 const explain_cmd = @import("cli/explain.zig");
@@ -61,7 +58,6 @@ const alias_cmd = @import("cli/alias.zig");
 const failures_cmd = @import("cli/failures.zig");
 const status_cmd = @import("cli/status.zig");
 const show_cmd = @import("cli/show.zig");
-const deps_cmd = @import("cli/deps.zig");
 const tags_cmd = @import("cli/tags.zig");
 const platform = @import("util/platform.zig");
 const semver = @import("util/semver.zig");
@@ -73,13 +69,6 @@ const error_codes = @import("util/error_codes.zig");
 const resource = @import("exec/resource.zig");
 const resource_monitor = @import("exec/resource_monitor.zig");
 const metrics_export = @import("exec/metrics_export.zig");
-const toolchain_types = @import("toolchain/types.zig");
-const toolchain_installer = @import("toolchain/installer.zig");
-const toolchain_downloader = @import("toolchain/downloader.zig");
-const toolchain_path = @import("toolchain/path.zig");
-const toolchain_version = @import("toolchain/version.zig");
-const constraint_mod = @import("config/constraint.zig");
-const lock_mod = @import("config/lock.zig");
 const repos = @import("config/repos.zig");
 const multirepo_sync = @import("multirepo/sync.zig");
 const multirepo_status = @import("multirepo/status.zig");
@@ -111,8 +100,6 @@ comptime {
     _ = expr;
     _ = expr_diagnostics;
     _ = matrix;
-    _ = constraint_mod;
-    _ = lock_mod;
     _ = dag_mod;
     _ = topo_sort;
     _ = cycle_detect;
@@ -141,7 +128,6 @@ comptime {
     _ = run_cmd;
     _ = list_cmd;
     _ = validate_cmd;
-    _ = tools_cmd;
     _ = graph_cmd;
     _ = repo_cmd;
     _ = platform;
@@ -153,10 +139,6 @@ comptime {
     _ = resource;
     _ = resource_monitor;
     _ = metrics_export;
-    _ = toolchain_types;
-    _ = toolchain_installer;
-    _ = toolchain_downloader;
-    _ = toolchain_path;
     _ = repos;
     _ = multirepo_sync;
     _ = multirepo_status;
@@ -164,8 +146,6 @@ comptime {
     _ = multirepo_run;
     _ = multirepo_synthetic;
     _ = explain_cmd;
-    _ = doctor_cmd;
-    _ = setup_cmd;
     _ = env_cmd;
     _ = export_cmd;
     _ = affected_cmd;
@@ -380,12 +360,11 @@ const DryRunSupport = enum {
 
 /// A command that is missing here refuses --dry-run: better no preview than one that does the work.
 fn dryRunSupport(command: []const u8, subcommand: []const u8) DryRunSupport {
-        const global = [_][]const u8{
+    const global = [_][]const u8{
         "run",     "workflow", "affected", "init",
         "list",    "graph",    "validate", "show",
         "explain", "which",    "status",   "tags",
-        "help",    "man",      "doctor",   "env",
-        "export",
+        "help",    "man",      "env",      "export",
     };
     if (std.mem.eql(u8, command, "clean")) return .own_flag;
     for (global) |name| if (std.mem.eql(u8, command, name)) return .global;
@@ -847,13 +826,12 @@ fn run(
         "run",        "watch",      "workflow",   "list",
         "graph",      "history",    "init",       "validate",
         "completion", "workspace",  "cache",
-        "tools",
         "repo",       "version",
-        "doctor",     "cd",         "shell-hook", "setup",      "env",        "export",
+        "cd",         "shell-hook", "env",        "export",
         "affected",   "clean",      "upgrade",    "alias",
         "show",
         "explain",    "failures",
-        "which",      "deps",
+        "which",
         "tags",       "status",     "help",       "man",
     };
     var is_builtin = false;
@@ -2048,15 +2026,6 @@ fn run(
         }
     } else if (std.mem.eql(u8, cmd, "cache")) {
         return list_cmd.cmdCache(io, allocator, effective_args, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "deps")) {
-        deps_cmd.handle(io, allocator, effective_args, effective_w, ew) catch |err| switch (err) {
-            error.UnsatisfiedConstraints, error.TaskNotFound, error.UnknownSubcommand, error.ConfigNotFound => return 1,
-            else => return err,
-        };
-        return 0;
-    } else if (std.mem.eql(u8, cmd, "tools")) {
-        const sub = if (effective_args.len >= 3) effective_args[2] else "";
-        return tools_cmd.cmdTools(io, allocator, sub, effective_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "graph")) {
         const graph_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return graph_cmd.graphCommand(io, allocator, graph_args, effective_w, ew, effective_color);
@@ -2072,31 +2041,6 @@ fn run(
         }
         try printVersion(effective_w, effective_color);
         return 0;
-    } else if (std.mem.eql(u8, cmd, "doctor")) {
-        const doctor_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        var opts = doctor_cmd.DoctorOptions{ .config_path = if (flag_parser.get("config")) |v| (v.asString() catch null) else null };
-        for (doctor_args) |arg| {
-            if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                try color.printInfo(effective_w, effective_color,
-                    "Usage: zr doctor [OPTIONS]\n\n" ++
-                    "Diagnose environment and toolchain setup issues.\n\n" ++
-                    "OPTIONS:\n" ++
-                    "  --verbose, -v         Show detailed diagnostic output\n" ++
-                    "  --config=<path>       Config file path (default: zr.toml)\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr doctor                       # Check environment setup\n" ++
-                    "  zr doctor --verbose             # Detailed diagnostics\n",
-                    .{},
-                );
-                return 0;
-            } else if (std.mem.startsWith(u8, arg, "--config=")) {
-                opts.config_path = arg["--config=".len..];
-            } else if (std.mem.eql(u8, arg, "--verbose") or std.mem.eql(u8, arg, "-v")) {
-                opts.verbose = true;
-            }
-        }
-        return doctor_cmd.cmdDoctor(io, allocator, opts, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "cd")) {
         if (effective_args.len < 3 or std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h")) {
             if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
@@ -2118,9 +2062,6 @@ fn run(
     } else if (std.mem.eql(u8, cmd, "shell-hook")) {
         const shell_name = if (effective_args.len >= 3) effective_args[2] else "";
         return shell_hook_cmd.cmdShellHook(allocator, shell_name, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "setup")) {
-        const setup_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return setup_cmd.cmdSetup(io, allocator, setup_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "env")) {
         const env_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return env_cmd.cmdEnv(io, allocator, env_args, config_path, effective_w, ew, effective_color);
@@ -2377,10 +2318,6 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  affected <task>        Run task on affected workspace members\n", .{});
     try w.print("  cache clear            Clear all cached task results\n", .{});
     try w.print("  cache status           Show cache statistics\n", .{});
-    try w.print("  deps check             Verify all dependencies satisfy constraints\n", .{});
-    try w.print("  deps install           List or install missing dependencies\n", .{});
-    try w.print("  deps outdated          Show available updates for dependencies\n", .{});
-    try w.print("  deps lock              Generate lock file with resolved versions\n", .{});
     try w.print("  clean [OPTIONS]        Clean zr data (cache, history, toolchains, plugins)\n", .{});
     try w.print("  init                   Scaffold a new zr.toml in the current directory\n", .{});
     try w.print("    --detect             Auto-detect project languages and generate tasks\n", .{});
@@ -2389,16 +2326,11 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("    --from-just          Migrate from justfile\n", .{});
     try w.print("    --from-task          Migrate from Taskfile.yml\n", .{});
     try w.print("    --dry-run            Preview migration without creating files\n", .{});
-    try w.print("  setup                  Set up project (install tools, run setup tasks)\n", .{});
     try w.print("  validate               Validate zr.toml configuration file\n", .{});
     try w.print("  completion <shell>     Print shell completion script (bash|zsh|fish|powershell)\n", .{});
-    try w.print("  tools list [kind]      List installed toolchain versions\n", .{});
-    try w.print("  tools install <k>@<v>  Install a toolchain (e.g., node@20.11.1)\n", .{});
-    try w.print("  tools outdated [kind]  Check for outdated toolchains\n", .{});
     try w.print("  repo sync              Sync all multi-repo repositories\n", .{});
     try w.print("  repo status            Show git status of all repositories\n", .{});
     try w.print("  version                Show the version of zr\n", .{});
-    try w.print("  doctor                 Diagnose environment and toolchain setup\n", .{});
     try w.print("  cd <member>            Print path to workspace member (for shell integration)\n", .{});
     try w.print("  env [OPTIONS]          Display environment variables for tasks\n", .{});
     try w.print("  export [OPTIONS]       Export env vars in shell-sourceable format\n", .{});

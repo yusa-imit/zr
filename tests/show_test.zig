@@ -346,7 +346,6 @@ test "445: show command with task containing all possible fields" {
         \\max_cpu = 80
         \\max_memory = 1073741824
         \\tags = ["build", "test"]
-        \\toolchain = ["node@20.11.1"]
         \\matrix = { os = ["linux", "darwin"] }
         \\
         \\[tasks.dep1]
@@ -397,32 +396,6 @@ test "475: show with nonexistent task returns error" {
     try std.testing.expect(result.exit_code != 0);
     const error_msg = if (result.stderr.len > 0) result.stderr else result.stdout;
     try std.testing.expect(error_msg.len > 0);
-}
-
-test "479: show command with toolchain field displays toolchain info" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toolchain_toml =
-        \\[tasks.multi]
-        \\cmd = "echo hello"
-        \\description = "Task with multiple toolchains"
-        \\toolchain = ["node@20.0.0", "python@3.11"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, toolchain_toml);
-
-    var result = try runZr(allocator, &.{ "show", "multi" }, tmp_path);
-    defer result.deinit();
-    // Show should display task with toolchain info
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "multi") != null);
 }
 
 test "555: show with nonexistent task shows helpful error with suggestions" {

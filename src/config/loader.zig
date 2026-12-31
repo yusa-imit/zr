@@ -11,7 +11,6 @@ pub const Profile = types.Profile;
 pub const ProfileTaskOverride = types.ProfileTaskOverride;
 pub const MatrixDim = types.MatrixDim;
 pub const Workspace = types.Workspace;
-pub const ToolSpec = types.ToolSpec;
 pub const RemoteCacheConfig = types.RemoteCacheConfig;
 pub const TaskHook = types.TaskHook;
 pub const HookPoint = types.HookPoint;
@@ -1027,14 +1026,6 @@ fn copyTemplate(allocator: std.mem.Allocator, template: *const types.TaskTemplat
         result.condition = try allocator.dupe(u8, cond);
     }
 
-    // Copy toolchain
-    if (template.toolchain.len > 0) {
-        result.toolchain = try allocator.alloc([]const u8, template.toolchain.len);
-        for (template.toolchain, 0..) |tc, i| {
-            result.toolchain[i] = try allocator.dupe(u8, tc);
-        }
-    }
-
     // Copy params
     if (template.params.len > 0) {
         result.params = try allocator.alloc([]const u8, template.params.len);
@@ -1274,8 +1265,6 @@ fn detachOwnedFields(task: *Task) void {
     task.condition = null;
     task.skip_if = null;
     task.output_if = null;
-    task.toolchain = &.{};
-    task.requires = null;
     task.tags = &.{};
     task.cpu_affinity = null;
     task.watch = null;
@@ -1341,8 +1330,6 @@ fn copyTask(allocator: std.mem.Allocator, task: *const Task) !Task {
     result.condition = try dupeOptionalString(allocator, task.condition);
     result.skip_if = try dupeOptionalString(allocator, task.skip_if);
     result.output_if = try dupeOptionalString(allocator, task.output_if);
-    result.toolchain = try dupeStrings(allocator, task.toolchain);
-    result.requires = if (task.requires) |*map| try dupeStringMap(allocator, map) else null;
     result.tags = try dupeStrings(allocator, task.tags);
     result.cpu_affinity = if (task.cpu_affinity) |ids| try allocator.dupe(u32, ids) else null;
     result.watch = if (task.watch) |*watch| try copyWatch(allocator, watch) else null;
@@ -1962,8 +1949,6 @@ fn fullyPopulatedTask(arena: std.mem.Allocator) !Task {
     const pairs = [_][2][]const u8{ .{ "KEY", "value" }, .{ "OTHER", "thing" } };
     var outputs = std.StringHashMap([]const u8).init(arena);
     try outputs.put("artifact", "dist/app");
-    var requires = std.StringHashMap([]const u8).init(arena);
-    try requires.put("node", ">=18.0.0");
     var task = Task{
         .name = "full",
         .cmd = "echo full",
@@ -1985,8 +1970,6 @@ fn fullyPopulatedTask(arena: std.mem.Allocator) !Task {
         .condition = "a",
         .skip_if = "b",
         .output_if = "c",
-        .toolchain = try arena.dupe([]const u8, &words),
-        .requires = requires,
         .tags = try arena.dupe([]const u8, &words),
         .cpu_affinity = try arena.dupe(u32, &[_]u32{ 0, 1 }),
         .watch = .{
@@ -2060,7 +2043,6 @@ test "copyTask: every allocation failure releases what was already copied" {
     try std.testing.expectEqualStrings("hook-dir", copy.hooks[0].working_dir.?);
     try std.testing.expectEqualStrings("polling", copy.watch.?.mode.?);
     try std.testing.expectEqualStrings("cp", copy.checkpoint.?.checkpoint_dir);
-    try std.testing.expectEqualStrings(">=18.0.0", copy.requires.?.get("node").?);
     try std.testing.expectEqualStrings("dist/app", copy.outputs.?.get("artifact").?);
     try std.testing.expectEqualStrings("release tag", copy.input_prompts[0].description.?);
     try std.testing.expectEqualStrings("target", copy.task_params[0].description.?);

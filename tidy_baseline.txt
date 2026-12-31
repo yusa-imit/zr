@@ -45,15 +45,6 @@ src/cli/common.zig:loadConfig:87
 src/cli/completion.zig:ban-list:4
 src/cli/completion.zig:doc-header:1
 src/cli/completion.zig:line-length:44
-src/cli/deps.zig:ban-list:5
-src/cli/deps.zig:doc-header:1
-src/cli/deps.zig:handleCheck:116
-src/cli/deps.zig:handleInstall:131
-src/cli/deps.zig:handleLock:128
-src/cli/deps.zig:line-length:21
-src/cli/doctor.zig:cmdDoctor:102
-src/cli/doctor.zig:doc-header:1
-src/cli/doctor.zig:line-length:3
 src/cli/env.zig:cmdEnv:127
 src/cli/env.zig:displayTaskEnv:137
 src/cli/env.zig:doc-header:1
@@ -63,7 +54,6 @@ src/cli/explain.zig:doc-header:1
 src/cli/explain.zig:line-length:12
 src/cli/explain.zig:printTaskJson:88
 src/cli/explain.zig:printTaskText:188
-src/cli/export.zig:ban-list:1
 src/cli/export.zig:cmdExport:123
 src/cli/export.zig:doc-header:1
 src/cli/export.zig:line-length:12
@@ -115,10 +105,6 @@ src/cli/run.zig:line-length:115
 src/cli/run.zig:printDryRunPlan:122
 src/cli/run.zig:printRunSummaryTable:105
 src/cli/run.zig:printTaskEnvironment:133
-src/cli/setup.zig:ban-list:1
-src/cli/setup.zig:cmdSetup:158
-src/cli/setup.zig:doc-header:1
-src/cli/setup.zig:line-length:4
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:9
 src/cli/show.zig:ban-list:2
@@ -135,12 +121,6 @@ src/cli/tags.zig:doc-header:1
 src/cli/tags.zig:line-length:4
 src/cli/task_selector.zig:doc-header:1
 src/cli/task_selector.zig:selectTasks:82
-src/cli/tools.zig:ban-list:1
-src/cli/tools.zig:cmdToolsInstall:94
-src/cli/tools.zig:cmdToolsOutdated:112
-src/cli/tools.zig:cmdToolsUpgrade:155
-src/cli/tools.zig:doc-header:1
-src/cli/tools.zig:line-length:33
 src/cli/upgrade.zig:line-length:3
 src/cli/validate.zig:ban-list:3
 src/cli/validate.zig:cmdValidate:565
@@ -157,10 +137,6 @@ src/cli/workspace.zig:resolveWorkspaceMembers:125
 src/config/aliases.zig:ban-list:2
 src/config/aliases.zig:doc-header:1
 src/config/aliases.zig:line-length:3
-src/config/constraint.zig:doc-header:1
-src/config/constraint.zig:line-length:9
-src/config/constraint.zig:parseConstraint:81
-src/config/constraint.zig:parseRange:78
 src/config/dotenv.zig:doc-header:1
 src/config/dotenv.zig:line-length:1
 src/config/env_loader.zig:ban-list:1
@@ -185,9 +161,6 @@ src/config/loader.zig:copyTask:80
 src/config/loader.zig:doc-header:1
 src/config/loader.zig:line-length:29
 src/config/loader.zig:loadFromFileInternal:103
-src/config/lock.zig:doc-header:1
-src/config/lock.zig:line-length:3
-src/config/lock.zig:parseLockFile:80
 src/config/matrix.zig:addMatrixTask:141
 src/config/matrix.zig:doc-header:1
 src/config/matrix.zig:line-length:8
@@ -256,7 +229,6 @@ src/exec/resource_monitor.zig:line-length:21
 src/exec/retry_strategy.zig:doc-header:1
 src/exec/retry_strategy.zig:line-length:4
 src/exec/scheduler.zig:ban-list:37
-src/exec/scheduler.zig:buildEnvWithToolchains:85
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:interpolateParams:83
 src/exec/scheduler.zig:line-length:107
@@ -324,7 +296,6 @@ src/lang/zig.zig:line-length:10
 src/main.zig:ban-list:5
 src/main.zig:doc-header:1
 src/main.zig:line-length:274
-src/main.zig:printHelp:113
 src/main.zig:run:2400
 src/migrate/justfile.zig:doc-header:1
 src/migrate/justfile.zig:line-length:6
@@ -368,24 +339,6 @@ src/output/progress.zig:line-length:3
 # @panic in library code (an invariant that must hold in every build mode, ReleaseFast
 # included) — not inherited debt, a deliberate, singular exception.
 src/stdx.zig:ban-list:1
-src/toolchain/downloader.zig:ban-list:6
-src/toolchain/downloader.zig:doc-header:1
-src/toolchain/downloader.zig:extractArchive:85
-src/toolchain/downloader.zig:line-length:6
-src/toolchain/installer.zig:ban-list:10
-src/toolchain/installer.zig:doc-header:1
-src/toolchain/installer.zig:line-length:3
-src/toolchain/path.zig:doc-header:1
-src/toolchain/registry.zig:ban-list:2
-src/toolchain/registry.zig:doc-header:1
-src/toolchain/registry.zig:line-length:1
-src/toolchain/registry.zig:resolvePartialVersion:72
-src/toolchain/types.zig:doc-header:1
-src/toolchain/types.zig:line-length:1
-src/toolchain/version.zig:ban-list:1
-src/toolchain/version.zig:doc-header:1
-src/toolchain/version.zig:line-length:4
-src/toolchain/version.zig:parseVersionOutput:119
 src/upgrade/checker.zig:line-length:2
 src/upgrade/installer.zig:ban-list:8
 src/upgrade/installer.zig:doc-header:1
@@ -452,9 +405,6 @@ tests/conditional_deps_test.zig:line-length:4
 tests/conditional_test.zig:ban-list:4
 tests/conditional_test.zig:line-length:2
 tests/confirm_test.zig:line-length:10
-tests/deps_test.zig:ban-list:1
-tests/deps_test.zig:line-length:3
-tests/doctor_test.zig:line-length:2
 tests/enhanced_discovery_test.zig:line-length:4
 tests/env_export_test.zig:line-length:17
 tests/env_file_test.zig:line-length:4
@@ -511,7 +461,6 @@ tests/task_documentation_parser_test.zig:line-length:7
 tests/task_documentation_test.zig:line-length:3
 tests/task_filtering_test.zig:line-length:14
 tests/task_params_test.zig:line-length:19
-tests/tools_test.zig:line-length:16
 tests/upgrade_test.zig:line-length:2
 tests/uptodate_test.zig:line-length:26
 tests/validate_test.zig:line-length:13

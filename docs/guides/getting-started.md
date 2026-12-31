@@ -171,7 +171,6 @@ dir = "./packages/frontend"
 - [Commands Reference](commands.md) — all CLI commands
 - [Performance Benchmarks](benchmarks.md) — performance comparison vs Make, Just, Task
 - [Migration Guide](migration.md) — migrate from Make, Just, or Task
-- [Adding a Language](adding-language.md) — extend toolchain support
 
 ## Examples
 

@@ -52,17 +52,6 @@ test "23: clean removes cache" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
-test "24: doctor checks system status" {
-    const allocator = std.testing.allocator;
-    var result = try runZr(allocator, &.{"doctor"}, null);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Doctor should output a diagnostic report mentioning "doctor" or system check info
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    try std.testing.expect(std.mem.indexOf(u8, output, "doctor") != null or
-        std.mem.indexOf(u8, output, "zr") != null);
-}
-
 test "28: upgrade checks for updates" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -74,22 +63,6 @@ test "28: upgrade checks for updates" {
     var result = try runZr(allocator, &.{ "upgrade", "--check" }, tmp_path);
     defer result.deinit();
     // Should exit 0 even if no updates available
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "33: setup checks project setup" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "setup" }, tmp_path);
-    defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
@@ -108,24 +81,6 @@ test "53: watch requires task argument" {
     defer result.deinit();
     // Should fail without task argument
     try std.testing.expect(result.exit_code != 0);
-}
-
-test "85: setup with --check flag validates environment" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Setup with check flag
-    var result = try runZr(allocator, &.{ "--config", config, "setup", "--check" }, tmp_path);
-    defer result.deinit();
-    // Should exit 0 or 1 depending on environment
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
 }
 
 test "86: upgrade with --check-only flag does not download" {
@@ -158,21 +113,6 @@ test "103: --format flag with invalid value fails" {
     defer result.deinit();
     try std.testing.expect(result.exit_code != 0);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "format") != null or std.mem.indexOf(u8, result.stderr, "invalid") != null);
-}
-
-test "120: doctor command checks for required dependencies" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{"doctor"}, tmp_path);
-    defer result.deinit();
-    // Doctor should complete and check for common tools
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "git") != null or std.mem.indexOf(u8, result.stderr, "git") != null);
 }
 
 test "132: profile overrides with environment variables and dry-run" {
@@ -261,25 +201,6 @@ test "162: completion fish generates fish completion script" {
     try std.testing.expect(result.stdout.len > 0);
 }
 
-test "164: setup with --verbose shows detailed diagnostics" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const simple_toml = HELLO_TOML;
-    const config = try writeTmpConfig(allocator, tmp.dir, simple_toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "setup", "--verbose" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed or show diagnostics
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
-}
-
 test "165: upgrade with --prerelease flag accepts prerelease versions" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -357,31 +278,6 @@ test "192: upgrade with --verbose flag shows detailed progress" {
     try std.testing.expect(result.exit_code == 0);
 }
 
-test "217: setup displays configuration wizard" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create minimal config
-    const setup_toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, setup_toml);
-
-    // Run setup command
-    var result = try runZr(allocator, &.{"setup"}, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
 test "234: clean with --all flag in dry-run mode shows cleanup actions" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -406,31 +302,6 @@ test "234: clean with --all flag in dry-run mode shows cleanup actions" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should mention cleaning actions
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Cleaning") != null);
-}
-
-test "239: doctor with missing toolchains reports warnings" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const doctor_toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, doctor_toml);
-
-    // Doctor should check environment
-    var result = try runZr(allocator, &.{ "doctor" }, tmp_path);
-    defer result.deinit();
-    // Exit code could be 0 or 1 depending on what's installed
-    try std.testing.expect(result.exit_code <= 1);
 }
 
 test "271: multi-command workflow init → validate → run → history" {
@@ -623,35 +494,6 @@ test "332: watch requires valid task and path arguments" {
     try std.testing.expect(result.exit_code != 0);
 }
 
-test "350: setup command with missing tools shows installation prompts" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const setup_toml =
-        \\[tools]
-        \\node = "20.11.1"
-        \\
-        \\[tasks.setup]
-        \\cmd = "echo setup complete"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, setup_toml);
-
-    // Setup should check for tools (may succeed or show what's missing)
-    var result = try runZr(allocator, &.{ "setup" }, tmp_path);
-    defer result.deinit();
-    // Just verify command produces output
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
 test "365: upgrade --check reports available updates without installing" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -692,36 +534,6 @@ test "366: upgrade --version flag targets specific version" {
     try std.testing.expect(output.len > 0);
 }
 
-test "415: setup command with missing required tools reports warnings" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const tools_toml =
-        \\[tools]
-        \\node = "20.11.1"
-        \\python = "3.12.0"
-        \\nonexistent_tool = "1.0.0"
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, tools_toml);
-
-    var result = try runZr(allocator, &.{ "setup" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should check tools and report status
-    try std.testing.expect(output.len > 0);
-}
-
 test "456: upgrade with --dry-run shows available updates without installing" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -747,134 +559,12 @@ test "456: upgrade with --dry-run shows available updates without installing" {
     try std.testing.expect(output.len > 0);
 }
 
-test "458: setup command with missing tools shows warnings but continues" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const setup_toml =
-        \\[tools]
-        \\node = "999.0.0"
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hi"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, setup_toml);
-
-    var result = try runZr(allocator, &.{"setup"}, tmp_path);
-    defer result.deinit();
-    // Setup should warn about missing/invalid tool version
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "464: doctor with all checks runs comprehensive diagnostics" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const doctor_toml =
-        \\[tasks.hello]
-        \\cmd = "echo hi"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, doctor_toml);
-
-    var result = try runZr(allocator, &.{"doctor"}, tmp_path);
-    defer result.deinit();
-    // Doctor should run all diagnostic checks
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-    try std.testing.expect(result.exit_code == 0);
-}
-
 test "496: upgrade --check with no updates available shows current version message" {
     const allocator = std.testing.allocator;
     var result = try runZr(allocator, &.{ "upgrade", "--check" }, null);
     defer result.deinit();
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     try std.testing.expect(output.len > 0);
-}
-
-test "497: doctor with specific tool missing shows detailed diagnostic message" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, toml);
-
-    var result = try runZr(allocator, &.{"doctor"}, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "500: setup with --check flag runs validation mode without installing" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, toml);
-
-    var result = try runZr(allocator, &.{ "setup", "--check" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "528: doctor with all tools available shows all green" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "doctor" }, tmp_path);
-    defer result.deinit();
-    // Should always return 0 (even if some tools missing, it's just a diagnostic)
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
 test "535: upgrade with --version flag shows version comparison without updating" {
@@ -994,29 +684,6 @@ test "614: clean with --dry-run and --verbose shows detailed cleanup plan" {
     try std.testing.expect(std.mem.indexOf(u8, output, "cache") != null or std.mem.indexOf(u8, output, "Would") != null or output.len > 0);
 }
 
-test "618: doctor with --format json outputs structured diagnostics" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "doctor", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    // Should output diagnostics, potentially in JSON format
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
 test "619: upgrade with --dry-run shows available version without upgrading" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -1036,32 +703,6 @@ test "619: upgrade with --dry-run shows available version without upgrading" {
     var result = try runZr(allocator, &.{ "--config", config, "upgrade", "--dry-run" }, tmp_path);
     defer result.deinit();
     // Should show dry-run output (may fail if no network, that's OK)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "625: setup with --dry-run shows installation plan without executing" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[toolchain]
-        \\node = "20.11.1"
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "setup", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // Should show setup plan without installing
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     try std.testing.expect(output.len > 0);
 }
@@ -1109,49 +750,6 @@ test "628: completion with invalid shell shows supported shells in error" {
     try std.testing.expect(std.mem.indexOf(u8, output, "bash") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "zsh") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "fish") != null);
-}
-
-test "636: doctor with --format json runs diagnostics (format flag currently ignored)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "doctor", "--format", "json" }, tmp_path);
-    defer result.deinit();
-
-    // doctor command accepts --format flag but doesn't currently implement JSON output
-    // Just verify it runs without error
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "doctor") != null or std.mem.indexOf(u8, output, "git") != null);
-}
-
-test "637: setup with --check validates toolchains without installing" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tools]
-        \\node = "20.0.0"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "setup", "--check" }, tmp_path);
-    defer result.deinit();
-
-    // setup --check should report tool status without installing
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "node") != null or
-        std.mem.indexOf(u8, output, "check") != null or
-        std.mem.indexOf(u8, output, "tool") != null or
-        std.mem.indexOf(u8, output, "Setup") != null);
 }
 
 test "645: clean with --all removes all artifacts comprehensively" {
@@ -1209,30 +807,6 @@ test "696: completion for bash with --config flag works" {
     try std.testing.expect(result.stdout.len > 0);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "complete") != null or
         std.mem.indexOf(u8, result.stdout, "_zr") != null);
-}
-
-test "697: doctor with --verbose flag shows detailed diagnostics" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "doctor", "--verbose" }, tmp_path);
-    defer result.deinit();
-
-    // Should show detailed environment diagnostics
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
 }
 
 test "853: cpu_affinity array parsing in TOML (v1.13.0)" {

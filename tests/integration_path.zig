@@ -409,26 +409,6 @@ test "path handling: config file with spaces in path" {
 
 // ── Toolchain Path Tests ────────────────────────────────────────────────────
 
-test "path handling: toolchain installation paths use consistent separators" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\[tasks.test.toolchain]
-        \\node = "20.11.1"
-    });
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
-    defer std.testing.allocator.free(tmp_path);
-
-    var result = try helpers.runZr(std.testing.allocator, &.{ "show", "test" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
 // ── Windows-specific UNC Path Tests ────────────────────────────────────────
 
 test "path handling: UNC path parsing (Windows only)" {

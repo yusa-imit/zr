@@ -211,7 +211,6 @@ cmd = "poetry run serve"
 [tasks.test-matrix]
 cmd = "poetry run pytest"
 matrix.python = ["3.9", "3.10", "3.11", "3.12"]
-toolchain.python = "${python}"
 ```
 
 ### Environment-Specific Tasks
@@ -255,11 +254,6 @@ A: Ensure you have one of:
 A: Install Poetry first:
 ```bash
 curl -sSL https://install.python-poetry.org | python3 -
-```
-
-Or use zr's toolchain management (future feature):
-```bash
-zr tools install python@3.11
 ```
 
 **Q: Want to use pip instead of Poetry?**

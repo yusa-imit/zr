@@ -38,14 +38,6 @@ zr uses standardized error codes to help you quickly identify and resolve issues
 | E201 | Invalid stage | Workflow stage configuration is malformed | Review workflow stages syntax |
 | E202 | Matrix error | Workflow matrix configuration is invalid or produces no combinations | Check matrix dimensions and exclusion rules |
 
-### Toolchain Errors (E400-E499)
-
-| Code | Error | Common Causes | Solution |
-|------|-------|---------------|----------|
-| E400 | Toolchain not found | Language toolchain not installed | Install with `zr tools install <language> <version>` |
-| E401 | Download failed | Network error or invalid toolchain version | Check network connection, verify version exists |
-| E402 | Invalid version | Version specifier is malformed | Use semver format: `1.2.3` or `^1.0.0` |
-
 ### System Errors (E500-E599)
 
 | Code | Error | Common Causes | Solution |
@@ -129,6 +121,5 @@ Use `--no-color` flag to disable color output for CI/scripting.
 ## Related Commands
 
 - `zr validate` — Check configuration for errors before running
-- `zr doctor` — Diagnose common configuration issues
 - `zr --help` — Show available commands and flags
 - `zr <command> --help` — Show help for specific command

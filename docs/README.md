@@ -19,7 +19,6 @@ Welcome to the **zr** documentation! This guide will help you get started with z
 - **[Command Reference](guides/command-reference.md)** — Quick reference for all subcommands
 
 ### Advanced Topics
-- **[Adding Languages](guides/adding-language.md)** — Extend zr with new language toolchains
 
 ### Reference
 - **[Error Codes](guides/error-codes.md)** — Complete error code reference

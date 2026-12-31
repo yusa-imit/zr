@@ -1,9 +1,6 @@
 const std = @import("std");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
-const toolchain_types = @import("../toolchain/types.zig");
-pub const ToolchainConfig = toolchain_types.ToolchainConfig;
-pub const ToolSpec = toolchain_types.ToolSpec;
 const hooks_mod = @import("../exec/hooks.zig");
 pub const HookPoint = hooks_mod.HookPoint;
 pub const HookFailureStrategy = hooks_mod.HookFailureStrategy;
@@ -331,8 +328,6 @@ pub const Config = struct {
     global_resources: GlobalResourceConfig = .{},
     /// Concurrency groups from [concurrency_groups.NAME] sections (v1.62.0).
     concurrency_groups: std.StringHashMap(ConcurrencyGroup) = undefined,
-    /// Toolchain config from [tools] section (Phase 5).
-    toolchains: ToolchainConfig = .{ .tools = &.{} },
     /// Cache configuration from [cache] section (Phase 2 local + Phase 7 remote).
     cache: CacheConfig = .{},
     /// Auto-load .env file from project root (default: true, v1.55.0).
@@ -356,7 +351,6 @@ pub const Config = struct {
             .concurrency_groups = std.StringHashMap(ConcurrencyGroup).init(allocator),
             .group_configs = std.StringHashMap(GroupConfig).init(allocator),
             .workspace = null,
-            .toolchains = ToolchainConfig.init(allocator),
             .allocator = allocator,
         };
     }
@@ -409,7 +403,6 @@ pub const Config = struct {
         }
         self.group_configs.deinit();
         if (self.workspace) |*ws| ws.deinit(self.allocator);
-        self.toolchains.deinit(self.allocator);
         self.cache.deinit(self.allocator);
         for (self.imports) |import_path| self.allocator.free(import_path);
         if (self.imports.len > 0) self.allocator.free(self.imports);
@@ -585,7 +578,7 @@ pub const Config = struct {
         description: ?[]const u8,
         deps: []const []const u8,
     ) !void {
-        return addTaskImpl(self, self.allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, &[_][]const u8{}, &[_]ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_]u32{}, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+        return addTaskImpl(self, self.allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, &[_][]const u8{}, &[_]ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
     }
 
     /// Add a task with all fields (for tests or programmatic use with full options).
@@ -599,7 +592,7 @@ pub const Config = struct {
         timeout_ms: ?u64,
         allow_failure: bool,
     ) !void {
-        return addTaskImpl(self, self.allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, &[_][]const u8{}, &[_]ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, timeout_ms, allow_failure, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_]u32{}, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+        return addTaskImpl(self, self.allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, &[_][]const u8{}, &[_]ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, timeout_ms, allow_failure, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
     }
 
     /// Add a task with deps_serial (for tests or programmatic use).
@@ -612,7 +605,7 @@ pub const Config = struct {
         deps: []const []const u8,
         deps_serial: []const []const u8,
     ) !void {
-        return addTaskImpl(self, self.allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, deps_serial, &[_]ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_]u32{}, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+        return addTaskImpl(self, self.allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, deps_serial, &[_]ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
     }
 
     /// Add a task with env pairs (for tests or programmatic use with env overrides).
@@ -625,7 +618,7 @@ pub const Config = struct {
         deps: []const []const u8,
         env: []const [2][]const u8,
     ) !void {
-        return addTaskImpl(self, self.allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, &[_][]const u8{}, &[_]ConditionalDep{}, &[_][]const u8{}, env, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_]u32{}, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+        return addTaskImpl(self, self.allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, &[_][]const u8{}, &[_]ConditionalDep{}, &[_][]const u8{}, env, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
     }
 
     /// Add a task with retry settings (for tests or programmatic use).
@@ -640,7 +633,7 @@ pub const Config = struct {
         retry_delay_ms: u64,
         retry_backoff: bool,
     ) !void {
-        return addTaskImpl(self, self.allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, &[_][]const u8{}, &[_]ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, retry_max, retry_delay_ms, retry_backoff, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_]u32{}, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+        return addTaskImpl(self, self.allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, &[_][]const u8{}, &[_]ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, retry_max, retry_delay_ms, retry_backoff, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
     }
 
     /// Add a task with a condition expression (for tests or programmatic use).
@@ -650,7 +643,7 @@ pub const Config = struct {
         cmd: []const u8,
         condition: ?[]const u8,
     ) !void {
-        return addTaskImpl(self, self.allocator, name, cmd, null, null, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_]ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, condition, null, null, 0, false, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_]u32{}, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+        return addTaskImpl(self, self.allocator, name, cmd, null, null, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_]ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, condition, null, null, 0, false, null, null, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
     }
 
     /// Add a task with conditional dependencies (for tests or programmatic use).
@@ -660,7 +653,7 @@ pub const Config = struct {
         cmd: []const u8,
         deps_if: []const ConditionalDep,
     ) !void {
-        return addTaskImpl(self, self.allocator, name, cmd, null, null, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps_if, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_]u32{}, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+        return addTaskImpl(self, self.allocator, name, cmd, null, null, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps_if, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
     }
 
     /// Add a task with optional dependencies (for tests or programmatic use).
@@ -670,7 +663,7 @@ pub const Config = struct {
         cmd: []const u8,
         deps_optional: []const []const u8,
     ) !void {
-        return addTaskImpl(self, self.allocator, name, cmd, null, null, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_]ConditionalDep{}, deps_optional, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_]u32{}, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+        return addTaskImpl(self, self.allocator, name, cmd, null, null, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_]ConditionalDep{}, deps_optional, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
     }
 
     /// Add a workflow (for tests or programmatic use).
@@ -902,10 +895,8 @@ pub const Config = struct {
             template.cache,
             template.max_cpu,
             template.max_memory,
-            template.toolchain,
-            &[_][]const u8{}, // tags not supported in templates yet
+            &[_][]const u8{}, // tags
             &[_]u32{}, // cpu_affinity not supported in templates yet
-            &[_][2][]const u8{}, // requires not supported in templates yet
             null, // numa_node not supported in templates yet
             null, // watch_debounce_ms not supported in templates yet
             &[_][]const u8{}, // watch_patterns not supported in templates yet
@@ -1031,8 +1022,6 @@ pub const TaskTemplate = struct {
     /// Default resource limits.
     max_cpu: ?u32 = null,
     max_memory: ?u64 = null,
-    /// Default toolchain requirements.
-    toolchain: [][]const u8 = &.{},
     /// Required template parameters (parameter names to be substituted).
     params: [][]const u8 = &.{},
 
@@ -1051,8 +1040,6 @@ pub const TaskTemplate = struct {
         }
         if (self.env.len > 0) allocator.free(self.env);
         if (self.condition) |c| allocator.free(c);
-        for (self.toolchain) |tc| allocator.free(tc);
-        if (self.toolchain.len > 0) allocator.free(self.toolchain);
         for (self.params) |p| allocator.free(p);
         if (self.params.len > 0) allocator.free(self.params);
         if (self.retry_on_codes.len > 0) allocator.free(self.retry_on_codes);
@@ -1349,13 +1336,6 @@ pub const Task = struct {
     max_cpu: ?u32 = null,
     /// Maximum memory this task can use in bytes (null = unlimited).
     max_memory: ?u64 = null,
-    /// Optional toolchain requirements for this task (e.g., ["node@20.11", "python@3.12"]).
-    /// If specified and not installed, will be auto-installed before running the task.
-    toolchain: [][]const u8 = &.{},
-    /// Tool version constraints (e.g., { node = ">=18.0.0", python = "^3.8.0" }).
-    /// Specifies required tool versions using semver constraints. Checked before task execution.
-    /// Dependency Resolution & Version Constraints feature (v1.83.0).
-    requires: ?std.StringHashMap([]const u8) = null,
     /// Task categorization tags (e.g., ["build", "test", "ci"]).
     /// Used for filtering and grouping tasks.
     tags: [][]const u8 = &.{},
@@ -1507,8 +1487,6 @@ pub const Task = struct {
         if (self.condition) |c| allocator.free(c);
         if (self.skip_if) |s| allocator.free(s);
         if (self.output_if) |o| allocator.free(o);
-        for (self.toolchain) |tc| allocator.free(tc);
-        if (self.toolchain.len > 0) allocator.free(self.toolchain);
         for (self.tags) |tag| allocator.free(tag);
         if (self.tags.len > 0) allocator.free(self.tags);
         if (self.cpu_affinity) |affinity| allocator.free(affinity);
@@ -1570,16 +1548,6 @@ pub const Task = struct {
         if (self.see_also) |see_also| {
             for (see_also) |task_name| allocator.free(task_name);
             allocator.free(see_also);
-        }
-        // v1.83.0 tool version constraints
-        if (self.requires) |*requires| {
-            var requires_mut = requires.*;
-            var it = requires_mut.iterator();
-            while (it.next()) |entry| {
-                allocator.free(entry.key_ptr.*);
-                allocator.free(entry.value_ptr.*);
-            }
-            requires_mut.deinit();
         }
         // v1.83.1 notification fields
         if (self.notify_on) |no| allocator.free(no);
@@ -2292,14 +2260,6 @@ fn applyTemplateToTask(
         task.env = merged_env;
     }
 
-    // Merge toolchain
-    if (template.toolchain.len > 0 and task.toolchain.len == 0) {
-        const toolchain_copy = try allocator.alloc([]const u8, template.toolchain.len);
-        for (template.toolchain, 0..) |tool, i| {
-            toolchain_copy[i] = try allocator.dupe(u8, tool);
-        }
-        task.toolchain = toolchain_copy;
-    }
 }
 
 pub fn addTaskImpl(
@@ -2332,10 +2292,8 @@ pub fn addTaskImpl(
     cache: bool,
     max_cpu: ?u32,
     max_memory: ?u64,
-    toolchain: []const []const u8,
     tags: []const []const u8,
     cpu_affinity: []const u32,
-    requires: []const [2][]const u8,
     numa_node: ?u32,
     watch_debounce_ms: ?u64,
     watch_patterns: []const []const u8,
@@ -2475,17 +2433,6 @@ pub fn addTaskImpl(
     const task_output_if = if (output_if) |o| try allocator.dupe(u8, o) else null;
     errdefer if (task_output_if) |o| allocator.free(o);
 
-    // Dupe toolchain array
-    const task_toolchain = try allocator.alloc([]const u8, toolchain.len);
-    var tc_duped: usize = 0;
-    errdefer {
-        for (task_toolchain[0..tc_duped]) |tc| allocator.free(tc);
-        if (task_toolchain.len > 0) allocator.free(task_toolchain);
-    }
-    for (toolchain, 0..) |tc, i| {
-        task_toolchain[i] = try allocator.dupe(u8, tc);
-        tc_duped += 1;
-    }
 
     // Dupe tags array
     const task_tags = try allocator.alloc([]const u8, tags.len);
@@ -2506,36 +2453,6 @@ pub fn addTaskImpl(
         break :blk affinity;
     } else null;
     errdefer if (task_cpu_affinity) |a| allocator.free(a);
-
-    // Build requires StringHashMap for tool version constraints (v1.83.0)
-    var task_requires: ?std.StringHashMap([]const u8) = if (requires.len > 0) req_val: {
-        var map = std.StringHashMap([]const u8).init(allocator);
-        var inserted: usize = 0;
-        errdefer {
-            for (requires[0..inserted]) |pair| {
-                allocator.free(pair[0]);
-                allocator.free(pair[1]);
-            }
-            map.deinit();
-        }
-        for (requires) |pair| {
-            const key_duped = try allocator.dupe(u8, pair[0]);
-            errdefer allocator.free(key_duped);
-            const val_duped = try allocator.dupe(u8, pair[1]);
-            try map.put(key_duped, val_duped);
-            inserted += 1;
-        }
-        break :req_val map;
-    } else null;
-    errdefer if (task_requires) |*req| {
-        var req_mut = req.*;
-        var it = req_mut.iterator();
-        while (it.next()) |entry| {
-            allocator.free(entry.key_ptr.*);
-            allocator.free(entry.value_ptr.*);
-        }
-        req_mut.deinit();
-    };
 
     // Build watch config if any watch parameters are set (v1.17.0)
     const task_watch = if (watch_debounce_ms != null or watch_patterns.len > 0 or watch_exclude_patterns.len > 0 or watch_mode != null) blk: {
@@ -2943,10 +2860,8 @@ pub fn addTaskImpl(
         .cache = cache,
         .max_cpu = max_cpu,
         .max_memory = max_memory,
-        .toolchain = task_toolchain,
         .tags = task_tags,
         .cpu_affinity = task_cpu_affinity,
-        .requires = task_requires,
         .numa_node = numa_node,
         .watch = task_watch,
         .hooks = task_hooks,
@@ -3250,9 +3165,7 @@ test "applyTemplateToTask: automatic template application" {
         null,
         null,
         &[_][]const u8{},
-        &[_][]const u8{},
         &[_]u32{},
-        &[_][2][]const u8{},
         null,
         null,
         &[_][]const u8{},
@@ -3362,9 +3275,7 @@ test "applyTemplateToTask: task overrides template defaults" {
         null,
         null,
         &[_][]const u8{},
-        &[_][]const u8{},
         &[_]u32{},
-        &[_][2][]const u8{},
         null,
         null,
         &[_][]const u8{},

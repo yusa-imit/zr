@@ -400,9 +400,6 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/yusa-imit/zr/main/install.sh | sh
           echo "$HOME/.zr/bin" >> $GITHUB_PATH
 
-      - name: Setup toolchains
-        run: zr setup
-
       - name: Run CI workflow
         run: zr workflow ci --jobs 4
 
@@ -431,7 +428,6 @@ variables:
 before_script:
   - curl -fsSL https://raw.githubusercontent.com/yusa-imit/zr/main/install.sh | sh
   - export PATH="$HOME/.zr/bin:$PATH"
-  - zr setup
 
 test:
   stage: test
@@ -772,23 +768,6 @@ env = {
 
 ---
 
-### Version Control for Toolchains
-
-```toml
-[toolchains]
-node = "20.11.1"
-python = "3.12.1"
-zig = "0.15.2"
-```
-
-**Benefits**:
-- Consistent versions across team
-- Reproducible builds
-- Easy onboarding (`zr setup` installs everything)
-
----
-
-## Anti-Patterns
 
 ### Don't Overuse `deps_serial`
 
@@ -888,7 +867,6 @@ Before committing `zr.toml`:
 - [ ] Workspace shared tasks used for monorepo consistency
 - [ ] Workflows use stages for optimal parallelism
 - [ ] Aliases defined for common team workflows
-- [ ] Toolchain versions specified in `[toolchains]`
 
 ---
 

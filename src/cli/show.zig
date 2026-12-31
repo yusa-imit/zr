@@ -799,15 +799,6 @@ pub fn cmdShow(
         try color.printSuccess(w, use_color, "  Enabled\n\n", .{});
     }
 
-    // Toolchain
-    if (task.toolchain.len > 0) {
-        try color.printBold(w, use_color, "Toolchain:\n", .{});
-        for (task.toolchain) |tool_spec| {
-            try w.print("  • {s}\n", .{tool_spec});
-        }
-        try w.print("\n", .{});
-    }
-
     return 0;
 }
 

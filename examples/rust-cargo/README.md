@@ -220,7 +220,6 @@ zr workflow pre-commit
 [tasks.test-matrix]
 cmd = "cargo test"
 matrix.rust = ["1.70.0", "1.75.0", "stable", "nightly"]
-toolchain.rust = "${rust}"
 ```
 
 ### Cross-compilation
@@ -288,15 +287,10 @@ curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
 
 **Q: Want to use different Rust toolchain?**
 
-A: Add toolchain specification:
+A: Ask cargo for it:
 ```toml
 [tasks.test-nightly]
 cmd = "cargo +nightly test"
-```
-
-Or use zr's toolchain management (future feature):
-```bash
-zr tools install rust@nightly
 ```
 
 **Q: Benchmark task fails**

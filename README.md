@@ -102,7 +102,6 @@ zr tried to be a task runner, a manager of toolchains, a build system for monore
 editors at once. Only the first worked from end to end, so the rest goes, see
 [ADR 0001](docs/adr/0001-zr-runs-tasks.md). Everything stays in the tag `v1.114.0`. Still to go:
 
-- toolchains: `tools`, `deps`, `setup`, `doctor`, the `[tools]` section
 - the remote cache, tasks on other machines, resource limits and checkpoints
 
 ## Work on it

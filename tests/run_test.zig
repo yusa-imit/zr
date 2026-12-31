@@ -1951,9 +1951,6 @@ test "417: task with all optional fields populated validates successfully" {
         \\[tasks.comprehensive.matrix]
         \\os = ["linux", "darwin"]
         \\
-        \\[tasks.comprehensive.toolchain]
-        \\node = "20.11.1"
-        \\
         \\[tasks.dep1]
         \\cmd = "echo dep"
         \\

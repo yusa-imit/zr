@@ -16,9 +16,7 @@ comptime {
     _ = @import("conditional_test.zig");
     _ = @import("conditional_deps_test.zig");
     _ = @import("conditional_deps_dryrun_test.zig");
-    _ = @import("deps_test.zig");
     _ = @import("confirm_test.zig");
-    _ = @import("doctor_test.zig");
     _ = @import("dry_run_test.zig");
     _ = @import("explain_test.zig");
     _ = @import("enhanced_discovery_test.zig");
@@ -87,7 +85,6 @@ comptime {
     _ = @import("run_test.zig");
     _ = @import("run_only_test.zig");
     _ = @import("skip_test.zig");
-    _ = @import("setup_test.zig");
     _ = @import("shell_ergonomics_test.zig");
     _ = @import("shell_hook_test.zig");
     _ = @import("show_test.zig");
@@ -98,7 +95,6 @@ comptime {
     _ = @import("task_params_test.zig");
     _ = @import("task_documentation_test.zig");
     _ = @import("task_documentation_parser_test.zig");
-    _ = @import("tools_test.zig");
     _ = @import("upgrade_test.zig");
     _ = @import("uptodate_test.zig");
     _ = @import("validate_test.zig");
