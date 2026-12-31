@@ -1,229 +1,76 @@
-const std = @import("std");
-const glob_mod = @import("../util/glob.zig");
+//! Whether a task would only make again what is there already, by the times of its files.
 
-/// Check if task outputs are up-to-date relative to sources.
-/// Returns true if task can be skipped (all generates exist and are newer than all sources).
+const std = @import("std");
+const glob = @import("../util/glob.zig");
+const Allocator = std.mem.Allocator;
+
+/// Whether each of `generates` is there and newer than all of `sources`. Both are patterns, in the
+/// folder `cwd`. Without `generates` there is nothing to look at, so the task has to run.
 pub fn isUpToDate(
     io: std.Io,
-    allocator: std.mem.Allocator,
+    gpa: Allocator,
     sources: []const []const u8,
     generates: []const []const u8,
     cwd: ?[]const u8,
 ) !bool {
-    // If no generates specified, task always runs (can't verify up-to-date status)
     if (generates.len == 0) return false;
-
-    // Expand globs for sources and generates
-    const expanded_sources = try expandGlobs(io, allocator, sources, cwd);
-    defer freeExpandedPaths(allocator, expanded_sources);
-
-    const expanded_generates = try expandGlobs(io, allocator, generates, cwd);
-    defer freeExpandedPaths(allocator, expanded_generates);
-
-    // If any generate missing, not up-to-date
-    for (expanded_generates) |gen_path| {
-        const exists = try fileExists(io, gen_path, cwd);
-        if (!exists) return false;
-    }
-
-    // If no sources specified but generates exist, task is up-to-date
-    if (expanded_sources.len == 0) return true;
-
-    // Find newest source mtime
-    var newest_source_mtime: i128 = 0;
-    for (expanded_sources) |src_path| {
-        const mtime = try getFileMtime(io, src_path, cwd);
-        if (mtime > newest_source_mtime) {
-            newest_source_mtime = mtime;
-        }
-    }
-
-    // All generates must be newer than newest source
-    for (expanded_generates) |gen_path| {
-        const gen_mtime = try getFileMtime(io, gen_path, cwd);
-        if (gen_mtime <= newest_source_mtime) {
-            return false; // Generate is same age or older than source
-        }
-    }
-
-    return true; // All checks passed
-}
-
-fn expandGlobs(io: std.Io, allocator: std.mem.Allocator, patterns: []const []const u8, cwd: ?[]const u8) ![][]const u8 {
-    var result = std.ArrayList([]const u8).empty;
-    errdefer {
-        for (result.items) |path| allocator.free(path);
-        result.deinit(allocator);
-    }
-
-    const base_dir_path = cwd orelse ".";
-    var base_dir = try std.Io.Dir.cwd().openDir(io, base_dir_path, .{ .iterate = true });
-    defer base_dir.close(io);
-
-    for (patterns) |pattern| {
-        // Use glob.find to expand pattern
-        const matches = glob_mod.find(io, allocator, base_dir, pattern) catch |err| {
-            // If glob fails (e.g., directory doesn't exist), treat pattern as literal
-            if (err == error.FileNotFound) {
-                try result.append(allocator, try allocator.dupe(u8, pattern));
-                continue;
-            }
-            return err;
-        };
-        defer {
-            for (matches) |m| allocator.free(m);
-            allocator.free(matches);
-        }
-
-        // If no matches found and pattern doesn't contain wildcards, treat as literal
-        if (matches.len == 0 and std.mem.indexOfAny(u8, pattern, "*?[") == null) {
-            try result.append(allocator, try allocator.dupe(u8, pattern));
-        } else {
-            // Add all matches
-            for (matches) |match| {
-                try result.append(allocator, try allocator.dupe(u8, match));
-            }
-        }
-    }
-
-    return result.toOwnedSlice(allocator);
-}
-
-fn freeExpandedPaths(allocator: std.mem.Allocator, paths: [][]const u8) void {
-    for (paths) |path| allocator.free(path);
-    allocator.free(paths);
-}
-
-fn fileExists(io: std.Io, path: []const u8, cwd: ?[]const u8) !bool {
-    const base_dir_path = cwd orelse ".";
-    var base_dir = std.Io.Dir.cwd().openDir(io, base_dir_path, .{}) catch |err| {
-        if (err == error.FileNotFound) return false;
-        return err;
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var folder = std.Io.Dir.cwd().openDir(io, cwd orelse ".", .{}) catch |err| switch (err) {
+        error.FileNotFound => return false,
+        else => return err,
     };
-    defer base_dir.close(io);
+    defer folder.close(io);
 
-    base_dir.access(io, path, .{}) catch |err| {
-        if (err == error.FileNotFound) return false;
-        return err;
-    };
+    var oldest: i96 = std.math.maxInt(i96);
+    for (generates) |pattern| {
+        const files = try glob.find(io, arena.allocator(), folder, pattern);
+        if (files.len == 0) return false;
+        for (files) |path| oldest = @min(oldest, try timeOf(io, folder, path));
+    }
+    for (sources) |pattern| {
+        const files = try glob.find(io, arena.allocator(), folder, pattern);
+        // The command can say what is wrong with a file that is not there.
+        if (files.len == 0 and !glob.hasWildcards(pattern)) return false;
+        for (files) |path| if (try timeOf(io, folder, path) >= oldest) return false;
+    }
     return true;
 }
 
-fn getFileMtime(io: std.Io, path: []const u8, cwd: ?[]const u8) !i128 {
-    const base_dir_path = cwd orelse ".";
-    var base_dir = try std.Io.Dir.cwd().openDir(io, base_dir_path, .{});
-    defer base_dir.close(io);
-
-    const stat = try base_dir.statFile(io, path, .{});
+fn timeOf(io: std.Io, folder: std.Io.Dir, path: []const u8) !i96 {
+    const stat = try folder.statFile(io, path, .{});
     return stat.mtime.nanoseconds;
 }
 
-// Tests
-test "uptodate: all generates exist and newer than sources" {
+test "isUpToDate" {
     const io = std.testing.io;
-    const allocator = std.testing.allocator;
+    const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create source and output
-    try tmp.dir.writeFile(io, .{ .sub_path = "input.txt", .data = "v1" });
-    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms to ensure mtime difference
-    try tmp.dir.writeFile(io, .{ .sub_path = "output.txt", .data = "result" });
-
-    const sources = [_][]const u8{"input.txt"};
-    const generates = [_][]const u8{"output.txt"};
-
-    // Change to tmp directory
-    const orig_cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(orig_cwd);
-    try std.process.setCurrentDir(io, std.Io.Dir.cwd());
-    defer {
-        // Best-effort restoration of original cwd
-        if (std.Io.Dir.openDirAbsolute(io, orig_cwd, .{})) |orig_dir| {
-            var dir = orig_dir;
-            defer dir.close(io);
-            std.process.setCurrentDir(io, dir) catch {};
-        } else |_| {}
+    const cwd = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(cwd);
+    // From the oldest to the newest.
+    for ([_][]const u8{ "old.c", "made.o", "new.c", "new.o" }) |path| {
+        try tmp.dir.writeFile(io, .{ .sub_path = path, .data = "" });
+        try io.sleep(.fromMilliseconds(10), .awake);
     }
-    try std.process.setCurrentDir(io, tmp.dir);
-
-    const up_to_date = try isUpToDate(io, allocator, &sources, &generates, null);
-    try std.testing.expect(up_to_date);
-}
-
-test "uptodate: source newer than generate" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create output first, then source (source newer)
-    try tmp.dir.writeFile(io, .{ .sub_path = "output.txt", .data = "old" });
-    try io.sleep(.fromNanoseconds(10_000_000), .awake); // 10ms
-    try tmp.dir.writeFile(io, .{ .sub_path = "input.txt", .data = "v2" });
-
-    const sources = [_][]const u8{"input.txt"};
-    const generates = [_][]const u8{"output.txt"};
-
-    const orig_cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(orig_cwd);
-    try std.process.setCurrentDir(io, tmp.dir);
-    defer {
-        // Best-effort restoration of original cwd
-        if (std.Io.Dir.openDirAbsolute(io, orig_cwd, .{})) |orig_dir| {
-            var dir = orig_dir;
-            defer dir.close(io);
-            std.process.setCurrentDir(io, dir) catch {};
-        } else |_| {}
+    const Case = struct { bool, []const []const u8, []const []const u8 };
+    const cases = [_]Case{
+        .{ true, &.{"old.c"}, &.{"made.o"} },
+        .{ true, &.{ "old.c", "*.h" }, &.{"made.o"} },
+        .{ true, &.{}, &.{"made.o"} },
+        .{ true, &.{"*.c"}, &.{"new.o"} },
+        .{ false, &.{"*.c"}, &.{"*.o"} },
+        .{ false, &.{"new.c"}, &.{"made.o"} },
+        .{ false, &.{"old.c"}, &.{ "made.o", "other.o" } },
+        .{ false, &.{"old.c"}, &.{ "made.o", "none/*.o" } },
+        .{ false, &.{ "old.c", "none.c" }, &.{"made.o"} },
+        .{ false, &.{"old.c"}, &.{} },
+    };
+    for (cases, 0..) |case, index| {
+        const does_fit, const sources, const generates = case;
+        const does = try isUpToDate(io, gpa, sources, generates, cwd);
+        // The number says which one is wrong.
+        try std.testing.expectEqual(.{ index, does_fit }, .{ index, does });
     }
-
-    const up_to_date = try isUpToDate(io, allocator, &sources, &generates, null);
-    try std.testing.expect(!up_to_date);
-}
-
-test "uptodate: missing generate" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    try tmp.dir.writeFile(io, .{ .sub_path = "input.txt", .data = "v1" });
-
-    const sources = [_][]const u8{"input.txt"};
-    const generates = [_][]const u8{"output.txt"}; // doesn't exist
-
-    const orig_cwd = try std.Io.Dir.cwd().realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(orig_cwd);
-    try std.process.setCurrentDir(io, tmp.dir);
-    defer {
-        // Best-effort restoration of original cwd
-        if (std.Io.Dir.openDirAbsolute(io, orig_cwd, .{})) |orig_dir| {
-            var dir = orig_dir;
-            defer dir.close(io);
-            std.process.setCurrentDir(io, dir) catch {};
-        } else |_| {}
-    }
-
-    const up_to_date = try isUpToDate(io, allocator, &sources, &generates, null);
-    try std.testing.expect(!up_to_date);
-}
-
-test "uptodate: no generates specified" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const sources = [_][]const u8{"input.txt"};
-    const generates = [_][]const u8{};
-
-    const up_to_date = try isUpToDate(io, allocator, &sources, &generates, null);
-    try std.testing.expect(!up_to_date); // Always run if no generates
 }

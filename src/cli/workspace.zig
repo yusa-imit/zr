@@ -1,4 +1,5 @@
 const std = @import("std");
+const stdx = @import("../stdx.zig");
 const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
@@ -9,133 +10,42 @@ const glob = @import("../util/glob.zig");
 const affected_mod = @import("../util/affected.zig");
 const synthetic = @import("../multirepo/synthetic.zig");
 
-/// Resolve workspace member directories from glob patterns.
-/// Supports wildcards in patterns (e.g., "packages/*", "tools/*/src", "apps/*/backend").
-/// Returns a caller-owned slice of owned paths (absolute or relative to cwd).
+/// The folders of the members, in order: those that a pattern of `ws` names and that have a file
+/// `config_filename`. The caller frees them.
 pub fn resolveWorkspaceMembers(
     io: std.Io,
     allocator: std.mem.Allocator,
     ws: loader.Workspace,
     config_filename: []const u8,
 ) ![][]const u8 {
-    var members = std.ArrayList([]const u8).empty;
-    errdefer {
-        for (members.items) |m| allocator.free(m);
-        members.deinit(allocator);
-    }
-
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    // Two patterns can name one folder.
+    var members: std.BufSet = .init(arena.allocator());
     for (ws.members) |pattern| {
-        // Check if pattern contains wildcards
-        const has_wildcards = std.mem.indexOfAny(u8, pattern, "*?") != null;
-
-        if (has_wildcards) {
-            // Determine base directory and relative pattern
-            // If pattern is absolute, extract the base dir
-            var base_dir: std.Io.Dir = blk: {
-                if (std.fs.path.isAbsolute(pattern)) {
-                    // Absolute path - find the first component with wildcard
-                    var i: usize = 0;
-                    while (i < pattern.len) : (i += 1) {
-                        if (pattern[i] == '*' or pattern[i] == '?') break;
-                    }
-                    // Find last '/' before the wildcard
-                    const last_slash = std.mem.lastIndexOfScalar(u8, pattern[0..i], std.fs.path.sep);
-                    if (last_slash) |idx| {
-                        const base_path = pattern[0..idx];
-                        break :blk std.Io.Dir.openDirAbsolute(
-                            io,
-                            base_path,
-                            .{ .iterate = true },
-                        ) catch {
-                            continue;
-                        };
-                    }
-                }
-                break :blk std.Io.Dir.cwd();
-            };
-            const is_absolute = std.fs.path.isAbsolute(pattern);
-            defer if (is_absolute) base_dir.close(io);
-
-            // Extract relative pattern
-            const relative_pattern: []const u8 = blk: {
-                if (std.fs.path.isAbsolute(pattern)) {
-                    var i: usize = 0;
-                    while (i < pattern.len) : (i += 1) {
-                        if (pattern[i] == '*' or pattern[i] == '?') break;
-                    }
-                    const last_slash = std.mem.lastIndexOfScalar(u8, pattern[0..i], std.fs.path.sep);
-                    if (last_slash) |idx| {
-                        break :blk pattern[idx + 1 ..];
-                    }
-                }
-                break :blk pattern;
-            };
-
-            // Use glob.findDirs to resolve directories matching the pattern
-            const matching_dirs = glob.findDirs(
-                io,
-                allocator,
-                base_dir,
-                relative_pattern,
-            ) catch continue;
-            defer {
-                for (matching_dirs) |d| allocator.free(d);
-                allocator.free(matching_dirs);
-            }
-
-            for (matching_dirs) |dir_path| {
-                // Reconstruct full path
-                const full_path: []const u8 = blk: {
-                    if (std.fs.path.isAbsolute(pattern)) {
-                        // Find the base part of the absolute pattern
-                        var i: usize = 0;
-                        while (i < pattern.len) : (i += 1) {
-                            if (pattern[i] == '*' or pattern[i] == '?') break;
-                        }
-                        const last_slash = std.mem.lastIndexOfScalar(u8, pattern[0..i], std.fs.path.sep);
-                        if (last_slash) |idx| {
-                            const base_path = pattern[0..idx];
-                            break :blk try std.fs.path.join(allocator, &[_][]const u8{ base_path, dir_path });
-                        }
-                    }
-                    break :blk try allocator.dupe(u8, dir_path);
-                };
-                defer allocator.free(full_path);
-
-                // Only include if it has a config file
-                const cfg_path = try std.fs.path.join(allocator, &[_][]const u8{ full_path, config_filename });
-                defer allocator.free(cfg_path);
-                const has_config: bool = blk: {
-                    std.Io.Dir.cwd().access(io, cfg_path, .{}) catch break :blk false;
-                    break :blk true;
-                };
-                if (!has_config) continue;
-
-                const member_path = try allocator.dupe(u8, full_path);
-                try members.append(allocator, member_path);
-            }
-        } else {
-            // Treat as a literal directory path
-            const cfg_path = try std.fs.path.join(allocator, &[_][]const u8{ pattern, config_filename });
-            defer allocator.free(cfg_path);
-            const has_config: bool = blk: {
-                std.Io.Dir.cwd().access(io, cfg_path, .{}) catch break :blk false;
-                break :blk true;
-            };
-            if (!has_config) continue;
-            const member_path = try allocator.dupe(u8, pattern);
-            try members.append(allocator, member_path);
+        const folders = glob.findDirs(io, arena.allocator(), .cwd(), pattern) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            else => continue,
+        };
+        for (folders) |folder| {
+            const path = try std.fs.path.join(arena.allocator(), &.{ folder, config_filename });
+            std.Io.Dir.cwd().access(io, path, .{}) catch continue;
+            try members.insert(folder);
         }
     }
 
-    // Sort for deterministic output
-    std.mem.sort([]const u8, members.items, {}, struct {
-        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
-        }
-    }.lessThan);
-
-    return members.toOwnedSlice(allocator);
+    var found: std.ArrayList([]const u8) = .empty;
+    errdefer {
+        for (found.items) |folder| allocator.free(folder);
+        found.deinit(allocator);
+    }
+    try found.ensureTotalCapacityPrecise(allocator, members.count());
+    var folders = members.iterator();
+    while (folders.next()) |folder| {
+        found.appendAssumeCapacity(try allocator.dupe(u8, folder.*));
+    }
+    std.mem.sort([]const u8, found.items, {}, stdx.isBefore);
+    return found.toOwnedSlice(allocator);
 }
 
 pub fn cmdWorkspaceList(

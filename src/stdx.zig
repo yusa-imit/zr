@@ -23,6 +23,11 @@ pub fn maybe(ok: bool) void {
     _ = ok;
 }
 
+/// The order of names, for `std.mem.sort`.
+pub fn isBefore(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.lessThan(u8, a, b);
+}
+
 test "assert_always panics on false" {
     // Cannot exercise the panic path directly under std.testing (panics abort the test
     // process); this test only proves the true path is a no-op and the function compiles.

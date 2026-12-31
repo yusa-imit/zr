@@ -1,203 +1,224 @@
+//! Patterns such as `src/**/*.zig` and the files and folders that they name.
+
 const std = @import("std");
 const zuda = @import("zuda");
+const stdx = @import("../stdx.zig");
+const Allocator = std.mem.Allocator;
 
-/// Match a pattern against a string using glob syntax.
-/// Migrated to zuda v1.15.0 for improved glob matching with character classes.
-/// Supports: * (any chars), ? (one char), [abc] (char class), [a-z] (range), [^abc] (negation), \c (escape)
+/// Whether `str` fits `pattern`. `*` stands for any text, `?` for one character, `[abc]` and `[a-c]`
+/// for one of these, `[^abc]` for any other, and `\` takes the meaning of the character after it.
 pub fn match(pattern: []const u8, str: []const u8) bool {
     return zuda.algorithms.string.globMatch(pattern, str);
 }
 
-/// Find all files matching a glob pattern in a directory.
-/// Pattern should be relative to base_dir.
-/// Returns an array of paths relative to base_dir.
-/// Caller owns the returned array and all path strings.
-/// Supports wildcards in both directory and filename components.
-pub fn find(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    base_dir: std.Io.Dir,
-    pattern: []const u8,
-) ![][]const u8 {
-    var results = std.ArrayList([]const u8).empty;
-    errdefer {
-        for (results.items) |item| allocator.free(item);
-        results.deinit(allocator);
-    }
+/// What stands between the names of a pattern. On Windows, a backslash does too.
+const SEPARATORS = if (std.fs.path.sep == '/') "/" else "/\\";
+/// What makes a name one that others can match.
+const WILDCARDS = if (std.fs.path.sep == '/') "*?[\\" else "*?[";
 
-    // Split pattern into directory and filename parts
-    const sep_idx = std.mem.lastIndexOfScalar(u8, pattern, std.fs.path.sep);
+const Kind = enum { files, folders };
+const Error = Allocator.Error || std.Io.Dir.OpenError || std.Io.Dir.StatFileError ||
+    std.Io.Dir.Iterator.Error;
 
-    if (sep_idx) |idx| {
-        // Pattern has directory component (e.g., "src/*.zig" or "packages/*/src")
-        const dir_pattern = pattern[0..idx];
-        const file_pattern = pattern[idx + 1 ..];
-
-        // Check if directory pattern contains wildcards
-        const has_wildcards = std.mem.indexOfAny(u8, dir_pattern, "*?") != null;
-
-        if (has_wildcards) {
-            // Recursively find matching directories, then search for files
-            const matching_dirs = try findDirs(io, allocator, base_dir, dir_pattern);
-            defer {
-                for (matching_dirs) |d| allocator.free(d);
-                allocator.free(matching_dirs);
-            }
-
-            for (matching_dirs) |dir_path| {
-                var dir = base_dir.openDir(io, dir_path, .{ .iterate = true }) catch continue;
-                defer dir.close(io);
-
-                var iter = dir.iterate();
-                while (try iter.next(io)) |entry| {
-                    if (entry.kind != .file) continue;
-
-                    if (match(file_pattern, entry.name)) {
-                        const full_path = try std.fs.path.join(allocator, &[_][]const u8{ dir_path, entry.name });
-                        try results.append(allocator, full_path);
-                    }
-                }
-            }
-        } else {
-            // Literal directory path (no wildcards in dirs)
-            var dir = base_dir.openDir(io, dir_pattern, .{ .iterate = true }) catch return results.toOwnedSlice(allocator);
-            defer dir.close(io);
-
-            var iter = dir.iterate();
-            while (try iter.next(io)) |entry| {
-                if (entry.kind != .file) continue;
-
-                if (match(file_pattern, entry.name)) {
-                    const full_path = try std.fs.path.join(allocator, &[_][]const u8{ dir_pattern, entry.name });
-                    try results.append(allocator, full_path);
-                }
-            }
-        }
-    } else {
-        // Pattern is just filename (e.g., "*.zig")
-        // NOTE: We reopen base_dir with explicit .iterate = true permission
-        // to avoid EBADF on Linux when the dir fd is in an unexpected state.
-        // This fixes a race condition in CI where tmpDir's fd isn't iterable.
-        var iter_dir = try base_dir.openDir(io, ".", .{ .iterate = true });
-        defer iter_dir.close(io);
-
-        var iter = iter_dir.iterate();
-        while (try iter.next(io)) |entry| {
-            if (entry.kind != .file) continue;
-
-            if (match(pattern, entry.name)) {
-                const path = try allocator.dupe(u8, entry.name);
-                try results.append(allocator, path);
-            }
-        }
-    }
-
-    return results.toOwnedSlice(allocator);
+/// Whether `pattern` can name more than one file or folder.
+pub fn hasWildcards(pattern: []const u8) bool {
+    return std.mem.findAny(u8, pattern, WILDCARDS) != null;
 }
 
-/// Find all directories matching a glob pattern.
-/// Pattern can contain wildcards (*,?) and path separators (/).
-/// Returns an array of directory paths relative to base_dir.
-/// Caller owns the returned array and all path strings.
+/// The files in `base_dir` that `pattern` names, in order. In one name, `*` stands for any text, `?`
+/// for one character and `[abc]` for one of these. `**` stands for any number of folders. A pattern
+/// that names a folder means all files in it, at every depth.
+///
+/// What the pattern does not name itself is left out if it is a hidden folder. The caller frees the
+/// paths, for example with `free`.
+pub fn find(io: std.Io, gpa: Allocator, base_dir: std.Io.Dir, pattern: []const u8) Error![][]const u8 {
+    return search(.files, io, gpa, base_dir, pattern);
+}
+
+/// Like `find`, but for folders.
 pub fn findDirs(
     io: std.Io,
-    allocator: std.mem.Allocator,
+    gpa: Allocator,
     base_dir: std.Io.Dir,
     pattern: []const u8,
-) ![][]const u8 {
-    var results = std.ArrayList([]const u8).empty;
-    errdefer {
-        for (results.items) |item| allocator.free(item);
-        results.deinit(allocator);
+) Error![][]const u8 {
+    return search(.folders, io, gpa, base_dir, pattern);
+}
+
+pub fn free(gpa: Allocator, paths: []const []const u8) void {
+    for (paths) |path| gpa.free(path);
+    gpa.free(paths);
+}
+
+fn search(
+    kind: Kind,
+    io: std.Io,
+    gpa: Allocator,
+    base_dir: std.Io.Dir,
+    pattern: []const u8,
+) Error![][]const u8 {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const root = pattern[0..rootLength(pattern)];
+    var names: std.ArrayList([]const u8) = .empty;
+    var rest = std.mem.tokenizeAny(u8, pattern, SEPARATORS);
+    rest.index = root.len;
+    while (rest.next()) |name| {
+        if (std.mem.eql(u8, name, ".")) continue;
+        // `**/**` names nothing else than `**`.
+        const last = if (names.items.len == 0) "" else names.items[names.items.len - 1];
+        if (isAnyDepth(name) and isAnyDepth(last)) continue;
+        try names.append(arena.allocator(), name);
     }
 
-    // Split pattern by first path separator to process path component by component
-    const sep_idx = std.mem.indexOfScalar(u8, pattern, std.fs.path.sep);
-
-    if (sep_idx) |idx| {
-        // Pattern has multiple components (e.g., "packages/*/src")
-        const first_component = pattern[0..idx];
-        const rest_pattern = pattern[idx + 1 ..];
-
-        // Check if first component has wildcards
-        const has_wildcards = std.mem.indexOfAny(u8, first_component, "*?") != null;
-
-        if (has_wildcards) {
-            // Match directories against first component pattern
-            var iter_dir = try base_dir.openDir(io, ".", .{ .iterate = true });
-            defer iter_dir.close(io);
-
-            var iter = iter_dir.iterate();
-            while (try iter.next(io)) |entry| {
-                if (entry.kind != .directory) continue;
-                if (entry.name[0] == '.') continue; // Skip hidden dirs
-
-                if (match(first_component, entry.name)) {
-                    // Recursively search in matched directory
-                    var subdir = base_dir.openDir(
-                        io,
-                        entry.name,
-                        .{ .iterate = true },
-                    ) catch continue;
-                    defer subdir.close(io);
-
-                    const sub_results = try findDirs(io, allocator, subdir, rest_pattern);
-                    defer {
-                        for (sub_results) |r| allocator.free(r);
-                        allocator.free(sub_results);
-                    }
-
-                    // Prepend current directory name to all sub-results
-                    for (sub_results) |sub_path| {
-                        const full_path = try std.fs.path.join(allocator, &[_][]const u8{ entry.name, sub_path });
-                        try results.append(allocator, full_path);
-                    }
-                }
-            }
-        } else {
-            // Literal directory name - open it and continue recursively
-            var subdir = base_dir.openDir(io, first_component, .{ .iterate = true }) catch return results.toOwnedSlice(allocator);
-            defer subdir.close(io);
-
-            const sub_results = try findDirs(io, allocator, subdir, rest_pattern);
-            defer {
-                for (sub_results) |r| allocator.free(r);
-                allocator.free(sub_results);
-            }
-
-            for (sub_results) |sub_path| {
-                const full_path = try std.fs.path.join(allocator, &[_][]const u8{ first_component, sub_path });
-                try results.append(allocator, full_path);
-            }
-        }
+    var finder: Finder = .{ .io = io, .arena = arena.allocator(), .kind = kind };
+    var dir = try base_dir.openDir(io, if (root.len == 0) "." else root, .{ .iterate = true });
+    defer dir.close(io);
+    if (names.items.len == 0 and kind == .folders) {
+        try finder.add(if (root.len == 0) "." else root);
     } else {
-        // Pattern is a single component (e.g., "*" or "src")
-        // This is the final component - match directories
-        const has_wildcards = std.mem.indexOfAny(u8, pattern, "*?") != null;
+        try finder.visit(dir, root, names.items);
+    }
+    return finder.toSorted(gpa);
+}
 
-        if (has_wildcards) {
-            var iter_dir = try base_dir.openDir(io, ".", .{ .iterate = true });
-            defer iter_dir.close(io);
+/// Where the path starts, if `pattern` has the whole one: `/`, or `C:\` on Windows.
+fn rootLength(pattern: []const u8) usize {
+    return if (std.fs.path.isAbsolute(pattern)) std.fs.path.parsePath(pattern).root.len else 0;
+}
 
-            var iter = iter_dir.iterate();
-            while (try iter.next(io)) |entry| {
-                if (entry.kind != .directory) continue;
-                if (entry.name[0] == '.') continue; // Skip hidden dirs
+fn isAnyDepth(name: []const u8) bool {
+    return std.mem.eql(u8, name, "**");
+}
 
-                if (match(pattern, entry.name)) {
-                    const path = try allocator.dupe(u8, entry.name);
-                    try results.append(allocator, path);
-                }
-            }
+const Finder = struct {
+    io: std.Io,
+    arena: Allocator,
+    kind: Kind,
+    /// Two ways can lead to one path: `**/a/**` names `a/a/b` twice.
+    found: std.StringHashMapUnmanaged(void) = .empty,
+
+    /// Adds what `names` name in `dir`, whose own path is `path`.
+    fn visit(self: *Finder, dir: std.Io.Dir, path: []const u8, names: []const []const u8) Error!void {
+        if (names.len == 0) return switch (self.kind) {
+            // What `**` names is below `base_dir`.
+            .folders => if (path.len > 0) self.add(path),
+            .files => self.visitAll(dir, path),
+        };
+        if (isAnyDepth(names[0])) {
+            // With nothing after it, all files are what is named here, and in the folders below.
+            try self.visit(dir, path, names[1..]);
+            if (names.len > 1 or self.kind == .folders) try self.visitBelow(dir, path, names);
+        } else if (!hasWildcards(names[0])) {
+            try self.visitOne(dir, path, names);
         } else {
-            // Literal directory name - just check if it exists
-            base_dir.access(io, pattern, .{}) catch return results.toOwnedSlice(allocator);
-            const path = try allocator.dupe(u8, pattern);
-            try results.append(allocator, path);
+            try self.visitMatches(dir, path, names);
         }
     }
 
-    return results.toOwnedSlice(allocator);
+    /// Adds the files in `dir` and in all folders below.
+    fn visitAll(self: *Finder, dir: std.Io.Dir, path: []const u8) Error!void {
+        try self.visitMatches(dir, path, &.{"*"});
+        try self.visitBelow(dir, path, &.{});
+    }
+
+    /// Goes on with the same `names` in each folder of `dir`.
+    fn visitBelow(
+        self: *Finder,
+        dir: std.Io.Dir,
+        path: []const u8,
+        names: []const []const u8,
+    ) Error!void {
+        var entries = dir.iterate();
+        while (try entries.next(self.io)) |entry| {
+            if (entry.kind != .directory or entry.name[0] == '.') continue;
+            try self.enter(dir, path, entry.name, names);
+        }
+    }
+
+    /// The first name is the one of a file or folder.
+    fn visitOne(
+        self: *Finder,
+        dir: std.Io.Dir,
+        path: []const u8,
+        names: []const []const u8,
+    ) Error!void {
+        const kind = try kindOf(self.io, dir, names[0]) orelse return;
+        if (kind == .directory) return self.enter(dir, path, names[0], names[1..]);
+        if (names.len == 1 and self.kind == .files) try self.add(try self.join(path, names[0]));
+    }
+
+    /// The first name can be the one of several files or folders.
+    fn visitMatches(
+        self: *Finder,
+        dir: std.Io.Dir,
+        path: []const u8,
+        names: []const []const u8,
+    ) Error!void {
+        const wants_files = names.len == 1 and self.kind == .files;
+        var entries = dir.iterate();
+        while (try entries.next(self.io)) |entry| {
+            if (!match(names[0], entry.name)) continue;
+            if (!wants_files) {
+                if (entry.kind != .directory or entry.name[0] == '.') continue;
+                try self.enter(dir, path, entry.name, names[1..]);
+            } else {
+                const kind = switch (entry.kind) {
+                    .sym_link, .unknown => try kindOf(self.io, dir, entry.name) orelse continue,
+                    else => entry.kind,
+                };
+                if (kind == .file) try self.add(try self.join(path, entry.name));
+            }
+        }
+    }
+
+    fn enter(
+        self: *Finder,
+        dir: std.Io.Dir,
+        path: []const u8,
+        name: []const u8,
+        names: []const []const u8,
+    ) Error!void {
+        var folder = dir.openDir(self.io, name, .{ .iterate = true }) catch |err| switch (err) {
+            // It can go while the search runs.
+            error.FileNotFound, error.NotDir => return,
+            else => return err,
+        };
+        defer folder.close(self.io);
+        try self.visit(folder, try self.join(path, name), names);
+    }
+
+    fn join(self: *Finder, path: []const u8, name: []const u8) error{OutOfMemory}![]const u8 {
+        if (path.len == 0) return self.arena.dupe(u8, name);
+        return std.fs.path.join(self.arena, &.{ path, name });
+    }
+
+    fn add(self: *Finder, path: []const u8) error{OutOfMemory}!void {
+        try self.found.put(self.arena, path, {});
+    }
+
+    fn toSorted(self: *const Finder, gpa: Allocator) error{OutOfMemory}![][]const u8 {
+        var paths: std.ArrayList([]const u8) = .empty;
+        errdefer {
+            for (paths.items) |path| gpa.free(path);
+            paths.deinit(gpa);
+        }
+        try paths.ensureTotalCapacityPrecise(gpa, self.found.count());
+        var names = self.found.keyIterator();
+        while (names.next()) |name| paths.appendAssumeCapacity(try gpa.dupe(u8, name.*));
+        std.mem.sort([]const u8, paths.items, {}, stdx.isBefore);
+        return paths.toOwnedSlice(gpa);
+    }
+};
+
+/// What `name` is in `dir`, or what it leads to. Null if there is nothing.
+fn kindOf(io: std.Io, dir: std.Io.Dir, name: []const u8) Error!?std.Io.File.Kind {
+    const stat = dir.statFile(io, name, .{}) catch |err| switch (err) {
+        error.FileNotFound, error.NotDir => return null,
+        error.IsDir => return .directory,
+        else => return err,
+    };
+    return stat.kind;
 }
 
 // ---------------------------------------------------------------------------
@@ -243,215 +264,107 @@ test "match - edge cases" {
     try std.testing.expect(match("**", "anything"));
 }
 
-test "find - basic pattern matching" {
+const TREE = [_][]const u8{
+    "README.md",           ".hidden/no.zig",      "src/.dot.zig",             "src/main.zig",
+    "src/a/one.zig",       "src/a/b/two.zig",     "src/a/b/other.c",          "src/x/a/b/three.zig",
+    "packages/p1/zr.toml", "packages/p2/zr.toml", "packages/p2/src/deep.zig",
+};
+
+/// Fails unless `pattern` names just `expected` in a folder with the files of `TREE`.
+fn expectFound(kind: Kind, pattern: []const u8, expected: []const []const u8) !void {
     const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    // Create test files
-    try tmp_dir.dir.writeFile(io, .{ .sub_path = "test1.txt", .data = "content" });
-    try tmp_dir.dir.writeFile(io, .{ .sub_path = "test2.txt", .data = "content" });
-    try tmp_dir.dir.writeFile(io, .{ .sub_path = "other.zig", .data = "content" });
-
-    // Find *.txt files
-    const results = try find(io, allocator, tmp_dir.dir, "*.txt");
-    defer {
-        for (results) |r| allocator.free(r);
-        allocator.free(results);
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    for (TREE) |path| {
+        if (std.fs.path.dirnamePosix(path)) |folder| try tmp.dir.createDirPath(io, folder);
+        try tmp.dir.writeFile(io, .{ .sub_path = path, .data = path });
     }
-
-    try std.testing.expectEqual(@as(usize, 2), results.len);
+    const paths = try search(kind, io, gpa, tmp.dir, pattern);
+    defer free(gpa, paths);
+    const found = try std.mem.join(gpa, "\n", paths);
+    defer gpa.free(found);
+    std.mem.replaceScalar(u8, found, std.fs.path.sep, '/');
+    const wanted = try std.mem.join(gpa, "\n", expected);
+    defer gpa.free(wanted);
+    try std.testing.expectEqualStrings(wanted, found);
 }
 
-test "find - no matches" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    try tmp_dir.dir.writeFile(io, .{ .sub_path = "file.txt", .data = "content" });
-
-    const results = try find(io, allocator, tmp_dir.dir, "*.zig");
-    defer allocator.free(results);
-
-    try std.testing.expectEqual(@as(usize, 0), results.len);
+test "find: in one folder" {
+    try expectFound(.files, "*.md", &.{"README.md"});
+    try expectFound(.files, "*.zig", &.{});
+    try expectFound(.files, "src/ma?n.zig", &.{"src/main.zig"});
+    try expectFound(.files, "src/[mn]*.zig", &.{"src/main.zig"});
+    try expectFound(.files, "./src/main.zig", &.{"src/main.zig"});
+    try expectFound(.files, "src/none.zig", &.{});
+    try expectFound(.files, "none/*.zig", &.{});
+    try expectFound(.files, "README.md/*", &.{});
 }
 
-test "find - subdirectory pattern" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    // Create subdirectory
-    try tmp_dir.dir.createDir(io, "src", .default_dir);
-    try tmp_dir.dir.writeFile(io, .{ .sub_path = "src/main.zig", .data = "content" });
-    try tmp_dir.dir.writeFile(io, .{ .sub_path = "src/util.zig", .data = "content" });
-    try tmp_dir.dir.writeFile(io, .{ .sub_path = "README.md", .data = "content" });
-
-    // Find src/*.zig files
-    const results = try find(io, allocator, tmp_dir.dir, "src/*.zig");
-    defer {
-        for (results) |r| allocator.free(r);
-        allocator.free(results);
-    }
-
-    try std.testing.expectEqual(@as(usize, 2), results.len);
-
-    // Check paths start with src<sep>
-    const expected_prefix = "src" ++ &[_]u8{std.fs.path.sep};
-    for (results) |path| {
-        try std.testing.expect(std.mem.startsWith(u8, path, expected_prefix));
-    }
+test "find: in folders of any name" {
+    try expectFound(.files, "packages/*/zr.toml", &.{ "packages/p1/zr.toml", "packages/p2/zr.toml" });
+    try expectFound(.files, "packages/p[2-9]/*", &.{"packages/p2/zr.toml"});
+    try expectFound(.files, "src/*/b/*.zig", &.{"src/a/b/two.zig"});
 }
 
-test "find - empty directory" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    const results = try find(io, allocator, tmp_dir.dir, "*.txt");
-    defer allocator.free(results);
-
-    try std.testing.expectEqual(@as(usize, 0), results.len);
+test "find: ** stands for any number of folders" {
+    const all = [_][]const u8{
+        "src/.dot.zig", "src/a/b/two.zig", "src/a/one.zig", "src/main.zig", "src/x/a/b/three.zig",
+    };
+    try expectFound(.files, "src/**/*.zig", &all);
+    try expectFound(.files, "src/**/**/*.zig", &all);
+    try expectFound(.files, "**/one.zig", &.{"src/a/one.zig"});
+    try expectFound(.files, "src/**/b/*.zig", &.{ "src/a/b/two.zig", "src/x/a/b/three.zig" });
+    try expectFound(.files, "**/a/**/*.c", &.{"src/a/b/other.c"});
+    try expectFound(.files, "**/no.zig", &.{});
+    try expectFound(.files, ".hidden/**", &.{".hidden/no.zig"});
 }
 
-test "findDirs - simple wildcard" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    // Create test directories
-    try tmp_dir.dir.createDir(io, "pkg1", .default_dir);
-    try tmp_dir.dir.createDir(io, "pkg2", .default_dir);
-    try tmp_dir.dir.createDir(io, "other", .default_dir);
-
-    const results = try findDirs(io, allocator, tmp_dir.dir, "pkg*");
-    defer {
-        for (results) |r| allocator.free(r);
-        allocator.free(results);
-    }
-
-    try std.testing.expectEqual(@as(usize, 2), results.len);
+test "find: a folder means all files in it" {
+    const all = [_][]const u8{ "src/a/b/other.c", "src/a/b/two.zig", "src/a/one.zig" };
+    try expectFound(.files, "src/a", &all);
+    try expectFound(.files, "src/a/", &all);
+    try expectFound(.files, "src/a/**", &all);
 }
 
-test "findDirs - nested pattern" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    // Create nested structure: packages/pkg1/src, packages/pkg2/src
-    try tmp_dir.dir.createDir(io, "packages", .default_dir);
-    try tmp_dir.dir.createDir(io, "packages/pkg1", .default_dir);
-    try tmp_dir.dir.createDir(io, "packages/pkg1/src", .default_dir);
-    try tmp_dir.dir.createDir(io, "packages/pkg2", .default_dir);
-    try tmp_dir.dir.createDir(io, "packages/pkg2/src", .default_dir);
-    try tmp_dir.dir.createDir(io, "packages/other", .default_dir);
-
-    const results = try findDirs(io, allocator, tmp_dir.dir, "packages/*/src");
-    defer {
-        for (results) |r| allocator.free(r);
-        allocator.free(results);
-    }
-
-    try std.testing.expectEqual(@as(usize, 2), results.len);
-    // Both paths should start with "packages<sep>" and end with "<sep>src"
-    const sep_str = &[_]u8{std.fs.path.sep};
-    const expected_prefix = "packages" ++ sep_str;
-    const expected_suffix = sep_str ++ "src";
-    for (results) |path| {
-        try std.testing.expect(std.mem.startsWith(u8, path, expected_prefix));
-        try std.testing.expect(std.mem.endsWith(u8, path, expected_suffix));
-    }
+test "findDirs" {
+    try expectFound(.folders, "*", &.{ "packages", "src" });
+    try expectFound(.folders, "src", &.{"src"});
+    try expectFound(.folders, "README.md", &.{});
+    try expectFound(.folders, "none", &.{});
+    try expectFound(.folders, ".", &.{"."});
+    try expectFound(.folders, "packages/*", &.{ "packages/p1", "packages/p2" });
+    try expectFound(.folders, "packages/*/src", &.{"packages/p2/src"});
+    try expectFound(.folders, "src/**/b", &.{ "src/a/b", "src/x/a/b" });
 }
 
-test "findDirs - literal path" {
+test "find: a pattern with the whole path" {
     const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    try tmp_dir.dir.createDir(io, "src", .default_dir);
-
-    const results = try findDirs(io, allocator, tmp_dir.dir, "src");
-    defer {
-        for (results) |r| allocator.free(r);
-        allocator.free(results);
-    }
-
-    try std.testing.expectEqual(@as(usize, 1), results.len);
-    try std.testing.expectEqualStrings("src", results[0]);
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "a.txt", .data = "" });
+    const root = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(root);
+    const pattern = try std.fs.path.join(gpa, &.{ root, "*.txt" });
+    defer gpa.free(pattern);
+    const found = try find(io, gpa, .cwd(), pattern);
+    defer free(gpa, found);
+    try std.testing.expectEqual(1, found.len);
+    try std.testing.expect(std.mem.startsWith(u8, found[0], root));
 }
 
-test "findDirs - nonexistent path" {
+test "find: a link to a file is one" {
+    if (@import("builtin").os.tag == .windows) return error.SkipZigTest;
     const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    const results = try findDirs(io, allocator, tmp_dir.dir, "nonexistent");
-    defer allocator.free(results);
-
-    try std.testing.expectEqual(@as(usize, 0), results.len);
-}
-
-test "find - wildcards in directory path" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    // Create structure: packages/pkg1/main.zig, packages/pkg2/main.zig
-    try tmp_dir.dir.createDir(io, "packages", .default_dir);
-    try tmp_dir.dir.createDir(io, "packages/pkg1", .default_dir);
-    try tmp_dir.dir.createDir(io, "packages/pkg2", .default_dir);
-    try tmp_dir.dir.writeFile(io, .{ .sub_path = "packages/pkg1/main.zig", .data = "content" });
-    try tmp_dir.dir.writeFile(io, .{ .sub_path = "packages/pkg2/main.zig", .data = "content" });
-    try tmp_dir.dir.writeFile(io, .{ .sub_path = "packages/pkg1/util.zig", .data = "content" });
-
-    const results = try find(io, allocator, tmp_dir.dir, "packages/*/main.zig");
-    defer {
-        for (results) |r| allocator.free(r);
-        allocator.free(results);
-    }
-
-    try std.testing.expectEqual(@as(usize, 2), results.len);
-    const expected_suffix = &[_]u8{std.fs.path.sep} ++ "main.zig";
-    for (results) |path| {
-        try std.testing.expect(std.mem.endsWith(u8, path, expected_suffix));
-    }
-}
-
-test "findDirs - skips hidden directories" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp_dir = std.testing.tmpDir(.{});
-    defer tmp_dir.cleanup();
-
-    try tmp_dir.dir.createDir(io, "visible", .default_dir);
-    try tmp_dir.dir.createDir(io, ".hidden", .default_dir);
-
-    const results = try findDirs(io, allocator, tmp_dir.dir, "*");
-    defer {
-        for (results) |r| allocator.free(r);
-        allocator.free(results);
-    }
-
-    // Should only find "visible", not ".hidden"
-    try std.testing.expectEqual(@as(usize, 1), results.len);
-    try std.testing.expectEqualStrings("visible", results[0]);
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "real.c", .data = "" });
+    try tmp.dir.symLink(io, "real.c", "link.txt", .{});
+    try tmp.dir.symLink(io, "nothing", "broken.txt", .{});
+    const found = try find(io, gpa, tmp.dir, "*.txt");
+    defer free(gpa, found);
+    try std.testing.expectEqual(1, found.len);
+    try std.testing.expectEqualStrings("link.txt", found[0]);
 }
