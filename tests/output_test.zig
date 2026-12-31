@@ -340,7 +340,7 @@ test "whose output is shown" {
             .args = &.{ "run", "good,silent-bad", "--output-on-failure" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - good
             \\  - silent-bad
             \\
@@ -465,7 +465,7 @@ test "lines that are shown" {
         .{
             .args = &.{ "run", "lines,other", "--grep=error" },
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - lines
             \\  - other
             \\

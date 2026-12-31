@@ -278,7 +278,7 @@ test "the one with the highest priority begins" {
         \\
         },
         .{ .args = &.{ "run", "low,plain,high", "-j1" }, .stdout =
-        \\Running 3 task(s):
+        \\Running 3 tasks:
         \\  - low
         \\  - plain
         \\  - high

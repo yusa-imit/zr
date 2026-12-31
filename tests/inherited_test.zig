@@ -392,7 +392,7 @@ test "groups" {
         },
         .{ .args = &.{ "list", "--group", "build" }, .stdout =
         \\Tasks:
-        \\  → build                (group)  cwd: /tmp  timeout: 60s  env: 2 var(s)
+        \\  → build                (group)  cwd: /tmp  timeout: 60s  env: 2 variables
         \\  [build.c] → build.compile         [~Nms (avg), N-Nms range]
         \\  → build.link
         \\  [build.link.] → build.link.deep
@@ -538,7 +538,7 @@ test "other files" {
         \\
         },
         .{ .args = &.{ "run", "two,three,four,five", "-j", "1" }, .stdout =
-        \\Running 4 task(s):
+        \\Running 4 tasks:
         \\  - two
         \\  - three
         \\  - four
@@ -769,7 +769,7 @@ test "what a member has from its workspace" {
         \\lint in lib strict
         \\  ✓ lib
         \\
-        \\✓ All 2 member(s) succeeded
+        \\✓ 2 members succeeded
         \\
         },
     });
@@ -806,7 +806,7 @@ test "a member beside its workspace" {
         \\lint strict
         \\  ✓ ../beside
         \\
-        \\✓ All 1 member(s) succeeded
+        \\✓ 1 member succeeded
         \\
         },
         .{ .args = &.{ "--config", "beside/zr.toml", "list" }, .stdout =

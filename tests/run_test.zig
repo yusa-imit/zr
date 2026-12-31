@@ -316,7 +316,7 @@ test "tasks by the folder that they run in, which can have a space" {
     try folder.expectAll(&.{
         .{ .args = &.{ config, "run", "top" }, .stdout = "a b\n✓ top (Nms)\n" },
         .{ .args = &.{ config, "run", "--dir=sub", "*" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - front
         \\
         \\front end

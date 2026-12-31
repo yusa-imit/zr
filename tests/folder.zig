@@ -31,12 +31,16 @@ pub fn expectAll(settings: Text, cases: []const Case) !void {
     try folder.expectAll(cases);
 }
 
+fn isBefore(_: void, a: Text, b: Text) bool {
+    return std.mem.order(u8, a, b) == .lt;
+}
+
 pub const Folder = struct {
     tmp: std.testing.TmpDir,
     path: [:0]u8,
 
     pub fn init(files: []const [2]Text) !Folder {
-        var tmp = std.testing.tmpDir(.{});
+        var tmp = std.testing.tmpDir(.{ .iterate = true });
         errdefer tmp.cleanup();
         for (files) |file| {
             if (std.fs.path.dirname(file[0])) |parent| try tmp.dir.createDirPath(io, parent);
@@ -55,7 +59,7 @@ pub const Folder = struct {
         tmp.parent_dir = parent;
         _ = std.base64.url_safe.Encoder.encode(&tmp.sub_path, &random);
         try parent.createDir(io, &tmp.sub_path, .default_dir);
-        tmp.dir = try parent.openDir(io, &tmp.sub_path, .{});
+        tmp.dir = try parent.openDir(io, &tmp.sub_path, .{ .iterate = true });
         return .{ .tmp = tmp, .path = try tmp.dir.realPathFileAlloc(io, ".", gpa) };
     }
 
@@ -174,6 +178,21 @@ pub const Folder = struct {
         const found = try self.tmp.dir.readFileAlloc(io, name, gpa, .limited(1 << 20));
         defer gpa.free(found);
         try std.testing.expectEqualStrings(content, found);
+    }
+
+    /// Compares the names of all files there, except those of git, one to a line.
+    pub fn expectNames(self: *Folder, names: Text) !void {
+        var arena_state: std.heap.ArenaAllocator = .init(gpa);
+        defer arena_state.deinit();
+        const arena = arena_state.allocator();
+        var found: std.ArrayList(Text) = .empty;
+        var walker = try self.tmp.dir.walk(arena);
+        while (try walker.next(io)) |entry| {
+            if (entry.kind == .directory or std.mem.find(u8, entry.path, ".git") != null) continue;
+            try found.append(arena, try std.fmt.allocPrint(arena, "{s}\n", .{entry.path}));
+        }
+        std.mem.sort(Text, found.items, {}, isBefore);
+        try std.testing.expectEqualStrings(names, try std.mem.concat(arena, u8, found.items));
     }
 
     /// Makes an empty file that was written at `seconds` after 1970.

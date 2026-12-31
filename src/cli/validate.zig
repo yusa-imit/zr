@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const color = @import("../output/color.zig");
+const columns = @import("../output/columns.zig");
 const common = @import("common.zig");
 const expr = @import("../config/expr.zig");
 const levenshtein = @import("../util/levenshtein.zig");
@@ -228,29 +229,23 @@ const Check = struct {
         var task_count: usize = 0;
         var tasks = self.config.tasks.valueIterator();
         while (tasks.next()) |task| task_count += @intFromBool(task.variant_of == null);
-        try printCount(w, task_count, "task");
-        const workflow_count = self.config.workflows.count();
-        if (workflow_count > 0) {
-            try w.writeAll(", ");
-            try printCount(w, workflow_count, "workflow");
-        }
+        try w.print("{f}", .{columns.counted(task_count, "task")});
+        const workflows = columns.counted(self.config.workflows.count(), "workflow");
+        if (workflows.count > 0) try w.print(", {f}", .{workflows});
         if (self.warning_count > 0) try w.writeAll(", ");
         try self.printProblems(w);
     }
 
     fn printProblems(self: *const Check, w: *std.Io.Writer) !void {
-        if (self.error_count > 0) try printCount(w, self.error_count, "error");
+        const errors = columns.counted(self.error_count, "error");
+        const warnings = columns.counted(self.warning_count, "warning");
+        if (self.error_count > 0) try w.print("{f}", .{errors});
         if (self.error_count > 0 and self.warning_count > 0) try w.writeAll(", ");
-        if (self.warning_count > 0) try printCount(w, self.warning_count, "warning");
-        try w.writeAll("\n");
+        if (self.warning_count > 0) try w.print("{f}", .{warnings});
+        try w.writeByte('\n');
     }
 };
 
-fn printCount(w: *std.Io.Writer, count: usize, what: []const u8) !void {
-    try w.print("{d} {s}{s}", .{ count, what, if (count == 1) "" else "s" });
-}
-
-/// The keys of `map` in alphabetical order.
 /// Each file that has a task, and how many. `own` is the one with the settings.
 fn printFiles(
     arena: std.mem.Allocator,
@@ -267,8 +262,6 @@ fn printFiles(
         count.value_ptr.* += 1;
     }
     for (try stdx.sortedKeys(arena, &counts)) |name| {
-        try w.print("{s}: ", .{name});
-        try printCount(w, counts.get(name).?, "task");
-        try w.writeAll("\n");
+        try w.print("{s}: {f}\n", .{ name, columns.counted(counts.get(name).?, "task") });
     }
 }

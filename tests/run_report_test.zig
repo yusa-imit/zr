@@ -129,7 +129,7 @@ test "run report: --summary" {
     var project: Project = try .init();
     defer project.tmp.cleanup();
     try project.expect(&.{ "run", "after,off", "--summary" },
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - after
         \\  - off
         \\

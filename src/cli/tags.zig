@@ -116,8 +116,7 @@ fn printTags(arena: Allocator, tags: []const Tag, w: *Writer, use_color: bool) !
     const width = columns.widthOfAll(names);
     for (tags) |tag| {
         try color.printBold(w, use_color, "  {f}  ", .{columns.pad(tag.tag, width)});
-        const plural = if (tag.count == 1) "" else "s";
-        try color.printDim(w, use_color, "{d} task{s}\n", .{ tag.count, plural });
+        try color.printDim(w, use_color, "{f}\n", .{columns.counted(tag.count, "task")});
     }
 }
 

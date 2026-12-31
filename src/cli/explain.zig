@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const color = @import("../output/color.zig");
+const columns = @import("../output/columns.zig");
 const common = @import("common.zig");
 const graph_cmd = @import("graph.zig");
 const history = @import("../history/store.zig");
@@ -122,8 +123,7 @@ pub fn explain(
     }
 
     const list = try std.mem.join(arena, ", ", names);
-    const count = planned.items.len;
-    try w.print("{d} task{s} for {s}:\n", .{ count, if (count == 1) "" else "s", list });
+    try w.print("{f} for {s}:\n", .{ columns.counted(planned.items.len, "task"), list });
     // One can explain a task without a history
     const records = history.readLast(io, arena, 1000) catch &.{};
     for (planned.items, 1..) |one, number| {

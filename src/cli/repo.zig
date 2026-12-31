@@ -12,6 +12,7 @@ const drawing = @import("../graph/drawing.zig");
 const order = @import("../multirepo/order.zig");
 const sync = @import("../multirepo/sync.zig");
 const status = @import("../multirepo/status.zig");
+const members = @import("members.zig");
 const members_run = @import("members_run.zig");
 const options = @import("options.zig");
 const project = @import("project.zig");
@@ -165,12 +166,23 @@ fn load(
 ) !?types.RepoWorkspaceConfig {
     const path = try project.enter(io, gpa, given, REPOS_FILE);
     defer gpa.free(path);
-    return repos_parser.loadRepoConfig(io, gpa, path) catch |err| {
-        const failed = "Failed to load {s}: {s}\n\n" ++
-            "  Hint: zr-repos.toml has a section [repos.NAME] for each repository\n";
-        try color.printError(ew, use_color, failed, .{ path, @errorName(err) });
+    const hint = "\n  Hint: It has a section [repos.NAME] for each repository\n";
+    var config = repos_parser.loadRepoConfig(io, gpa, path) catch |err| {
+        switch (err) {
+            error.FileNotFound => {
+                try color.printError(ew, use_color, "repo: {s} not found\n" ++ hint, .{path});
+            },
+            else => {
+                const text = "Failed to load {s}: {t}\n";
+                try color.printError(ew, use_color, text, .{ path, err });
+            },
+        }
         return null;
     };
+    if (config.repos.len > 0) return config;
+    config.deinit(gpa);
+    try color.printError(ew, use_color, "repo: {s} names no repository\n" ++ hint, .{path});
+    return null;
 }
 
 /// `zr repo sync`: clones the repositories that are not there and pulls the others.
@@ -384,9 +396,7 @@ fn cmdRepoRun(
         const is_there = if (Io.Dir.cwd().access(io, repo.path, .{})) true else |_| false;
         if (is_there) if (given.text("affected") orelse settings.affected) |base| {
             const has_changed = affected.hasChanged(io, gpa, base, repo.path) catch |err| {
-                const failed = "{s}: cannot compare with {s}: {s}\n";
-                const words = .{ repo.name, base, @errorName(err) };
-                try color.printError(ew, use_color, failed, words);
+                try members.explainBase(repo.name, base, err, use_color, ew);
                 return 1;
             };
             if (!has_changed) continue;
@@ -402,7 +412,7 @@ fn cmdRepoRun(
         .task = given.word(0).?,
         .members = folders.items,
         .names = names.items,
-        .noun = "repositories",
+        .noun = "repository",
         .hint = "\n  Hint: zr repo sync --clone-missing\n",
         .settings = own,
     }, w, ew);

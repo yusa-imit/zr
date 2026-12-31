@@ -32,7 +32,7 @@ comptime {
     _ = @import("notification_test.zig");
     _ = @import("run_report_test.zig");
     _ = @import("show_output_test.zig");
-    _ = @import("repo_test.zig");
+    _ = @import("repos_test.zig");
     _ = @import("removed_test.zig");
     _ = @import("run_test.zig");
     _ = @import("run_again_test.zig");
@@ -41,7 +41,6 @@ comptime {
     _ = @import("shell_hook_test.zig");
     _ = @import("short_test.zig");
     _ = @import("serial_deps_test.zig");
-    _ = @import("repo_run_test.zig");
     _ = @import("repo_sync_test.zig");
     _ = @import("output_test.zig");
     _ = @import("task_output_test.zig");

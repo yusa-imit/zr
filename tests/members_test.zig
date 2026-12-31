@@ -76,7 +76,7 @@ test "a task runs first in the members that others need" {
         \\build app
         \\  ✓ app
         \\
-        \\✓ All 3 member(s) succeeded
+        \\✓ 3 members succeeded
         \\
     ;
     try folder.expectAll(&.{
@@ -92,11 +92,9 @@ test "a task runs first in the members that others need" {
         \\── app (dry-run) ──
         \\  Level 0: build
         \\
-        \\✓ All 3 member(s) succeeded
-        \\
         },
         .{ .args = &.{ "workspace", "run", "top" }, .code = 1, .stderr =
-        \\✗ no member(s) define task 'top'
+        \\✗ no member has the task 'top'
         \\
         },
         .{
@@ -129,11 +127,11 @@ test "a member that fails, one without the task and one that can't be read" {
         \\dev
         \\  ✓ m/c
         \\
-        \\  (1 member(s) skipped — task 'test' not defined)
+        \\  (1 member without the task 'test')
         \\
         , .stderr =
         \\  ✗ m/a: task failed
-        \\✗ one or more member(s) failed
+        \\✗ one or more members failed
         \\
         },
         .{
@@ -151,7 +149,7 @@ test "a member that fails, one without the task and one that can't be read" {
     try folder.expectAll(&.{.{ .args = args, .code = 1, .stdout = stdout, .stderr =
         \\error: m/a/zr.toml:1:12: unexpected token
         \\✗ m/a: failed: UnexpectedToken
-        \\✗ one or more member(s) failed
+        \\✗ one or more members failed
         \\
     }});
 }
@@ -234,7 +232,7 @@ test "the members that have changed" {
             .stdout = "✓ No affected projects — nothing to run\n",
         },
         .{ .args = &.{ "affected", "--list", "--base=typo" }, .code = 1, .stderr =
-        \\✗ affected: can't tell what has changed since typo: GitDiffFailed
+        \\✗ affected: can't tell what has changed since typo
         \\
         \\  Hint: Is this a repository of git, and is typo a commit or a branch in it?
         \\
@@ -259,7 +257,7 @@ test "the members that have changed" {
         \\build app
         \\  ✓ app
         \\
-        \\✓ All 2 member(s) succeeded
+        \\✓ 2 members succeeded
         \\
     ;
     try folder.expectAll(&.{
@@ -286,8 +284,6 @@ test "the members that have changed" {
         \\
         \\── app (dry-run) ──
         \\  Level 0: build
-        \\
-        \\✓ All 1 member(s) succeeded
         \\
         },
     });

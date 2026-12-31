@@ -167,7 +167,7 @@ test "which tasks, and in which order" {
         // What the tasks of a group have in common
         .{
             &.{"--group=db"},
-            "  → db                   (group)  cwd: sub  timeout: 30s  env: 2 var(s)\n" ++
+            "  → db                   (group)  cwd: sub  timeout: 30s  env: 2 variables\n" ++
                 DOWN ++ UP,
         },
         .{ &.{"--group=d"}, "" },

@@ -1239,7 +1239,7 @@ test "[settings]" {
         \\
         },
         .{ .args = &.{ "run", "a,b" }, .env = &.{}, .stdout =
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - a
         \\  - b
         \\

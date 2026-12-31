@@ -189,13 +189,13 @@ test "zr started below the folder of zr.toml" {
         .{ .args = &.{ "history", "--limit", "1" }, .stdout =
         \\Recent Runs:
         \\
-        \\✓  → build                 Nms  (1 task(s))  just now
+        \\✓  → build                 Nms  (1 task)  just now
         \\
         },
         .{ .args = &.{ "history", "--limit", "1" }, .folder = "below", .stdout =
         \\Recent Runs:
         \\
-        \\✓  → build                 Nms  (1 task(s))  just now
+        \\✓  → build                 Nms  (1 task)  just now
         \\
         },
         .{ .args = &.{ "workspace", "list" }, .folder = "below/deep", .stdout =
@@ -209,7 +209,7 @@ test "zr started below the folder of zr.toml" {
         \\dev
         \\  ✓ web
         \\
-        \\✓ All 1 member(s) succeeded
+        \\✓ 1 member succeeded
         \\
         },
         .{
@@ -310,7 +310,7 @@ test "a member of a workspace runs in its folder" {
         \\zr.toml
         \\  ✓ app
         \\
-        \\✓ All 2 member(s) succeeded
+        \\✓ 2 members succeeded
         \\
         },
         .{ .args = &.{ "run", "build" }, .folder = "app", .stdout =
@@ -327,8 +327,8 @@ test "a member of a workspace runs in its folder" {
         \\in-sub.txt
         \\  ✓ app
         \\
-        \\  (1 member(s) skipped — task 'sub' not defined)
-        \\✓ All 1 member(s) succeeded
+        \\  (1 member without the task 'sub')
+        \\✓ 1 member succeeded
         \\
         },
         .{ .args = &.{ "run", "sub" }, .folder = "app", .stdout =
@@ -342,8 +342,8 @@ test "a member of a workspace runs in its folder" {
         \\member workspace file
         \\  ✓ app
         \\
-        \\  (1 member(s) skipped — task 'say' not defined)
-        \\✓ All 1 member(s) succeeded
+        \\  (1 member without the task 'say')
+        \\✓ 1 member succeeded
         \\
         },
         .{ .args = &.{ "run", "say" }, .folder = "app", .stdout =
@@ -357,8 +357,8 @@ test "a member of a workspace runs in its folder" {
         \\made
         \\  ✓ app
         \\
-        \\  (1 member(s) skipped — task 'made' not defined)
-        \\✓ All 1 member(s) succeeded
+        \\  (1 member without the task 'made')
+        \\✓ 1 member succeeded
         \\
         },
         .{ .args = &.{ "run", "made" }, .folder = "app", .stdout = "- made (up to date)\n" },
@@ -379,7 +379,7 @@ test "a member of a workspace runs in its folder" {
         \\zr.toml
         \\  ✓ app
         \\
-        \\✓ All 1 member(s) succeeded
+        \\✓ 1 member succeeded
         \\
         },
     });
@@ -408,7 +408,7 @@ test "a member of a workspace runs in its folder" {
         \\zr.toml
         \\  ✓ app
         \\
-        \\✓ All 2 member(s) succeeded
+        \\✓ 2 members succeeded
         \\
         },
         .{ .args = &.{ "affected", "build", "--include-dependents", "--exclude-self" }, .stdout =
@@ -424,7 +424,7 @@ test "a member of a workspace runs in its folder" {
         \\zr.toml
         \\  ✓ app
         \\
-        \\✓ All 1 member(s) succeeded
+        \\✓ 1 member succeeded
         \\
         },
     });
@@ -476,7 +476,7 @@ test "which folders are members" {
         \\── tools/x ──
         \\  ✓ tools/x
         \\
-        \\✓ All 5 member(s) succeeded
+        \\✓ 5 members succeeded
         \\
         },
     });
