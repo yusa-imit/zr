@@ -232,9 +232,10 @@ Each time can be a number of milliseconds instead, with another name: `timeout_m
 |---|---|
 | `silent` | `true` shows the output only if the task fails |
 | `output_if` | The output is shown only if this [expression](#expressions) is true |
-| `output_file`, `output_mode` | With the mode `"stream"` the output goes to this file and is not shown. With `"discard"` it goes nowhere |
+| `output_file` | The output goes to this file, counted from the folder of `zr.toml`, and is not shown |
+| `output_mode` | `"buffer"` is the same as `silent`, `"discard"` never shows the output, and `"stream"` is what `output_file` does anyway |
 | `share_output` | `true` lets later tasks have it, see below |
-| `notify` | `true` shows a notification of the system when the task is done |
+| `notify` | `true` shows a notification of the system when the task is done, with `notify-send` on Linux and `osascript` on macOS. There is none on Windows |
 | `notify_on` | `"success"`, `"failure"` or `"always"` |
 | `notify_title` | The title of that notification |
 

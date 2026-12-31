@@ -172,6 +172,11 @@ has all that is gone.
 - The page of `zr man` had a date such as `2026-+13-+25`. It has none now: zr doesn't know when a task was
   last changed. A backslash or a line that starts with a dot, in a command for example, was lost or changed
   the page, and `deps_if` was missing.
+- `output_file` did nothing without `output_mode = "stream"`. What the task prints goes to that file now. With
+  `output_mode = "buffer"` the output of a task that failed was lost. It is shown then, as with `silent`.
+- A wrong word in `output_mode`, `notify_on` or the `type` of a parameter or question was ignored. It is an
+  error that names the right ones, and so are `"stream"` without an `output_file` and `"discard"` with one.
+- `notify` shows a message on macOS too. A title that starts with `-` was taken for an option.
 - In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
 - `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.
 - `zr list --show-cache` did not find the results of a task with `secrets`, `{{name}}` or `$NAME` in it.

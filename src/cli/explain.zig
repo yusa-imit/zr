@@ -337,7 +337,7 @@ const TaskJson = struct {
             .name = given.name,
             .prompt = given.prompt,
             .default = if (given.secret and given.default != null) "[HIDDEN]" else given.default,
-            .type = if (std.mem.eql(u8, given.type, "string")) null else given.type,
+            .type = if (given.type == .string) null else @tagName(given.type),
             .choices = if (given.choices.len > 0) given.choices else null,
         };
         const variable = try TaskContext.outputVariable(arena, task.name);

@@ -10,7 +10,6 @@ const placeholders = @import("../config/placeholders.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const task_graph = @import("../graph/task_graph.zig");
 const types = @import("../config/types.zig");
-const validateInputValue = @import("input_prompt.zig").validateInputValue;
 const RunOptions = @import("run_options.zig").RunOptions;
 
 const Allocator = std.mem.Allocator;
@@ -153,8 +152,8 @@ const Collector = struct {
     }
 
     fn checkParam(self: *Collector, param: *const types.TaskParam, value: []const u8) !void {
-        if (isOfType(param.type, value)) return;
-        const text = "Invalid value for parameter '{s}': expected type '{s}', got '{s}'";
+        if (param.type.fits(value)) return;
+        const text = "Invalid value for parameter '{s}': expected type '{t}', got '{s}'";
         try self.refuse(text, .{ param.name, param.type, value });
     }
 
@@ -243,20 +242,17 @@ const Collector = struct {
 
     fn checkInput(self: *Collector, question: *const types.InputPrompt, value: []const u8) !void {
         const name = question.name;
-        validateInputValue(question.*, value) catch |err| switch (err) {
-            error.InvalidInputType => {
-                const text = "Input '{s}': expected {s}, got '{s}'\n\n" ++
-                    "  Hint: Use --input {s}=<value>";
-                try self.refuse(text, .{ name, question.type, value, name });
-            },
-            error.InvalidInputChoice => {
-                const choices = try std.mem.join(self.arena, " ", question.choices);
-                const text = "Input '{s}': invalid choice '{s}'\n" ++
-                    "  Valid choices: {s}\n  Hint: Use --input {s}=<choice>";
-                try self.refuse(text, .{ name, value, choices, name });
-            },
-            error.RequiredInputMissing, error.InputMissing => {},
-        };
+        if (!question.type.fits(value)) {
+            const text = "Input '{s}': expected {t}, got '{s}'\n\n" ++
+                "  Hint: Use --input {s}=<value>";
+            try self.refuse(text, .{ name, question.type, value, name });
+        }
+        if (question.choices.len == 0) return;
+        for (question.choices) |choice| if (std.mem.eql(u8, value, choice)) return;
+        const choices = try std.mem.join(self.arena, " ", question.choices);
+        const text = "Input '{s}': invalid choice '{s}'\n" ++
+            "  Valid choices: {s}\n  Hint: Use --input {s}=<choice>";
+        try self.refuse(text, .{ name, value, choices, name });
     }
 
     /// Asks for a yes for each task that needs one, and returns those that get none.
@@ -309,18 +305,6 @@ const Collector = struct {
         };
     }
 };
-
-fn isOfType(name: []const u8, value: []const u8) bool {
-    if (std.mem.eql(u8, name, "number")) {
-        _ = std.fmt.parseFloat(f64, value) catch return false;
-        return true;
-    }
-    if (!std.mem.eql(u8, name, "bool")) return true;
-    for ([_][]const u8{ "true", "false", "1", "0", "yes", "no" }) |word| {
-        if (std.mem.eql(u8, value, word)) return true;
-    }
-    return false;
-}
 
 /// What a condition says that has only words in it: `live == live`. If it says nothing, true.
 fn isTrue(condition: []const u8) bool {

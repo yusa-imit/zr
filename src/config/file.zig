@@ -185,9 +185,9 @@ pub const Task = struct {
     task_params: []values.Params.Param = &.{},
     mixins: Texts = &.{},
     output_file: ?Text = null,
-    output_mode: ?Text = null,
+    output_mode: ?values.OneOf(types.OutputMode) = null,
     notify: bool = false,
-    notify_on: ?Text = null,
+    notify_on: values.OneOf(types.NotifyOn) = .{ .is = .always },
     notify_title: ?Text = null,
     input_prompt: []Prompt = &.{},
     confirm: values.Confirm = .{},
@@ -220,8 +220,8 @@ pub const Watch = struct {
 
 pub const Hook = struct {
     cmd: Text,
-    point: types.HookPoint,
-    failure_strategy: types.HookFailureStrategy = .continue_task,
+    point: values.OneOf(types.HookPoint),
+    failure_strategy: values.OneOf(types.HookFailureStrategy) = .{ .is = .continue_task },
     working_dir: ?Text = null,
     env: Pairs = .{},
 };
@@ -230,7 +230,7 @@ pub const Prompt = struct {
     name: Text,
     prompt: Text = "",
     default: ?Scalar = null,
-    type: Text = "string",
+    type: values.OneOf(enum { string, number, bool, secret }) = .{ .is = .string },
     choices: []Scalar = &.{},
     description: ?Text = null,
     secret: bool = false,

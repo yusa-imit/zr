@@ -296,39 +296,6 @@ test "112: pager integration with empty output" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
-test "113: show --output with append mode" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create an output file with initial captured output (simulating multiple appends)
-    const output_file = try tmp.dir.createFile(io, "appended_output.txt", .{});
-    defer output_file.close(io);
-    try output_file.writeStreamingAll(io, "Initial output\nAppended line 1\nAppended line 2\n");
-
-    // Create config with task that has output_file configured
-    const config_toml =
-        \\[tasks.large_output]
-        \\description = "Generates large output to test pager"
-        \\cmd = "printf 'line 1\nline 2\nline 3\nline 4\nline 5\nline 6\nline 7\nline 8\nline 9\nline 10\nline 11\nline 12\nline 13\nline 14\nline 15\nline 16\nline 17\nline 18\nline 19\nline 20\nline 21\nline 22\nline 23\nline 24\nline 25\nline 26\nline 27\nline 28\nline 29\nline 30'"
-        \\output_file = "appended_output.txt"
-        \\output_mode = "append"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
-    defer allocator.free(config);
-
-    // Show task with --output flag should display the captured output with append mode content
-    var result = try runZr(allocator, &.{ "show", "large_output", "--output" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
 test "114: pager with output containing special characters" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

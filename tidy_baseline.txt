@@ -39,8 +39,6 @@ src/cli/init.zig:cmdInit:164
 src/cli/init.zig:doc-header:1
 src/cli/init.zig:generateConfigFromDetected:79
 src/cli/init.zig:line-length:17
-src/cli/input_prompt.zig:doc-header:1
-src/cli/input_prompt.zig:line-length:1
 src/cli/junit.zig:doc-header:1
 src/cli/junit.zig:line-length:6
 src/cli/junit.zig:writeJunitXml:80
@@ -92,7 +90,6 @@ src/config/types.zig:applyProfile:94
 src/config/types.zig:doc-header:1
 src/config/types.zig:line-length:11
 src/exec/matrix.zig:doc-header:1
-src/exec/notification.zig:line-length:4
 src/exec/process.zig:doc-header:1
 src/exec/retry_strategy.zig:doc-header:1
 src/exec/retry_strategy.zig:line-length:4
@@ -231,8 +228,7 @@ tests/list_sort_test.zig:line-length:1
 tests/list_test.zig:line-length:17
 tests/misc_test.zig:line-length:4
 tests/mixin_test.zig:line-length:2
-tests/notification_test.zig:line-length:1
-tests/output_capture_test.zig:line-length:14
+tests/output_capture_test.zig:line-length:12
 tests/output_filtering_test.zig:line-length:17
 tests/profile_test.zig:line-length:5
 tests/repo_test.zig:line-length:5

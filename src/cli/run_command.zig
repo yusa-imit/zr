@@ -328,8 +328,8 @@ fn printHelp(
     try color.printBold(w, options.use_color, "Params:\n", .{});
     for (task.task_params) |param| {
         try w.print("  {s}", .{param.name});
-        const has_type = param.type.len > 0 and !std.mem.eql(u8, param.type, "string");
-        if (has_type) try w.print(" ({s})", .{param.type});
+        const has_type = param.type != .string;
+        if (has_type) try w.print(" ({t})", .{param.type});
         if (param.default) |value| {
             try w.print(" [default: {s}]", .{value});
         } else {

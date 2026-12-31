@@ -12,7 +12,6 @@ const topo_sort = @import("graph/topo_sort.zig");
 const graph_ascii = @import("graph/ascii.zig");
 const scheduler = @import("exec/scheduler.zig");
 const process = @import("exec/process.zig");
-const notification = @import("exec/notification.zig");
 const task_output = @import("exec/task_output.zig");
 const retry_strategy = @import("exec/retry_strategy.zig");
 const color = @import("output/color.zig");
@@ -1223,9 +1222,4 @@ test "workspace command: run missing task name returns error" {
     const fake_args = [_][]const u8{ "zr", "workspace", "run" };
     const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
-}
-
-// So that its tests are found.
-comptime {
-    _ = notification.NotifyOn;
 }

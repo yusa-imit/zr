@@ -527,6 +527,23 @@ pub const ConditionalDep = struct {
 /// Interactive input prompt for runtime user input (v1.88.0).
 /// When a task has input_prompts, each prompt is collected before execution.
 /// Values are fed into the template system as {{name}} variables.
+/// What the value of a parameter or of a question may be.
+pub const ValueType = enum {
+    string,
+    number,
+    bool,
+
+    pub fn fits(self: ValueType, value: []const u8) bool {
+        return switch (self) {
+            .string => true,
+            .number => if (std.fmt.parseFloat(f64, value)) |_| true else |_| false,
+            .bool => for ([_][]const u8{ "true", "false", "1", "0", "yes", "no" }) |word| {
+                if (std.mem.eql(u8, value, word)) break true;
+            } else false,
+        };
+    }
+};
+
 pub const InputPrompt = struct {
     /// Template variable name (e.g., "ENV", "TAG").
     name: []const u8,
@@ -534,8 +551,7 @@ pub const InputPrompt = struct {
     prompt: []const u8,
     /// Optional default value (null = required input).
     default: ?[]const u8 = null,
-    /// Value type: "string" (default), "bool", "number", "secret".
-    type: []const u8 = "string",
+    type: ValueType = .string,
     /// Constrained choices (empty = no constraint).
     choices: []const []const u8 = &.{},
     /// Optional description.
@@ -553,8 +569,7 @@ pub const InputPrompt = struct {
 pub const TaskParam = struct {
     /// Parameter name (e.g., "env", "region", "port").
     name: []const u8,
-    /// Parameter type: "string" (default), "bool", "number".
-    type: []const u8 = "string",
+    type: ValueType = .string,
     /// Default value (null = required parameter).
     default: ?[]const u8 = null,
     /// Human-readable description shown in --help output.
@@ -635,6 +650,17 @@ pub const TaskDescription = union(enum) {
         };
     }
 };
+
+pub const OutputMode = enum {
+    /// Goes to the file of the task and is not shown.
+    stream,
+    /// Is shown only if the task fails.
+    buffer,
+    /// Is not shown.
+    discard,
+};
+
+pub const NotifyOn = enum { always, success, failure };
 
 pub const Task = struct {
     name: []const u8,
@@ -735,14 +761,9 @@ pub const Task = struct {
     /// Template placeholders use ${param_name} syntax.
     /// v1.29.0 feature for task templates.
     params: []const [2][]const u8 = &.{},
-    /// Output file path for streaming task stdout/stderr to a file.
-    /// If null, output is inherited (displayed in terminal or captured by TUI).
-    /// v1.37.0 feature for enhanced task output capture.
+    /// Where all that the task prints goes. It is not shown then.
     output_file: ?[]const u8 = null,
-    /// Output mode: "stream" (file), "buffer" (memory), "discard" (drop output).
-    /// Default is null (use inherit mode based on context).
-    /// v1.37.0 feature for enhanced task output capture.
-    output_mode: ?[]const u8 = null,
+    output_mode: ?OutputMode = null,
     /// Concurrency group name for this task (null = use default worker pool).
     /// If specified, the task will use the worker limit from [concurrency_groups.NAME].
     /// v1.62.0 feature for heterogeneous workload management.
@@ -775,7 +796,7 @@ pub const Task = struct {
     /// Enable desktop notification after task completion (v1.83.1).
     notify: bool = false,
     /// Condition for notification: "always", "success", "failure" (v1.83.1).
-    notify_on: ?[]const u8 = null,
+    notify_on: NotifyOn = .always,
     /// Custom notification title (v1.83.1). Defaults to "zr" if not set.
     notify_title: ?[]const u8 = null,
     /// Interactive input prompts for runtime user input (v1.88.0).

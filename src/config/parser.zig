@@ -26,6 +26,7 @@ const options: sigil.toml.ParseOptions = .{ .depth_max = 32, .bytes_max = 16 << 
 pub const Error = sigil.toml.ParseError || error{
     CircularMixin,
     DuplicateTask,
+    InvalidSetting,
     MissingTemplateParameter,
     TemplateNotFound,
     UndefinedMixin,
@@ -203,7 +204,7 @@ const Builder = struct {
             .text => |text| text,
             .command => |command| self.outputOf(command.cmd) catch |err| switch (err) {
                 error.OutOfMemory => |e| return e,
-                else => if (command.on_error == .empty) "" else return self.fail(
+                else => if (command.on_error.is == .empty) "" else return self.fail(
                     error.VarCommandFailed,
                     "vars.{s}: the command failed ({t}): {s}",
                     .{ name, err, command.cmd },
@@ -326,8 +327,8 @@ const Builder = struct {
         const result = try self.arena.alloc(types.TaskHook, hooks.len);
         for (result, hooks) |*hook, source| hook.* = .{
             .cmd = source.cmd,
-            .point = source.point,
-            .failure_strategy = source.failure_strategy,
+            .point = source.point.is,
+            .failure_strategy = source.failure_strategy.is,
             .working_dir = source.working_dir,
             .env = source.env.items,
         };
@@ -542,9 +543,9 @@ const Builder = struct {
             .params = task.params.of_template.items,
             .mixins = task.mixins,
             .output_file = task.output_file,
-            .output_mode = task.output_mode,
+            .output_mode = if (task.output_mode) |mode| mode.is else null,
             .notify = task.notify,
-            .notify_on = task.notify_on,
+            .notify_on = task.notify_on.is,
             .notify_title = task.notify_title,
             .confirm = task.confirm.question,
             .confirm_if = task.confirm_if,
@@ -552,6 +553,18 @@ const Builder = struct {
         const sources = [_][]const Text{ task.sources, task.inputs };
         result.sources = try std.mem.concat(self.arena, Text, &sources);
         try self.addTables(&result, task);
+        const mode = result.output_mode orelse return result;
+        const has_file = task.output_file != null;
+        if (mode == .stream and !has_file) return self.fail(
+            error.InvalidSetting,
+            "tasks.{s}: the output_mode \"stream\" needs an output_file",
+            .{name},
+        );
+        if (mode == .discard and has_file) return self.fail(
+            error.InvalidSetting,
+            "tasks.{s}: with the output_mode \"discard\" nothing goes to the output_file",
+            .{name},
+        );
         return result;
     }
 
@@ -580,7 +593,7 @@ const Builder = struct {
         const params = try self.arena.alloc(types.TaskParam, sources.len);
         for (params, sources) |*param, source| param.* = .{
             .name = source.name,
-            .type = source.type,
+            .type = source.type.is,
             .default = if (source.default) |default| default.text else null,
             .description = source.description,
         };
@@ -591,10 +604,13 @@ const Builder = struct {
             .name = source.name,
             .prompt = source.prompt,
             .default = if (source.default) |default| default.text else null,
-            .type = source.type,
+            .type = switch (source.type.is) {
+                .secret => .string,
+                inline else => |name| @field(types.ValueType, @tagName(name)),
+            },
             .choices = try values.texts(self.arena, source.choices),
             .description = source.description,
-            .secret = source.secret or std.mem.eql(u8, source.type, "secret"),
+            .secret = source.secret or source.type.is == .secret,
         };
         result.input_prompts = prompts;
     }

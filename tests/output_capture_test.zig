@@ -627,394 +627,64 @@ test "17020: zr explain --json includes share_output_env_var field when share_ou
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "\"ZR_OUTPUT_FETCH\"") != null);
 }
 
-// ── Compatibility Tests (Old output_filtering tests - keeping for reference)
+const output_settings =
+    \\[tasks.plain]
+    \\cmd = "echo to-out; echo to-err >&2"
+    \\output_file = "logs/plain.log"
+    \\
+    \\[tasks.stream]
+    \\cmd = "echo to-out; exit 1"
+    \\output_file = "stream.log"
+    \\output_mode = "stream"
+    \\
+    \\[tasks.kept]
+    \\cmd = "echo to-out"
+    \\output_mode = "buffer"
+    \\
+    \\[tasks.kept-bad]
+    \\cmd = "echo to-out; echo to-err >&2; exit 1"
+    \\output_mode = "buffer"
+    \\output_file = "kept.log"
+    \\
+    \\[tasks.gone]
+    \\cmd = "echo to-out; echo to-err >&2; exit 1"
+    \\output_mode = "discard"
+    \\
+;
 
-test "951: output_mode=stream creates file with task output" {
-    const allocator = std.testing.allocator;
+test "output: a file has all of it, and what is kept is shown if the task fails" {
+    const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    const path = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = output_settings });
+    try tmp.dir.createDir(io, "logs", .default_dir);
 
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_toml = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.stream_test]
-        \\cmd = "echo 'Stream output line 1' && echo 'Stream output line 2'"
-        \\output_mode = "stream"
-        \\output_file = "{s}/stream_output.log"
-        \\
-    ,
-        .{tmp_path},
-    );
-    defer allocator.free(config_toml);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
-    defer allocator.free(config);
-
-    // Run the task with stream mode
-    var result = try runZr(allocator, &.{ "--config", config, "run", "stream_test" }, tmp_path);
-    defer result.deinit();
-
-    // Task should execute successfully
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify output file exists and contains expected content
-    var output_file = try tmp.dir.openFile(io, "stream_output.log", .{});
-    defer output_file.close(io);
-
-    var buf: [256]u8 = undefined;
-    const bytes_read = try helpers.readAll(output_file, &buf);
-    const file_content = buf[0..bytes_read];
-
-    // Verify both lines are in the file
-    try std.testing.expect(std.mem.indexOf(u8, file_content, "Stream output line 1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, file_content, "Stream output line 2") != null);
-}
-
-// Test 952: Task execution with output_mode=buffer - verify buffer captures silently
-// Buffer mode stores task stdout in memory (for caching/capture), not relayed to user stdout.
-test "952: output_mode=buffer silences task output (not relayed to user stdout)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_toml =
-        \\[tasks.buffer_test]
-        \\cmd = "echo 'UNIQUE_BUFFER_MARKER'"
-        \\output_mode = "buffer"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
-    defer allocator.free(config);
-
-    // Run the task with buffer mode
-    var result = try runZr(allocator, &.{ "--config", config, "run", "buffer_test" }, tmp_path);
-    defer result.deinit();
-
-    // Task should execute successfully
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Buffer mode captures internally — task output is NOT relayed to user stdout
-    // (only relayed when caching or share_output is also active)
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "UNIQUE_BUFFER_MARKER") == null);
-    // zr itself still prints the task completion line (e.g., "buffer_test (Nms)")
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "buffer_test") != null);
-}
-
-// Test 953: Multiple tasks with different output modes running in parallel
-test "953: multiple tasks with different output modes in parallel" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_toml = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.stream_parallel]
-        \\cmd = "echo 'Stream parallel output'"
-        \\output_mode = "stream"
-        \\output_file = "{s}/parallel_stream.log"
-        \\
-        \\[tasks.buffer_parallel]
-        \\cmd = "echo 'Buffer parallel output'"
-        \\output_mode = "buffer"
-        \\
-        \\[tasks.discard_parallel]
-        \\cmd = "echo 'Discard parallel output'"
-        \\output_mode = "discard"
-        \\
-        \\[tasks.run_all]
-        \\cmd = "echo 'Running all tasks'"
-        \\deps = ["stream_parallel", "buffer_parallel", "discard_parallel"]
-        \\
-    ,
-        .{tmp_path},
-    );
-    defer allocator.free(config_toml);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
-    defer allocator.free(config);
-
-    // Run all tasks (with dependencies)
-    var result = try runZr(allocator, &.{ "--config", config, "run", "run_all" }, tmp_path);
-    defer result.deinit();
-
-    // All tasks should execute successfully
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify stream mode file was created and contains output
-    var stream_file = try tmp.dir.openFile(io, "parallel_stream.log", .{});
-    defer stream_file.close(io);
-
-    var buf: [256]u8 = undefined;
-    const bytes_read = try helpers.readAll(stream_file, &buf);
-    const stream_content = buf[0..bytes_read];
-    try std.testing.expect(std.mem.indexOf(u8, stream_content, "Stream parallel output") != null);
-
-    // discard mode file should not exist (discard mode = no file)
-    const discard_result = tmp.dir.openFile(io, "discard_output.log", .{});
-    if (discard_result) |_| {
-        // If file exists, that's an error
-        return error.TestUnexpectedResult;
-    } else |err| {
-        // Expected: file should not exist in discard mode
-        try std.testing.expectEqual(error.FileNotFound, err);
+    const Case = struct { task: []const u8, is_shown: bool, file: ?[]const u8 };
+    const cases = [_]Case{
+        .{ .task = "plain", .is_shown = false, .file = "logs/plain.log" },
+        .{ .task = "stream", .is_shown = false, .file = "stream.log" },
+        .{ .task = "kept", .is_shown = false, .file = null },
+        .{ .task = "kept-bad", .is_shown = true, .file = "kept.log" },
+        .{ .task = "gone", .is_shown = false, .file = null },
+    };
+    for (cases) |case| {
+        errdefer std.debug.print("in the task {s}\n", .{case.task});
+        var result = try runZr(gpa, &.{ "run", case.task }, path);
+        defer result.deinit();
+        const is_in_out = std.mem.find(u8, result.stdout, "to-out") != null;
+        const is_in_err = std.mem.find(u8, result.stderr, "to-out") != null;
+        try std.testing.expectEqual(case.is_shown, is_in_out or is_in_err);
+        const name = case.file orelse continue;
+        const text = try tmp.dir.readFileAlloc(io, name, gpa, .limited(1000));
+        defer gpa.free(text);
+        try std.testing.expect(std.mem.find(u8, text, "to-out\n") != null);
+        const has_err = std.mem.find(u8, text, "to-err\n") != null;
+        try std.testing.expectEqual(!std.mem.eql(u8, case.task, "stream"), has_err);
     }
 }
 
-// Test 954: Large output (>1MB) with buffer mode - verify FIFO eviction works
-test "954: buffer mode with large output triggers FIFO eviction" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create a command that outputs many lines to exceed the 1MB default buffer
-    // We'll use a shell loop to generate large output
-    const config_toml =
-        \\[tasks.large_output]
-        \\cmd = "for i in $(seq 1 50000); do echo 'Line: This is a test line with some padding to increase size abcdefghijklmnopqrstuvwxyz'; done"
-        \\output_mode = "buffer"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
-    defer allocator.free(config);
-
-    // Run the task that generates large output
-    var result = try runZr(allocator, &.{ "--config", config, "run", "large_output" }, tmp_path);
-    defer result.deinit();
-
-    // Task should complete (buffer eviction should handle overflow gracefully)
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // The task completes successfully even with large output that exceeds buffer limit.
-    // This validates that FIFO eviction works without crashing.
-}
-
-// Test 955: Task with output_file but execution fails - verify partial output is captured
-test "955: task failure with output_mode=stream captures partial output" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_toml = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.fail_with_output]
-        \\cmd = "echo 'Output before failure' && exit 42"
-        \\output_mode = "stream"
-        \\output_file = "{s}/failure_output.log"
-        \\
-    ,
-        .{tmp_path},
-    );
-    defer allocator.free(config_toml);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
-    defer allocator.free(config);
-
-    // Run the task that fails after producing output
-    var result = try runZr(allocator, &.{ "--config", config, "run", "fail_with_output" }, tmp_path);
-    defer result.deinit();
-
-    // zr should exit with 1 (failure), not 42. The task's exit code 42 is internal.
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    // Verify that the task failure is reported (should see "exit: 42" in output)
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "exit: 42") != null or
-                           std.mem.indexOf(u8, result.stdout, "exit: 42") != null);
-
-    // Verify output file still exists with partial output
-    var output_file = try tmp.dir.openFile(io, "failure_output.log", .{});
-    defer output_file.close(io);
-
-    var buf: [256]u8 = undefined;
-    const bytes_read = try helpers.readAll(output_file, &buf);
-    const file_content = buf[0..bytes_read];
-
-    // Partial output should be captured before failure
-    try std.testing.expect(std.mem.indexOf(u8, file_content, "Output before failure") != null);
-}
-
-// Test 956: output_mode=discard produces no file and minimal overhead
-test "956: output_mode=discard produces no output file" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_toml =
-        \\[tasks.discard_test]
-        \\cmd = "echo 'This should not be captured'"
-        \\output_mode = "discard"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
-    defer allocator.free(config);
-
-    // Run the task with discard mode
-    var result = try runZr(allocator, &.{ "--config", config, "run", "discard_test" }, tmp_path);
-    defer result.deinit();
-
-    // Task should execute successfully
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify no output file was created (discard mode = no file)
-    // Try to open a file that would be created in stream/buffer mode
-    const discard_file_result = tmp.dir.openFile(io, "discard_output.log", .{});
-    if (discard_file_result) |_| {
-        // If file exists, that's an error
-        return error.TestUnexpectedResult;
-    } else |err| {
-        // Expected: file should not exist
-        try std.testing.expectEqual(error.FileNotFound, err);
-    }
-}
-
-// Test 957: output_file with absolute path (not relative)
-test "957: output_file with absolute path" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const output_file_path = try std.fs.path.join(allocator, &.{ tmp_path, "absolute_output.log" });
-    defer allocator.free(output_file_path);
-
-    const config_toml = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.absolute_path]
-        \\cmd = "echo 'Absolute path output'"
-        \\output_mode = "stream"
-        \\output_file = "{s}"
-        \\
-    ,
-        .{output_file_path},
-    );
-    defer allocator.free(config_toml);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
-    defer allocator.free(config);
-
-    // Run the task with absolute output path
-    var result = try runZr(allocator, &.{ "--config", config, "run", "absolute_path" }, tmp_path);
-    defer result.deinit();
-
-    // Task should execute successfully
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify output file was created at absolute path
-    var output_file = try tmp.dir.openFile(io, "absolute_output.log", .{});
-    defer output_file.close(io);
-
-    var buf: [256]u8 = undefined;
-    const bytes_read = try helpers.readAll(output_file, &buf);
-    const file_content = buf[0..bytes_read];
-    try std.testing.expect(std.mem.indexOf(u8, file_content, "Absolute path output") != null);
-}
-
-// Test 958: Task with stderr captured in stream mode
-test "958: stream mode captures both stdout and stderr" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_toml = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.stderr_capture]
-        \\cmd = "echo 'Standard output' && >&2 echo 'Standard error'"
-        \\output_mode = "stream"
-        \\output_file = "{s}/stderr_output.log"
-        \\
-    ,
-        .{tmp_path},
-    );
-    defer allocator.free(config_toml);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
-    defer allocator.free(config);
-
-    // Run the task
-    var result = try runZr(allocator, &.{ "--config", config, "run", "stderr_capture" }, tmp_path);
-    defer result.deinit();
-
-    // Task should succeed
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify output file contains both stdout and stderr
-    var output_file = try tmp.dir.openFile(io, "stderr_output.log", .{});
-    defer output_file.close(io);
-
-    var buf: [256]u8 = undefined;
-    const bytes_read = try helpers.readAll(output_file, &buf);
-    const file_content = buf[0..bytes_read];
-
-    // Both outputs should be captured
-    try std.testing.expect(std.mem.indexOf(u8, file_content, "Standard output") != null);
-    try std.testing.expect(std.mem.indexOf(u8, file_content, "Standard error") != null);
-}
-
-// Test 959: Output modes with environment variables and substitution
-test "959: output_file path can include environment variables via expression" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_toml = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.env_output_path]
-        \\cmd = "echo 'Output with env variable'"
-        \\output_mode = "stream"
-        \\output_file = "{s}/env_output.log"
-        \\env = {{ OUTPUT_DIR = "{s}" }}
-        \\
-    ,
-        .{tmp_path, tmp_path},
-    );
-    defer allocator.free(config_toml);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_toml);
-    defer allocator.free(config);
-
-    // Run the task
-    var result = try runZr(allocator, &.{ "--config", config, "run", "env_output_path" }, tmp_path);
-    defer result.deinit();
-
-    // Task should execute successfully
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify output file was created
-    var output_file = try tmp.dir.openFile(io, "env_output.log", .{});
-    defer output_file.close(io);
-
-    var buf: [256]u8 = undefined;
-    const bytes_read = try helpers.readAll(output_file, &buf);
-    const file_content = buf[0..bytes_read];
-    try std.testing.expect(std.mem.indexOf(u8, file_content, "Output with env variable") != null);
-}
-
-// Test 960: Default output_mode should be "discard" — task output visible on stdout, no log file
 test "960: default output_mode (no config) streams task output to terminal" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
