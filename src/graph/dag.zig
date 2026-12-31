@@ -4,7 +4,7 @@
 //!
 //! **Migration**: zr v1.83.0+ uses zuda v2.0.4+ for core graph operations
 //! **Benefits**: Uses battle-tested zuda graph algorithms, improved cache locality
-//! **Compatibility**: Exposes necessary APIs for zr's graph algorithms (topo_sort, cycle_detect, ascii)
+//! **Compatibility**: Exposes necessary APIs for zr's graph algorithms (topo_sort, task_graph, ascii)
 
 const std = @import("std");
 const zuda = @import("zuda");
@@ -24,7 +24,7 @@ const StringContext = struct {
 
 /// Directed Acyclic Graph (DAG) for task dependencies
 pub const DAG = struct {
-    /// Internal zuda graph (exposed for compatibility with topo_sort, cycle_detect, ascii)
+    /// Internal zuda graph (exposed for compatibility with topo_sort, task_graph, ascii)
     graph: ZudaGraph,
     allocator: std.mem.Allocator,
 

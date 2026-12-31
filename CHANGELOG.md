@@ -84,6 +84,9 @@ has all that is gone.
 - `zr init` writes names and texts with special characters in a way that zr can read. A `Makefile` or a
   `justfile` with variables in its commands became a file with the same table twice.
 - A `PATH` in the `env` of a task was ignored: the one of zr came after it.
+- `zr validate` found nothing wrong with tasks that need each other in a circle, or with a task in
+  `deps_serial` or `deps_if` that is not there, and refused a task that has only `deps_serial`. Every
+  command names the tasks of a circle now, `a → b → a`, and which task needs one that is missing.
 - What a task in `deps_serial` needs itself did not run: with `deps_serial = ["build"]`, the `deps` of
   `build` were left out. Such a task also ran again if something else needed it, ran in the folder where
   zr was started, and ignored `condition`, `skip_if`, `--skip`, `max_concurrent`, `sources` and the output

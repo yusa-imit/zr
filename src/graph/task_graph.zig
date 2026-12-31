@@ -138,3 +138,112 @@ fn needsOneOf(graph: *const DAG, name: []const u8, names: *const Names) bool {
     }
     return false;
 }
+
+/// Tasks among `names` and what they need of which each needs the next one, and the last one the
+/// first. Null if there are none.
+pub fn findCircle(
+    arena: Allocator,
+    graph: *const DAG,
+    names: []const []const u8,
+) error{OutOfMemory}!?[]const []const u8 {
+    const State = enum { on_path, done };
+    const Step = struct { name: []const u8, edge: usize = 0 };
+    var states: std.StringHashMap(State) = .init(arena);
+    var path: std.ArrayList(Step) = .empty;
+    for (names) |name| {
+        if (states.contains(name)) continue;
+        try states.put(name, .on_path);
+        try path.append(arena, .{ .name = name });
+        while (path.items.len > 0) {
+            const step = &path.items[path.items.len - 1];
+            const edges = graph.graph.getNeighbors(step.name) orelse &.{};
+            if (step.edge == edges.len) {
+                try states.put(step.name, .done);
+                _ = path.pop();
+                continue;
+            }
+            const target = edges[step.edge].target;
+            step.edge += 1;
+            const state = try states.getOrPut(target);
+            if (!state.found_existing) {
+                state.value_ptr.* = .on_path;
+                try path.append(arena, .{ .name = target });
+            } else if (state.value_ptr.* == .on_path) {
+                var circle: std.ArrayList([]const u8) = .empty;
+                for (path.items) |on_path| {
+                    const is_first = std.mem.eql(u8, on_path.name, target);
+                    if (is_first or circle.items.len > 0) try circle.append(arena, on_path.name);
+                }
+                return circle.items;
+            }
+        }
+    }
+    return null;
+}
+
+/// A name that is no task, and the task that needs it. Null if it was asked for.
+pub const Missing = struct { name: []const u8, needed_by: ?[]const u8 };
+
+/// The first of `names` and what they need that is no task in `config`.
+pub fn findMissing(
+    arena: Allocator,
+    config: *const types.Config,
+    graph: *const DAG,
+    names: []const []const u8,
+) error{OutOfMemory}!?Missing {
+    for (names) |name| {
+        if (!config.tasks.contains(name)) return .{ .name = name, .needed_by = null };
+        const needed = try reach(arena, graph, name, null);
+        var tasks = needed.keyIterator();
+        while (tasks.next()) |task| {
+            for (graph.graph.getNeighbors(task.*) orelse &.{}) |edge| {
+                if (config.tasks.contains(edge.target)) continue;
+                return .{ .name = edge.target, .needed_by = task.* };
+            }
+        }
+    }
+    return null;
+}
+
+const testing = std.testing;
+
+test "findCircle: the tasks in their order, without those that only lead to it" {
+    var arena: std.heap.ArenaAllocator = .init(testing.allocator);
+    defer arena.deinit();
+    var graph: DAG = .init(testing.allocator);
+    defer graph.deinit();
+    for ([_][2][]const u8{
+        .{ "start", "a" },    .{ "a", "leaf" }, .{ "a", "b" }, .{ "b", "c" }, .{ "c", "a" },
+        .{ "other", "leaf" },
+    }) |edge| try graph.addEdge(edge[0], edge[1]);
+    const circle = try findCircle(arena.allocator(), &graph, &.{ "other", "start" });
+    try testing.expectEqualDeep(@as([]const []const u8, &.{ "a", "b", "c" }), circle.?);
+    try testing.expectEqual(null, try findCircle(arena.allocator(), &graph, &.{"other"}));
+}
+
+test "graphOf: serial dependencies wait for what the ones before them need" {
+    const gpa = testing.allocator;
+    var config: types.Config = .init(gpa);
+    defer config.deinit();
+    for ([_]types.Task{
+        .{ .name = "clean", .cmd = "true" },
+        .{ .name = "gen", .cmd = "true" },
+        .{ .name = "build", .cmd = "true", .deps = &.{"gen"} },
+        .{ .name = "main", .cmd = "true", .deps_serial = &.{ "clean", "build", "gen" } },
+    }) |task| try config.putTask(task);
+    var graph = try graphOf(testing.io, gpa, &config, &.{"main"}, false);
+    defer graph.deinit();
+    try testing.expect(graph.graph.containsEdge("gen", "clean"));
+    try testing.expect(graph.graph.containsEdge("build", "gen"));
+    // "build" waits for "clean" already, through "gen", and "gen" cannot wait for "build".
+    try testing.expect(!graph.graph.containsEdge("build", "clean"));
+    try testing.expect(!graph.graph.containsEdge("gen", "build"));
+
+    var alone = try graphOf(testing.io, gpa, &config, &.{ "main", "clean" }, true);
+    defer alone.deinit();
+    try testing.expectEqual(2, alone.nodeCount());
+    try testing.expectError(
+        error.TaskNotFound,
+        graphOf(testing.io, gpa, &config, &.{"gone"}, false),
+    );
+}

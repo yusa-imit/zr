@@ -1419,3 +1419,79 @@ test "validate refuses a stage whose condition cannot be read" {
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Workflow 'ci', stage 'build'") != null);
 }
+
+/// Runs `zr` with `args` where zr.toml is `settings`, and looks for `texts` on its stderr.
+fn expectRefused(settings: []const u8, args: []const []const u8, texts: []const []const u8) !void {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const config = try writeTmpConfig(allocator, tmp.dir, settings);
+    defer allocator.free(config);
+    const path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(path);
+    var result = try runZr(allocator, args, path);
+    defer result.deinit();
+    errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
+    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
+    for (texts) |text| try std.testing.expect(std.mem.indexOf(u8, result.stderr, text) != null);
+}
+
+const CIRCLE =
+    \\[tasks.start]
+    \\cmd = "echo start"
+    \\deps = ["a"]
+    \\[tasks.a]
+    \\cmd = "echo a"
+    \\deps_serial = ["b"]
+    \\[tasks.b]
+    \\cmd = "echo b"
+    \\deps = ["a"]
+    \\[[workflows.w.stages]]
+    \\name = "first"
+    \\tasks = ["start"]
+    \\
+;
+
+test "tasks that need each other are refused and named" {
+    // It depends on where the search begins which of the two is first.
+    const settings = CIRCLE;
+    try expectRefused(settings, &.{"validate"}, &.{ "circular dependency", "a → b" });
+    try expectRefused(settings, &.{ "graph", "--ascii" }, &.{"circular dependency"});
+    try expectRefused(settings, &.{ "run", "start" }, &.{"run: circular dependency: a → b → a"});
+    try expectRefused(settings, &.{ "run", "start", "--dry-run" }, &.{"a → b → a"});
+    const where = "workflow: stage 'first': circular dependency: a → b → a";
+    try expectRefused(settings, &.{ "workflow", "w" }, &.{where});
+}
+
+test "a task that needs one that is not there is refused, and both are named" {
+    const settings =
+        \\[tasks.start]
+        \\cmd = "echo start"
+        \\deps = ["middle"]
+        \\[tasks.middle]
+        \\deps_serial = ["biuld"]
+        \\[tasks.build]
+        \\cmd = "echo build"
+        \\[[workflows.w.stages]]
+        \\tasks = ["biuld"]
+        \\
+    ;
+    const missing = "✗ Task 'middle': dependency 'biuld' not found";
+    try expectRefused(settings, &.{"validate"}, &.{ missing, "Did you mean: build?" });
+    try expectRefused(settings, &.{ "run", "start" }, &.{"task 'middle' needs 'biuld'"});
+    try expectRefused(settings, &.{ "workflow", "w" }, &.{"task 'biuld' not found"});
+}
+
+test "a task that only has serial dependencies is valid" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings = "[tasks.a]\ncmd = \"echo a\"\n[tasks.all]\ndeps_serial = [\"a\"]\n";
+    const config = try writeTmpConfig(allocator, tmp.dir, settings);
+    defer allocator.free(config);
+    const path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(path);
+    var result = try runZr(allocator, &.{"validate"}, path);
+    defer result.deinit();
+    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
+}

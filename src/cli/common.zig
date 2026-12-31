@@ -198,6 +198,81 @@ pub fn buildDag(
     return dag;
 }
 
+/// Says why the tasks called `names` could not run: `err`, which the scheduler has returned. `what`
+/// is the command, with more on the place if it has one.
+pub fn explainFailure(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    config: *const loader.Config,
+    names: []const []const u8,
+    err: anyerror,
+    what: []const u8,
+    err_writer: *std.Io.Writer,
+    use_color: bool,
+) !void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var dag = try buildDag(io, gpa, config);
+    defer dag.deinit();
+    switch (err) {
+        error.CycleDetected => if (try task_graph.findCircle(arena.allocator(), &dag, names)) |circle| {
+            return printCircle(circle, what, err_writer, use_color);
+        },
+        error.TaskNotFound => {
+            const found = try task_graph.findMissing(arena.allocator(), config, &dag, names);
+            if (found) |missing| {
+                const by = missing.needed_by orelse return color.printError(
+                    err_writer,
+                    use_color,
+                    "{s}: task '{s}' not found\n\n  Hint: Run 'zr list' to see the tasks\n",
+                    .{ what, missing.name },
+                );
+                return color.printError(
+                    err_writer,
+                    use_color,
+                    "{s}: task '{s}' needs '{s}', which was not found\n\n" ++
+                        "  Hint: Run 'zr list' to see the tasks\n",
+                    .{ what, by, missing.name },
+                );
+            }
+        },
+        else => {},
+    }
+    try color.printError(err_writer, use_color, "{s}: Scheduler error: {t}\n", .{ what, err });
+}
+
+/// Whether tasks in `dag`, which `buildDag` has made, need each other. If so, names them.
+pub fn findCircle(
+    gpa: std.mem.Allocator,
+    config: *const loader.Config,
+    dag: *const dag_mod.DAG,
+    what: []const u8,
+    err_writer: *std.Io.Writer,
+    use_color: bool,
+) !bool {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var names: std.ArrayList([]const u8) = .empty;
+    var tasks = config.tasks.keyIterator();
+    while (tasks.next()) |name| try names.append(arena.allocator(), name.*);
+    const circle = try task_graph.findCircle(arena.allocator(), dag, names.items) orelse
+        return false;
+    try printCircle(circle, what, err_writer, use_color);
+    return true;
+}
+
+/// Names the tasks that need each other, the first one at both ends.
+pub fn printCircle(
+    circle: []const []const u8,
+    what: []const u8,
+    err_writer: *std.Io.Writer,
+    use_color: bool,
+) !void {
+    try color.printError(err_writer, use_color, "{s}: circular dependency: ", .{what});
+    for (circle) |name| try err_writer.print("{s} → ", .{name});
+    try err_writer.print("{s}\n\n  Hint: Take one of these dependencies out\n", .{circle[0]});
+}
+
 /// Write a JSON-encoded string (with surrounding quotes and escape sequences).
 pub fn writeJsonString(w: anytype, s: []const u8) !void {
     try w.writeAll("\"");

@@ -518,78 +518,6 @@ fn collectUpstream(
     return included;
 }
 
-/// Cycle detection state enum
-const CycleDetectState = enum { unvisited, in_stack, done };
-
-/// Detect cycles in the task dependency graph using DFS.
-/// Returns a list of task names that are part of cycles.
-fn detectCycles(
-    allocator: std.mem.Allocator,
-    config: *const loader.Config,
-) !std.StringHashMap(void) {
-    var state = std.StringHashMap(CycleDetectState).init(allocator);
-    defer state.deinit();
-
-    var cyclic_tasks = std.StringHashMap(void).init(allocator);
-
-    var task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        try state.put(entry.key_ptr.*, .unvisited);
-    }
-
-    var outer_it = config.tasks.iterator();
-    while (outer_it.next()) |entry| {
-        const task_name = entry.key_ptr.*;
-        const s = state.get(task_name) orelse continue;
-        if (s == .done) continue;
-
-        var path = std.StringHashMap(void).init(allocator);
-        defer path.deinit();
-        try dfsCyclicDetect(allocator, config, task_name, &state, &path, &cyclic_tasks);
-    }
-
-    return cyclic_tasks;
-}
-
-fn dfsCyclicDetect(
-    allocator: std.mem.Allocator,
-    config: *const loader.Config,
-    name: []const u8,
-    state: *std.StringHashMap(CycleDetectState),
-    path: *std.StringHashMap(void),
-    cyclic_tasks: *std.StringHashMap(void),
-) !void {
-    const current_state = state.get(name) orelse .unvisited;
-    if (current_state == .done) return;
-    if (current_state == .in_stack) {
-        // Found a cycle - mark all tasks in path as cyclic
-        try cyclic_tasks.put(name, {});
-        return;
-    }
-
-    try state.put(name, .in_stack);
-    try path.put(name, {});
-
-    const task = config.tasks.get(name) orelse {
-        _ = state.remove(name);
-        _ = path.remove(name);
-        return;
-    };
-
-    const all_deps = [_][]const []const u8{ task.deps, task.deps_serial, task.deps_optional };
-    for (all_deps) |deps| {
-        for (deps) |dep| {
-            try dfsCyclicDetect(allocator, config, dep, state, path, cyclic_tasks);
-        }
-    }
-    for (task.deps_if) |dep| {
-        try dfsCyclicDetect(allocator, config, dep.task, state, path, cyclic_tasks);
-    }
-
-    _ = path.remove(name);
-    try state.put(name, .done);
-}
-
 /// Convert a task name to a valid Mermaid flowchart ID
 fn mermaidId(name: []const u8) ![]const u8 {
     const result = try std.heap.page_allocator.dupe(u8, name);
@@ -1063,17 +991,10 @@ pub fn graphCommand(
         defer if (filter_owned) |*f| f.deinit();
 
         if (cycles_only) {
-            // Detect and show cycles
-            var found_cycles = try detectCycles(allocator, &config);
-            defer found_cycles.deinit();
-
-            if (found_cycles.count() == 0) {
+            var dag = try common.buildDag(io, allocator, &config);
+            defer dag.deinit();
+            if (!try common.findCircle(allocator, &config, &dag, "graph", w, false)) {
                 try w.writeAll("No cycles detected.\n");
-            } else {
-                var it = found_cycles.keyIterator();
-                while (it.next()) |key| {
-                    try w.print("Cyclic task: {s}\n", .{key.*});
-                }
             }
             return 0;
         }
