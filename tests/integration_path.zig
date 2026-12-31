@@ -571,12 +571,10 @@ test "path handling: matrix task with variable cwd paths" {
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[tasks.matrix_cwd]
         \\cmd = "echo matrix"
+        \\cwd = "./${matrix.dir}"
         \\
         \\[tasks.matrix_cwd.matrix]
         \\dir = ["a", "b", "c"]
-        \\
-        \\[[tasks.matrix_cwd.matrix.axis]]
-        \\cwd = "./${{ dir }}"
     });
 
     try tmp.dir.createDirPath(io, "a");

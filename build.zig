@@ -44,6 +44,7 @@ pub fn build(b: *std.Build) void {
 
     const sailor_dep = b.dependency("sailor", .{ .target = target, .optimize = optimize });
     const zuda_dep = b.dependency("zuda", .{ .target = target, .optimize = optimize });
+    const sigil_dep = b.dependency("sigil", .{ .target = target, .optimize = optimize });
 
     // Extract version from build.zig.zon at comptime and expose as build option
     const version: []const u8 = comptime blk: {
@@ -70,6 +71,7 @@ pub fn build(b: *std.Build) void {
     });
 
     exe.root_module.addImport("sailor", sailor_dep.module("sailor"));
+    exe.root_module.addImport("sigil", sigil_dep.module("sigil"));
     exe.root_module.addImport("zuda", zuda_dep.module("zuda"));
     exe.root_module.addOptions("build_options", version_opts);
 
@@ -176,6 +178,7 @@ pub fn build(b: *std.Build) void {
     });
     release_exe.root_module.strip = true;
     release_exe.root_module.addImport("sailor", sailor_dep.module("sailor"));
+    release_exe.root_module.addImport("sigil", sigil_dep.module("sigil"));
     release_exe.root_module.addOptions("build_options", version_opts);
 
     const install_release = b.addInstallArtifact(release_exe, .{});
@@ -191,6 +194,7 @@ pub fn build(b: *std.Build) void {
         .link_libc = if (target.result.os.tag != .windows) true else null,
     });
     zr_module.addImport("sailor", sailor_dep.module("sailor"));
+    zr_module.addImport("sigil", sigil_dep.module("sigil"));
     zr_module.addOptions("build_options", version_opts);
 
     // TOML parser fuzzer

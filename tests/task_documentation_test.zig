@@ -387,6 +387,8 @@ test "documentation: help shows all available metadata sections" {
     const config_toml =
         \\[tasks.full-featured]
         \\cmd = "echo Full"
+        \\examples = ["zr run full-featured", "zr run full-featured --verbose"]
+        \\see_also = ["related-task"]
         \\
         \\[tasks.full-featured.description]
         \\short = "A complete task"
@@ -395,10 +397,6 @@ test "documentation: help shows all available metadata sections" {
         \\[tasks.full-featured.outputs]
         \\"output.txt" = "Main output file"
         \\
-        \\
-        \\[tasks.full-featured]
-        \\examples = ["zr run full-featured", "zr run full-featured --verbose"]
-        \\see_also = ["related-task"]
         \\
         \\[tasks.related-task]
         \\cmd = "echo Related"
@@ -432,7 +430,6 @@ test "documentation: help with parameters shows parameter metadata" {
         \\[[tasks.deploy.params]]
         \\name = "env"
         \\description = "Target environment"
-        \\required = true
         \\
     ;
 
@@ -858,15 +855,13 @@ test "documentation: multiple tasks with complete documentation" {
         \\
         \\[tasks.build]
         \\cmd = "echo Building"
+        \\deps = ["setup"]
+        \\examples = ["zr run build", "zr run build --release"]
+        \\see_also = ["test"]
         \\
         \\[tasks.build.description]
         \\short = "Build artifacts"
         \\long = "Compile source code and generate build artifacts."
-        \\
-        \\[tasks.build]
-        \\deps = ["setup"]
-        \\examples = ["zr run build", "zr run build --release"]
-        \\see_also = ["test"]
         \\
         \\[tasks.test]
         \\cmd = "echo Testing"

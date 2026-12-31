@@ -2712,7 +2712,7 @@ test "run: allow_failure lets pipeline continue on failure" {
     var config = loader.Config.init(allocator);
     defer config.deinit();
     // Failing task with allow_failure = true
-    try config.addTaskFull("fail-ok", "exit 1", null, null, &[_][]const u8{}, null, true);
+    try config.putTask(.{ .name = "fail-ok", .cmd = "exit 1", .allow_failure = true });
 
     const task_names = [_][]const u8{"fail-ok"};
     var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
@@ -2731,7 +2731,7 @@ test "run: allow_failure false (default) fails pipeline" {
 
     var config = loader.Config.init(allocator);
     defer config.deinit();
-    try config.addTaskFull("fail-bad", "exit 1", null, null, &[_][]const u8{}, null, false);
+    try config.putTask(.{ .name = "fail-bad", .cmd = "exit 1" });
 
     const task_names = [_][]const u8{"fail-bad"};
     var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
@@ -2763,7 +2763,11 @@ test "run: deps_serial run in order and all succeed" {
     try config.addTask("step-a", "true", null, null, &[_][]const u8{});
     try config.addTask("step-b", "true", null, null, &[_][]const u8{});
     try config.addTask("step-c", "true", null, null, &[_][]const u8{});
-    try config.addTaskWithSerial("deploy", "true", null, null, &[_][]const u8{}, &[_][]const u8{ "step-a", "step-b", "step-c" });
+    try config.putTask(.{
+        .name = "deploy",
+        .cmd = "true",
+        .deps_serial = &.{ "step-a", "step-b", "step-c" },
+    });
 
     const task_names = [_][]const u8{"deploy"};
     var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
@@ -2783,7 +2787,11 @@ test "run: deps_serial failure stops chain and marks pipeline failed" {
     try config.addTask("step-ok", "true", null, null, &[_][]const u8{});
     try config.addTask("step-fail", "exit 1", null, null, &[_][]const u8{});
     try config.addTask("step-skip", "true", null, null, &[_][]const u8{});
-    try config.addTaskWithSerial("deploy", "true", null, null, &[_][]const u8{}, &[_][]const u8{ "step-ok", "step-fail", "step-skip" });
+    try config.putTask(.{
+        .name = "deploy",
+        .cmd = "true",
+        .deps_serial = &.{ "step-ok", "step-fail", "step-skip" },
+    });
 
     const task_names = [_][]const u8{"deploy"};
     var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
@@ -2809,7 +2817,7 @@ test "run: retry succeeds on second attempt" {
     defer config.deinit();
 
     // Task that always succeeds: retry is a no-op
-    try config.addTaskWithRetry("always-ok", "true", null, null, &[_][]const u8{}, 3, 0, false);
+    try config.putTask(.{ .name = "always-ok", .cmd = "true", .retry_max = 3 });
 
     const task_names = [_][]const u8{"always-ok"};
     var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
@@ -2827,7 +2835,7 @@ test "run: retry exhausted still fails pipeline" {
     defer config.deinit();
 
     // Always-failing task with retry_max = 2 (0ms delay for test speed)
-    try config.addTaskWithRetry("always-fail", "exit 1", null, null, &[_][]const u8{}, 2, 0, false);
+    try config.putTask(.{ .name = "always-fail", .cmd = "exit 1", .retry_max = 2 });
 
     const task_names = [_][]const u8{"always-fail"};
     var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
@@ -2847,7 +2855,7 @@ test "run: task with condition=false is skipped" {
     defer config.deinit();
 
     // Task with condition = "false" — should be skipped, not run
-    try config.addTaskWithCondition("skip-me", "exit 1", "false");
+    try config.putTask(.{ .name = "skip-me", .cmd = "exit 1", .condition = "false" });
 
     const task_names = [_][]const u8{"skip-me"};
     var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
@@ -2868,7 +2876,7 @@ test "run: task with condition=true runs normally" {
     defer config.deinit();
 
     // Task with condition = "true" — should run as normal
-    try config.addTaskWithCondition("run-me", "true", "true");
+    try config.putTask(.{ .name = "run-me", .cmd = "true", .condition = "true" });
 
     const task_names = [_][]const u8{"run-me"};
     var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });
@@ -2888,7 +2896,7 @@ test "run: task with no condition always runs" {
     defer config.deinit();
 
     // Task with no condition (null) — always runs regardless of env
-    try config.addTaskWithCondition("no-cond-task", "true", null);
+    try config.putTask(.{ .name = "no-cond-task", .cmd = "true", .condition = null });
 
     const task_names = [_][]const u8{"no-cond-task"};
     var result = try run(io, allocator, &config, &task_names, .{ .max_jobs = 1, .inherit_stdio = false });

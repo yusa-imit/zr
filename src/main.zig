@@ -75,6 +75,7 @@ pub const std_options: std.Options = .{ .signal_stack_size = null };
 // Public exports for fuzz tests and external tools
 // Use different names to avoid shadowing internal const declarations
 pub const config_expr = expr;
+pub const config_parser = parser;
 pub const exec_output_capture = output_capture;
 
 // Ensure tests in all imported modules are included in test binary
@@ -84,9 +85,14 @@ comptime {
     _ = loader;
     _ = @import("config/removed_settings.zig");
     _ = parser;
+    _ = @import("config/parser_test.zig");
+    _ = @import("migrate/toml.zig");
+    _ = @import("config/file.zig");
+    _ = @import("config/file_values.zig");
     _ = expr;
     _ = expr_diagnostics;
     _ = matrix;
+    _ = @import("config/owned.zig");
     _ = dag_mod;
     _ = topo_sort;
     _ = cycle_detect;

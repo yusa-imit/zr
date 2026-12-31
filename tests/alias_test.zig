@@ -11,10 +11,6 @@ test "29: alias list shows aliases" {
     defer tmp.cleanup();
 
     const alias_toml =
-        \\[alias]
-        \\b = "build"
-        \\t = "test"
-        \\
         \\[tasks.build]
         \\cmd = "echo building"
         \\
@@ -214,9 +210,6 @@ test "245: alias with chained expansion supports nested aliases" {
         \\
         \\[tasks.test]
         \\cmd = "echo testing"
-        \\
-        \\[aliases]
-        \\ci = ["build", "test"]
         \\
     ;
 
@@ -477,10 +470,6 @@ test "561: alias list shows all defined aliases with their commands" {
     const toml =
         \\[tasks.build]
         \\cmd = "echo build"
-        \\
-        \\[aliases]
-        \\b = "run build"
-        \\d = "run deploy"
         \\
     ;
 

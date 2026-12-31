@@ -89,8 +89,7 @@ test "131: workflow with matrix, cache, and dependencies" {
         \\cmd = "echo testing $TARGET"
         \\deps = ["setup"]
         \\matrix.TARGET = ["linux", "macos", "windows"]
-        \\cache.enabled = true
-        \\cache.key = "test-$TARGET"
+        \\cache = true
         \\
         \\[[workflows.ci.stages]]
         \\tasks = ["test"]
@@ -222,60 +221,28 @@ test "233: workflow with stage fail_fast stops on failure" {
     try std.testing.expect(result.exit_code != 0);
 }
 
-test "242: workflow with ZR_APPROVE_ALL env var bypasses approval prompt" {
+test "242: a stage with approval runs after a yes and not without one" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const workflow_toml =
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
         \\[workflows.deploy]
-        \\approval = true
-        \\stages = [["build"], ["deploy"]]
+        \\stages = [{ tasks = ["build"] }, { tasks = ["deploy"], approval = true }]
         \\
         \\[tasks.build]
         \\cmd = "echo building"
         \\
         \\[tasks.deploy]
         \\cmd = "echo deploying"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, workflow_toml);
-
-    // Set ZR_APPROVE_ALL environment variable
-    const cwd = std.Io.Dir.cwd();
-    var zr_bin_path_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const zr_bin_path = zr_bin_path_buf[0..try cwd.realPathFile(
-        io,
-        "./zig-out/bin/zr",
-        &zr_bin_path_buf,
-    )];
-
-    var env_map = std.process.Environ.Map.init(allocator);
-    defer env_map.deinit();
-    try env_map.put("ZR_APPROVE_ALL", "1");
-
-    var child = try std.process.spawn(io, .{
-        .argv = &.{ zr_bin_path, "workflow", "deploy" },
-        .cwd = .{ .path = tmp_path },
-        .stdout = .pipe,
-        .stderr = .pipe,
-        .environ_map = &env_map,
     });
-    const stdout = try helpers.readToEndAlloc(child.stdout.?, allocator, 1024 * 1024);
-    defer allocator.free(stdout);
-    const stderr = try helpers.readToEndAlloc(child.stderr.?, allocator, 1024 * 1024);
-    defer allocator.free(stderr);
-    _ = try child.wait(io);
-
-    // Should execute without prompting (or may not support env var yet)
-    // Check that either stdout or stderr has content
-    try std.testing.expect(stdout.len > 0 or stderr.len > 0);
+    for ([_][]const u8{ "y\n", "n\n", "" }, [_]bool{ true, false, false }) |answer, runs| {
+        const args = [_][]const u8{ "workflow", "deploy" };
+        var result = try helpers.runZrWithStdin(allocator, tmp.dir, &args, answer);
+        defer result.deinit();
+        errdefer std.debug.print("{s}: {s}{s}\n", .{ answer, result.stdout, result.stderr });
+        try std.testing.expect(std.mem.find(u8, result.stdout, "building") != null);
+        try std.testing.expectEqual(runs, std.mem.find(u8, result.stdout, "deploying") != null);
+    }
 }
 
 test "259: workflow with approval = false skips interactive prompt" {
@@ -294,10 +261,9 @@ test "259: workflow with approval = false skips interactive prompt" {
         \\cmd = "echo deploy"
         \\
         \\[workflows.ci]
-        \\approval = false
         \\stages = [
         \\  { tasks = ["build"] },
-        \\  { tasks = ["deploy"] }
+        \\  { tasks = ["deploy"], approval = false }
         \\]
         \\
     ;
@@ -571,7 +537,7 @@ test "520: workflow with no stages defined returns error" {
         \\[tasks.build]
         \\cmd = "echo build"
         \\
-        \\[workflow.empty]
+        \\[workflows.empty]
         \\stages = []
         \\
     ;

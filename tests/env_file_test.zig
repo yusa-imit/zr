@@ -367,7 +367,7 @@ test "env_file: env_file with spaces and special characters in values" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "example.com") != null);
 }
 
-test "env_file: workspace env_file inheritance by child tasks" {
+test "env_file: every task has the variables of .env" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -383,10 +383,7 @@ test "env_file: workspace env_file inheritance by child tasks" {
     ;
     try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = env_content });
 
-    // Create workspace with env_file, then child task
     const config_toml =
-        \\env_file = ".env"
-        \\
         \\[tasks.parent]
         \\cmd = "echo SHARED=$SHARED_VAR WORKSPACE=$WORKSPACE_VAR"
         \\
@@ -402,7 +399,6 @@ test "env_file: workspace env_file inheritance by child tasks" {
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Both parent and child should have access to workspace env_file vars
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "shared_value") != null);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "workspace_specific") != null);
 }

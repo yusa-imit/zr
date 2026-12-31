@@ -67,8 +67,12 @@ test "a section that was removed is an error that names it" {
         "[tools]",       "[tasks.build.toolchain]", "[cache.remote]",
     }) |section| {
         const file = "[tasks.build]\ncmd = \"echo built\"\n\n" ++ section ++ "\na = 1\n";
-        const words = "zr.toml:4: the section [" ++ comptime std.mem.trim(u8, section, "[]") ++
-            "] was removed in 2.0.0";
+        const name = comptime name: {
+            var parts = std.mem.splitBackwardsScalar(u8, std.mem.trim(u8, section, "[]"), '.');
+            const last = parts.first();
+            break :name if (std.mem.find(u8, "env rules", last) != null) parts.next().? else last;
+        };
+        const words = "\"" ++ name ++ "\" was removed in 2.0.0";
         try expectRefused(file, words);
     }
 }
@@ -82,7 +86,8 @@ test "a setting of a task that was removed is an error that names the task" {
     }) |line| {
         const file = "[tasks.build]\ncmd = \"echo built\"\n" ++ line ++ "\n";
         const key = line[0..comptime std.mem.findScalar(u8, line, ' ').?];
-        try expectRefused(file, "the task 'build' uses " ++ key ++ ", which was removed in 2.0.0");
+        const words = "zr.toml:3:1: tasks.build: \"" ++ key ++ "\" was removed in 2.0.0";
+        try expectRefused(file, words);
     }
 }
 
@@ -142,7 +147,7 @@ test "zr graph refuses the views that were removed" {
 
 test "a setting that was removed is an error in a template and in a shared task too" {
     const text = "cmd = \"echo built\"\ntoolchain = [\"node@20\"]\n";
-    const refused = "the task 'build' uses toolchain, which was removed in 2.0.0";
+    const refused = "build: \"toolchain\" was removed in 2.0.0";
     try expectRefused("[templates.build]\n" ++ text, refused);
     const shared = "[workspace]\nmembers = []\n[workspace.shared_tasks.build]\n";
     try expectRefused(shared ++ text, refused);

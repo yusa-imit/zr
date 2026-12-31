@@ -513,9 +513,7 @@ test "8013: mixin with all supported fields" {
         \\deps_optional = ["format"]
         \\tags = ["core", "build"]
         \\timeout_ms = 5000
-        \\cache = true
-        \\allow_failure = false
-        \\retry_max = 2
+        \\retry = { max = 2 }
         \\
         \\[tasks.compile]
         \\cmd = "echo compiling"
@@ -698,11 +696,11 @@ test "8018: mixin with retry config" {
     defer tmp.cleanup();
 
     const config_toml =
-        \\[mixins.retry_mixin]
-        \\retry_max = 3
-        \\retry_delay_ms = 100
-        \\retry_backoff_multiplier = 2.0
-        \\retry_jitter = true
+        \\[mixins.retry_mixin.retry]
+        \\max = 3
+        \\delay_ms = 100
+        \\backoff_multiplier = 2.0
+        \\jitter = true
         \\
         \\[tasks.test]
         \\cmd = "echo 'test with retry'"

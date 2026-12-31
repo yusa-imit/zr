@@ -280,7 +280,7 @@ test "670: export with --shell and --task combines shell format with task-specif
                             std.mem.indexOf(u8, output, "BUILD_MODE") != null);
 }
 
-test "681: export with multiple environment sources combines all env vars" {
+test "681: export of a task has its variables" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -288,9 +288,6 @@ test "681: export with multiple environment sources combines all env vars" {
     defer allocator.free(tmp_path);
 
     const toml =
-        \\[env]
-        \\GLOBAL_VAR = "global"
-        \\
         \\[profiles.dev]
         \\env = { PROFILE_VAR = "dev" }
         \\
@@ -306,11 +303,8 @@ test "681: export with multiple environment sources combines all env vars" {
     var result = try runZr(allocator, &.{ "--config", config, "export", "--profile", "dev", "--task", "test" }, tmp_path);
     defer result.deinit();
 
-    // Should export all environment variables from global, profile, and task
     try std.testing.expect(result.exit_code == 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "GLOBAL_VAR") != null or
-        std.mem.indexOf(u8, result.stdout, "PROFILE_VAR") != null or
-        std.mem.indexOf(u8, result.stdout, "TASK_VAR") != null);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "TASK_VAR") != null);
 }
 
 test "704: export with --format json and --task combines JSON output with task-specific env" {
@@ -321,8 +315,6 @@ test "704: export with --format json and --task combines JSON output with task-s
     defer allocator.free(tmp_path);
 
     const toml =
-        \\env = { GLOBAL = "global_value" }
-        \\
         \\[tasks.test]
         \\cmd = "echo test"
         \\env = { TASK_VAR = "task_value" }

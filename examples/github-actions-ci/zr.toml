@@ -24,7 +24,7 @@ mkdir -p dist/linux
 echo 'linux-binary' > dist/linux/app
 """
 description = "Build Linux binary"
-platform = "linux"
+condition = "platform.is_linux"
 
 [tasks.build-macos]
 cmd = """
@@ -33,7 +33,7 @@ mkdir -p dist/macos
 echo 'macos-binary' > dist/macos/app
 """
 description = "Build macOS binary"
-platform = "darwin"
+condition = "platform.is_macos"
 
 [tasks.build-windows]
 cmd = """
@@ -42,7 +42,7 @@ mkdir -p dist/windows
 echo 'windows-binary' > dist/windows/app.exe
 """
 description = "Build Windows binary"
-platform = "windows"
+condition = "platform.is_windows"
 
 # ============================================================================
 # Test Tasks

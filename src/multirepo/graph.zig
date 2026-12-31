@@ -197,7 +197,10 @@ pub fn topologicalSort(graph: *const RepoGraph, allocator: std.mem.Allocator) ![
     defer queue.deinit(allocator);
 
     var result = std.ArrayList([]const u8).empty;
-    errdefer result.deinit(allocator);
+    errdefer {
+        for (result.items) |name| allocator.free(name);
+        result.deinit(allocator);
+    }
 
     // Calculate in-degrees
     var it = graph.nodes.iterator();
@@ -211,8 +214,8 @@ pub fn topologicalSort(graph: *const RepoGraph, allocator: std.mem.Allocator) ![
     // Kahn's algorithm
     while (queue.items.len > 0) {
         const node_name = queue.orderedRemove(0);
-        const name_dup = try allocator.dupe(u8, node_name);
-        try result.append(allocator, name_dup);
+        try result.ensureUnusedCapacity(allocator, 1);
+        result.appendAssumeCapacity(try allocator.dupe(u8, node_name));
 
         if (graph.nodes.get(node_name)) |node| {
             for (node.dependents) |dependent| {
@@ -227,10 +230,7 @@ pub fn topologicalSort(graph: *const RepoGraph, allocator: std.mem.Allocator) ![
     }
 
     // Check if all nodes were processed (cycle detection)
-    if (result.items.len != graph.nodes.count()) {
-        result.deinit(allocator);
-        return error.CycleDetected;
-    }
+    if (result.items.len != graph.nodes.count()) return error.CycleDetected;
 
     return try result.toOwnedSlice(allocator);
 }

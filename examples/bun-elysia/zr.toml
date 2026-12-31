@@ -57,7 +57,7 @@ cmd = "bun outdated"
 
 # Workflows
 
-[workflow.ci]
+[workflows.ci]
 description = "Continuous integration workflow"
 stages = [
   { tasks = ["format", "lint"], fail_fast = true },
@@ -66,14 +66,14 @@ stages = [
   { tasks = ["build"] }
 ]
 
-[workflow.pre-commit]
+[workflows.pre-commit]
 description = "Pre-commit checks"
 stages = [
   { tasks = ["format", "lint"], fail_fast = true },
   { tasks = ["test"] }
 ]
 
-[workflow.full-check]
+[workflows.full-check]
 description = "Comprehensive quality checks"
 stages = [
   { tasks = ["install"] },

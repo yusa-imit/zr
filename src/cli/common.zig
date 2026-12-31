@@ -239,9 +239,10 @@ test "buildDag with conditional dependencies - condition true" {
     try config.addTask("test", "echo test", null, null, &[_][]const u8{});
 
     // Add task with conditional dep where condition is true
-    try config.addTaskWithDepsIf("build", "echo build", &[_]types.ConditionalDep{
+    const deps_if = [_]types.ConditionalDep{
         .{ .task = "lint", .condition = "true" },
-    });
+    };
+    try config.putTask(.{ .name = "build", .cmd = "echo build", .deps_if = &deps_if });
 
     var dag = try buildDag(io, allocator, &config);
     defer dag.deinit();
@@ -274,9 +275,10 @@ test "buildDag with conditional dependencies - condition false" {
     try config.addTask("test", "echo test", null, null, &[_][]const u8{});
 
     // Add task with conditional dep where condition is false
-    try config.addTaskWithDepsIf("build", "echo build", &[_]types.ConditionalDep{
+    const deps_if = [_]types.ConditionalDep{
         .{ .task = "lint", .condition = "false" },
-    });
+    };
+    try config.putTask(.{ .name = "build", .cmd = "echo build", .deps_if = &deps_if });
 
     var dag = try buildDag(io, allocator, &config);
     defer dag.deinit();
@@ -301,7 +303,11 @@ test "buildDag with optional dependencies - task exists" {
     try config.addTask("lint", "echo lint", null, null, &[_][]const u8{});
 
     // Add task with optional deps where tasks exist
-    try config.addTaskWithDepsOptional("build", "echo build", &[_][]const u8{ "format", "lint" });
+    try config.putTask(.{
+        .name = "build",
+        .cmd = "echo build",
+        .deps_optional = &.{ "format", "lint" },
+    });
 
     var dag = try buildDag(io, allocator, &config);
     defer dag.deinit();
@@ -326,7 +332,11 @@ test "buildDag with optional dependencies - task missing" {
     // Note: "lint" does not exist
 
     // Add task with optional dep where one task doesn't exist
-    try config.addTaskWithDepsOptional("build", "echo build", &[_][]const u8{ "format", "missing_task" });
+    try config.putTask(.{
+        .name = "build",
+        .cmd = "echo build",
+        .deps_optional = &.{ "format", "missing_task" },
+    });
 
     var dag = try buildDag(io, allocator, &config);
     defer dag.deinit();

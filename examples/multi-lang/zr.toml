@@ -1,24 +1,20 @@
 # Multi-Language Project Example
 # This demonstrates using zr with multiple programming languages
 
-[project]
-name = "polyglot-app"
-version = "1.0.0"
-
 # Frontend (TypeScript/Node.js)
 [tasks.frontend-install]
 cmd = "npm install"
 description = "Install frontend dependencies"
 cwd = "./frontend"
-outputs = ["frontend/node_modules/"]
+generates = ["node_modules/"]
 
 [tasks.frontend-build]
 cmd = "npm run build"
 description = "Build frontend"
 cwd = "./frontend"
 deps = ["frontend-install"]
-inputs = ["frontend/src/**/*.ts", "frontend/package.json"]
-outputs = ["frontend/dist/"]
+inputs = ["src/**/*.ts", "package.json"]
+generates = ["dist/"]
 
 [tasks.frontend-test]
 cmd = "npm test"
@@ -31,14 +27,14 @@ deps = ["frontend-install"]
 cmd = "python3 -m venv venv && source venv/bin/activate && pip install -r requirements.txt"
 description = "Set up Python virtual environment"
 cwd = "./backend"
-outputs = ["backend/venv/"]
+generates = ["venv/"]
 
 [tasks.backend-test]
 cmd = "source venv/bin/activate && pytest"
 description = "Run Python tests"
 cwd = "./backend"
 deps = ["backend-venv"]
-inputs = ["backend/**/*.py", "backend/requirements.txt"]
+inputs = ["**/*.py", "requirements.txt"]
 
 [tasks.backend-lint]
 cmd = "source venv/bin/activate && pylint src/"
@@ -58,8 +54,8 @@ env = { DATABASE_URL = "postgresql://localhost/mydb" }
 cmd = "go build -o bin/deploy ./cmd/deploy"
 description = "Build deployment tool"
 cwd = "./infra"
-outputs = ["infra/bin/"]
-inputs = ["infra/**/*.go", "infra/go.mod"]
+generates = ["bin/"]
+inputs = ["**/*.go", "go.mod"]
 
 [tasks.infra-test]
 cmd = "go test ./..."
@@ -71,8 +67,8 @@ cwd = "./infra"
 cmd = "cargo build --release"
 description = "Build CLI tool"
 cwd = "./cli-tool"
-outputs = ["cli-tool/target/release/"]
-inputs = ["cli-tool/src/**/*.rs", "cli-tool/Cargo.toml"]
+generates = ["target/release/"]
+inputs = ["src/**/*.rs", "Cargo.toml"]
 
 [tasks.cli-test]
 cmd = "cargo test"

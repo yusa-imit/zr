@@ -8,6 +8,10 @@
             .url = "https://github.com/yusa-imit/sailor/archive/refs/tags/v4.0.0.tar.gz",
             .hash = "sailor-4.0.0-53_z3GIUVwAna274L31SiGJnj8YNOWcVw3liLHimKpSr",
         },
+        .sigil = .{
+            .url = "https://github.com/yusa-imit/sigil/archive/refs/tags/v0.7.0.tar.gz",
+            .hash = "sigil-0.7.0-sG1-GpVRGQCbN7Ee80h6omhCmLuNs9AVFsvAHQL37P1G",
+        },
         .zuda = .{
             .url = "https://github.com/yusa-imit/zuda/archive/refs/tags/v3.0.0.tar.gz",
             .hash = "zuda-3.0.0-ih6_-IH_7gA5ftCT_qUbUANpGG2cwK_KBx2S-FXg4Hao",

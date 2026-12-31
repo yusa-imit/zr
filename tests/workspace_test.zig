@@ -571,11 +571,11 @@ test "277: workspace with unicode task names and descriptions" {
         \\[workspace]
         \\members = ["packages/*"]
         \\
-        \\[tasks.测试]
+        \\[tasks."测试"]
         \\description = "运行测试 🧪"
         \\cmd = "echo testing"
         \\
-        \\[tasks.déployer]
+        \\[tasks."déployer"]
         \\description = "Déployer l'application 🚀"
         \\cmd = "echo déploiement"
         \\
@@ -733,15 +733,15 @@ test "302: workspace run with --jobs=1 forces sequential execution across member
 
     const pkg1_toml = try tmp.dir.createFile(io, "packages/pkg1/zr.toml", .{});
     defer pkg1_toml.close(io);
-    try pkg1_toml.writeStreamingAll(io, "[tasks.test]\\ncmd = \"echo pkg1\"\\n");
+    try pkg1_toml.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo pkg1\"\n");
 
     const pkg2_toml = try tmp.dir.createFile(io, "packages/pkg2/zr.toml", .{});
     defer pkg2_toml.close(io);
-    try pkg2_toml.writeStreamingAll(io, "[tasks.test]\\ncmd = \"echo pkg2\"\\n");
+    try pkg2_toml.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo pkg2\"\n");
 
     const pkg3_toml = try tmp.dir.createFile(io, "packages/pkg3/zr.toml", .{});
     defer pkg3_toml.close(io);
-    try pkg3_toml.writeStreamingAll(io, "[tasks.test]\\ncmd = \"echo pkg3\"\\n");
+    try pkg3_toml.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo pkg3\"\n");
 
     var result = try runZr(allocator, &.{ "workspace", "run", "test", "--jobs=1" }, tmp_path);
     defer result.deinit();
@@ -971,8 +971,8 @@ test "361: workspace affected command runs tasks on changed members" {
         \\[workspace]
         \\members = ["app", "lib"]
         \\
-        \\[task.test]
-        \\command = "echo testing"
+        \\[tasks.test]
+        \\cmd = "echo testing"
         \\
     ;
     const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
@@ -984,10 +984,10 @@ test "361: workspace affected command runs tasks on changed members" {
     try tmp.dir.createDir(io, "lib", .default_dir);
     const app_config = try tmp.dir.createFile(io, "app/zr.toml", .{});
     defer app_config.close(io);
-    try app_config.writeStreamingAll(io, "[task.test]\ncommand = \"echo app\"\n");
+    try app_config.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo app\"\n");
     const lib_config = try tmp.dir.createFile(io, "lib/zr.toml", .{});
     defer lib_config.close(io);
-    try lib_config.writeStreamingAll(io, "[task.test]\ncommand = \"echo lib\"\n");
+    try lib_config.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo lib\"\n");
 
     // Initial commit
     {
@@ -1054,8 +1054,8 @@ test "369: workspace run with --affected flag integration" {
         \\[workspace]
         \\members = ["m1", "m2"]
         \\
-        \\[task.build]
-        \\command = "echo building"
+        \\[tasks.build]
+        \\cmd = "echo building"
         \\
     ;
     const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
@@ -1066,10 +1066,10 @@ test "369: workspace run with --affected flag integration" {
     try tmp.dir.createDir(io, "m2", .default_dir);
     const m1_config = try tmp.dir.createFile(io, "m1/zr.toml", .{});
     defer m1_config.close(io);
-    try m1_config.writeStreamingAll(io, "[task.build]\ncommand = \"echo m1\"\n");
+    try m1_config.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo m1\"\n");
     const m2_config = try tmp.dir.createFile(io, "m2/zr.toml", .{});
     defer m2_config.close(io);
-    try m2_config.writeStreamingAll(io, "[task.build]\ncommand = \"echo m2\"\n");
+    try m2_config.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo m2\"\n");
 
     // Initial commit
     {
@@ -1124,17 +1124,17 @@ test "386: workspace run with some members succeeding and some failing" {
     // pkg1 succeeds
     const pkg1_config = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
     defer pkg1_config.close(io);
-    try pkg1_config.writeStreamingAll(io, "[task.test]\ncommand = \"echo pkg1\"\n");
+    try pkg1_config.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo pkg1\"\n");
 
     // pkg2 fails
     const pkg2_config = try tmp.dir.createFile(io, "pkg2/zr.toml", .{});
     defer pkg2_config.close(io);
-    try pkg2_config.writeStreamingAll(io, "[task.test]\ncommand = \"false\"\n");
+    try pkg2_config.writeStreamingAll(io, "[tasks.test]\ncmd = \"false\"\n");
 
     // pkg3 succeeds
     const pkg3_config = try tmp.dir.createFile(io, "pkg3/zr.toml", .{});
     defer pkg3_config.close(io);
-    try pkg3_config.writeStreamingAll(io, "[task.test]\ncommand = \"echo pkg3\"\n");
+    try pkg3_config.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo pkg3\"\n");
 
     // Run across workspace
     var result = try runZr(allocator, &.{ "workspace", "run", "test" }, tmp_path);

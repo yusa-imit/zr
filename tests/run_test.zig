@@ -347,9 +347,8 @@ test "105: run with malformed config file reports error" {
 
     var result = try runZr(allocator, &.{ "--config", config, "run", "hello" }, tmp_path);
     defer result.deinit();
-    // Parser now detects malformed section headers and reports clear error
-    try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Malformed") != null or std.mem.indexOf(u8, result.stderr, "error") != null);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:1:13: ") != null);
 }
 
 test "106: malformed workflow section header reports error" {
@@ -371,8 +370,8 @@ test "106: malformed workflow section header reports error" {
 
     var result = try runZr(allocator, &.{ "--config", config, "list", "workflows" }, tmp_path);
     defer result.deinit();
-    try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Malformed") != null);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:1:") != null);
 }
 
 test "108: malformed profile section header reports error" {
@@ -394,8 +393,8 @@ test "108: malformed profile section header reports error" {
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
     defer result.deinit();
-    try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Malformed") != null);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:1:") != null);
 }
 
 test "109: malformed template section header reports error" {
@@ -417,8 +416,8 @@ test "109: malformed template section header reports error" {
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
     defer result.deinit();
-    try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Malformed") != null);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:1:") != null);
 }
 
 test "112: matrix task expansion creates multiple task instances" {
@@ -456,7 +455,7 @@ test "113: run with retry attempts failed task multiple times" {
     const retry_toml =
         \\[tasks.flaky]
         \\cmd = "false"
-        \\retry = 2
+        \\retry = { max = 2 }
         \\
     ;
 
@@ -539,8 +538,7 @@ test "118: task with deps_serial runs dependencies sequentially" {
         \\
         \\[tasks.main]
         \\cmd = "echo main"
-        \\deps = ["dep1", "dep2"]
-        \\deps_serial = true
+        \\deps_serial = ["dep1", "dep2"]
         \\
     ;
 
@@ -566,8 +564,8 @@ test "133: task with condition, retry, and timeout" {
         \\[tasks.flaky]
         \\cmd = "sleep 0.1 && exit 0"
         \\condition = "platform == 'darwin' || platform == 'linux'"
-        \\retry = 2
-        \\timeout = 5000
+        \\retry = { max = 2 }
+        \\timeout = "5s"
         \\allow_failure = true
         \\
     ;
@@ -716,8 +714,7 @@ test "208: run with deps_serial executes dependencies sequentially" {
         \\
         \\[tasks.main]
         \\cmd = "echo main"
-        \\deps = ["dep1", "dep2"]
-        \\deps_serial = true
+        \\deps_serial = ["dep1", "dep2"]
         \\
     ;
 
@@ -972,31 +969,6 @@ test "241: matrix with multiple dimensions expands to all combinations" {
     // Should expand to 4 tasks: linux-x64, linux-arm64, macos-x64, macos-arm64
     const output_has_variations = std.mem.indexOf(u8, result.stdout, "test") != null;
     try std.testing.expect(output_has_variations);
-}
-
-test "249: run with resource limits enforces memory constraints" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const resource_toml =
-        \\[tasks.memory-test]
-        \\cmd = "echo test"
-        \\limits = { memory = "100MB", cpu = 50 }
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, resource_toml);
-
-    var result = try runZr(allocator, &.{ "run", "memory-test" }, tmp_path);
-    defer result.deinit();
-    // Resource limits may not be enforced yet, test command parses
-    try std.testing.expect(result.exit_code <= 1);
 }
 
 test "251: run with timeout enforces time limit on long-running tasks" {
@@ -1710,8 +1682,8 @@ test "367: run --affected with base ref filters to changed workspace members" {
         \\[workspace]
         \\members = ["pkg1"]
         \\
-        \\[task.test]
-        \\command = "echo root"
+        \\[tasks.test]
+        \\cmd = "echo root"
         \\
     ;
     const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
@@ -1721,7 +1693,7 @@ test "367: run --affected with base ref filters to changed workspace members" {
     try tmp.dir.createDir(io, "pkg1", .default_dir);
     const pkg_config = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
     defer pkg_config.close(io);
-    try pkg_config.writeStreamingAll(io, "[task.test]\ncommand = \"echo pkg1\"\n");
+    try pkg_config.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo pkg1\"\n");
 
     // Initial commit
     {
@@ -1934,8 +1906,8 @@ test "417: task with all optional fields populated validates successfully" {
         \\description = "A task with all optional fields"
         \\deps = ["dep1"]
         \\deps_serial = ["serial1"]
-        \\timeout = 5000
-        \\retry = 2
+        \\timeout = "5s"
+        \\retry = { max = 2 }
         \\allow_failure = true
         \\condition = "platform == 'darwin'"
         \\cache = true
@@ -2376,11 +2348,8 @@ test "503: run with --profile + --affected + --jobs combines all filtering and e
     defer allocator.free(git_config2.stderr);
 
     const toml =
-        \\[env]
-        \\MODE = "default"
-        \\
         \\[profiles.prod]
-        \\MODE = "production"
+        \\env = { MODE = "production" }
         \\
         \\[workspace]
         \\members = ["packages/*"]
@@ -3221,34 +3190,6 @@ test "689: run with task that has both deps and deps_serial executes correctly" 
     try std.testing.expect(output.len > 0);
 }
 
-test "694: run with task having resource limits enforces constraints" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.limited]
-        \\cmd = "echo limited"
-        \\[tasks.limited.limits]
-        \\cpu = 1
-        \\memory = "100MB"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "limited" }, tmp_path);
-    defer result.deinit();
-
-    // Should execute task with resource limits applied (or show warning if not supported)
-    try std.testing.expect(result.exit_code == 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
 test "699: run with --jobs=0 shows validation error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -3257,7 +3198,7 @@ test "699: run with --jobs=0 shows validation error" {
     defer allocator.free(tmp_path);
 
     const toml =
-        \\[profile.dev]
+        \\[profiles.dev]
         \\env = { DEV = "true" }
         \\
         \\[tasks.a]
@@ -3351,8 +3292,8 @@ test "709: run with task having both timeout and retry validates correctly" {
     const config =
         \\[tasks.flaky]
         \\cmd = "exit 0"
-        \\timeout = 5
-        \\retry = 2
+        \\timeout = "5s"
+        \\retry = { max = 2 }
         \\
     ;
     const config_file = try tmp.dir.createFile(io, "zr.toml", .{});

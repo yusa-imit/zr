@@ -1,220 +1,83 @@
+//! Reads a zr-repos.toml.
+
 const std = @import("std");
 const fs_util = @import("../util/fs_util.zig");
+const owned = @import("owned.zig");
+const sigil = @import("sigil");
 const types = @import("types.zig");
+
 const RepoConfig = types.RepoConfig;
 const RepoWorkspaceConfig = types.RepoWorkspaceConfig;
+const Tables = @import("file.zig").Tables;
 
-/// Load and parse a zr-repos.toml file.
-pub fn loadRepoConfig(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    path: []const u8,
-) !RepoWorkspaceConfig {
+const file_size_max = 10 * 1024 * 1024;
+
+/// What a zr-repos.toml may hold.
+const File = struct {
+    workspace: struct { name: ?[]const u8 = null } = .{},
+    repos: Tables(Repo) = .empty,
+    deps: Tables([][]const u8) = .empty,
+
+    const Repo = struct {
+        url: []const u8,
+        path: []const u8,
+        branch: []const u8 = "main",
+        tags: [][]const u8 = &.{},
+    };
+};
+
+/// Loads a zr-repos.toml. Logs what is wrong with it, and where.
+pub fn loadRepoConfig(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !RepoWorkspaceConfig {
     const file = try std.Io.Dir.cwd().openFile(io, path, .{});
     defer file.close(io);
-
-    const content = try fs_util.readToEndAlloc(io, file, allocator, 10 * 1024 * 1024); // 10MB max
-    defer allocator.free(content);
-
-    return try parseRepoConfig(allocator, content);
-}
-
-/// Parse zr-repos.toml content into RepoWorkspaceConfig (manual line-by-line parser).
-pub fn parseRepoConfig(allocator: std.mem.Allocator, content: []const u8) !RepoWorkspaceConfig {
-    var config = RepoWorkspaceConfig.init(allocator);
-    errdefer config.deinit(allocator);
-
-    var lines = std.mem.splitScalar(u8, content, '\n');
-
-    // Workspace name
-    var workspace_name: ?[]const u8 = null;
-
-    // Current repo being built (non-owning slices)
-    var current_repo_name: ?[]const u8 = null;
-    var repo_url: ?[]const u8 = null;
-    var repo_path: ?[]const u8 = null;
-    var repo_branch: ?[]const u8 = "main";
-    var repo_tags = std.ArrayList([]const u8).empty;
-    defer repo_tags.deinit(allocator);
-
-    // Accumulated repos (owned)
-    var repos_list = std.ArrayList(RepoConfig).empty;
-    defer repos_list.deinit(allocator);
-
-    // Current deps section parsing
-    var in_deps_section = false;
-    var current_dep_repo: ?[]const u8 = null;
-    var dep_list = std.ArrayList([]const u8).empty;
-    defer dep_list.deinit(allocator);
-
-    while (lines.next()) |raw_line| {
-        const line = std.mem.trim(u8, raw_line, " \t\r");
-        if (line.len == 0 or line[0] == '#') continue;
-
-        // Section headers
-        if (line[0] == '[') {
-            // Flush pending repo
-            if (current_repo_name) |name| {
-                try flushRepo(allocator, &repos_list, name, repo_url orelse return error.MissingRepoUrl, repo_path orelse return error.MissingRepoPath, repo_branch orelse "main", &repo_tags);
-                current_repo_name = null;
-                repo_url = null;
-                repo_path = null;
-                repo_branch = "main";
-                repo_tags.clearRetainingCapacity();
-            }
-
-            // Flush pending dep entry
-            if (current_dep_repo) |dep_repo| {
-                try flushDep(allocator, &config.dependencies, dep_repo, &dep_list);
-                current_dep_repo = null;
-                dep_list.clearRetainingCapacity();
-            }
-
-            if (std.mem.startsWith(u8, line, "[workspace]")) {
-                in_deps_section = false;
-                continue;
-            } else if (std.mem.startsWith(u8, line, "[repos.")) {
-                in_deps_section = false;
-                const name_start = "[repos.".len;
-                const name_end = std.mem.indexOf(u8, line[name_start..], "]") orelse continue;
-                current_repo_name = line[name_start .. name_start + name_end];
-            } else if (std.mem.startsWith(u8, line, "[deps]")) {
-                in_deps_section = true;
-            }
-            continue;
-        }
-
-        // Key-value pairs
-        const eq_idx = std.mem.indexOf(u8, line, "=") orelse continue;
-        const key = std.mem.trim(u8, line[0..eq_idx], " \t");
-        const val = std.mem.trim(u8, line[eq_idx + 1 ..], " \t");
-
-        if (current_repo_name != null) {
-            // Inside [repos.X]
-            if (std.mem.eql(u8, key, "url")) {
-                repo_url = stripQuotes(val);
-            } else if (std.mem.eql(u8, key, "path")) {
-                repo_path = stripQuotes(val);
-            } else if (std.mem.eql(u8, key, "branch")) {
-                repo_branch = stripQuotes(val);
-            } else if (std.mem.eql(u8, key, "tags")) {
-                try parseTags(allocator, &repo_tags, val);
-            }
-        } else if (in_deps_section) {
-            // Inside [deps]
-            if (current_dep_repo) |dep_repo| {
-                if (!std.mem.eql(u8, dep_repo, key)) {
-                    // New dep entry, flush previous
-                    try flushDep(allocator, &config.dependencies, dep_repo, &dep_list);
-                    dep_list.clearRetainingCapacity();
-                    current_dep_repo = key;
-                    try parseDeps(allocator, &dep_list, val);
-                } else {
-                    try parseDeps(allocator, &dep_list, val);
-                }
-            } else {
-                current_dep_repo = key;
-                try parseDeps(allocator, &dep_list, val);
-            }
-        } else {
-            // Top-level or [workspace]
-            if (std.mem.eql(u8, key, "name")) {
-                workspace_name = stripQuotes(val);
-            }
-        }
-    }
-
-    // Flush final repo
-    if (current_repo_name) |name| {
-        try flushRepo(allocator, &repos_list, name, repo_url orelse return error.MissingRepoUrl, repo_path orelse return error.MissingRepoPath, repo_branch orelse "main", &repo_tags);
-    }
-
-    // Flush final dep
-    if (current_dep_repo) |dep_repo| {
-        try flushDep(allocator, &config.dependencies, dep_repo, &dep_list);
-    }
-
-    if (workspace_name) |name| {
-        config.name = try allocator.dupe(u8, name);
-    }
-
-    config.repos = try repos_list.toOwnedSlice(allocator);
-
-    return config;
-}
-
-fn stripQuotes(s: []const u8) []const u8 {
-    var stripped = s;
-    if (stripped.len >= 2 and stripped[0] == '"' and stripped[stripped.len - 1] == '"') {
-        stripped = stripped[1 .. stripped.len - 1];
-    }
-    return stripped;
-}
-
-fn parseTags(allocator: std.mem.Allocator, tags: *std.ArrayList([]const u8), val: []const u8) !void {
-    // Parse array: ["tag1", "tag2"]
-    var trimmed = std.mem.trim(u8, val, " \t");
-    if (trimmed.len < 2 or trimmed[0] != '[' or trimmed[trimmed.len - 1] != ']') return;
-    trimmed = trimmed[1 .. trimmed.len - 1];
-
-    var it = std.mem.splitScalar(u8, trimmed, ',');
-    while (it.next()) |item| {
-        const tag = stripQuotes(std.mem.trim(u8, item, " \t"));
-        if (tag.len > 0) {
-            try tags.append(allocator, tag);
-        }
-    }
-}
-
-fn parseDeps(allocator: std.mem.Allocator, deps: *std.ArrayList([]const u8), val: []const u8) !void {
-    // Parse array: ["dep1", "dep2"]
-    var trimmed = std.mem.trim(u8, val, " \t");
-    if (trimmed.len < 2 or trimmed[0] != '[' or trimmed[trimmed.len - 1] != ']') return;
-    trimmed = trimmed[1 .. trimmed.len - 1];
-
-    var it = std.mem.splitScalar(u8, trimmed, ',');
-    while (it.next()) |item| {
-        const dep = stripQuotes(std.mem.trim(u8, item, " \t"));
-        if (dep.len > 0) {
-            try deps.append(allocator, dep);
-        }
-    }
-}
-
-fn flushRepo(allocator: std.mem.Allocator, repos: *std.ArrayList(RepoConfig), name: []const u8, url: []const u8, path: []const u8, branch: []const u8, tags: *std.ArrayList([]const u8)) !void {
-    var repo = RepoConfig{
-        .name = try allocator.dupe(u8, name),
-        .url = try allocator.dupe(u8, url),
-        .path = try allocator.dupe(u8, path),
-        .branch = try allocator.dupe(u8, branch),
-        .tags = &.{},
+    const text = try fs_util.readToEndAlloc(io, file, gpa, file_size_max);
+    defer gpa.free(text);
+    var problem: sigil.core.Diagnostics = undefined;
+    return parse(gpa, text, &problem) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        else => {
+            std.log.err("{s}:{f}", .{ path, problem });
+            return err;
+        },
     };
-    errdefer repo.deinit(allocator);
-
-    // Dupe tags
-    if (tags.items.len > 0) {
-        const tags_owned = try allocator.alloc([]const u8, tags.items.len);
-        for (tags.items, 0..) |tag, i| {
-            tags_owned[i] = try allocator.dupe(u8, tag);
-        }
-        repo.tags = tags_owned;
-    }
-
-    try repos.append(allocator, repo);
 }
 
-fn flushDep(allocator: std.mem.Allocator, dependencies: *std.StringHashMap([][]const u8), repo_name: []const u8, deps: *std.ArrayList([]const u8)) !void {
-    if (deps.items.len == 0) return;
-
-    const deps_owned = try allocator.alloc([]const u8, deps.items.len);
-    for (deps.items, 0..) |dep, i| {
-        deps_owned[i] = try allocator.dupe(u8, dep);
-    }
-
-    try dependencies.put(try allocator.dupe(u8, repo_name), deps_owned);
+pub fn parseRepoConfig(gpa: std.mem.Allocator, text: []const u8) !RepoWorkspaceConfig {
+    var problem: sigil.core.Diagnostics = undefined;
+    return parse(gpa, text, &problem);
 }
 
-// ========== TESTS ==========
+fn parse(
+    gpa: std.mem.Allocator,
+    text: []const u8,
+    problem: *sigil.core.Diagnostics,
+) !RepoWorkspaceConfig {
+    var tree: sigil.core.ValueTree = undefined; // `init` sets it.
+    tree.init(gpa);
+    defer tree.deinit();
+    const limits: sigil.toml.ParseOptions = .{ .depth_max = 8, .bytes_max = file_size_max };
+    const file = try sigil.toml.parse(File, gpa, &tree, text, limits, problem);
+
+    const arena = tree.arena.allocator();
+    const repos = try arena.alloc(RepoConfig, file.repos.count());
+    for (repos, file.repos.keys(), file.repos.values()) |*repo, name, source| repo.* = .{
+        .name = name,
+        .url = source.url,
+        .path = source.path,
+        .branch = source.branch,
+        .tags = source.tags,
+    };
+    var dependencies: @FieldType(RepoWorkspaceConfig, "dependencies") = .init(gpa);
+    defer dependencies.deinit();
+    for (file.deps.keys(), file.deps.values()) |name, wanted| {
+        if (wanted.len > 0) try dependencies.put(name, wanted);
+    }
+    return owned.copy(gpa, RepoWorkspaceConfig{
+        .name = file.workspace.name,
+        .repos = repos,
+        .dependencies = dependencies,
+    });
+}
 
 test "parseRepoConfig: basic multi-repo config" {
     const allocator = std.testing.allocator;
@@ -310,10 +173,10 @@ test "parseRepoConfig: missing required field" {
     ;
 
     const result = parseRepoConfig(allocator, content);
-    try std.testing.expectError(error.MissingRepoPath, result);
+    try std.testing.expectError(error.MissingField, result);
 }
 
-fn findRepo(repos: []RepoConfig, name: []const u8) ?RepoConfig {
+fn findRepo(repos: []const RepoConfig, name: []const u8) ?RepoConfig {
     for (repos) |repo| {
         if (std.mem.eql(u8, repo.name, name)) return repo;
     }

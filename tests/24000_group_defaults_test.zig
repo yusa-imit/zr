@@ -116,7 +116,7 @@ test "24003: timeout inheritance — group timeout applied if task has no own ti
 
     const config_toml =
         \\[tasks.build]
-        \\timeout = 1
+        \\timeout = "1s"
         \\
         \\[tasks.build.compile]
         \\cmd = "sleep 0.1 && echo done"
@@ -173,7 +173,7 @@ test "24005: non-executable group config — zr list shows (group) indicator, ru
         \\[tasks.build]
         \\env = { CC = "gcc" }
         \\cwd = "/tmp"
-        \\timeout = 60
+        \\timeout = "60s"
         \\
         \\[tasks.build.compile]
         \\cmd = "echo compiled"

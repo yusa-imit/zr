@@ -1,5 +1,6 @@
 const std = @import("std");
 const fs_util = @import("../util/fs_util.zig");
+const toml = @import("toml.zig");
 
 const TaskMetadata = struct {
     tags: std.ArrayList([]const u8),
@@ -53,9 +54,6 @@ pub fn parseToZrToml(
         \\# zr.toml — migrated from justfile by `zr init --from-just`
         \\# Docs: https://github.com/yusa-imit/zr
         \\
-        \\[global]
-        \\shell = "bash"
-        \\
         \\
     );
 
@@ -80,7 +78,7 @@ pub fn parseToZrToml(
         if (std.mem.indexOf(u8, line, ":") != null and line[0] != ' ' and line[0] != '\t') {
             // Save previous recipe if exists
             if (current_recipe) |recipe| {
-                try writeTaskWithMetadata(allocator, writer, recipe, current_deps.items, current_commands.items, &current_metadata);
+                try writeTask(allocator, writer, recipe, current_deps.items, current_commands.items, &current_metadata);
                 allocator.free(recipe);
                 for (current_deps.items) |dep| allocator.free(dep);
                 current_deps.clearRetainingCapacity();
@@ -125,7 +123,7 @@ pub fn parseToZrToml(
 
     // Write last recipe
     if (current_recipe) |recipe| {
-        try writeTaskWithMetadata(allocator, writer, recipe, current_deps.items, current_commands.items, &current_metadata);
+        try writeTask(allocator, writer, recipe, current_deps.items, current_commands.items, &current_metadata);
         allocator.free(recipe);
         for (current_deps.items) |dep| allocator.free(dep);
         for (current_commands.items) |cmd| allocator.free(cmd);
@@ -135,130 +133,21 @@ pub fn parseToZrToml(
 }
 
 fn writeTask(
-    allocator: std.mem.Allocator,
-    writer: anytype,
-    recipe: []const u8,
+    gpa: std.mem.Allocator,
+    writer: *std.Io.Writer,
+    name: []const u8,
     deps: []const []const u8,
     commands: []const []const u8,
+    metadata: *const TaskMetadata,
 ) !void {
-    try writer.print("[tasks.{s}]\n", .{recipe});
-
-    if (deps.len > 0) {
-        try writer.writeAll("deps = [");
-        for (deps, 0..) |dep, idx| {
-            if (idx > 0) try writer.writeAll(", ");
-            try writer.print("\"{s}\"", .{dep});
-        }
-        try writer.writeAll("]\n");
-    }
-
-    if (commands.len > 0) {
-        if (commands.len == 1) {
-            const escaped = try escapeString(allocator, commands[0]);
-            defer allocator.free(escaped);
-            try writer.print("cmd = \"{s}\"\n", .{escaped});
-        } else {
-            // Multiple commands: join with &&
-            var joined: std.Io.Writer.Allocating = .init(allocator);
-            defer joined.deinit();
-            const j_writer = &joined.writer;
-            for (commands, 0..) |cmd, idx| {
-                if (idx > 0) try j_writer.writeAll(" && ");
-                try j_writer.writeAll(cmd);
-            }
-            const escaped = try escapeString(allocator, joined.written());
-            defer allocator.free(escaped);
-            try writer.print("cmd = \"{s}\"\n", .{escaped});
-        }
-    } else {
-        try writer.writeAll("cmd = \"true\"\n");
-    }
-
-    try writer.writeAll("\n");
-}
-
-fn writeTaskWithMetadata(
-    allocator: std.mem.Allocator,
-    writer: anytype,
-    recipe: []const u8,
-    deps: []const []const u8,
-    commands: []const []const u8,
-    metadata: *TaskMetadata,
-) !void {
-    try writer.print("[tasks.{s}]\n", .{recipe});
-
-    // Write tags if any
-    if (metadata.tags.items.len > 0) {
-        try writer.writeAll("tags = [");
-        for (metadata.tags.items, 0..) |tag, idx| {
-            if (idx > 0) try writer.writeAll(", ");
-            try writer.print("\"{s}\"", .{tag});
-        }
-        try writer.writeAll("]\n");
-    }
-
-    // Write environment variables if any
-    if (metadata.env.count() > 0) {
-        try writer.writeAll("[tasks.");
-        try writer.writeAll(recipe);
-        try writer.writeAll(".env]\n");
-        var env_iter = metadata.env.iterator();
-        while (env_iter.next()) |entry| {
-            try writer.print("{s} = \"{s}\"\n", .{ entry.key_ptr.*, entry.value_ptr.* });
-        }
-        try writer.writeAll("\n[tasks.");
-        try writer.writeAll(recipe);
-        try writer.writeAll("]\n");
-    }
-
-    if (deps.len > 0) {
-        try writer.writeAll("deps = [");
-        for (deps, 0..) |dep, idx| {
-            if (idx > 0) try writer.writeAll(", ");
-            try writer.print("\"{s}\"", .{dep});
-        }
-        try writer.writeAll("]\n");
-    }
-
-    if (commands.len > 0) {
-        if (commands.len == 1) {
-            const escaped = try escapeString(allocator, commands[0]);
-            defer allocator.free(escaped);
-            try writer.print("cmd = \"{s}\"\n", .{escaped});
-        } else {
-            // Multiple commands: check if parallel
-            const joiner = if (metadata.parallel) " & " else " && ";
-            var joined: std.Io.Writer.Allocating = .init(allocator);
-            defer joined.deinit();
-            const j_writer = &joined.writer;
-            for (commands, 0..) |cmd, idx| {
-                if (idx > 0) try j_writer.writeAll(joiner);
-                try j_writer.writeAll(cmd);
-            }
-            const escaped = try escapeString(allocator, joined.written());
-            defer allocator.free(escaped);
-            try writer.print("cmd = \"{s}\"\n", .{escaped});
-        }
-    } else {
-        try writer.writeAll("cmd = \"true\"\n");
-    }
-
-    try writer.writeAll("\n");
-}
-
-fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    const writer = &buf.writer;
-    for (s) |c| {
-        if (c == '"') {
-            try writer.writeAll("\\\"");
-        } else if (c == '\\') {
-            try writer.writeAll("\\\\");
-        } else {
-            try writer.writeByte(c);
-        }
-    }
-    return try buf.toOwnedSlice();
+    try toml.write(gpa, writer, .{
+        .name = name,
+        .tags = metadata.tags.items,
+        .env = &metadata.env,
+        .deps = deps,
+        .commands = commands,
+        .separator = if (metadata.parallel) " & " else " && ",
+    });
 }
 
 /// Infer task tags from recipe name patterns

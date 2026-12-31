@@ -34,12 +34,11 @@ test "20: validate accepts simple usage" {
     try std.testing.expect(result.exit_code <= 1);
 }
 
-test "49: config with unknown task field is accepted" {
+test "49: a field that zr does not know is an error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    // TOML parser is lenient and ignores unknown fields
     const config_with_unknown =
         \\[tasks.test]
         \\cmd = "echo test"
@@ -55,8 +54,9 @@ test "49: config with unknown task field is accepted" {
 
     var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
     defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "test") != null);
+    try std.testing.expectEqual(1, result.exit_code);
+    const problem = "zr.toml:3:1: tasks.test: unknown field \"unknown_field\"";
+    try std.testing.expect(std.mem.find(u8, result.stderr, problem) != null);
 }
 
 test "89: validate with --strict flag surfaces missing-description as a notice, not a failure" {
@@ -85,41 +85,6 @@ test "89: validate with --strict flag surfaces missing-description as a notice, 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Verify that the strict-mode notice still appears
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "missing description") != null);
-}
-
-test "141: validate --strict enforces stricter validation rules" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_with_warnings =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\description = "Test task"
-        \\unknown_field = "value"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_with_warnings);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Normal validation should succeed
-    {
-        var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-        defer result.deinit();
-        try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    }
-
-    // Strict validation may warn about unknown fields
-    {
-        var result = try runZr(allocator, &.{ "--config", config, "validate", "--strict" }, tmp_path);
-        defer result.deinit();
-        // Accepts either success or warnings
-        try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
-    }
 }
 
 test "142: validate --schema displays schema information" {
@@ -275,7 +240,7 @@ test "238: validate with --strict and additional warnings" {
     const strict_toml =
         \\[tasks.test]
         \\cmd = "echo test"
-        \\timeout = 1
+        \\timeout = "1s"
         \\
     ;
 
@@ -312,8 +277,8 @@ test "264: validate with malformed TOML reports parse error" {
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
-    // Validate command should report errors or parser should fail
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:3:9: ") != null);
 }
 
 test "280: validate with very large config file (100+ tasks)" {
@@ -480,8 +445,8 @@ test "343: validate with task containing all optional fields passes validation" 
         \\description = "Task with all optional fields"
         \\cmd = "echo test"
         \\cwd = "."
-        \\timeout = 30
-        \\retry = 2
+        \\timeout = "30s"
+        \\retry = { max = 2 }
         \\allow_failure = true
         \\deps = []
         \\deps_serial = []
@@ -522,9 +487,8 @@ test "357: validate with task using invalid field name reports schema error" {
 
     var result = try runZr(allocator, &.{"validate"}, tmp_path);
     defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should either warn about unknown field or accept it (TOML allows extra fields)
-    try std.testing.expect(output.len > 0);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "\"invalid_field\"") != null);
 }
 
 test "384: validate command with empty zr.toml file" {
@@ -664,7 +628,7 @@ test "432: validate with task containing very deeply nested deps (30+ levels)" {
     try std.testing.expect(output.len > 0);
 }
 
-test "438: validate with task containing matrix and template fields simultaneously" {
+test "438: a task may have a matrix and its command from a template" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -687,12 +651,7 @@ test "438: validate with task containing matrix and template fields simultaneous
 
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
     defer result.deinit();
-    // Task has template but no cmd/deps - fails validation (template expansion not implemented)
-    // Before v1.19.0, task wasn't created (no cmd) so validation passed
-    // After v1.19.0, cmd-less tasks are allowed, but this one has no deps either
-    try std.testing.expect(result.exit_code != 0);
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    try std.testing.expect(std.mem.indexOf(u8, output, "must have 'cmd' or 'deps'") != null);
+    try std.testing.expectEqual(0, result.exit_code);
 }
 
 test "470: validate with missing required task field shows specific error" {
@@ -742,46 +701,11 @@ test "480: validate with task having invalid timeout value" {
 
     var result = try runZr(allocator, &.{ "validate" }, tmp_path);
     defer result.deinit();
-    // Negative timeout is invalid, should either fail or be handled gracefully
-    // If parser accepts it, the test verifies no crash occurs
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "tasks.test.timeout: ") != null);
 }
 
-test "510: validate with circular dependency in workflow stages shows error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-        \\[workflows.test]
-        \\
-        \\[[workflows.test.stages]]
-        \\tasks = ["build"]
-        \\depends_on = ["stage2"]
-        \\
-        \\[[workflows.test.stages]]
-        \\tasks = ["test"]
-        \\depends_on = ["stage1"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, toml);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-    // Should detect circular dependency in workflow stages
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "538: validate with both matrix and template shows proper expansion preview" {
+test "538: the tasks of a matrix have the command of a template with its parameters" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -790,11 +714,13 @@ test "538: validate with both matrix and template shows proper expansion preview
 
     const toml =
         \\[templates.build]
-        \\cmd = "npm run build -- ${env}"
+        \\cmd = "echo ${env}-${matrix.region}"
+        \\
+        \\params = ["env"]
         \\
         \\[tasks.prod-build]
         \\template = "build"
-        \\template_params = { env = "production" }
+        \\params = { env = "production" }
         \\matrix = { region = ["us", "eu"] }
         \\
     ;
@@ -802,12 +728,11 @@ test "538: validate with both matrix and template shows proper expansion preview
     const config = try writeTmpConfig(allocator, tmp.dir, toml);
     defer allocator.free(config);
 
-    var result = try runZr(allocator, &.{ "--config", config, "validate", "--verbose" }, tmp_path);
+    var result = try runZr(allocator, &.{ "--config", config, "run", "prod-build" }, tmp_path);
     defer result.deinit();
-    // Task has template but no cmd/deps - fails validation (same as test 438)
-    try std.testing.expect(result.exit_code != 0);
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    try std.testing.expect(std.mem.indexOf(u8, output, "must have 'cmd' or 'deps'") != null);
+    try std.testing.expectEqual(0, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "production-us") != null);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "production-eu") != null);
 }
 
 test "575: validate with --verbose flag shows detailed validation diagnostics" {
@@ -987,37 +912,6 @@ test "678: validate with task referencing nonexistent dependency shows error" {
     try std.testing.expect(result.exit_code != 0);
     const error_output = if (result.stderr.len > 0) result.stderr else result.stdout;
     try std.testing.expect(std.mem.indexOf(u8, error_output, "nonexistent") != null or error_output.len > 0);
-}
-
-test "691: validate with circular workflow dependencies shows detailed error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[workflow.ci]
-        \\stages = [
-        \\  { name = "build", tasks = ["build"] },
-        \\  { name = "test", tasks = ["build"], deps = ["build"] },
-        \\  { name = "build", tasks = ["build"], deps = ["test"] },
-        \\]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should detect circular dependency in workflow stages
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
 }
 
 test "701: validate with --schema flag and deeply nested task dependencies" {
@@ -1262,9 +1156,7 @@ test "858: validate with malformed section header (missing closing bracket)" {
 
     // Should fail validation
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    try std.testing.expect(std.mem.indexOf(u8, output, "Malformed") != null or
-        std.mem.indexOf(u8, output, "Error") != null);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:1:12: ") != null);
 }
 
 test "859: validate with malformed workflow section header" {

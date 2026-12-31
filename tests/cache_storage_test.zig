@@ -515,7 +515,7 @@ test "cache: miss when task inputs change" {
         \\[tasks.parameterized]
         \\description = "Parameterized task"
         \\cmd = "echo 'output: {{param}}'"
-        \\params = [{ name = "param", required = true }]
+        \\params = [{ name = "param" }]
         \\cache = true
         \\
     ;
@@ -527,11 +527,11 @@ test "cache: miss when task inputs change" {
     defer allocator.free(tmp_path);
 
     // Run with param1
-    var result1 = try runZr(allocator, &.{ "--config", config_path, "run", "parameterized", "param", "value1" }, tmp_path);
+    var result1 = try runZr(allocator, &.{ "--config", config_path, "run", "parameterized", "param=value1" }, tmp_path);
     defer result1.deinit();
 
     // Run with param2 (different input = different cache key)
-    var result2 = try runZr(allocator, &.{ "--config", config_path, "run", "parameterized", "param", "value2" }, tmp_path);
+    var result2 = try runZr(allocator, &.{ "--config", config_path, "run", "parameterized", "param=value2" }, tmp_path);
     defer result2.deinit();
 
     // Both should execute

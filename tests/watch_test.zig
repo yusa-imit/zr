@@ -210,7 +210,7 @@ test "watch: parse WatchConfig with all fields" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
-test "watch: WatchConfig section must follow task definition" {
+test "watch: the section may stand before its task" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -229,31 +229,7 @@ test "watch: WatchConfig section must follow task definition" {
     var result = try runZr(allocator, &.{ "--config", config, "validate" }, null);
     defer result.deinit();
 
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "must follow") != null or
-        std.mem.indexOf(u8, result.stderr, "MalformedSectionHeader") != null);
-}
-
-test "watch: parse WatchConfig with adaptive_debounce = true" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.build]
-        \\cmd = "echo test"
-        \\
-        \\[tasks.build.watch]
-        \\adaptive_debounce = true
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, null);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
+    try std.testing.expectEqual(0, result.exit_code);
 }
 
 test "watch: WatchConfig defaults" {

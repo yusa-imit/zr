@@ -30,7 +30,7 @@ test "99: cache clear command with invalid subcommand fails" {
         \\
         \\[tasks.hello]
         \\cmd = "echo hello"
-        \\cache = { key = "hello-key" }
+        \\cache = true
         \\
     ;
 
@@ -73,7 +73,7 @@ test "153: cache clear command clears task results cache" {
         \\
         \\[tasks.hello]
         \\cmd = "echo hello"
-        \\cache = { key = "hello-key" }
+        \\cache = true
         \\
     ;
 
@@ -167,12 +167,12 @@ test "257: cache with dependencies updates when dep output changes" {
     const cache_toml =
         \\[tasks.build]
         \\cmd = "echo build-v1 > output.txt"
-        \\cache = { outputs = ["output.txt"] }
+        \\cache = true
         \\
         \\[tasks.test]
         \\cmd = "cat output.txt"
         \\deps = ["build"]
-        \\cache = { inputs = ["output.txt"] }
+        \\cache = true
         \\
     ;
 
@@ -189,12 +189,12 @@ test "257: cache with dependencies updates when dep output changes" {
     const cache_toml_v2 =
         \\[tasks.build]
         \\cmd = "echo build-v2 > output.txt"
-        \\cache = { outputs = ["output.txt"] }
+        \\cache = true
         \\
         \\[tasks.test]
         \\cmd = "cat output.txt"
         \\deps = ["build"]
-        \\cache = { inputs = ["output.txt"] }
+        \\cache = true
         \\
     ;
     const zr_toml_v2 = try tmp.dir.createFile(io, "zr.toml", .{});
@@ -218,7 +218,7 @@ test "267: cache with read-only directory handles error gracefully" {
     const cache_toml =
         \\[tasks.cached]
         \\cmd = "echo cached"
-        \\cache = { enabled = true }
+        \\cache = true
         \\
     ;
 
@@ -295,7 +295,7 @@ test "308: cache with corrupted cache file recovers gracefully" {
         \\
         \\[tasks.cacheable]
         \\cmd = "echo cached"
-        \\cache = { outputs = ["output.txt"] }
+        \\cache = true
         \\
     ;
 
@@ -339,7 +339,7 @@ test "334: cache clear followed by cache status shows empty" {
         \\
         \\[tasks.cacheable]
         \\cmd = "echo cached"
-        \\cache = { outputs = ["output.txt"] }
+        \\cache = true
         \\
     ;
 
@@ -413,9 +413,7 @@ test "392: cache clear followed by cache status shows empty cache" {
     try zr_toml.writeStreamingAll(io,
         \\[tasks.build]
         \\cmd = "echo build"
-        \\
-        \\[cache]
-        \\default = true
+        \\cache = true
         \\
     );
 
@@ -447,9 +445,7 @@ test "402: cache status after sequential runs shows cache hits" {
     try zr_toml.writeStreamingAll(io,
         \\[tasks.cached-task]
         \\cmd = "echo cached"
-        \\
-        \\[cache]
-        \\default = true
+        \\cache = true
         \\
     );
 
@@ -663,7 +659,7 @@ test "578: cache with expired entries (old timestamps) triggers rebuild" {
     const toml =
         \\[tasks.build]
         \\cmd = "echo build-$(date +%s)"
-        \\cache = { key = "build-cache", paths = ["output.txt"] }
+        \\cache = true
         \\
     ;
 

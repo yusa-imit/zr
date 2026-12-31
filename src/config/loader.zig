@@ -1,5 +1,5 @@
 const std = @import("std");
-const removed_settings = @import("removed_settings.zig");
+const owned = @import("owned.zig");
 const fs_util = @import("../util/fs_util.zig");
 const stdx = @import("../stdx.zig");
 pub const types = @import("types.zig");
@@ -16,9 +16,6 @@ pub const TaskHook = types.TaskHook;
 pub const HookPoint = types.HookPoint;
 pub const HookFailureStrategy = types.HookFailureStrategy;
 pub const parseDurationMs = types.parseDurationMs;
-pub const addTaskImpl = types.addTaskImpl;
-const matrix_mod = @import("matrix.zig");
-pub const addMatrixTask = matrix_mod.addMatrixTask;
 const parser_mod = @import("parser.zig");
 pub const parseToml = parser_mod.parseToml;
 
@@ -91,9 +88,18 @@ fn findAndApplyParentWorkspace(
     }
 }
 
-fn parseChecked(io: std.Io, gpa: std.mem.Allocator, path: []const u8, content: []const u8) !Config {
-    try removed_settings.check(path, content);
-    return parseToml(io, gpa, content);
+/// The configuration in the text of a file. Logs what is wrong with it, and where.
+fn parseFile(io: std.Io, gpa: std.mem.Allocator, path: []const u8, text: []const u8) !Config {
+    var problem: parser_mod.Diagnostics = undefined;
+    return parser_mod.parse(io, gpa, text, &problem) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        else => {
+            if (problem.line > 0) {
+                std.log.err("{s}:{f}", .{ path, problem });
+            } else std.log.err("{s}: {s}", .{ path, problem.message() });
+            return err;
+        },
+    };
 }
 
 fn loadFromFileInternal(io: std.Io, allocator: std.mem.Allocator, path: []const u8, visited: *std.StringHashMap(void)) !Config {
@@ -113,7 +119,7 @@ fn loadFromFileInternal(io: std.Io, allocator: std.mem.Allocator, path: []const 
     const content = try fs_util.readToEndAlloc(io, file, allocator, 1024 * 1024);
     defer allocator.free(content);
 
-    var config = try parseChecked(io, allocator, path, content);
+    var config = try parseFile(io, allocator, path, content);
     errdefer config.deinit();
 
     // Process imports first (imported configs are merged before main config)
@@ -454,10 +460,7 @@ fn applyMixinToTask(allocator: std.mem.Allocator, task: *Task, mixin: *const typ
         }
 
         // Free old deps_if
-        for (task.deps_if) |*dep| {
-            dep.deinit(allocator);
-        }
-        if (task.deps_if.len > 0) allocator.free(task.deps_if);
+        owned.free(allocator, task.deps_if);
 
         task.deps_if = new_deps_if;
     }
@@ -501,19 +504,16 @@ fn applyMixinToTask(allocator: std.mem.Allocator, task: *Task, mixin: *const typ
         var idx: usize = 0;
 
         for (mixin.hooks) |hook| {
-            new_hooks[idx] = try copyTaskHookImpl(allocator, &hook);
+            new_hooks[idx] = try owned.copy(allocator, hook);
             idx += 1;
         }
         for (task.hooks) |hook| {
-            new_hooks[idx] = try copyTaskHookImpl(allocator, &hook);
+            new_hooks[idx] = try owned.copy(allocator, hook);
             idx += 1;
         }
 
         // Free old hooks
-        for (task.hooks) |*hook| {
-            hook.deinit(allocator);
-        }
-        if (task.hooks.len > 0) allocator.free(task.hooks);
+        owned.free(allocator, task.hooks);
 
         task.hooks = new_hooks;
     }
@@ -679,10 +679,7 @@ fn applyMixinToMixin(allocator: std.mem.Allocator, parent_mixin: *types.Mixin, n
         }
 
         // Free old deps_if
-        for (parent_mixin.deps_if) |*dep| {
-            dep.deinit(allocator);
-        }
-        if (parent_mixin.deps_if.len > 0) allocator.free(parent_mixin.deps_if);
+        owned.free(allocator, parent_mixin.deps_if);
 
         parent_mixin.deps_if = new_deps_if;
     }
@@ -726,19 +723,16 @@ fn applyMixinToMixin(allocator: std.mem.Allocator, parent_mixin: *types.Mixin, n
         var idx: usize = 0;
 
         for (nested_mixin.hooks) |hook| {
-            new_hooks[idx] = try copyTaskHookImpl(allocator, &hook);
+            new_hooks[idx] = try owned.copy(allocator, hook);
             idx += 1;
         }
         for (parent_mixin.hooks) |hook| {
-            new_hooks[idx] = try copyTaskHookImpl(allocator, &hook);
+            new_hooks[idx] = try owned.copy(allocator, hook);
             idx += 1;
         }
 
         // Free old hooks
-        for (parent_mixin.hooks) |*hook| {
-            hook.deinit(allocator);
-        }
-        if (parent_mixin.hooks.len > 0) allocator.free(parent_mixin.hooks);
+        owned.free(allocator, parent_mixin.hooks);
 
         parent_mixin.hooks = new_hooks;
     }
@@ -776,24 +770,6 @@ fn applyMixinToMixin(allocator: std.mem.Allocator, parent_mixin: *types.Mixin, n
     }
 }
 
-/// Helper to copy a TaskHook in mixin resolution (v1.67.0).
-fn copyTaskHookImpl(allocator: std.mem.Allocator, hook: *const types.TaskHook) !types.TaskHook {
-    const cmd = try allocator.dupe(u8, hook.cmd);
-    errdefer allocator.free(cmd);
-    const wd = if (hook.working_dir) |w| try allocator.dupe(u8, w) else null;
-    errdefer if (wd) |w| allocator.free(w);
-
-    const env = try dupePairs(allocator, hook.env);
-
-    return types.TaskHook{
-        .cmd = cmd,
-        .point = hook.point,
-        .failure_strategy = hook.failure_strategy,
-        .working_dir = wd,
-        .env = env,
-    };
-}
-
 /// Merge workspace shared tasks into a member config (v1.114.0).
 /// Shared tasks are inherited unless the member defines a task with the same name (override).
 /// Call this after loading both workspace root and member configs.
@@ -820,8 +796,8 @@ pub fn inheritWorkspaceSharedTasks(
         }
 
         // Deep copy the shared task into member's task map
-        // copyTask dupes all fields including name, so we reuse task_copy.name as HashMap key
-        var task_copy = try copyTask(allocator, &shared_task);
+        // The copy has all fields including name, so we reuse task_copy.name as HashMap key
+        var task_copy = try owned.copy(allocator, shared_task);
         errdefer task_copy.deinit(allocator);
 
         // Mark as inherited for display in `zr list`
@@ -854,7 +830,7 @@ fn inheritWorkspaceMixinsAndTemplates(
         }
 
         // Deep copy the workspace mixin into member's mixin map
-        var mixin_copy = try copyMixin(allocator, &workspace_mixin);
+        var mixin_copy = try owned.copy(allocator, workspace_mixin);
         errdefer mixin_copy.deinit(allocator);
 
         try member_config.mixins.put(mixin_copy.name, mixin_copy);
@@ -872,480 +848,11 @@ fn inheritWorkspaceMixinsAndTemplates(
         }
 
         // Deep copy the workspace template into member's template map
-        var template_copy = try copyTemplate(allocator, &workspace_template);
+        var template_copy = try owned.copy(allocator, workspace_template);
         errdefer template_copy.deinit(allocator);
 
         try member_config.templates.put(template_copy.name, template_copy);
     }
-}
-
-/// Deep copy a mixin (v1.115.0).
-fn copyMixin(allocator: std.mem.Allocator, mixin: *const types.Mixin) !types.Mixin {
-    var result = mixin.*;
-
-    result.name = try allocator.dupe(u8, mixin.name);
-    errdefer allocator.free(result.name);
-
-    // Copy env
-    if (mixin.env.len > 0) {
-        result.env = try allocator.alloc([2][]const u8, mixin.env.len);
-        for (mixin.env, 0..) |pair, i| {
-            result.env[i][0] = try allocator.dupe(u8, pair[0]);
-            result.env[i][1] = try allocator.dupe(u8, pair[1]);
-        }
-    }
-
-    // Copy deps
-    if (mixin.deps.len > 0) {
-        result.deps = try allocator.alloc([]const u8, mixin.deps.len);
-        for (mixin.deps, 0..) |dep, i| {
-            result.deps[i] = try allocator.dupe(u8, dep);
-        }
-    }
-
-    // Copy deps_serial
-    if (mixin.deps_serial.len > 0) {
-        result.deps_serial = try allocator.alloc([]const u8, mixin.deps_serial.len);
-        for (mixin.deps_serial, 0..) |dep, i| {
-            result.deps_serial[i] = try allocator.dupe(u8, dep);
-        }
-    }
-
-    // Copy deps_optional
-    if (mixin.deps_optional.len > 0) {
-        result.deps_optional = try allocator.alloc([]const u8, mixin.deps_optional.len);
-        for (mixin.deps_optional, 0..) |dep, i| {
-            result.deps_optional[i] = try allocator.dupe(u8, dep);
-        }
-    }
-
-    // Copy deps_if
-    if (mixin.deps_if.len > 0) {
-        result.deps_if = try allocator.alloc(types.ConditionalDep, mixin.deps_if.len);
-        for (mixin.deps_if, 0..) |dep, i| {
-            result.deps_if[i].task = try allocator.dupe(u8, dep.task);
-            result.deps_if[i].condition = try allocator.dupe(u8, dep.condition);
-        }
-    }
-
-    // Copy tags
-    if (mixin.tags.len > 0) {
-        result.tags = try allocator.alloc([]const u8, mixin.tags.len);
-        for (mixin.tags, 0..) |tag, i| {
-            result.tags[i] = try allocator.dupe(u8, tag);
-        }
-    }
-
-    // Copy cmd
-    if (mixin.cmd) |cmd| {
-        result.cmd = try allocator.dupe(u8, cmd);
-    }
-
-    // Copy cwd
-    if (mixin.cwd) |cwd| {
-        result.cwd = try allocator.dupe(u8, cwd);
-    }
-
-    // Copy description
-    if (mixin.description) |desc| {
-        result.description = try allocator.dupe(u8, desc);
-    }
-
-    // Copy hooks
-    if (mixin.hooks.len > 0) {
-        result.hooks = try allocator.alloc(types.TaskHook, mixin.hooks.len);
-        for (mixin.hooks, 0..) |hook, i| {
-            result.hooks[i] = try copyTaskHookImpl(allocator, &hook);
-        }
-    }
-
-    // Copy template
-    if (mixin.template) |tmpl| {
-        result.template = try allocator.dupe(u8, tmpl);
-    }
-
-    // Copy nested mixins
-    if (mixin.mixins.len > 0) {
-        result.mixins = try allocator.alloc([]const u8, mixin.mixins.len);
-        for (mixin.mixins, 0..) |m, i| {
-            result.mixins[i] = try allocator.dupe(u8, m);
-        }
-    }
-
-    return result;
-}
-
-/// Deep copy a template (v1.115.0).
-fn copyTemplate(allocator: std.mem.Allocator, template: *const types.TaskTemplate) !types.TaskTemplate {
-    var result = template.*;
-
-    result.name = try allocator.dupe(u8, template.name);
-    errdefer allocator.free(result.name);
-
-    // Copy cmd
-    result.cmd = try allocator.dupe(u8, template.cmd);
-    errdefer allocator.free(result.cmd);
-
-    // Copy cwd if present
-    if (template.cwd) |cwd| {
-        result.cwd = try allocator.dupe(u8, cwd);
-    }
-
-    // Copy description if present
-    if (template.description) |desc| {
-        result.description = try allocator.dupe(u8, desc);
-    }
-
-    // Copy deps
-    if (template.deps.len > 0) {
-        result.deps = try allocator.alloc([]const u8, template.deps.len);
-        for (template.deps, 0..) |dep, i| {
-            result.deps[i] = try allocator.dupe(u8, dep);
-        }
-    }
-
-    // Copy deps_serial
-    if (template.deps_serial.len > 0) {
-        result.deps_serial = try allocator.alloc([]const u8, template.deps_serial.len);
-        for (template.deps_serial, 0..) |dep, i| {
-            result.deps_serial[i] = try allocator.dupe(u8, dep);
-        }
-    }
-
-    // Copy env
-    if (template.env.len > 0) {
-        result.env = try allocator.alloc([2][]const u8, template.env.len);
-        for (template.env, 0..) |pair, i| {
-            result.env[i][0] = try allocator.dupe(u8, pair[0]);
-            result.env[i][1] = try allocator.dupe(u8, pair[1]);
-        }
-    }
-
-    // Copy condition if present
-    if (template.condition) |cond| {
-        result.condition = try allocator.dupe(u8, cond);
-    }
-
-    // Copy params
-    if (template.params.len > 0) {
-        result.params = try allocator.alloc([]const u8, template.params.len);
-        for (template.params, 0..) |p, i| {
-            result.params[i] = try allocator.dupe(u8, p);
-        }
-    }
-
-    return result;
-}
-
-/// Duplicates `items` and every string in it; an empty input returns the shared empty slice.
-/// Nothing is leaked when an allocation fails part-way through.
-fn dupeStrings(allocator: std.mem.Allocator, items: []const []const u8) ![][]const u8 {
-    if (items.len == 0) return &.{};
-    const copies = try allocator.alloc([]const u8, items.len);
-    var copied_total: usize = 0;
-    errdefer {
-        for (copies[0..copied_total]) |copied| allocator.free(copied);
-        allocator.free(copies);
-    }
-    for (items, 0..) |item, i| {
-        copies[i] = try allocator.dupe(u8, item);
-        copied_total += 1;
-    }
-    stdx.assert(copied_total == items.len);
-    return copies;
-}
-
-/// Frees a slice produced by `dupeStrings`; the empty slice is not allocated.
-fn freeStrings(allocator: std.mem.Allocator, items: []const []const u8) void {
-    if (items.len == 0) return;
-    for (items) |item| allocator.free(item);
-    allocator.free(items);
-}
-
-/// Duplicates an optional string; null stays null.
-fn dupeOptionalString(allocator: std.mem.Allocator, item: ?[]const u8) !?[]const u8 {
-    const source = item orelse return null;
-    return try allocator.dupe(u8, source);
-}
-
-/// Duplicates key/value pairs; nothing is leaked when an allocation fails part-way through.
-fn dupePairs(allocator: std.mem.Allocator, pairs: []const [2][]const u8) ![][2][]const u8 {
-    if (pairs.len == 0) return &.{};
-    const copies = try allocator.alloc([2][]const u8, pairs.len);
-    var copied_total: usize = 0;
-    errdefer {
-        for (copies[0..copied_total]) |pair| {
-            allocator.free(pair[0]);
-            allocator.free(pair[1]);
-        }
-        allocator.free(copies);
-    }
-    for (pairs) |pair| {
-        const key = try allocator.dupe(u8, pair[0]);
-        errdefer allocator.free(key);
-
-        const value = try allocator.dupe(u8, pair[1]);
-        copies[copied_total] = .{ key, value };
-        copied_total += 1;
-    }
-    stdx.assert(copied_total == pairs.len);
-    return copies;
-}
-
-/// Duplicates a string map and every key and value; leak-free when an allocation fails.
-fn dupeStringMap(
-    allocator: std.mem.Allocator,
-    map: *const std.StringHashMap([]const u8),
-) !std.StringHashMap([]const u8) {
-    var copy = std.StringHashMap([]const u8).init(allocator);
-    errdefer {
-        var cleanup = copy.iterator();
-        while (cleanup.next()) |entry| {
-            allocator.free(entry.key_ptr.*);
-            allocator.free(entry.value_ptr.*);
-        }
-        copy.deinit();
-    }
-    try copy.ensureTotalCapacity(map.count());
-
-    var it = map.iterator();
-    while (it.next()) |entry| {
-        const key = try allocator.dupe(u8, entry.key_ptr.*);
-        errdefer allocator.free(key);
-
-        const value = try allocator.dupe(u8, entry.value_ptr.*);
-        copy.putAssumeCapacity(key, value);
-    }
-    stdx.assert(copy.count() == map.count());
-    return copy;
-}
-
-/// Duplicates `items` with `copy_one`, which must return a self-contained element whose
-/// `deinit(allocator)` releases it. Leak-free when an element copy fails part-way through.
-fn copyElements(
-    comptime T: type,
-    allocator: std.mem.Allocator,
-    items: []const T,
-    comptime copy_one: anytype,
-) ![]T {
-    if (items.len == 0) return &.{};
-    const copies = try allocator.alloc(T, items.len);
-    var copied_total: usize = 0;
-    errdefer {
-        for (copies[0..copied_total]) |*copied| copied.deinit(allocator);
-        allocator.free(copies);
-    }
-    for (items) |*item| {
-        copies[copied_total] = try copy_one(allocator, item);
-        copied_total += 1;
-    }
-    stdx.assert(copied_total == items.len);
-    return copies;
-}
-
-fn copyConditionalDep(
-    allocator: std.mem.Allocator,
-    dep: *const types.ConditionalDep,
-) !types.ConditionalDep {
-    const task_name = try allocator.dupe(u8, dep.task);
-    errdefer allocator.free(task_name);
-
-    return .{ .task = task_name, .condition = try allocator.dupe(u8, dep.condition) };
-}
-
-fn copyTaskParam(allocator: std.mem.Allocator, param: *const types.TaskParam) !types.TaskParam {
-    const name = try allocator.dupe(u8, param.name);
-    errdefer allocator.free(name);
-
-    const type_name = try allocator.dupe(u8, param.type);
-    errdefer allocator.free(type_name);
-
-    const default = try dupeOptionalString(allocator, param.default);
-    errdefer if (default) |d| allocator.free(d);
-
-    const description = try dupeOptionalString(allocator, param.description);
-    return .{ .name = name, .type = type_name, .default = default, .description = description };
-}
-
-fn copyInputPrompt(
-    allocator: std.mem.Allocator,
-    prompt: *const types.InputPrompt,
-) !types.InputPrompt {
-    const name = try allocator.dupe(u8, prompt.name);
-    errdefer allocator.free(name);
-
-    const text = try allocator.dupe(u8, prompt.prompt);
-    errdefer allocator.free(text);
-
-    const default = try dupeOptionalString(allocator, prompt.default);
-    errdefer if (default) |d| allocator.free(d);
-
-    const type_name = try allocator.dupe(u8, prompt.type);
-    errdefer allocator.free(type_name);
-
-    const choices = try dupeStrings(allocator, prompt.choices);
-    errdefer freeStrings(allocator, choices);
-
-    const description = try dupeOptionalString(allocator, prompt.description);
-    return .{
-        .name = name,
-        .prompt = text,
-        .default = default,
-        .type = type_name,
-        .choices = choices,
-        .description = description,
-        .secret = prompt.secret,
-    };
-}
-
-fn copyWatch(allocator: std.mem.Allocator, watch: *const types.WatchConfig) !types.WatchConfig {
-    const patterns = try dupeStrings(allocator, watch.patterns);
-    errdefer freeStrings(allocator, patterns);
-
-    const exclude_patterns = try dupeStrings(allocator, watch.exclude_patterns);
-    errdefer freeStrings(allocator, exclude_patterns);
-
-    var copy = watch.*;
-    copy.patterns = patterns;
-    copy.exclude_patterns = exclude_patterns;
-    copy.mode = try dupeOptionalString(allocator, watch.mode);
-    return copy;
-}
-
-fn copyDescription(
-    allocator: std.mem.Allocator,
-    description: types.TaskDescription,
-) !types.TaskDescription {
-    switch (description) {
-        .string => |text| return .{ .string = try allocator.dupe(u8, text) },
-        .rich => |rich| {
-            const short = try allocator.dupe(u8, rich.short);
-            errdefer allocator.free(short);
-
-            const long = try dupeOptionalString(allocator, rich.long);
-            return .{ .rich = .{ .short = short, .long = long } };
-        },
-    }
-}
-
-/// Resets every field `Task.deinit` frees to its empty value, keeping the scalars, so a
-/// shallow copy of a task owns nothing until `copyTask` fills the fields in one by one.
-/// A new owned field added to `Task` must be listed here, or the copy aliases the original.
-fn detachOwnedFields(task: *Task) void {
-    task.name = "";
-    task.cmd = "";
-    task.cwd = null;
-    task.description = null;
-    task.examples = null;
-    task.outputs = null;
-    task.see_also = null;
-    task.deps = &.{};
-    task.deps_serial = &.{};
-    task.deps_if = &.{};
-    task.deps_optional = &.{};
-    task.env = &.{};
-    task.env_file = null;
-    task.required_env = null;
-    task.secrets = null;
-    task.retry_on_codes = &.{};
-    task.retry_on_patterns = &.{};
-    task.condition = null;
-    task.skip_if = null;
-    task.output_if = null;
-    task.tags = &.{};
-    task.watch = null;
-    task.hooks = &.{};
-    task.template = null;
-    task.params = &.{};
-    task.output_file = null;
-    task.output_mode = null;
-    task.concurrency_group = null;
-    task.mixins = &.{};
-    task.aliases = &.{};
-    task.sources = &.{};
-    task.generates = &.{};
-    task.task_params = &.{};
-    task.notify_on = null;
-    task.notify_title = null;
-    task.input_prompts = &.{};
-    task.redact = &.{};
-    task.confirm = null;
-    task.confirm_if = null;
-    task.source_file = null;
-}
-
-/// Deep copy a task (v1.114.0 complete deep copy for shared task inheritance).
-/// Mirrors Task.deinit(): every owned field must be duped here, otherwise the copy aliases the
-/// original and freeing both is a double free. The copy starts detached from the original's
-/// memory, so a failure part-way through releases exactly what was copied and returns
-/// `error.OutOfMemory` without leaking.
-fn copyTask(allocator: std.mem.Allocator, task: *const Task) !Task {
-    var result = task.*;
-    detachOwnedFields(&result);
-    errdefer result.deinit(allocator);
-
-    result.name = try allocator.dupe(u8, task.name);
-    result.cmd = try allocator.dupe(u8, task.cmd);
-    result.cwd = try dupeOptionalString(allocator, task.cwd);
-    result.description = if (task.description) |d| try copyDescription(allocator, d) else null;
-    result.examples = if (task.examples) |items| try dupeStrings(allocator, items) else null;
-    result.outputs = if (task.outputs) |*map| try dupeStringMap(allocator, map) else null;
-    result.see_also = if (task.see_also) |items| try dupeStrings(allocator, items) else null;
-    result.deps = try dupeStrings(allocator, task.deps);
-    result.deps_serial = try dupeStrings(allocator, task.deps_serial);
-    result.deps_if = try copyElements(
-        types.ConditionalDep,
-        allocator,
-        task.deps_if,
-        copyConditionalDep,
-    );
-    result.deps_optional = try dupeStrings(allocator, task.deps_optional);
-    result.env = try dupePairs(allocator, task.env);
-    result.env_file = if (task.env_file) |items| try dupeStrings(allocator, items) else null;
-    result.required_env = if (task.required_env) |names|
-        try dupeStrings(allocator, names)
-    else
-        null;
-    result.secrets = if (task.secrets) |items| try dupeStrings(allocator, items) else null;
-    result.retry_on_codes = try allocator.dupe(u8, task.retry_on_codes);
-    result.retry_on_patterns = try dupeStrings(allocator, task.retry_on_patterns);
-    result.condition = try dupeOptionalString(allocator, task.condition);
-    result.skip_if = try dupeOptionalString(allocator, task.skip_if);
-    result.output_if = try dupeOptionalString(allocator, task.output_if);
-    result.tags = try dupeStrings(allocator, task.tags);
-    result.watch = if (task.watch) |*watch| try copyWatch(allocator, watch) else null;
-    result.hooks = try copyElements(types.TaskHook, allocator, task.hooks, copyTaskHookImpl);
-    result.template = try dupeOptionalString(allocator, task.template);
-    result.params = try dupePairs(allocator, task.params);
-    result.output_file = try dupeOptionalString(allocator, task.output_file);
-    result.output_mode = try dupeOptionalString(allocator, task.output_mode);
-    result.concurrency_group = try dupeOptionalString(allocator, task.concurrency_group);
-    result.mixins = try dupeStrings(allocator, task.mixins);
-    result.aliases = try dupeStrings(allocator, task.aliases);
-    result.sources = try dupeStrings(allocator, task.sources);
-    result.generates = try dupeStrings(allocator, task.generates);
-    result.task_params = try copyElements(
-        types.TaskParam,
-        allocator,
-        task.task_params,
-        copyTaskParam,
-    );
-    result.notify_on = try dupeOptionalString(allocator, task.notify_on);
-    result.notify_title = try dupeOptionalString(allocator, task.notify_title);
-    result.input_prompts = try copyElements(
-        types.InputPrompt,
-        allocator,
-        task.input_prompts,
-        copyInputPrompt,
-    );
-    result.redact = try dupeStrings(allocator, task.redact);
-    result.confirm = try dupeOptionalString(allocator, task.confirm);
-    result.confirm_if = try dupeOptionalString(allocator, task.confirm_if);
-    result.source_file = try dupeOptionalString(allocator, task.source_file);
-
-    stdx.assert(result.deps.len == task.deps.len);
-    stdx.assert(result.env.len == task.env.len);
-    return result;
 }
 
 /// Load .env file from project root and merge into all task environments.
@@ -1407,12 +914,14 @@ pub fn applyVariableSubstitution(allocator: std.mem.Allocator, config: *Config) 
             task_ptr.cwd = new_cwd;
         }
 
-        // Substitute in env values (keys stay the same)
-        for (task_ptr.env) |*kv| {
-            const new_value = try varsubst_mod.substitute(allocator, kv[1], &env_map);
-            allocator.free(kv[1]);
-            kv[1] = new_value;
+        // Substitute in env values (keys stay the same). `env_map` has the old ones until the end.
+        const env = try allocator.dupe([2][]const u8, task_ptr.env);
+        for (env) |*kv| {
+            kv[0] = try allocator.dupe(u8, kv[0]);
+            kv[1] = try varsubst_mod.substitute(allocator, kv[1], &env_map);
         }
+        owned.free(allocator, task_ptr.env);
+        task_ptr.env = env;
     }
 }
 
@@ -1560,10 +1069,7 @@ pub fn discoverWorkspaceMembers(
         }
     }
 
-    const owned = try allocator.alloc([]const u8, members.items.len);
-    @memcpy(owned, members.items);
-    members.clearRetainingCapacity();
-    return owned;
+    return members.toOwnedSlice(allocator);
 }
 
 test "parseDurationMs: various units" {
@@ -1575,7 +1081,7 @@ test "parseDurationMs: various units" {
     try std.testing.expectEqual(@as(?u64, null), parseDurationMs("xyz"));
 }
 
-test "addTaskWithEnv: programmatic env construction" {
+test "putTask: environment" {
     const allocator = std.testing.allocator;
 
     var config = Config.init(allocator);
@@ -1585,7 +1091,7 @@ test "addTaskWithEnv: programmatic env construction" {
         .{ "MY_VAR", "hello" },
         .{ "OTHER", "world" },
     };
-    try config.addTaskWithEnv("env-task", "echo $MY_VAR", null, null, &[_][]const u8{}, &env_pairs);
+    try config.putTask(.{ .name = "env-task", .cmd = "echo $MY_VAR", .env = &env_pairs });
 
     const task = config.tasks.get("env-task").?;
     try std.testing.expectEqual(@as(usize, 2), task.env.len);
@@ -1595,13 +1101,19 @@ test "addTaskWithEnv: programmatic env construction" {
     try std.testing.expectEqualStrings("world", task.env[1][1]);
 }
 
-test "addTaskWithRetry: programmatic retry construction" {
+test "putTask: retries" {
     const allocator = std.testing.allocator;
 
     var config = Config.init(allocator);
     defer config.deinit();
 
-    try config.addTaskWithRetry("retry-task", "flaky.sh", null, null, &[_][]const u8{}, 3, 500, true);
+    try config.putTask(.{
+        .name = "retry-task",
+        .cmd = "flaky.sh",
+        .retry_max = 3,
+        .retry_delay_ms = 500,
+        .retry_backoff = true,
+    });
 
     const task = config.tasks.get("retry-task").?;
     try std.testing.expectEqual(@as(u32, 3), task.retry_max);
@@ -1623,13 +1135,13 @@ test "task defaults: retry fields are zero/false by default" {
     try std.testing.expect(!task.retry_backoff);
 }
 
-test "addTaskWithCondition: programmatic condition" {
+test "putTask: condition" {
     const allocator = std.testing.allocator;
 
     var config = Config.init(allocator);
     defer config.deinit();
 
-    try config.addTaskWithCondition("cond-task", "echo hi", "true");
+    try config.putTask(.{ .name = "cond-task", .cmd = "echo hi", .condition = "true" });
     const task = config.tasks.get("cond-task").?;
     try std.testing.expect(task.condition != null);
     try std.testing.expectEqualStrings("true", task.condition.?);
@@ -1763,29 +1275,6 @@ test "validateTaskAliases: duplicate alias across tasks" {
     try std.testing.expectError(error.AliasConflict, result);
 }
 
-test "addWorkflow: programmatic workflow construction" {
-    const allocator = std.testing.allocator;
-
-    var config = Config.init(allocator);
-    defer config.deinit();
-
-    var stages = [_]Stage{
-        .{
-            .name = "s1",
-            .tasks = @constCast(&[_][]const u8{"task-a"}),
-            .parallel = true,
-            .fail_fast = false,
-            .condition = null,
-        },
-    };
-    try config.addWorkflow("my-workflow", "desc", &stages, null, null);
-
-    const wf = config.workflows.get("my-workflow").?;
-    try std.testing.expectEqualStrings("desc", wf.description.?);
-    try std.testing.expectEqual(@as(usize, 1), wf.stages.len);
-    try std.testing.expectEqualStrings("s1", wf.stages[0].name);
-}
-
 test "resolveMixins: mixin env parsed from array-of-pairs syntax is applied to task" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
@@ -1860,172 +1349,5 @@ test "findAndApplyParentWorkspace: out of memory is returned, never swallowed" {
             findAndApplyParentWorkspace(io, failing.allocator(), &member, member_path),
         );
         try std.testing.expect(!member.tasks.contains("lint"));
-    }
-}
-
-test "copyTask: retry_on_codes and retry_on_patterns are owned by the copy" {
-    const allocator = std.testing.allocator;
-
-    var original = Task{
-        .name = try allocator.dupe(u8, "flaky"),
-        .cmd = try allocator.dupe(u8, "echo flaky"),
-        .cwd = null,
-        .deps = try allocator.alloc([]const u8, 0),
-        .deps_serial = try allocator.alloc([]const u8, 0),
-        .env = try allocator.alloc([2][]const u8, 0),
-        .retry_on_codes = try allocator.dupe(u8, &[_]u8{ 1, 2 }),
-        .retry_on_patterns = blk: {
-            const patterns = try allocator.alloc([]const u8, 1);
-            errdefer allocator.free(patterns);
-            patterns[0] = try allocator.dupe(u8, "timeout");
-            break :blk patterns;
-        },
-    };
-    defer original.deinit(allocator);
-
-    var copy = try copyTask(allocator, &original);
-    defer copy.deinit(allocator);
-
-    // Distinct allocations, equal contents: freeing both must not double free.
-    try std.testing.expect(copy.retry_on_codes.ptr != original.retry_on_codes.ptr);
-    try std.testing.expectEqualSlices(u8, &[_]u8{ 1, 2 }, copy.retry_on_codes);
-    try std.testing.expect(copy.retry_on_patterns.ptr != original.retry_on_patterns.ptr);
-    try std.testing.expectEqual(@as(usize, 1), copy.retry_on_patterns.len);
-    try std.testing.expect(copy.retry_on_patterns[0].ptr != original.retry_on_patterns[0].ptr);
-    try std.testing.expectEqualStrings("timeout", copy.retry_on_patterns[0]);
-}
-
-test "dupeStrings: every allocation failure is released and the empty input is shared" {
-    const allocator = std.testing.allocator;
-    const items = [_][]const u8{ "alpha", "beta", "gamma" };
-
-    const empty = try dupeStrings(allocator, &.{});
-    try std.testing.expectEqual(@as(usize, 0), empty.len);
-    freeStrings(allocator, empty);
-
-    // One allocation for the array plus one per string: indices 0..3 fail, 4 succeeds.
-    for (0..4) |fail_index| {
-        var failing = std.testing.FailingAllocator.init(allocator, .{ .fail_index = fail_index });
-        try std.testing.expectError(
-            error.OutOfMemory,
-            dupeStrings(failing.allocator(), &items),
-        );
-    }
-
-    const copies = try dupeStrings(allocator, &items);
-    defer freeStrings(allocator, copies);
-    try std.testing.expectEqual(@as(usize, 3), copies.len);
-    try std.testing.expectEqualStrings("gamma", copies[2]);
-    try std.testing.expect(copies[0].ptr != items[0].ptr);
-}
-
-/// Test fixture: a task with every owned field populated, allocated in `arena` so the original
-/// is never freed field by field and a copy that aliases it is caught by the testing allocator.
-fn fullyPopulatedTask(arena: std.mem.Allocator) !Task {
-    const words = [_][]const u8{ "alpha", "beta" };
-    const pairs = [_][2][]const u8{ .{ "KEY", "value" }, .{ "OTHER", "thing" } };
-    var outputs = std.StringHashMap([]const u8).init(arena);
-    try outputs.put("artifact", "dist/app");
-    var task = Task{
-        .name = "full",
-        .cmd = "echo full",
-        .cwd = "sub",
-        .description = .{ .rich = .{ .short = "short", .long = "long" } },
-        .examples = try arena.dupe([]const u8, &words),
-        .outputs = outputs,
-        .see_also = try arena.dupe([]const u8, &words),
-        .deps = try arena.dupe([]const u8, &words),
-        .deps_serial = try arena.dupe([]const u8, &words),
-        .deps_if = try arena.dupe(types.ConditionalDep, &.{.{ .task = "lint", .condition = "ci" }}),
-        .deps_optional = try arena.dupe([]const u8, &words),
-        .env = try arena.dupe([2][]const u8, &pairs),
-        .env_file = try arena.dupe([]const u8, &words),
-        .required_env = try arena.dupe([]const u8, &words),
-        .secrets = try arena.dupe([]const u8, &words),
-        .retry_on_codes = try arena.dupe(u8, &[_]u8{ 1, 2 }),
-        .retry_on_patterns = try arena.dupe([]const u8, &words),
-        .condition = "a",
-        .skip_if = "b",
-        .output_if = "c",
-        .tags = try arena.dupe([]const u8, &words),
-        .watch = .{
-            .patterns = try arena.dupe([]const u8, &words),
-            .exclude_patterns = try arena.dupe([]const u8, &words),
-            .mode = "polling",
-        },
-        .hooks = try arena.dupe(types.TaskHook, &.{.{
-            .cmd = "echo hook",
-            .point = .before,
-            .working_dir = "hook-dir",
-            .env = try arena.dupe([2][]const u8, &pairs),
-        }}),
-        .template = "tmpl",
-        .params = try arena.dupe([2][]const u8, &pairs),
-    };
-    try populateTail(arena, &task);
-    return task;
-}
-
-/// Second half of `fullyPopulatedTask`, split out to respect the function length limit.
-fn populateTail(arena: std.mem.Allocator, task: *Task) !void {
-    const words = [_][]const u8{ "alpha", "beta" };
-    task.output_file = "out.log";
-    task.output_mode = "stream";
-    task.concurrency_group = "grp";
-    task.mixins = try arena.dupe([]const u8, &words);
-    task.aliases = try arena.dupe([]const u8, &words);
-    task.sources = try arena.dupe([]const u8, &words);
-    task.generates = try arena.dupe([]const u8, &words);
-    task.task_params = try arena.dupe(types.TaskParam, &.{
-        .{ .name = "env", .type = "string", .default = "dev", .description = "target" },
-    });
-    task.notify_on = "failure";
-    task.notify_title = "title";
-    task.input_prompts = try arena.dupe(types.InputPrompt, &.{.{
-        .name = "TAG",
-        .prompt = "tag?",
-        .default = "v1",
-        .type = "string",
-        .choices = try arena.dupe([]const u8, &words),
-        .description = "release tag",
-    }});
-    task.redact = try arena.dupe([]const u8, &words);
-    task.confirm = "sure?";
-    task.confirm_if = "prod";
-    task.source_file = "inc.toml";
-}
-
-test "copyTask: every allocation failure releases what was already copied" {
-    const gpa = std.testing.allocator;
-    var arena_state = std.heap.ArenaAllocator.init(gpa);
-    defer arena_state.deinit();
-    const original = try fullyPopulatedTask(arena_state.allocator());
-
-    // A passing run first: the copy owns distinct memory with equal contents, and its
-    // allocation count bounds the failure sweep below.
-    var counting = std.testing.FailingAllocator.init(gpa, .{});
-    var copy = try copyTask(counting.allocator(), &original);
-    const allocation_total = counting.alloc_index;
-    try std.testing.expect(allocation_total > 40);
-    try std.testing.expect(copy.deps[0].ptr != original.deps[0].ptr);
-    try std.testing.expectEqualStrings("beta", copy.deps_serial[1]);
-    try std.testing.expectEqualStrings("thing", copy.params[1][1]);
-    try std.testing.expectEqualStrings("lint", copy.deps_if[0].task);
-    try std.testing.expectEqualStrings("hook-dir", copy.hooks[0].working_dir.?);
-    try std.testing.expectEqualStrings("polling", copy.watch.?.mode.?);
-    try std.testing.expectEqualStrings("dist/app", copy.outputs.?.get("artifact").?);
-    try std.testing.expectEqualStrings("release tag", copy.input_prompts[0].description.?);
-    try std.testing.expectEqualStrings("target", copy.task_params[0].description.?);
-    try std.testing.expectEqualStrings("inc.toml", copy.source_file.?);
-    copy.deinit(counting.allocator());
-
-    // Failing any single allocation must return OutOfMemory and leak nothing: the testing
-    // allocator reports a leak, or an invalid free if the copy aliased the original.
-    for (0..allocation_total) |fail_index| {
-        var failing = std.testing.FailingAllocator.init(gpa, .{ .fail_index = fail_index });
-        try std.testing.expectError(
-            error.OutOfMemory,
-            copyTask(failing.allocator(), &original),
-        );
     }
 }
