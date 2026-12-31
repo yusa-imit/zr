@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html>
+<head>
+  <meta charset="utf-8">
+  <title>zr graph</title>
+  <script src="https://d3js.org/d3.v7.min.js"></script>
+  <style>
+    body { margin: 0; font-family: sans-serif; }
+    #graph { width: 100vw; height: 100vh; }
+    .node { cursor: pointer; }
+    .node circle { fill: #fff; stroke: #333; stroke-width: 1.5px; }
+    .node.marked circle { fill: lightgreen; }
+    .node text { font-size: 12px; pointer-events: none; text-anchor: middle; }
+    .link { stroke: #999; stroke-width: 1.5px; }
+  </style>
+</head>
+<body>
+  <svg id="graph">
+    <marker id="arrow" viewBox="0 0 10 10" refX="18" refY="5" markerWidth="8" markerHeight="8"
+      orient="auto"><path d="M0,0 L10,5 L0,10 z" fill="#999"/></marker>
+  </svg>
+  <script>
+    const data = /* what zr has found */;
+    const svg = d3.select("#graph");
+    const simulation = d3.forceSimulation(data.nodes)
+      .force("link", d3.forceLink(data.links).id(d => d.name).distance(100))
+      .force("charge", d3.forceManyBody().strength(-300))
+      .force("center", d3.forceCenter(window.innerWidth / 2, window.innerHeight / 2));
+
+    const link = svg.append("g").selectAll("line").data(data.links).enter().append("line")
+      .attr("class", "link").attr("marker-end", "url(#arrow)");
+    link.append("title").text(d => d.label);
+
+    const node = svg.append("g").selectAll("g").data(data.nodes).enter().append("g")
+      .attr("class", d => d.is_marked ? "node marked" : "node")
+      .call(d3.drag().on("start", start).on("drag", move).on("end", stop));
+    node.append("circle").attr("r", 8);
+    node.append("text").text(d => d.name).attr("dy", -12);
+    node.append("title").text(d => d.about);
+
+    simulation.on("tick", () => {
+      link.attr("x1", d => d.source.x).attr("y1", d => d.source.y)
+        .attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+      node.attr("transform", d => `translate(${d.x},${d.y})`);
+    });
+
+    function start(event, d) {
+      if (!event.active) simulation.alphaTarget(0.3).restart();
+      move(event, d);
+    }
+    function move(event, d) { d.fx = event.x; d.fy = event.y; }
+    function stop(event, d) {
+      if (!event.active) simulation.alphaTarget(0);
+      d.fx = d.fy = null;
+    }
+  </script>
+</body>
+</html>

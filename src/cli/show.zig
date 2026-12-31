@@ -125,7 +125,7 @@ fn writeSetting(w: *Writer, task: *const types.Task, comptime field: []const u8)
             const question = task.confirm.?;
             try if (question.len > 0) writeValue(w, question) else w.writeAll("true");
         },
-        .env => try writePairs(w, task.env, task.secrets orelse &.{}),
+        .env => try writePairs(w, task.env, task),
         .retry_on_codes => {
             for (task.retry_on_codes, 0..) |code, index| {
                 try w.print("{s}{d}", .{ if (index == 0) "[" else ", ", code });
@@ -149,7 +149,7 @@ fn isSame(value: anytype, default: @TypeOf(value)) bool {
 fn writeValue(w: *Writer, value: anytype) Writer.Error!void {
     const T = @TypeOf(value);
     if (T == []const u8) return std.json.Stringify.encodeJsonString(value, .{}, w);
-    if (T == []const [2][]const u8) return writePairs(w, value, &.{});
+    if (T == []const [2][]const u8) return writePairs(w, value, null);
     if (T == std.StringHashMap([]const u8)) return writeMap(w, value);
     if (T == types.TaskDescription) return switch (value) {
         .string => |text| writeValue(w, text),
@@ -190,11 +190,10 @@ fn writeTable(w: *Writer, table: anytype) Writer.Error!void {
     try w.writeAll(" }");
 }
 
-fn writePairs(w: *Writer, pairs: []const [2][]const u8, secrets: []const []const u8) !void {
+/// `task` is the one with these variables.
+fn writePairs(w: *Writer, pairs: []const [2][]const u8, task: ?*const types.Task) !void {
     for (pairs, 0..) |pair, index| {
-        const is_secret = for (secrets) |name| {
-            if (std.mem.eql(u8, name, pair[0])) break true;
-        } else false;
+        const is_secret = if (task) |given| given.hides(pair[0]) else false;
         const value = if (is_secret) "***" else pair[1];
         try w.writeAll(if (index == 0) "{ " else ", ");
         try w.print("{f} = {f}", .{ Key{ .text = pair[0] }, std.json.fmt(value, .{}) });

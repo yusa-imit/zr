@@ -89,6 +89,12 @@ has all that is gone.
   the order of their names. `zr run --dry-run` looks for what a task makes in the folder of the task.
 - `zr history --json` has the `tags` of each run. `zr history stats` has the tasks in the order of their names,
   and obeys `--json`, `--tag` and `--limit`.
+- `zr graph` shows tasks, members of a workspace and repositories in the same formats: `text`, which is the
+  default, `ascii`, `dot`, `mermaid`, `html` and `json`. The names are in the order of the alphabet.
+  `--format=ascii` is the tree of `--ascii`; the list that it was is `text`, with what is special about each
+  dependency. In a workspace `zr graph` shows the members, also without options. `zr graph --type=tasks` shows
+  the tasks. `--from`, `--to`, `--depth` and `--group` work for members too.
+- `zr graph --json` and `zr --format=json graph` print the same document, with `tasks` and `levels`.
 
 ### Fixed
 - **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they
@@ -101,6 +107,11 @@ has all that is gone.
   now, and the defaults of its parameters, which were not filled in.
 - `parallel = false` of a stage was ignored. A stage gave no output of `share_output` to the stages after it,
   `retry_budget` began anew in each stage, and the line `done` stood under a stage that failed.
+- **`zr graph --json` printed the values of the variables that `secrets` and `redact` name**, and `zr show`
+  those of `redact`. They are `***` now.
+- Quotes in a variable or a condition broke the JSON, DOT and Mermaid of `zr graph`, and in Mermaid `a-b` and
+  `a_b` were one task. `--from`, `--to` and `--group` with a name that does not exist, `--depth` alone and
+  `--affected` for tasks are errors now, and `--cycles-only` fails if it finds a circle.
 - `ignore` of a workspace was never read, so `zr workspace run` ran tasks in the folders that it names too.
 - `zr workspace run` and `zr affected` ran a task in the members in the order of their names. Those that
   others need come first now, as with `zr repo run`. `--profile` and `default_profile` count in a member.

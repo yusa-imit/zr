@@ -1,53 +1,45 @@
+//! `zr graph`: what needs what, of tasks and of the members of a workspace.
+
 const std = @import("std");
-const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
-const loader = @import("../config/loader.zig");
+const drawing = @import("../graph/drawing.zig");
 const members = @import("members.zig");
-const RunOptions = @import("run_options.zig").RunOptions;
-const graph_levels = @import("graph_levels.zig");
 const options = @import("options.zig");
+const order = @import("../multirepo/order.zig");
+const task_graph = @import("../graph/task_graph.zig");
+const types = @import("../config/types.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
-/// Output format for graph visualization
-pub const GraphFormat = enum {
-    ascii,
-    dot,
-    json,
-    mermaid,
-    html,
-};
+const Allocator = std.mem.Allocator;
+const Graph = drawing.Graph;
+const Io = std.Io;
+const Text = []const u8;
+const Texts = []const Text;
 
-/// Graph type to visualize
-pub const GraphType = enum {
-    workspace, // Workspace dependency graph (multi-repo)
-    tasks, // Task dependency graph (workflow visualization)
-};
+const Type = enum { workspace, tasks };
 
 pub const SYNTAX: options.Syntax = .{
     .command = "graph",
     .help =
     \\Usage: zr graph [options]
     \\
-    \\Shows how the tasks depend on each other, or the members of a workspace.
+    \\Shows what needs what: the members of a workspace, or the tasks.
     \\
-    \\Without options it shows the tasks that can run at the same time, level by level.
+    \\Without options it shows them level by level. Those of one level can run at the same time.
     \\
     \\Options:
-    \\  --ascii              Show a tree of the tasks
     \\  --type=<type>        workspace, which is the default if there is one, or tasks
-    \\  --format=<format>    ascii (default), dot, json, mermaid (tasks) or html (workspace)
+    \\  --format=<format>    text (default), ascii, dot, json, mermaid or html
+    \\  --ascii              Short for --format=ascii, a tree
     \\  --json               Short for --format=json
-    \\  -h, --help           Show this help
-    \\
-    \\For the members of a workspace:
-    \\  --affected <ref>     Mark those that have changed since this commit or branch
-    \\
-    \\For tasks:
-    \\  --group=<name>       Only this group, as `build.debug` is in `build`
-    \\  --from=<task>        Only this task and those that depend on it
-    \\  --to=<task>          Only this task and its dependencies
+    \\  --from=<name>        Only this one and those that need it
+    \\  --to=<name>          Only this one and those that it needs
     \\  --depth=<n>          Go only n steps away with --from and --to
-    \\  --cycles-only        Only look for tasks that depend on themselves
+    \\  --group=<name>       Only this group, as `build.debug` is in `build`
+    \\  --affected <ref>     Mark the members that have changed since this commit or branch
+    \\  --cycles-only        Only look for some that need each other
+    \\  -h, --help           Show this help
     \\
     \\Examples:
     \\  zr graph --format=html > graph.html
@@ -55,7 +47,6 @@ pub const SYNTAX: options.Syntax = .{
     \\
     ,
     .flags = &.{
-        .{ .name = "ascii", .type = .bool },
         .{ .name = "type", .type = .string },
         .{ .name = "format", .short = 'f', .type = .string },
         .{ .name = "affected", .type = .string },
@@ -66,859 +57,303 @@ pub const SYNTAX: options.Syntax = .{
         .{ .name = "cycles-only", .type = .bool },
     },
     .choices = &.{
-        .{ .flag = "type", .names = std.meta.fieldNames(GraphType) },
-        .{ .flag = "format", .names = std.meta.fieldNames(GraphFormat) },
+        .{ .flag = "type", .names = std.meta.fieldNames(Type) },
+        .{ .flag = "format", .names = std.meta.fieldNames(drawing.Format) },
     },
-    .short = &.{.{ "--json", "--format=json" }},
+    .short = &.{ .{ "--json", "--format=json" }, .{ "--ascii", "--format=ascii" } },
 };
 
-/// A member of a workspace.
-pub const GraphNode = struct {
-    path: []const u8,
-    dependencies: []const []const u8,
-    is_affected: bool = false,
-};
-
-/// The members of `project` in the order of their names. One that is no workspace is alone.
-fn membersOf(
-    io: std.Io,
-    arena: std.mem.Allocator,
-    project: *const members.Project,
-) ![]GraphNode {
-    const all = switch (project.*) {
-        .alone => return arena.dupe(GraphNode, &.{.{ .path = ".", .dependencies = &.{} }}),
-        .workspace => |*workspace| try workspace.members(io, arena),
-    };
-    const nodes = try arena.alloc(GraphNode, all.len);
-    for (nodes, all) |*node, member| {
-        node.* = .{ .path = member.folder, .dependencies = member.needs };
-    }
-    std.mem.sort(GraphNode, nodes, {}, isBefore);
-    return nodes;
-}
-
-fn isBefore(_: void, a: GraphNode, b: GraphNode) bool {
-    return std.mem.lessThan(u8, a.path, b.path);
-}
-
-/// Render graph in ASCII format
-pub fn renderAscii(
-    w: *std.Io.Writer,
-    nodes: []const GraphNode,
-    use_color: bool,
-) !void {
-    if (nodes.len == 0) {
-        try w.writeAll("(empty graph)\n");
-        return;
-    }
-
-    try color.printBold(w, use_color, "Workspace Dependency Graph ({d} projects)\n\n", .{nodes.len});
-
-    for (nodes) |node| {
-        // Print node name
-        if (node.is_affected) {
-            try color.printSuccess(w, use_color, "● {s}", .{node.path});
-            try color.printDim(w, use_color, " (affected)\n", .{});
-        } else {
-            try w.print("○ {s}\n", .{node.path});
-        }
-
-        // Print dependencies
-        if (node.dependencies.len > 0) {
-            for (node.dependencies, 0..) |dep, i| {
-                const is_last = (i == node.dependencies.len - 1);
-                const prefix = if (is_last) "  └─" else "  ├─";
-                try color.printDim(w, use_color, "{s} {s}\n", .{ prefix, dep });
-            }
-        }
-    }
-}
-
-/// Render graph in Graphviz DOT format
-pub fn renderDot(
-    w: *std.Io.Writer,
-    nodes: []const GraphNode,
-    _: bool,
-) !void {
-    try w.writeAll("digraph workspace {\n");
-    try w.writeAll("  rankdir=LR;\n");
-    try w.writeAll("  node [shape=box, style=rounded];\n\n");
-
-    // Define nodes
-    for (nodes) |node| {
-        const name = try sanitizeDotId(node.path);
-        defer std.heap.page_allocator.free(name);
-
-        if (node.is_affected) {
-            try w.print("  \"{s}\" [fillcolor=lightgreen, style=\"rounded,filled\"];\n", .{name});
-        } else {
-            try w.print("  \"{s}\";\n", .{name});
-        }
-    }
-
-    try w.writeAll("\n");
-
-    // Define edges
-    for (nodes) |node| {
-        const from = try sanitizeDotId(node.path);
-        defer std.heap.page_allocator.free(from);
-
-        for (node.dependencies) |dep| {
-            const to = try sanitizeDotId(dep);
-            defer std.heap.page_allocator.free(to);
-            try w.print("  \"{s}\" -> \"{s}\";\n", .{ from, to });
-        }
-    }
-
-    try w.writeAll("}\n");
-}
-
-/// Render graph in JSON format
-pub fn renderJson(
-    w: *std.Io.Writer,
-    nodes: []const GraphNode,
-    _: bool,
-) !void {
-    const JsonArr = sailor.fmt.JsonArray(*std.Io.Writer);
-    try w.writeAll("{\"nodes\":");
-    var nodes_arr = try JsonArr.init(w);
-
-    for (nodes) |node| {
-        var obj = try nodes_arr.beginObject();
-        try obj.addString("path", node.path);
-        // dependencies array (nested)
-        try obj.writer.writeAll(",\"dependencies\":");
-        var deps_arr = try JsonArr.init(w);
-        for (node.dependencies) |dep| {
-            try deps_arr.addString(dep);
-        }
-        try deps_arr.end();
-        // affected bool - write manually after the nested array
-        try obj.writer.writeAll(",\"affected\":");
-        try obj.writer.writeAll(if (node.is_affected) "true" else "false");
-        try obj.end();
-    }
-
-    try nodes_arr.end();
-    try w.writeAll("}\n");
-}
-
-/// Render graph as interactive HTML
-pub fn renderHtml(
-    w: *std.Io.Writer,
-    nodes: []const GraphNode,
-    _: bool,
-) !void {
-
-    // HTML template with D3.js force-directed graph
-    try w.writeAll(
-        \\<!DOCTYPE html>
-        \\<html>
-        \\<head>
-        \\  <meta charset="utf-8">
-        \\  <title>zr Workspace Graph</title>
-        \\  <script src="https://d3js.org/d3.v7.min.js"></script>
-        \\  <style>
-        \\    body { margin: 0; font-family: sans-serif; }
-        \\    #graph { width: 100vw; height: 100vh; }
-        \\    .node { cursor: pointer; }
-        \\    .node circle { stroke: #333; stroke-width: 1.5px; }
-        \\    .node.affected circle { fill: #90EE90; }
-        \\    .node.normal circle { fill: #fff; }
-        \\    .node text { font-size: 12px; pointer-events: none; text-anchor: middle; }
-        \\    .link { stroke: #999; stroke-opacity: 0.6; stroke-width: 1.5px; }
-        \\    .link.highlighted { stroke: #e74c3c; stroke-width: 3px; }
-        \\  </style>
-        \\</head>
-        \\<body>
-        \\  <svg id="graph"></svg>
-        \\  <script>
-        \\    const data =
-    );
-
-    // Embed JSON data
-    try renderJson(w, nodes, false);
-
-    try w.writeAll(
-        \\;
-        \\    const width = window.innerWidth;
-        \\    const height = window.innerHeight;
-        \\
-        \\    const svg = d3.select("#graph")
-        \\      .attr("width", width)
-        \\      .attr("height", height);
-        \\
-        \\    const nodeMap = new Map(data.nodes.map(n => [n.path, n]));
-        \\    const links = [];
-        \\    data.nodes.forEach(n => {
-        \\      n.dependencies.forEach(dep => {
-        \\        if (nodeMap.has(dep)) {
-        \\          links.push({ source: n.path, target: dep });
-        \\        }
-        \\      });
-        \\    });
-        \\
-        \\    const simulation = d3.forceSimulation(data.nodes)
-        \\      .force("link", d3.forceLink(links).id(d => d.path).distance(100))
-        \\      .force("charge", d3.forceManyBody().strength(-300))
-        \\      .force("center", d3.forceCenter(width / 2, height / 2));
-        \\
-        \\    const link = svg.append("g")
-        \\      .selectAll("line")
-        \\      .data(links)
-        \\      .enter().append("line")
-        \\      .attr("class", "link");
-        \\
-        \\    const node = svg.append("g")
-        \\      .selectAll("g")
-        \\      .data(data.nodes)
-        \\      .enter().append("g")
-        \\      .attr("class", d => d.affected ? "node affected" : "node normal")
-        \\      .call(d3.drag()
-        \\        .on("start", dragstarted)
-        \\        .on("drag", dragged)
-        \\        .on("end", dragended));
-        \\
-        \\    node.append("circle").attr("r", 8);
-        \\    node.append("text").text(d => d.path.split('/').pop()).attr("dy", -12);
-        \\
-        \\    simulation.on("tick", () => {
-        \\      link
-        \\        .attr("x1", d => d.source.x)
-        \\        .attr("y1", d => d.source.y)
-        \\        .attr("x2", d => d.target.x)
-        \\        .attr("y2", d => d.target.y);
-        \\      node.attr("transform", d => `translate(${d.x},${d.y})`);
-        \\    });
-        \\
-        \\    function dragstarted(event, d) {
-        \\      if (!event.active) simulation.alphaTarget(0.3).restart();
-        \\      d.fx = d.x; d.fy = d.y;
-        \\    }
-        \\    function dragged(event, d) {
-        \\      d.fx = event.x; d.fy = event.y;
-        \\    }
-        \\    function dragended(event, d) {
-        \\      if (!event.active) simulation.alphaTarget(0);
-        \\      d.fx = null; d.fy = null;
-        \\    }
-        \\  </script>
-        \\</body>
-        \\</html>
-        \\
-    );
-}
-
-/// Sanitize a path for use as a DOT identifier
-fn sanitizeDotId(path: []const u8) ![]const u8 {
-    return std.heap.page_allocator.dupe(u8, path);
-}
-
-/// Collect all tasks in the downstream subgraph from `start` (tasks that depend on it, transitively).
-/// Returns a StringHashMap of included task names. Caller owns the map.
-fn collectDownstream(
-    allocator: std.mem.Allocator,
-    config: *const loader.Config,
-    start: []const u8,
-    max_depth_opt: ?usize,
-) !std.StringHashMap(void) {
-    // Build reverse dependency map: for each task X with dep D, add edge D → X
-    var reverse = std.StringHashMap(std.ArrayList([]const u8)).init(allocator);
-    defer {
-        var it = reverse.iterator();
-        while (it.next()) |entry| entry.value_ptr.deinit(allocator);
-        reverse.deinit();
-    }
-
-    var task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        const task = entry.value_ptr;
-        const all_deps = [_][]const []const u8{ task.deps, task.deps_serial, task.deps_optional };
-        for (all_deps) |deps| {
-            for (deps) |dep| {
-                const gop = try reverse.getOrPut(dep);
-                if (!gop.found_existing) {
-                    gop.value_ptr.* = std.ArrayList([]const u8).empty;
-                }
-                try gop.value_ptr.append(allocator, task.name);
-            }
-        }
-        for (task.deps_if) |dep| {
-            const gop = try reverse.getOrPut(dep.task);
-            if (!gop.found_existing) {
-                gop.value_ptr.* = std.ArrayList([]const u8).empty;
-            }
-            try gop.value_ptr.append(allocator, task.name);
-        }
-    }
-
-    // BFS from start following reverse edges
-    var included = std.StringHashMap(void).init(allocator);
-    var queue = std.ArrayList(struct { name: []const u8, depth: usize }).empty;
-    defer queue.deinit(allocator);
-
-    try included.put(start, {});
-    try queue.append(allocator, .{ .name = start, .depth = 0 });
-
-    var qi: usize = 0;
-    while (qi < queue.items.len) {
-        const item = queue.items[qi];
-        qi += 1;
-
-        if (max_depth_opt) |md| {
-            if (item.depth >= md) continue;
-        }
-
-        if (reverse.get(item.name)) |dependents| {
-            for (dependents.items) |dep| {
-                if (!included.contains(dep)) {
-                    try included.put(dep, {});
-                    try queue.append(allocator, .{ .name = dep, .depth = item.depth + 1 });
-                }
-            }
-        }
-    }
-
-    return included;
-}
-
-/// Collect all tasks in the upstream subgraph to `target` (all its transitive dependencies).
-fn collectUpstream(
-    allocator: std.mem.Allocator,
-    config: *const loader.Config,
-    target: []const u8,
-    max_depth_opt: ?usize,
-) !std.StringHashMap(void) {
-    var included = std.StringHashMap(void).init(allocator);
-    var queue = std.ArrayList(struct { name: []const u8, depth: usize }).empty;
-    defer queue.deinit(allocator);
-
-    try included.put(target, {});
-    try queue.append(allocator, .{ .name = target, .depth = 0 });
-
-    var qi: usize = 0;
-    while (qi < queue.items.len) {
-        const item = queue.items[qi];
-        qi += 1;
-
-        if (max_depth_opt) |md| {
-            if (item.depth >= md) continue;
-        }
-
-        const task = config.tasks.get(item.name) orelse continue;
-        const all_deps = [_][]const []const u8{ task.deps, task.deps_serial, task.deps_optional };
-        for (all_deps) |deps| {
-            for (deps) |dep| {
-                if (!included.contains(dep)) {
-                    try included.put(dep, {});
-                    try queue.append(allocator, .{ .name = dep, .depth = item.depth + 1 });
-                }
-            }
-        }
-        for (task.deps_if) |dep| {
-            if (!included.contains(dep.task)) {
-                try included.put(dep.task, {});
-                try queue.append(allocator, .{ .name = dep.task, .depth = item.depth + 1 });
-            }
-        }
-    }
-
-    return included;
-}
-
-/// Convert a task name to a valid Mermaid flowchart ID
-fn mermaidId(name: []const u8) ![]const u8 {
-    const result = try std.heap.page_allocator.dupe(u8, name);
-    for (result) |*c| {
-        if (c.* == '.' or c.* == '-' or c.* == ' ') c.* = '_';
-    }
-    return result;
-}
-
-/// Render task graph in Mermaid flowchart format
-fn renderTasksMermaid(
-    w: *std.Io.Writer,
-    config: *const loader.Config,
-    filter: ?*const std.StringHashMap(void),
-) !void {
-    try w.writeAll("flowchart LR\n");
-
-    // Nodes
-    var task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        const task = entry.value_ptr;
-        if (filter != null and !filter.?.contains(task.name)) continue;
-        const safe_id = try mermaidId(task.name);
-        defer std.heap.page_allocator.free(safe_id);
-        try w.print("    {s}[\"{s}\"]\n", .{ safe_id, task.name });
-    }
-
-    try w.writeAll("\n");
-
-    // Edges
-    task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        const task = entry.value_ptr;
-        if (filter != null and !filter.?.contains(task.name)) continue;
-        const to_id = try mermaidId(task.name);
-        defer std.heap.page_allocator.free(to_id);
-
-        // Parallel dependencies (solid arrow)
-        for (task.deps) |dep| {
-            if (filter != null and !filter.?.contains(dep)) continue;
-            const from_id = try mermaidId(dep);
-            defer std.heap.page_allocator.free(from_id);
-            try w.print("    {s} --> {s}\n", .{ from_id, to_id });
-        }
-
-        // Serial dependencies (bold arrow with label)
-        for (task.deps_serial) |dep| {
-            if (filter != null and !filter.?.contains(dep)) continue;
-            const from_id = try mermaidId(dep);
-            defer std.heap.page_allocator.free(from_id);
-            try w.print("    {s} -->|serial| {s}\n", .{ from_id, to_id });
-        }
-
-        // Conditional dependencies (dashed arrow with label)
-        for (task.deps_if) |dep| {
-            if (filter != null and !filter.?.contains(dep.task)) continue;
-            const from_id = try mermaidId(dep.task);
-            defer std.heap.page_allocator.free(from_id);
-            try w.print("    {s} -.->|if: {s}| {s}\n", .{ from_id, dep.condition, to_id });
-        }
-
-        // Optional dependencies (dotted arrow with label)
-        for (task.deps_optional) |dep| {
-            if (filter != null and !filter.?.contains(dep)) continue;
-            const from_id = try mermaidId(dep);
-            defer std.heap.page_allocator.free(from_id);
-            try w.print("    {s} -.-> {s}\n", .{ from_id, to_id });
-        }
-    }
-}
-
-/// Render task graph in ASCII tree format
-fn renderTasksAscii(
-    w: *std.Io.Writer,
-    config: *const loader.Config,
-    filter: ?*const std.StringHashMap(void),
-    use_color: bool,
-) !void {
-    var task_count: usize = 0;
-    if (filter != null) {
-        var task_it = config.tasks.iterator();
-        while (task_it.next()) |entry| {
-            if (filter.?.contains(entry.key_ptr.*)) task_count += 1;
-        }
-    } else {
-        task_count = config.tasks.count();
-    }
-
-    if (task_count == 0) {
-        try w.writeAll("(no tasks defined)\n");
-        return;
-    }
-
-    try color.printBold(w, use_color, "Task Dependency Graph ({d} tasks)\n\n", .{task_count});
-
-    // Iterate through all tasks
-    var task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        const task = entry.value_ptr;
-        if (filter != null and !filter.?.contains(task.name)) continue;
-
-        // Print task name
-        try w.print("● {s}", .{task.name});
-
-        // Print description if available
-        if (task.description) |desc| {
-            try color.printDim(w, use_color, " — {s}", .{desc.getShort()});
-        }
-        try w.writeAll("\n");
-
-        // Print command (indented, dimmed)
-        if (task.cmd.len > 0) {
-            try color.printDim(w, use_color, "  cmd: {s}\n", .{task.cmd});
-        }
-
-        // Count total dependencies
-        const total_deps = task.deps.len + task.deps_serial.len + task.deps_if.len + task.deps_optional.len;
-
-        if (total_deps > 0) {
-            // Print parallel dependencies
-            for (task.deps, 0..) |dep, i| {
-                const is_last = (i == task.deps.len - 1) and
-                                task.deps_serial.len == 0 and
-                                task.deps_if.len == 0 and
-                                task.deps_optional.len == 0;
-                const prefix = if (is_last) "  └─" else "  ├─";
-                try color.printDim(w, use_color, "{s} {s}\n", .{ prefix, dep });
-            }
-
-            // Print serial dependencies
-            for (task.deps_serial, 0..) |dep, i| {
-                const is_last = (i == task.deps_serial.len - 1) and
-                                task.deps_if.len == 0 and
-                                task.deps_optional.len == 0;
-                const prefix = if (is_last) "  └─" else "  ├─";
-                try color.printDim(w, use_color, "{s} {s} ", .{ prefix, dep });
-                try color.printWarning(w, use_color, "(serial)\n", .{});
-            }
-
-            // Print conditional dependencies
-            for (task.deps_if, 0..) |dep, i| {
-                const is_last = (i == task.deps_if.len - 1) and task.deps_optional.len == 0;
-                const prefix = if (is_last) "  └─" else "  ├─";
-                try color.printDim(w, use_color, "{s} {s} ", .{ prefix, dep.task });
-                try color.printInfo(w, use_color, "(if: {s})\n", .{dep.condition});
-            }
-
-            // Print optional dependencies
-            for (task.deps_optional, 0..) |dep, i| {
-                const is_last = (i == task.deps_optional.len - 1);
-                const prefix = if (is_last) "  └─" else "  ├─";
-                try color.printDim(w, use_color, "{s} {s} ", .{ prefix, dep });
-                try color.printDim(w, use_color, "(optional)\n", .{});
-            }
-        }
-
-        try w.writeAll("\n");
-    }
-}
-
-/// Render task graph in Graphviz DOT format
-fn renderTasksDot(
-    w: *std.Io.Writer,
-    config: *const loader.Config,
-    filter: ?*const std.StringHashMap(void),
-    _: bool,
-) !void {
-    try w.writeAll("digraph tasks {\n");
-    try w.writeAll("  rankdir=LR;\n");
-    try w.writeAll("  node [shape=box, style=rounded];\n\n");
-
-    // Define nodes with task metadata
-    var task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        const task = entry.value_ptr;
-        if (filter != null and !filter.?.contains(task.name)) continue;
-        const name = try sanitizeDotId(task.name);
-        defer std.heap.page_allocator.free(name);
-
-        try w.print("  \"{s}\" [label=\"{s}", .{ name, name });
-
-        // Add description as subtitle if available
-        if (task.description) |desc| {
-            // Escape quotes in description
-            const desc_str = desc.getShort();
-            var escaped = std.ArrayList(u8).empty;
-            defer escaped.deinit(std.heap.page_allocator);
-
-            for (desc_str) |c| {
-                if (c == '"') {
-                    try escaped.append(std.heap.page_allocator, '\\');
-                }
-                try escaped.append(std.heap.page_allocator, c);
-            }
-
-            try w.print("\\n{s}", .{escaped.items});
-        }
-
-        try w.writeAll("\"];\n");
-    }
-
-    try w.writeAll("\n");
-
-    // Define edges (dependencies)
-    task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        const task = entry.value_ptr;
-        if (filter != null and !filter.?.contains(task.name)) continue;
-        const from = try sanitizeDotId(task.name);
-        defer std.heap.page_allocator.free(from);
-
-        // Parallel dependencies (solid line)
-        for (task.deps) |dep| {
-            if (filter != null and !filter.?.contains(dep)) continue;
-            const to = try sanitizeDotId(dep);
-            defer std.heap.page_allocator.free(to);
-            try w.print("  \"{s}\" -> \"{s}\";\n", .{ to, from });
-        }
-
-        // Serial dependencies (bold line)
-        for (task.deps_serial) |dep| {
-            if (filter != null and !filter.?.contains(dep)) continue;
-            const to = try sanitizeDotId(dep);
-            defer std.heap.page_allocator.free(to);
-            try w.print("  \"{s}\" -> \"{s}\" [style=bold, label=\"serial\"];\n", .{ to, from });
-        }
-
-        // Conditional dependencies (dashed line)
-        for (task.deps_if) |dep| {
-            if (filter != null and !filter.?.contains(dep.task)) continue;
-            const to = try sanitizeDotId(dep.task);
-            defer std.heap.page_allocator.free(to);
-            try w.print("  \"{s}\" -> \"{s}\" [style=dashed, label=\"{s}\"];\n", .{ to, from, dep.condition });
-        }
-
-        // Optional dependencies (dotted line)
-        for (task.deps_optional) |dep| {
-            if (filter != null and !filter.?.contains(dep)) continue;
-            const to = try sanitizeDotId(dep);
-            defer std.heap.page_allocator.free(to);
-            try w.print("  \"{s}\" -> \"{s}\" [style=dotted, label=\"optional\"];\n", .{ to, from });
-        }
-    }
-
-    try w.writeAll("}\n");
-}
-
-/// Render task graph in JSON format
-fn renderTasksJson(
-    w: *std.Io.Writer,
-    config: *const loader.Config,
-    filter: ?*const std.StringHashMap(void),
-    _: bool,
-) !void {
-    const JsonArr = sailor.fmt.JsonArray(*std.Io.Writer);
-
-    try w.writeAll("{\"tasks\":");
-    var tasks_arr = try JsonArr.init(w);
-
-    var task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        const task = entry.value_ptr;
-        if (filter != null and !filter.?.contains(task.name)) continue;
-        var obj = try tasks_arr.beginObject();
-
-        // Basic task metadata
-        try obj.addString("name", task.name);
-        try obj.addString("cmd", task.cmd);
-
-        if (task.description) |desc| {
-            try obj.addString("description", desc.getShort());
-        }
-
-        if (task.cwd) |cwd| {
-            try obj.addString("cwd", cwd);
-        }
-
-        // Dependencies arrays
-        try obj.writer.writeAll(",\"deps\":");
-        var deps_arr = try JsonArr.init(w);
-        for (task.deps) |dep| {
-            try deps_arr.addString(dep);
-        }
-        try deps_arr.end();
-
-        try obj.writer.writeAll(",\"deps_serial\":");
-        var serial_arr = try JsonArr.init(w);
-        for (task.deps_serial) |dep| {
-            try serial_arr.addString(dep);
-        }
-        try serial_arr.end();
-
-        try obj.writer.writeAll(",\"deps_if\":");
-        var if_arr = try JsonArr.init(w);
-        for (task.deps_if) |dep| {
-            var if_obj = try if_arr.beginObject();
-            try if_obj.addString("task", dep.task);
-            try if_obj.addString("condition", dep.condition);
-            try if_obj.end();
-        }
-        try if_arr.end();
-
-        try obj.writer.writeAll(",\"deps_optional\":");
-        var opt_arr = try JsonArr.init(w);
-        for (task.deps_optional) |dep| {
-            try opt_arr.addString(dep);
-        }
-        try opt_arr.end();
-
-        // Tags
-        if (task.tags.len > 0) {
-            try obj.writer.writeAll(",\"tags\":");
-            var tags_arr = try JsonArr.init(w);
-            for (task.tags) |tag| {
-                try tags_arr.addString(tag);
-            }
-            try tags_arr.end();
-        }
-
-        // Environment variables
-        if (task.env.len > 0) {
-            try obj.writer.writeAll(",\"env\":{");
-            for (task.env, 0..) |kv, i| {
-                if (i > 0) try obj.writer.writeAll(",");
-                try obj.writer.print("\"{s}\":\"{s}\"", .{ kv[0], kv[1] });
-            }
-            try obj.writer.writeAll("}");
-        }
-
-        // Timeout
-        if (task.timeout_ms) |timeout| {
-            try obj.writer.print(",\"timeout_ms\":{d}", .{timeout});
-        }
-
-        try obj.end();
-    }
-
-    try tasks_arr.end();
-    try w.writeAll("}\n");
-}
-
-/// Main entry point for `zr graph` command
-pub fn graphCommand(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    args: []const []const u8,
-    config_path: []const u8,
-    as_json: bool,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
-    use_color: bool,
+pub fn cmdGraph(
+    io: Io,
+    gpa: Allocator,
+    args: Texts,
+    settings: *const RunOptions,
+    w: *Io.Writer,
+    ew: *Io.Writer,
 ) !u8 {
-    var given: options.Args(SYNTAX) = .init(allocator);
+    var given: options.Args(SYNTAX) = .init(gpa);
     defer given.deinit();
-    if (try given.read(args, w, ew, use_color)) |code| return code;
-    const is_ascii = given.has("ascii");
-    if (given.parser.values.count() == @intFromBool(is_ascii)) {
-        const shape: graph_levels.Shape = if (as_json) .json else if (is_ascii) .tree else .text;
-        return graph_levels.write(io, allocator, config_path, shape, w, ew, use_color);
+    if (try given.read(args, w, ew, settings.use_color)) |code| return code;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const default: drawing.Format = if (settings.as_json) .json else .text;
+    const command: Command = .{
+        .io = io,
+        .arena = arena,
+        .settings = settings,
+        .format = given.choice(drawing.Format, "format") orelse default,
+        .only_circles = given.has("cycles-only"),
+        .from = given.text("from"),
+        .to = given.text("to"),
+        .depth = given.number("depth"),
+        .group = given.text("group"),
+        .base = given.text("affected"),
+        .w = w,
+        .ew = ew,
+    };
+    if (command.depth != null and command.from == null and command.to == null) {
+        const text = "graph: --depth counts from a task\n\n  Hint: Add --from or --to\n";
+        try color.printError(ew, settings.use_color, text, .{});
+        return 1;
     }
-    const format = if (is_ascii) .ascii else given.choice(GraphFormat, "format") orelse .ascii;
-    const type_explicit = given.has("type");
-    var graph_type = given.choice(GraphType, "type") orelse .workspace;
-    const affected_base = given.text("affected");
-    const group_filter = given.text("group");
-    const from_task = given.text("from");
-    const to_task = given.text("to");
-    const max_depth = given.number("depth");
-    const cycles_only = given.has("cycles-only");
+    if (given.choice(Type, "type")) |wanted| switch (wanted) {
+        .workspace => {
+            var workspace = try members.load(io, gpa, arena, "graph", settings, ew) orelse return 1;
+            defer workspace.deinit();
+            return command.drawMembers(&workspace);
+        },
+        .tasks => {
+            const path = settings.config_path;
+            const loaded =
+                try common.loadConfig(io, gpa, path, settings.profile, ew, settings.use_color);
+            var config = loaded orelse return 1;
+            defer config.deinit();
+            return command.drawTasks(&config);
+        },
+    };
+    var project = try members.open(io, gpa, arena, settings, ew) orelse return 1;
+    defer project.deinit();
+    return switch (project) {
+        .workspace => |*workspace| command.drawMembers(workspace),
+        .alone => |*config| command.drawTasks(config),
+    };
+}
 
-    // Backward compatibility: when --type wasn't given explicitly and the
-    // config has no [workspace] section, render as a task graph instead of
-    // erroring — unless the requested format/flag only makes sense for a
-    // workspace graph (html rendering, --affected highlighting).
-    if (!type_explicit and graph_type == .workspace and affected_base == null and
-        format != .html)
-    {
-        var peek_config = loader.loadFromFile(io, allocator, config_path) catch null;
-        if (peek_config) |*pc| {
-            defer pc.deinit();
-            if (pc.workspace == null) graph_type = .tasks;
+/// All tasks. `root` is the folder of the project.
+pub fn ofTasks(
+    io: Io,
+    arena: Allocator,
+    config: *const types.Config,
+    root: Text,
+) error{OutOfMemory}!Graph {
+    const nodes = try arena.alloc(drawing.Node, config.tasks.count());
+    var tasks = config.tasks.valueIterator();
+    for (nodes) |*node| {
+        const task = tasks.next().?;
+        // These count now: a condition can be wrong, and an optional task can be missing.
+        const counting = try task_graph.dependencies(io, arena, config, task, .{ .root = root });
+        var needs: std.ArrayList(drawing.Need) = .empty;
+        for (task.deps) |name| try needs.append(arena, .{ .name = name });
+        for (task.deps_serial) |name| {
+            try needs.append(arena, .{ .name = name, .kind = .serial });
         }
+        for (task.deps_if) |dep| try needs.append(arena, .{
+            .name = dep.task,
+            .kind = .conditional,
+            .condition = dep.condition,
+            .counts = order.contains(counting, dep.task),
+        });
+        for (task.deps_optional) |name| {
+            try needs.append(arena, .{ .name = name, .kind = .optional });
+        }
+        const about = if (task.description) |text| text.getShort() else "";
+        node.* = .{ .name = task.name, .about = about, .needs = needs.items };
     }
+    std.mem.sort(drawing.Node, nodes, {}, Graph.isBefore);
+    return .{ .name = "tasks", .nodes = nodes, .is_in_time = true };
+}
 
-    // Handle tasks graph (new in v1.58.0)
-    if (graph_type == .tasks) {
-        // Load task configuration
-        var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse return 1;
-        defer config.deinit();
+const Command = struct {
+    io: Io,
+    arena: Allocator,
+    settings: *const RunOptions,
+    format: drawing.Format,
+    only_circles: bool,
+    from: ?Text,
+    to: ?Text,
+    depth: ?usize,
+    group: ?Text,
+    base: ?Text,
+    w: *Io.Writer,
+    ew: *Io.Writer,
 
-        // Compute task filter if any filters are requested
-        var filter_owned: ?std.StringHashMap(void) = null;
-        defer if (filter_owned) |*f| f.deinit();
-
-        if (cycles_only) {
-            var dag = try common.buildDag(io, allocator, &config, common.folderOf(config_path));
-            defer dag.deinit();
-            if (!try common.findCircle(allocator, &config, &dag, "graph", w, false)) {
-                try w.writeAll("No cycles detected.\n");
-            }
-            return 0;
+    fn drawTasks(self: Command, config: *const types.Config) !u8 {
+        if (self.base != null) {
+            const text = "graph: --affected is for the members of a workspace\n";
+            try color.printError(self.ew, self.settings.use_color, text, .{});
+            return 1;
         }
+        const root = common.folderOf(self.settings.config_path);
+        const all = try ofTasks(self.io, self.arena, config, root);
+        const graph = try self.choose(all, .task) orelse return 1;
+        if (try self.check(graph, self.format == .json)) |code| return code;
+        if (self.format != .json) return self.draw(graph);
 
-        if (group_filter != null or from_task != null or to_task != null) {
-            var filter = std.StringHashMap(void).init(allocator);
-
-            // Start with all tasks
-            var it = config.tasks.iterator();
-            while (it.next()) |entry| try filter.put(entry.key_ptr.*, {});
-
-            if (group_filter) |gf| {
-                const prefix = try std.fmt.allocPrint(allocator, "{s}.", .{gf});
-                defer allocator.free(prefix);
-                var keys_to_remove = std.ArrayList([]const u8).empty;
-                defer keys_to_remove.deinit(allocator);
-                var kit = filter.keyIterator();
-                while (kit.next()) |key| {
-                    if (!std.mem.startsWith(u8, key.*, prefix) and !std.mem.eql(u8, key.*, gf)) {
-                        try keys_to_remove.append(allocator, key.*);
-                    }
-                }
-                for (keys_to_remove.items) |key| _ = filter.remove(key);
+        const Task = struct { name: Text, deps: Texts };
+        const Level = struct { index: usize, tasks: []const Task };
+        const found = try graph.levels(self.arena);
+        const levels = try self.arena.alloc(Level, found.len);
+        for (levels, found, 0..) |*level, nodes, index| {
+            const tasks = try self.arena.alloc(Task, nodes.len);
+            for (tasks, nodes) |*task, node| {
+                task.* = .{ .name = node.name, .deps = config.tasks.get(node.name).?.deps };
             }
-
-            if (from_task) |from| {
-                var downstream = try collectDownstream(allocator, &config, from, max_depth);
-                defer downstream.deinit();
-                var kit = filter.keyIterator();
-                var to_remove = std.ArrayList([]const u8).empty;
-                defer to_remove.deinit(allocator);
-                while (kit.next()) |key| {
-                    if (!downstream.contains(key.*)) try to_remove.append(allocator, key.*);
-                }
-                for (to_remove.items) |key| _ = filter.remove(key);
-            }
-
-            if (to_task) |to| {
-                var upstream = try collectUpstream(allocator, &config, to, max_depth);
-                defer upstream.deinit();
-                var kit = filter.keyIterator();
-                var to_remove = std.ArrayList([]const u8).empty;
-                defer to_remove.deinit(allocator);
-                while (kit.next()) |key| {
-                    if (!upstream.contains(key.*)) try to_remove.append(allocator, key.*);
-                }
-                for (to_remove.items) |key| _ = filter.remove(key);
-            }
-
-            filter_owned = filter;
+            level.* = .{ .index = index, .tasks = tasks };
         }
-
-        const filter_ptr: ?*const std.StringHashMap(void) = if (filter_owned) |*f| f else null;
-
-        // Render task graph in requested format
-        switch (format) {
-            .ascii => try renderTasksAscii(w, &config, filter_ptr, use_color),
-            .dot => try renderTasksDot(w, &config, filter_ptr, use_color),
-            .json => try renderTasksJson(w, &config, filter_ptr, use_color),
-            .mermaid => try renderTasksMermaid(w, &config, filter_ptr),
-            .html => {
-                try color.printError(ew, use_color, "✗ [graph]: HTML format is only for workspace graphs\n\n  Hint: Use --format=mermaid for task graphs, or run from a workspace\n", .{});
-                return 1;
-            },
-        }
+        const tasks = try self.arena.alloc(TaskJson, graph.nodes.len);
+        for (tasks, graph.nodes) |*task, node| task.* = .init(config.tasks.getPtr(node.name).?);
+        const document = .{ .tasks = tasks, .levels = levels };
+        const style: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
+        try self.w.print("{f}\n", .{std.json.fmt(document, style)});
         return 0;
     }
 
-    var arena_state: std.heap.ArenaAllocator = .init(allocator);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
-    const settings: RunOptions = .{ .config_path = config_path, .use_color = use_color };
-    var project = try members.open(io, allocator, arena, &settings, ew) orelse return 1;
-    defer project.deinit();
-    const nodes = try membersOf(io, arena, &project);
-    if (affected_base) |base| {
-        const all = try arena.alloc(members.Member, nodes.len);
-        for (all, nodes) |*member, node| member.* = .{ .folder = node.path };
-        const marks = try members.markChanged(io, arena, all, base, "graph", use_color, ew) orelse
+    fn drawMembers(self: Command, workspace: *const members.Workspace) !u8 {
+        const all = try workspace.members(self.io, self.arena);
+        const marks = if (self.base) |base| try members.markChanged(
+            self.io,
+            self.arena,
+            all,
+            base,
+            "graph",
+            self.settings.use_color,
+            self.ew,
+        ) orelse return 1 else null;
+        const nodes = try self.arena.alloc(drawing.Node, all.len);
+        for (nodes, all, 0..) |*node, member, index| {
+            const needs = try self.arena.alloc(drawing.Need, member.needs.len);
+            for (needs, member.needs) |*need, name| need.* = .{ .name = name };
+            const is_marked = if (marks) |given| given[index] else false;
+            node.* = .{ .name = member.folder, .needs = needs, .is_marked = is_marked };
+        }
+        std.mem.sort(drawing.Node, nodes, {}, Graph.isBefore);
+        const graph = try self.choose(.{ .name = "workspace", .nodes = nodes }, .member) orelse
             return 1;
-        for (nodes, marks) |*node, mark| node.is_affected = mark;
+        if (try self.check(graph, false)) |code| return code;
+        if (self.format != .json) return self.draw(graph);
+
+        const Member = struct { path: Text, dependencies: Texts, affected: bool };
+        const found = try self.arena.alloc(Member, graph.nodes.len);
+        for (found, graph.nodes) |*member, node| {
+            const names = try self.arena.alloc(Text, node.needs.len);
+            for (names, node.needs) |*name, need| name.* = need.name;
+            member.* = .{ .path = node.name, .dependencies = names, .affected = node.is_marked };
+        }
+        try self.w.print("{f}\n", .{std.json.fmt(.{ .nodes = found }, .{})});
+        return 0;
     }
 
-    // Render workspace graph in requested format
-    switch (format) {
-        .ascii => try renderAscii(w, nodes, use_color),
-        .dot => try renderDot(w, nodes, use_color),
-        .json => try renderJson(w, nodes, use_color),
-        .html => try renderHtml(w, nodes, use_color),
-        .mermaid => {
-            try color.printError(ew, use_color, "graph: mermaid format is only for task graphs (use --type=tasks)\n", .{});
-            return 1;
-        },
+    fn draw(self: Command, graph: Graph) !u8 {
+        try graph.write(self.arena, self.format, self.w, self.settings.use_color);
+        return 0;
     }
 
-    return 0;
-}
+    /// Returns the exit code if there is nothing to draw: if only a circle was asked for, or if
+    /// there is one and what is asked for has levels.
+    fn check(self: Command, graph: Graph, has_levels: bool) !?u8 {
+        const is_text = self.format == .text or self.format == .ascii;
+        if (has_levels or is_text or self.only_circles) {
+            if (try graph.findCircle(self.arena)) |circle| {
+                try common.printCircle(circle, "graph", self.ew, self.settings.use_color);
+                return 1;
+            }
+        }
+        if (!self.only_circles) return null;
+        try self.w.writeAll("No cycles detected.\n");
+        return 0;
+    }
+
+    const Noun = enum { task, member };
+
+    /// The nodes that are asked for. If one of the names is wrong, says so and returns null.
+    fn choose(self: Command, all: Graph, noun: Noun) !?Graph {
+        const is_in = try self.arena.alloc(bool, all.nodes.len);
+        @memset(is_in, true);
+        if (self.group) |group| {
+            const separator: u8 = if (noun == .task) '.' else std.fs.path.sep;
+            for (is_in, all.nodes) |*is, node| {
+                const rest = std.mem.cutPrefix(u8, node.name, group);
+                is.* = if (rest) |text| text.len == 0 or text[0] == separator else false;
+            }
+            const has_some = std.mem.findScalar(bool, is_in, true) != null;
+            if (!has_some) return self.missing("group", group, noun);
+        }
+        for ([_]?Text{ self.from, self.to }, [_]bool{ true, false }) |given, is_from| {
+            const name = given orelse continue;
+            const start = all.find(name) orelse return self.missing(@tagName(noun), name, noun);
+            const reached = try self.reach(all, start, is_from);
+            for (is_in, reached) |*is, other| is.* = is.* and other;
+        }
+        var nodes: std.ArrayList(drawing.Node) = .empty;
+        for (all.nodes, is_in) |node, is| if (is) try nodes.append(self.arena, node);
+        return .{ .name = all.name, .nodes = nodes.items, .is_in_time = all.is_in_time };
+    }
+
+    fn missing(self: Command, what: Text, name: Text, noun: Noun) !?Graph {
+        const command = if (noun == .task) "list" else "workspace list";
+        const text = "graph: {s} '{s}' not found\n\n  Hint: Run 'zr {s}' to see the {t}s\n";
+        const words = .{ what, name, command, noun };
+        try color.printError(self.ew, self.settings.use_color, text, words);
+        return null;
+    }
+
+    /// Marks the node at `start` and those that need it, or that it needs, up to `depth` steps
+    /// away.
+    fn reach(self: Command, graph: Graph, start: usize, is_from: bool) ![]const bool {
+        const edges = try graph.edges(self.arena);
+        const is_reached = try self.arena.alloc(bool, graph.nodes.len);
+        @memset(is_reached, false);
+        is_reached[start] = true;
+        var newest: std.ArrayList(usize) = .empty;
+        try newest.append(self.arena, start);
+        // No way is longer than one through all nodes.
+        for (0..@min(self.depth orelse graph.nodes.len, graph.nodes.len)) |_| {
+            var next: std.ArrayList(usize) = .empty;
+            for (edges) |edge| {
+                const near = if (is_from) edge.needed else edge.index;
+                const far = if (is_from) edge.index else edge.needed;
+                if (is_reached[far]) continue;
+                if (std.mem.findScalar(usize, newest.items, near) == null) continue;
+                is_reached[far] = true;
+                try next.append(self.arena, far);
+            }
+            if (next.items.len == 0) break;
+            newest = next;
+        }
+        return is_reached;
+    }
+};
+
+const TaskJson = struct {
+    name: Text,
+    cmd: Text,
+    description: ?Text,
+    cwd: ?Text,
+    deps: Texts,
+    deps_serial: Texts,
+    deps_if: []const types.ConditionalDep,
+    deps_optional: Texts,
+    tags: Texts,
+    env: Variables,
+    timeout_ms: ?u64,
+
+    fn init(task: *const types.Task) TaskJson {
+        return .{
+            .name = task.name,
+            .cmd = task.cmd,
+            .description = if (task.description) |text| text.getShort() else null,
+            .cwd = task.cwd,
+            .deps = task.deps,
+            .deps_serial = task.deps_serial,
+            .deps_if = task.deps_if,
+            .deps_optional = task.deps_optional,
+            .tags = task.tags,
+            .env = .{ .task = task },
+            .timeout_ms = task.timeout_ms,
+        };
+    }
+};
+
+const Variables = struct {
+    task: *const types.Task,
+
+    pub fn jsonStringify(self: Variables, json: *std.json.Stringify) !void {
+        try json.beginObject();
+        for (self.task.env) |pair| {
+            try json.objectField(pair[0]);
+            try json.write(if (self.task.hides(pair[0])) "***" else pair[1]);
+        }
+        try json.endObject();
+    }
+};

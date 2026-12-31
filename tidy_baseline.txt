@@ -18,13 +18,6 @@ src/cli/explain.zig:cmdExplain:103
 src/cli/explain.zig:doc-header:1
 src/cli/explain.zig:line-length:10
 src/cli/explain.zig:printTaskText:186
-src/cli/graph.zig:doc-header:1
-src/cli/graph.zig:graphCommand:154
-src/cli/graph.zig:line-length:8
-src/cli/graph.zig:renderHtml:104
-src/cli/graph.zig:renderTasksAscii:87
-src/cli/graph.zig:renderTasksDot:85
-src/cli/graph.zig:renderTasksJson:92
 src/cli/help.zig:cmdHelp:101
 src/cli/help.zig:line-length:2
 src/cli/shell_hook.zig:doc-header:1
@@ -51,14 +44,10 @@ src/exec/retry_strategy.zig:line-length:4
 src/exec/scheduler.zig:ban-list:1
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:line-length:17
-src/graph/ascii.zig:doc-header:1
-src/graph/ascii.zig:line-length:1
-src/graph/ascii.zig:renderGraph:74
-src/graph/ascii.zig:renderNode:99
 src/graph/dag.zig:line-length:3
 src/graph/topo_sort.zig:getExecutionLevels:87
 src/main.zig:doc-header:1
-src/main.zig:line-length:42
+src/main.zig:line-length:41
 src/main.zig:runAfter:381
 src/output/color.zig:doc-header:1
 src/output/color.zig:line-length:6
@@ -75,7 +64,6 @@ tests/21000_settings_test.zig:line-length:3
 tests/22000_settings_jobs_test.zig:line-length:1
 tests/23000_groups_test.zig:line-length:2
 tests/24000_group_defaults_test.zig:line-length:1
-tests/25000_graph_viz_test.zig:line-length:8
 tests/26000_completion_install_test.zig:ban-list:4
 tests/26000_completion_install_test.zig:line-length:8
 tests/28000_includes_test.zig:line-length:2
@@ -98,8 +86,7 @@ tests/export_test.zig:line-length:14
 tests/fail_fast_test.zig:line-length:9
 tests/fuzz_toml.zig:ban-list:1
 tests/fuzz_toml.zig:generateFuzzInput:72
-tests/graph_formats_test.zig:line-length:10
-tests/graph_test.zig:line-length:17
+tests/graph_test.zig:line-length:1
 tests/helpers.zig:line-length:4
 tests/hooks_test.zig:line-length:1
 tests/input_prompt_test.zig:line-length:28
@@ -113,7 +100,7 @@ tests/mixin_test.zig:line-length:2
 tests/output_capture_test.zig:line-length:12
 tests/output_filtering_test.zig:line-length:17
 tests/profile_test.zig:line-length:5
-tests/repo_test.zig:line-length:5
+tests/repo_test.zig:line-length:3
 tests/required_env_test.zig:line-length:1
 tests/retry_strategy_test.zig:line-length:1
 tests/run_only_test.zig:line-length:4

@@ -7,6 +7,7 @@ const color = @import("../output/color.zig");
 const repos_parser = @import("../config/repos.zig");
 const types = @import("../config/types.zig");
 const affected = @import("../util/affected.zig");
+const drawing = @import("../graph/drawing.zig");
 const order = @import("../multirepo/order.zig");
 const sync = @import("../multirepo/sync.zig");
 const status = @import("../multirepo/status.zig");
@@ -75,8 +76,6 @@ pub const STATUS: options.Syntax = .{
     .flags = &.{.{ .name = "config", .short = 'c', .type = .string }},
 };
 
-const GraphFormat = enum { ascii, dot, json };
-
 pub const GRAPH: options.Syntax = .{
     .command = "repo graph",
     .help =
@@ -85,7 +84,7 @@ pub const GRAPH: options.Syntax = .{
     \\Shows how the repositories depend on each other.
     \\
     \\Options:
-    \\  -f, --format <name>    ascii (default), dot or json
+    \\  -f, --format <name>    text (default), ascii, dot, json, mermaid or html
     \\  --tags <tags>          Only those with one of these tags, which have commas between them
     \\  -c, --config <path>    The file with the repositories (default: zr-repos.toml)
     \\  -h, --help             Show this help
@@ -96,7 +95,7 @@ pub const GRAPH: options.Syntax = .{
         .{ .name = "tags", .type = .string },
         .{ .name = "config", .short = 'c', .type = .string },
     },
-    .choices = &.{.{ .flag = "format", .names = std.meta.fieldNames(GraphFormat) }},
+    .choices = &.{.{ .flag = "format", .names = std.meta.fieldNames(drawing.Format) }},
 };
 
 pub const RUN: options.Syntax = .{
@@ -323,22 +322,32 @@ fn cmdRepoGraph(
     var given: options.Args(GRAPH) = .init(gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, globals.settings.use_color)) |code| return code;
-    const default: GraphFormat = if (globals.settings.as_json) .json else .ascii;
-    const format = given.choice(GraphFormat, "format") orelse default;
+    const default: drawing.Format = if (globals.settings.as_json) .json else .text;
+    const format = given.choice(drawing.Format, "format") orelse default;
     const path = given.text("config") orelse globals.config;
     var config = try load(io, gpa, path, ew, globals.settings.use_color) orelse return 1;
     defer config.deinit(gpa);
 
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
     const filter: Filter = .{ .tags = given.text("tags") orelse "" };
     const use_color = globals.settings.use_color;
-    const repos = try choose(arena.allocator(), &config, filter, ew, use_color) orelse return 1;
-    switch (format) {
-        .ascii => try printAsciiGraph(w, &config, repos, use_color),
-        .dot => try printDotGraph(w, &config, repos),
-        .json => try printJsonGraph(arena.allocator(), w, &config, repos),
+    const repos = try choose(arena, &config, filter, ew, use_color) orelse return 1;
+    if (format == .json) {
+        try printJsonGraph(arena, w, &config, repos);
+        return 0;
     }
+    const nodes = try arena.alloc(drawing.Node, repos.len);
+    for (nodes, repos) |*node, repo| {
+        const wanted = order.dependencies(&config, repo.name);
+        const needs = try arena.alloc(drawing.Need, wanted.len);
+        for (needs, wanted) |*need, name| need.* = .{ .name = name };
+        const tags = try std.mem.join(arena, ", ", repo.tags);
+        node.* = .{ .name = repo.name, .about = tags, .needs = needs };
+    }
+    const graph: drawing.Graph = .{ .name = "repos", .nodes = nodes };
+    try graph.write(arena, format, w, use_color);
     return 0;
 }
 
@@ -462,62 +471,6 @@ fn split(arena: Allocator, list: []const u8) error{OutOfMemory}![]const []const 
     var parts = std.mem.tokenizeAny(u8, list, ", ");
     while (parts.next()) |name| try names.append(arena, name);
     return names.items;
-}
-
-fn printAsciiGraph(
-    w: *Io.Writer,
-    config: *const types.RepoWorkspaceConfig,
-    repos: []const *const Repo,
-    use_color: bool,
-) !void {
-    try color.printBold(w, use_color, "\nRepository Dependency Graph:\n\n", .{});
-    for (repos) |repo| {
-        if (use_color) try w.writeAll(color.Code.cyan);
-        try w.print("  {s}", .{repo.name});
-        if (use_color) try w.writeAll(color.Code.reset);
-        if (repo.tags.len > 0) {
-            try color.printDim(w, use_color, " [", .{});
-            for (repo.tags, 0..) |tag, index| {
-                if (index > 0) try w.writeAll(", ");
-                try color.printDim(w, use_color, "{s}", .{tag});
-            }
-            try color.printDim(w, use_color, "]", .{});
-        }
-        try w.writeByte('\n');
-
-        const wanted = order.dependencies(config, repo.name);
-        if (wanted.len == 0) try color.printDim(w, use_color, "    (no dependencies)\n", .{});
-        for (wanted, 1..) |name, number| {
-            const branch = if (number == wanted.len) "    └─ " else "    ├─ ";
-            try color.printDim(w, use_color, "{s}", .{branch});
-            try w.print("{s}\n", .{name});
-        }
-    }
-    try w.writeByte('\n');
-}
-
-fn printDotGraph(
-    w: *Io.Writer,
-    config: *const types.RepoWorkspaceConfig,
-    repos: []const *const Repo,
-) !void {
-    try w.writeAll("digraph repos {\n  rankdir=LR;\n  node [shape=box];\n\n");
-    for (repos) |repo| {
-        try w.print("  \"{s}\"", .{repo.name});
-        if (repo.tags.len > 0) {
-            try w.print(" [label=\"{s}\\n[", .{repo.name});
-            for (repo.tags, 0..) |tag, index| {
-                if (index > 0) try w.writeAll(", ");
-                try w.writeAll(tag);
-            }
-            try w.writeAll("]\"]");
-        }
-        try w.writeAll(";\n");
-        for (order.dependencies(config, repo.name)) |name| {
-            try w.print("  \"{s}\" -> \"{s}\";\n", .{ repo.name, name });
-        }
-    }
-    try w.writeAll("}\n");
 }
 
 fn printJsonGraph(

@@ -255,24 +255,6 @@ pub const DAG = struct {
         return degree;
     }
 
-    /// Get all nodes with no dependencies (entry points)
-    pub fn getEntryNodes(self: *DAG, allocator: std.mem.Allocator) !std.ArrayList([]const u8) {
-        var result = std.ArrayList([]const u8).empty;
-        errdefer result.deinit(allocator);
-
-        var vertex_it = self.graph.vertexIterator();
-        while (vertex_it.next()) |vertex| {
-            // Entry nodes have out-degree 0 (no outgoing edges = no dependencies)
-            const out_deg = self.graph.outDegree(vertex);
-            if (out_deg == 0) {
-                try result.append(allocator, try allocator.dupe(u8, vertex));
-            }
-        }
-
-        assert(result.items.len <= self.graph.vertexCount()); // Entry nodes are a subset of all.
-        return result;
-    }
-
     /// Check if the graph is empty
     pub fn isEmpty(self: *DAG) bool {
         return self.graph.vertexCount() == 0;
@@ -338,27 +320,6 @@ test "DAG: add edges" {
     try std.testing.expect(dag.nodeCount() == 4); // test, build, deploy, lint
 }
 
-test "DAG: get entry nodes" {
-    const allocator = std.testing.allocator;
-
-    var dag = DAG.init(allocator);
-    defer dag.deinit();
-
-    try dag.addEdge("test", "build");
-    try dag.addEdge("deploy", "test");
-    try dag.addNode("lint");
-
-    var entry_nodes = try dag.getEntryNodes(allocator);
-    defer {
-        for (entry_nodes.items) |node| {
-            allocator.free(node);
-        }
-        entry_nodes.deinit(allocator);
-    }
-
-    try std.testing.expect(entry_nodes.items.len == 2); // build and lint
-}
-
 test "DAG: in-degree calculation" {
     const allocator = std.testing.allocator;
 
@@ -388,15 +349,6 @@ test "DAG: deinit cleans up memory" {
     // task1 depends on task2 → task2 has in-degree 1 (task1 depends on it), task1 has in-degree 0
     try std.testing.expectEqual(@as(usize, 1), dag.getInDegree("task2"));
     try std.testing.expectEqual(@as(usize, 0), dag.getInDegree("task1"));
-    // task2 is an entry node (has no dependencies itself; task1 depends on task2)
-    var entries = try dag.getEntryNodes(allocator);
-    defer {
-        for (entries.items) |item| allocator.free(item);
-        entries.deinit(allocator);
-    }
-    try std.testing.expectEqual(@as(usize, 1), entries.items.len);
-    try std.testing.expectEqualStrings("task2", entries.items[0]);
-
     dag.checkInvariants();
     dag.deinit();
 }

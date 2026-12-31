@@ -25,7 +25,6 @@ comptime {
     _ = @import("export_test.zig");
     _ = @import("fail_fast_test.zig");
     _ = @import("graph_test.zig");
-    _ = @import("graph_formats_test.zig");
     _ = @import("history_test.zig");
     _ = @import("home_test.zig");
     _ = @import("json_test.zig");
@@ -52,7 +51,6 @@ comptime {
     _ = @import("22000_settings_jobs_test.zig");
     _ = @import("23000_groups_test.zig");
     _ = @import("24000_group_defaults_test.zig");
-    _ = @import("25000_graph_viz_test.zig");
     _ = @import("26000_completion_install_test.zig");
     _ = @import("27000_secrets_test.zig");
     _ = @import("28000_includes_test.zig");

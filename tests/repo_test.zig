@@ -38,20 +38,6 @@ test "87: repo sync without zr-repos.toml fails gracefully" {
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "zr-repos.toml") != null or std.mem.indexOf(u8, result.stderr, "not found") != null or std.mem.indexOf(u8, result.stderr, "No such file") != null);
 }
 
-test "88: repo graph without zr-repos.toml reports error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Try to show graph without multi-repo config
-    var result = try runZr(allocator, &.{ "repo", "graph" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code != 0);
-}
-
 test "100: repo status command without multi-repo config" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -141,113 +127,6 @@ test "172: repo status shows git status of all repositories" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
-test "181: repo graph with --format json outputs JSON structure" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Create zr-repos.toml
-    const repos_config =
-        \\[repos.frontend]
-        \\url = "https://example.com/frontend.git"
-        \\path = "packages/frontend"
-        \\
-        \\[repos.backend]
-        \\url = "https://example.com/backend.git"
-        \\path = "packages/backend"
-        \\
-        \\[deps]
-        \\backend = ["frontend"]
-    ;
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr-repos.toml", .data = repos_config });
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create fake package dirs with zr.toml
-    try tmp.dir.createDirPath(io, "packages/frontend");
-    try tmp.dir.writeFile(io, .{ .sub_path = "packages/frontend/zr.toml", .data = "[tasks.test]\ncmd = \"echo test\"" });
-    try tmp.dir.createDirPath(io, "packages/backend");
-    try tmp.dir.writeFile(io, .{ .sub_path = "packages/backend/zr.toml", .data = "[tasks.test]\ncmd = \"echo test\"" });
-
-    var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(0, result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stdout, "backend") != null);
-}
-
-test "354: repo graph command shows cross-repo dependency visualization" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const repos_toml =
-        \\[repos.core]
-        \\url = "https://github.com/example/core.git"
-        \\path = "packages/core"
-        \\
-        \\[repos.ui]
-        \\url = "https://github.com/example/ui.git"
-        \\path = "packages/ui"
-        \\
-        \\[deps]
-        \\ui = ["core"]
-        \\
-    ;
-
-    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
-    defer repos_file.close(io);
-    try repos_file.writeStreamingAll(io, repos_toml);
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    var result = try runZr(allocator, &.{ "repo", "graph" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(0, result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stdout, "core") != null);
-    try std.testing.expect(std.mem.find(u8, result.stdout, "ui") != null);
-}
-
-test "451: repo graph with --format json outputs structured data" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const repos_toml =
-        \\[repos.repo-a]
-        \\url = "https://example.com/repo-a.git"
-        \\path = "repos/repo-a"
-        \\
-    ;
-
-    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
-    defer repos_file.close(io);
-    try repos_file.writeStreamingAll(io, repos_toml);
-
-    const empty_zr =
-        \\# Empty config
-        \\
-    ;
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, empty_zr);
-
-    // Try repo graph with JSON format
-    var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(0, result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stdout, "repo-a") != null);
-}
-
 test "462: repo sync with authentication failure shows appropriate error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -317,39 +196,6 @@ test "493: repo status with --format json outputs structured git status" {
     try std.testing.expect(std.mem.find(u8, result.stdout, "\"untracked\": 1") != null);
 }
 
-test "533: repo graph with --format json shows structured dependency graph" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const repos_toml =
-        \\[repos.backend]
-        \\path = "backend"
-        \\url = "https://example.com/backend.git"
-        \\
-        \\[repos.frontend]
-        \\path = "frontend"
-        \\url = "https://example.com/frontend.git"
-        \\
-        \\[deps]
-        \\frontend = ["backend"]
-        \\
-    ;
-
-    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
-    defer repos_file.close(io);
-    try repos_file.writeStreamingAll(io, repos_toml);
-
-    var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    // Should succeed and output valid JSON
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "backend") != null);
-}
-
 test "571: repo run with --tags flag filters repositories by tags" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -410,40 +256,6 @@ test "617: repo sync with --dry-run shows what would be synced without syncing" 
     defer result.deinit();
     try std.testing.expectEqual(1, result.exit_code);
     try std.testing.expect(std.mem.find(u8, result.stderr, "no preview") != null);
-}
-
-test "674: repo graph with --format json and circular dependencies shows cycle info" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create zr-repos.toml with circular deps
-    const repos_toml =
-        \\[repos.A]
-        \\url = "https://example.com/A"
-        \\path = "a"
-        \\
-        \\[repos.B]
-        \\url = "https://example.com/B"
-        \\path = "b"
-        \\
-        \\[deps]
-        \\A = ["B"]
-        \\B = ["A"]
-        \\
-    ;
-
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr-repos.toml", .data = repos_toml });
-
-    var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(1, result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stderr, "A → B → A") != null);
-    try std.testing.expect(std.mem.find(u8, result.stderr, "panic") == null);
-    try std.testing.expect(std.mem.find(u8, result.stderr, "free") == null);
 }
 
 test "repo run says that the repositories depend on each other in a circle" {

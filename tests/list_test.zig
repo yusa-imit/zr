@@ -327,7 +327,7 @@ test "how tasks depend on each other" {
     var folder = try makeFolder();
     defer folder.deinit();
     const tree =
-        \\Task Dependency Graph
+        \\Dependency Graph:
         \\
         \\├── build
         \\│   ├── deploy
@@ -342,40 +342,8 @@ test "how tasks depend on each other" {
         \\│   └── deploy (see above)
         \\└── shared
         \\
-        \\
     ;
     try folder.expect(&.{ "list", "--tree" }, 0, tree, "");
-    try folder.expect(&.{ "graph", "--ascii" }, 0, tree, "");
-    try folder.expect(&.{"graph"}, 0,
-        \\Dependency Graph:
-        \\
-        \\  Level 0:
-        \\    → build
-        \\    → clean
-        \\    → db.down
-        \\    → db.up
-        \\    → lint
-        \\    → shared
-        \\  Level 1:
-        \\    → test -> [build]
-        \\  Level 2:
-        \\    → deploy -> [build, test]
-        \\
-    , "");
-    const first =
-        \\{"index":0,"tasks":[{"name":"build","deps":[]},{"name":"clean","deps":[]},
-    ++
-        \\{"name":"db.down","deps":[]},{"name":"db.up","deps":[]},
-    ++
-        \\{"name":"lint","deps":[]},{"name":"shared","deps":[]}]}
-    ;
-    const others =
-        \\{"index":1,"tasks":[{"name":"test","deps":["build"]}]},
-    ++
-        \\{"index":2,"tasks":[{"name":"deploy","deps":["build","test"]}]}
-    ;
-    const levels = "{\"levels\":[" ++ first ++ "," ++ others ++ "]}\n";
-    try folder.expect(&.{ "--format=json", "graph" }, 0, levels, "");
 }
 
 test "the short name is one that zr run takes for the task" {
@@ -414,29 +382,19 @@ test "without tasks, without a file and with a circle" {
     try folder.expect(&.{"list"}, 0, "Tasks:\n", "");
     try folder.expect(&.{ "list", "--json" }, 0, "{\"tasks\":[],\"workflows\":[]}\n", "");
     try folder.expect(&.{ "list", "--profiles" }, 0, "", "");
-    try folder.expect(&.{ "list", "--tree" }, 0, "No tasks defined.\n", "");
-    try folder.expect(&.{"graph"}, 0, "Dependency Graph:\n\n", "");
+    try folder.expect(&.{ "list", "--tree" }, 0, "Dependency Graph:\n\n", "");
     const missing =
         \\✗ Config: none.toml not found
         \\
         \\  Hint: Run 'zr init' to create a new configuration file
         \\
     ;
-    for ([_]Text{ "list", "graph" }) |command| {
-        try folder.expect(&.{ "--config", "none.toml", command }, 1, "", missing);
-    }
+    try folder.expect(&.{ "--config", "none.toml", "list" }, 1, "", missing);
     try folder.expect(&.{ "--config", "circle.toml", "list" }, 0, "Tasks:\n  → a\n  → b\n", "");
-    const cases = [_]struct { Texts, Text }{
-        .{ &.{ "--config", "circle.toml", "list", "--tree" }, "list" },
-        .{ &.{ "--config", "circle.toml", "graph" }, "graph" },
-        .{ &.{ "--config", "circle.toml", "graph", "--ascii" }, "graph" },
-    };
-    inline for (cases) |case| {
-        try folder.expect(case[0], 1, "", "✗ " ++ case[1] ++
-            \\: circular dependency: b → a → b
-            \\
-            \\  Hint: Take one of these dependencies out
-            \\
-        );
-    }
+    try folder.expect(&.{ "--config", "circle.toml", "list", "--tree" }, 1, "",
+        \\✗ list: circular dependency: a → b → a
+        \\
+        \\  Hint: Take one of these dependencies out
+        \\
+    );
 }

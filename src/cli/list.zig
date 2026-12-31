@@ -6,7 +6,7 @@ const common = @import("common.zig");
 const cache = @import("../exec/cache.zig");
 const env_cmd = @import("env.zig");
 const members = @import("members.zig");
-const graph_ascii = @import("../graph/ascii.zig");
+const graph_cmd = @import("graph.zig");
 const Times = @import("../history/stats.zig").Times;
 const history_store = @import("../history/store.zig");
 const levenshtein = @import("../util/levenshtein.zig");
@@ -182,12 +182,12 @@ const List = struct {
 
     fn writeTree(self: *const List, ew: *Io.Writer) !u8 {
         const folder = common.folderOf(self.config_path);
-        var dag = try common.buildDag(self.io, self.gpa, self.config, folder);
-        defer dag.deinit();
-        if (try common.findCircle(self.gpa, self.config, &dag, "list", ew, self.use_color)) {
+        const graph = try graph_cmd.ofTasks(self.io, self.arena, self.config, folder);
+        if (try graph.findCircle(self.arena)) |circle| {
+            try common.printCircle(circle, "list", ew, self.use_color);
             return 1;
         }
-        try graph_ascii.renderGraph(self.gpa, self.w, &dag, .{ .use_color = self.use_color });
+        try graph.write(self.arena, .ascii, self.w, self.use_color);
         return 0;
     }
 

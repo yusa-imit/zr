@@ -824,6 +824,14 @@ pub const Task = struct {
     pub fn deinit(self: *Task, allocator: std.mem.Allocator) void {
         owned.free(allocator, self.*);
     }
+
+    /// Whether nobody may see the value of the variable called `name`.
+    pub fn hides(self: *const Task, name: []const u8) bool {
+        for ([_][]const []const u8{ self.secrets orelse &.{}, self.redact }) |names| {
+            for (names) |secret| if (std.mem.eql(u8, secret, name)) return true;
+        }
+        return false;
+    }
 };
 
 pub const Stage = struct {
