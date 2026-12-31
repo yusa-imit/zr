@@ -211,3 +211,69 @@ test "task env: a condition and the cache see what the task gets" {
     try project.expect(&.{ "run", "kept" }, &.{"eu shell\n"});
     try project.expect(&.{ "list", "kept", "--show-cache" }, &.{"cached"});
 }
+
+const ENV_FILE =
+    \\# T_NO = comment
+    \\T_HASH=ab#c # comment
+    \\T_DOUBLE="a # \"b\"\tc" # comment
+    \\T_SINGLE='a # \t "b"'
+    \\export T_EXPORT=yes
+    \\T_JSON={"a": "b"}
+    \\T_OPEN="a
+    \\T_BOTH="a" "b"
+    \\T_EMPTY=
+    \\no variable
+    \\  T_TWICE = 1
+    \\T_TWICE=2
+    \\
+;
+
+test "task env: .env, env_file and --env-file are read alike" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings =
+        \\[tasks.dotenv]
+        \\cmd = "env | grep '^T_' | sort"
+        \\
+        \\[tasks.file]
+        \\cmd = "env | grep '^T_' | sort"
+        \\env_file = "own.env"
+        \\
+    ;
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = settings });
+    try tmp.dir.writeFile(io, .{ .sub_path = "own.env", .data = ENV_FILE });
+    const path = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(path);
+    const expected =
+        \\T_BOTH="a" "b"
+        \\T_DOUBLE=a # "b"
+    ++ "\tc\n" ++
+        \\T_EMPTY=
+        \\T_EXPORT=yes
+        \\T_HASH=ab#c
+        \\T_JSON={"a": "b"}
+        \\T_OPEN="a
+        \\T_SINGLE=a # \t "b"
+        \\T_TWICE=2
+        \\
+    ;
+    const cases = [_][]const []const u8{
+        &.{ "run", "file" },
+        &.{ "run", "dotenv", "--env-file", "own.env" },
+        &.{ "run", "dotenv" },
+    };
+    for (cases, 0..) |args, index| {
+        if (index == 2) try tmp.dir.writeFile(io, .{ .sub_path = ".env", .data = ENV_FILE });
+        var result = try helpers.runZr(gpa, args, path);
+        defer result.deinit();
+        errdefer std.debug.print("{s}: {s}\n", .{ args[1], result.stderr });
+        const output = result.stdout[0..std.mem.find(u8, result.stdout, "✓").?];
+        try std.testing.expectEqualStrings(expected, output);
+    }
+    // A folder can have that name too.
+    try tmp.dir.deleteFile(io, ".env");
+    try tmp.dir.createDirPath(io, ".env");
+    var result = try helpers.runZr(gpa, &.{ "run", "file" }, path);
+    defer result.deinit();
+    try std.testing.expectEqual(0, result.exit_code);
+}

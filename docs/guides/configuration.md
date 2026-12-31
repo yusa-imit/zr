@@ -86,7 +86,7 @@ secrets = ["API_KEY"]
 | Setting | What it is |
 |---|---|
 | `env` | Variables for the command |
-| `env_file` | A file with `NAME=value` lines, or several. The later one wins |
+| `env_file` | A [file with variables](#files-with-variables), or several. The later one wins |
 | `required_env` | The task fails before it starts if one of these is not set |
 | `secrets` | As `required_env`, and their values are `***` in all that zr shows or keeps of the output |
 | `redact` | The values of these are `***` too, but they need not be set |
@@ -113,6 +113,22 @@ of zr.
 In an `env_file`, `$NAME` does the same, `$$` is a `$`, and the text stays if there is no such variable.
 In `cmd` zr changes nothing: the shell puts the values in, also those of variables that the command sets
 itself.
+
+#### Files with variables
+
+`.env`, the files of `env_file` and the one of `zr run --env-file` have the same form:
+
+```sh
+# A comment
+PORT=3000
+export NAME=two words   # a space before the # makes it a comment
+PASSWORD=ab#c
+MESSAGE="two\nlines"
+PATTERN='\d+ # no comment'
+```
+
+In double quotes, `\n`, `\r`, `\t`, `\"` and `\\` have their usual meaning. In single quotes and without
+quotes they are only text. `${NAME}` is replaced with any quotes.
 
 ### When it runs
 

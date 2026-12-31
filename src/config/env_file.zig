@@ -16,52 +16,82 @@ pub fn read(io: std.Io, arena: Allocator, path: []const u8) ![]const Pair {
     return parse(arena, try fs_util.readToEndAlloc(io, file, arena, file_size_max));
 }
 
-/// The variables in `text`. The result points into it.
+/// The variables in `text`.
 fn parse(arena: Allocator, text: []const u8) error{OutOfMemory}![]const Pair {
-    const space = &std.ascii.whitespace;
     var pairs: std.ArrayList(Pair) = .empty;
     var lines = std.mem.splitScalar(u8, text, '\n');
     while (lines.next()) |given| {
-        const line = std.mem.trim(u8, given, space);
+        const line = trim(given);
         if (std.mem.startsWith(u8, line, "#")) continue;
         const sign = std.mem.findScalar(u8, line, '=') orelse continue;
-        const name = std.mem.trim(u8, line[0..sign], space);
+        // So that a shell can read the file too.
+        const left = std.mem.cutPrefix(u8, line[0..sign], "export ") orelse line[0..sign];
+        const name = trim(left);
         if (name.len == 0) continue;
-        const value = std.mem.trim(u8, line[sign + 1 ..], space);
-        try pairs.append(arena, .{ name, withoutQuotes(value) });
+        try pairs.append(arena, .{ name, try valueOf(arena, trim(line[sign + 1 ..])) });
     }
     return pairs.items;
 }
 
-fn withoutQuotes(value: []const u8) []const u8 {
-    if (value.len < 2) return value;
-    const quote = value[0];
-    const has_quotes = (quote == '"' or quote == '\'') and value[value.len - 1] == quote;
-    return if (has_quotes) value[1 .. value.len - 1] else value;
+fn trim(text: []const u8) []const u8 {
+    return std.mem.trim(u8, text, &std.ascii.whitespace);
+}
+
+/// What `text` stands for, which is all after the `=`. If a quote has no end, or there is more
+/// after it, it is a part of the value.
+fn valueOf(arena: Allocator, text: []const u8) error{OutOfMemory}![]const u8 {
+    if (text.len == 0) return text;
+    const quote = text[0];
+    if (quote != '"' and quote != '\'') return withoutComment(text);
+    var value: std.ArrayList(u8) = .empty;
+    var index: usize = 1;
+    while (index < text.len) : (index += 1) {
+        const byte = text[index];
+        if (byte == quote) {
+            const rest = trim(text[index + 1 ..]);
+            return if (rest.len == 0 or rest[0] == '#') value.items else text;
+        }
+        if (byte == '\\' and quote == '"' and index + 1 < text.len) {
+            index += 1;
+            switch (text[index]) {
+                'n' => try value.append(arena, '\n'),
+                'r' => try value.append(arena, '\r'),
+                't' => try value.append(arena, '\t'),
+                '\\', '"' => |escaped| try value.append(arena, escaped),
+                else => |other| try value.appendSlice(arena, &.{ '\\', other }),
+            }
+        } else try value.append(arena, byte);
+    }
+    return text;
+}
+
+/// A `#` after a space starts a comment. Without one it is a part of the value.
+fn withoutComment(text: []const u8) []const u8 {
+    for (text[1..], text[0 .. text.len - 1], 1..) |byte, before, index| {
+        if (byte == '#' and std.ascii.isWhitespace(before)) return trim(text[0..index]);
+    }
+    return text;
 }
 
 test "parse" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    const text =
-        \\# A = comment
-        \\A=1
-        \\  B = with = sign  
-        \\C="two words"
-        \\D='one'
-        \\E=
-        \\F="
-        \\
-        \\no sign
-        \\=no name
-        \\A=2
-    ;
-    const expected = [_]Pair{
-        .{ "A", "1" },         .{ "B", "with = sign" },
-        .{ "C", "two words" }, .{ "D", "one" },
-        .{ "E", "" },          .{ "F", "\"" },
-        .{ "A", "2" },
-    };
-    const pairs = try parse(arena.allocator(), text);
-    try std.testing.expectEqualDeep(@as([]const Pair, &expected), pairs);
+    for ([_]struct { []const u8, []const Pair }{
+        .{ "", &.{} },
+        .{ "# A=1\n \n#\nno sign\n=no name\nexport =x", &.{} },
+        .{ "A=1\r\nB=\nA=2", &.{ .{ "A", "1" }, .{ "B", "" }, .{ "A", "2" } } },
+        .{ " A = with = sign ", &.{.{ "A", "with = sign" }} },
+        .{ "export A=1\nexported=2", &.{ .{ "A", "1" }, .{ "exported", "2" } } },
+        .{ "A=\nB=\"\"\nC=''", &.{ .{ "A", "" }, .{ "B", "" }, .{ "C", "" } } },
+        .{ "A=a#b\nB=a #b", &.{ .{ "A", "a#b" }, .{ "B", "a" } } },
+        .{ "A=#a\nB= # a", &.{ .{ "A", "#a" }, .{ "B", "# a" } } },
+        .{ "A=\" a # b \"#c\nB=' a ' # c", &.{ .{ "A", " a # b " }, .{ "B", " a " } } },
+        .{ "A=\"\\n\\r\\t\\\\\\\"\\$\\'\"", &.{.{ "A", "\n\r\t\\\"\\$\\'" }} },
+        .{ "A='\\n\\' b'\nB='\\n\"'", &.{ .{ "A", "'\\n\\' b'" }, .{ "B", "\\n\"" } } },
+        .{ "A=\"a\nB=\"a\\", &.{ .{ "A", "\"a" }, .{ "B", "\"a\\" } } },
+        .{ "A=\"\nB=\"a\\\"", &.{ .{ "A", "\"" }, .{ "B", "\"a\\\"" } } },
+    }) |case| {
+        const pairs = try parse(arena.allocator(), case[0]);
+        try std.testing.expectEqualDeep(case[1], pairs);
+    }
 }

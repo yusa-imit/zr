@@ -2,6 +2,7 @@
 //! configuration that the commands work with.
 
 const std = @import("std");
+const env_file = @import("env_file.zig");
 const owned = @import("owned.zig");
 const fs_util = @import("../util/fs_util.zig");
 const task_env = @import("task_env.zig");
@@ -71,9 +72,9 @@ pub fn load(
     var tasks = config.tasks.valueIterator();
     while (tasks.next()) |task| task.env_explicit_count = task.env.len;
     if (config.load_dotenv) {
-        try loadDotenvIntoConfig(io, gpa, &config, std.fs.path.dirname(path) orelse ".");
+        try addDotenv(io, gpa, &config, std.fs.path.dirname(path) orelse ".");
         // What a member does not say, its workspace can.
-        if (above.sources.items.len > 0) try loadDotenvIntoConfig(io, gpa, &config, above.folder);
+        if (above.sources.items.len > 0) try addDotenv(io, gpa, &config, above.folder);
     }
     try applyVariableSubstitution(gpa, &config, path);
     try validateTaskAliases(gpa, &config);
@@ -240,38 +241,34 @@ pub fn inheritWorkspaceSharedTasks(
 }
 
 /// Adds the variables in the `.env` of `folder`, if there is one, to those that a task has already.
-fn loadDotenvIntoConfig(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    config: *Config,
-    folder: []const u8,
-) !void {
-    const dotenv_mod = @import("dotenv.zig");
-
-    const path = try std.fs.path.join(allocator, &.{ folder, ".env" });
-    defer allocator.free(path);
-    const dotenv_file = std.Io.Dir.cwd().openFile(io, path, .{}) catch |err| switch (err) {
-        error.FileNotFound => return,
-        else => return err,
+fn addDotenv(io: std.Io, gpa: std.mem.Allocator, config: *Config, folder: []const u8) !void {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const path = try std.fs.path.join(arena, &.{ folder, ".env" });
+    const pairs = env_file.read(io, arena, path) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        // Python makes a folder with this name.
+        error.FileNotFound, error.IsDir => return,
+        else => return std.log.warn("{s}: {t}", .{ path, err }),
     };
-    defer dotenv_file.close(io);
-
-    const dotenv_content = fs_util.readToEndAlloc(io, dotenv_file, allocator, 1024 * 1024) catch {
-        // If read fails, just skip .env loading
-        return;
-    };
-    defer allocator.free(dotenv_content);
-
-    var env_map = dotenv_mod.parseDotenv(allocator, dotenv_content) catch {
-        // If parse fails, skip .env loading (malformed .env)
-        return;
-    };
-    defer dotenv_mod.deinitDotenv(&env_map, allocator);
-
-    // Merge .env variables into all task environments
-    var task_it = config.tasks.valueIterator();
-    while (task_it.next()) |task_ptr| {
-        try mergeEnvIntoTask(allocator, task_ptr, &env_map);
+    var tasks = config.tasks.valueIterator();
+    while (tasks.next()) |task| {
+        var names: std.StringHashMapUnmanaged(void) = .empty;
+        for (task.env) |own| try names.put(arena, own[0], {});
+        var env: std.ArrayList([2][]const u8) = .empty;
+        try env.appendSlice(arena, task.env);
+        // The last line with a name counts.
+        var index = pairs.len;
+        while (index > 0) {
+            index -= 1;
+            const is_there = (try names.getOrPut(arena, pairs[index][0])).found_existing;
+            if (!is_there) try env.append(arena, pairs[index]);
+        }
+        std.mem.reverse([2][]const u8, env.items[task.env.len..]);
+        const all = try owned.copy(gpa, @as([]const [2][]const u8, env.items));
+        owned.free(gpa, task.env);
+        task.env = all;
     }
 }
 
@@ -301,53 +298,6 @@ fn applyVariableSubstitution(gpa: std.mem.Allocator, config: *Config, path: []co
         owned.free(gpa, task.env);
         task.env = env;
     }
-}
-
-/// Merge environment variables from .env into a task's env.
-/// Task-specific env takes precedence over .env values.
-fn mergeEnvIntoTask(allocator: std.mem.Allocator, task: *Task, env_map: *std.StringHashMap([]const u8)) !void {
-    // Build set of existing keys in task.env
-    var existing_keys = std.StringHashMap(void).init(allocator);
-    defer existing_keys.deinit();
-
-    for (task.env) |kv| {
-        try existing_keys.put(kv[0], {});
-    }
-
-    // Count new keys from .env that aren't in task.env
-    var new_count: usize = 0;
-    var env_it = env_map.iterator();
-    while (env_it.next()) |entry| {
-        if (!existing_keys.contains(entry.key_ptr.*)) {
-            new_count += 1;
-        }
-    }
-
-    if (new_count == 0) return; // No new keys to add
-
-    // Allocate new env array with space for existing + new
-    const new_env = try allocator.alloc([2][]const u8, task.env.len + new_count);
-
-    // Copy existing env
-    @memcpy(new_env[0..task.env.len], task.env);
-
-    // Free old env array (but not the strings, they're still referenced)
-    if (task.env.len > 0) allocator.free(task.env);
-
-    // Add new keys from .env
-    var idx = task.env.len;
-    env_it = env_map.iterator();
-    while (env_it.next()) |entry| {
-        if (!existing_keys.contains(entry.key_ptr.*)) {
-            new_env[idx] = .{
-                try allocator.dupe(u8, entry.key_ptr.*),
-                try allocator.dupe(u8, entry.value_ptr.*),
-            };
-            idx += 1;
-        }
-    }
-
-    task.env = new_env;
 }
 
 test "parseDurationMs: various units" {
