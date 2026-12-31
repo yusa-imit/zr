@@ -309,43 +309,6 @@ test "307: workflow with stage that has empty tasks array reports error" {
     try std.testing.expect(output.len > 0);
 }
 
-test "317: workflow with --format=json outputs structured workflow data" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const workflow_toml =
-        \\[tasks.test]
-        \\cmd = "echo testing"
-        \\
-        \\[tasks.deploy]
-        \\cmd = "echo deploying"
-        \\deps = ["test"]
-        \\
-        \\[workflows.release]
-        \\stages = [
-        \\  { tasks = ["test"] },
-        \\  { tasks = ["deploy"] }
-        \\]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, workflow_toml);
-
-    var result = try runZr(allocator, &.{ "workflow", "release", "--format=json", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should output JSON or fail gracefully
-    try std.testing.expect(std.mem.indexOf(u8, output, "{") != null or
-                          std.mem.indexOf(u8, output, "release") != null or
-                          result.exit_code == 0);
-}
-
 test "351: workflow command with no arguments shows appropriate error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

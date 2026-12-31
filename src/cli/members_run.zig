@@ -135,7 +135,7 @@ fn runOne(
     try common.showSoFar(w, ew);
     var result = try scheduler.run(io, gpa, &config, &.{options.task}, .{
         .max_jobs = options.max_jobs,
-        .inherit_stdio = true,
+        .keeps_stdout_clean = options.as_json,
         .project_root = member.folder,
     });
     defer result.deinit(gpa);

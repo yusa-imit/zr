@@ -13,6 +13,8 @@ const kept_size_max = 10 * 1024 * 1024;
 pub const Options = struct {
     /// Whether the lines are shown as they come.
     is_shown: bool,
+    /// Whether all of them go to stderr.
+    keeps_stdout_clean: bool = false,
     /// For the lines that are shown.
     filter: FilterOptions = .{},
     use_color: bool = false,
@@ -96,10 +98,8 @@ pub const TaskOutput = struct {
     }
 
     fn show(self: *TaskOutput, line: []const u8, stream: Stream) !void {
-        const file: Io.File = switch (stream) {
-            .out => .stdout(),
-            .err => .stderr(),
-        };
+        const is_out = stream == .out and !self.options.keeps_stdout_clean;
+        const file: Io.File = if (is_out) .stdout() else .stderr();
         const filter = if (self.filter) |*filter| filter else {
             return file.writeStreamingAll(self.io, line);
         };

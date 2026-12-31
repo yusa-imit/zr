@@ -21,8 +21,7 @@ src/cli/common.zig:doc-header:1
 src/cli/common.zig:line-length:6
 src/cli/explain.zig:cmdExplain:125
 src/cli/explain.zig:doc-header:1
-src/cli/explain.zig:line-length:11
-src/cli/explain.zig:printTaskJson:86
+src/cli/explain.zig:line-length:10
 src/cli/explain.zig:printTaskText:186
 src/cli/graph.zig:ban-list:1
 src/cli/graph.zig:buildDependencyGraph:89
@@ -46,7 +45,7 @@ src/cli/junit.zig:doc-header:1
 src/cli/junit.zig:line-length:6
 src/cli/junit.zig:writeJunitXml:80
 src/cli/list.zig:cmdGraph:110
-src/cli/list.zig:cmdList:932
+src/cli/list.zig:cmdList:920
 src/cli/list.zig:doc-header:1
 src/cli/list.zig:line-length:25
 src/cli/list.zig:printVerboseMetadata:84
@@ -149,7 +148,7 @@ src/lang/zig.zig:doc-header:1
 src/lang/zig.zig:line-length:1
 src/main.zig:doc-header:1
 src/main.zig:line-length:44
-src/main.zig:runAfter:396
+src/main.zig:runAfter:392
 src/migrate/justfile.zig:doc-header:1
 src/migrate/justfile.zig:line-length:6
 src/migrate/justfile.zig:parseToZrToml:95
@@ -209,9 +208,9 @@ tests/confirm_test.zig:line-length:10
 tests/enhanced_discovery_test.zig:line-length:4
 tests/env_export_test.zig:line-length:17
 tests/env_file_test.zig:line-length:4
-tests/env_test.zig:line-length:6
+tests/env_test.zig:line-length:5
 tests/explain_test.zig:line-length:12
-tests/export_test.zig:line-length:15
+tests/export_test.zig:line-length:14
 tests/fail_fast_test.zig:line-length:9
 tests/fuzz_expr.zig:generateExprInput:91
 tests/fuzz_toml.zig:ban-list:1
@@ -263,6 +262,6 @@ tests/validate_test.zig:line-length:13
 tests/vars_test.zig:line-length:2
 tests/watch_test.zig:line-length:1
 tests/workflow_matrix_test.zig:line-length:8
-tests/workflow_test.zig:line-length:12
+tests/workflow_test.zig:line-length:11
 tests/workspace_inheritance_test.zig:line-length:2
 tests/workspace_test.zig:line-length:43

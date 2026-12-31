@@ -83,6 +83,8 @@ pub const ProcessConfig = struct {
     /// Whether the command has the terminal for itself. Otherwise it has nothing to read, and what
     /// it prints goes to `output_callback` or nowhere.
     inherit_stdio: bool = true,
+    /// Whether what it writes to stdout goes to the stderr of zr.
+    keeps_stdout_clean: bool = false,
     /// Optional timeout in milliseconds. If the child does not exit within this time, it is killed
     /// (SIGKILL) with all that it has started.
     timeout_ms: ?u64 = null,
@@ -188,10 +190,11 @@ pub fn run(
     const output: std.process.SpawnOptions.StdIo = if (config.inherit_stdio)
         .inherit
     else if (config.output_callback != null) .pipe else .ignore;
+    const has_other_stdout = config.inherit_stdio and config.keeps_stdout_clean;
     var child = subprocess.spawn(io, allocator, .{
         .argv = &argv,
         .stdin = if (config.inherit_stdio) .inherit else .ignore,
-        .stdout = output,
+        .stdout = if (has_other_stdout) .{ .file = .stderr() } else output,
         .stderr = output,
         .cwd = config.cwd,
         .env_map = &env_map,

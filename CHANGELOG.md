@@ -164,6 +164,11 @@ has all that is gone.
 - `zr cd` printed a path that counts from the folder of the project, so `cd "$(zr cd web)"` went astray in any
   other folder. It prints the whole path. It also reads the file of `--config`, and if two members have the
   same name it names both and does not take the first.
+- With `--format json`, `zr run`, `workspace run`, `affected` and `repo run` printed the output of the tasks and
+  the JSON into each other. What the tasks print goes to stderr then, and so do the questions. `zr explain` and
+  `zr list` left a `"` in a command, tag or alias as it was, which is not JSON.
+- `--format json` is an error for a command that prints none, such as `show`, `env` or `workflow`, and for
+  `zr run --dry-run`. They printed text as if nothing had been said.
 - In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
 - `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.
 - `zr list --show-cache` did not find the results of a task with `secrets`, `{{name}}` or `$NAME` in it.
