@@ -85,6 +85,26 @@ pub const Folder = struct {
         try std.testing.expectEqual(0, result.exit_code);
     }
 
+    /// Writes `content` into a file that may be there.
+    pub fn write(self: *Folder, name: Text, content: Text) !void {
+        try self.tmp.dir.writeFile(io, .{ .sub_path = name, .data = content });
+    }
+
+    /// Makes the folder a repository of git, and commits all that is in it.
+    pub fn commit(self: *Folder) !void {
+        for ([_]Texts{
+            &.{ "git", "init", "-q", "." },
+            &.{ "git", "add", "." },
+            &.{ "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "all" },
+        }) |argv| {
+            const result =
+                try std.process.run(gpa, io, .{ .argv = argv, .cwd = .{ .path = self.path } });
+            defer gpa.free(result.stdout);
+            defer gpa.free(result.stderr);
+            try std.testing.expectEqual(0, result.term.exited);
+        }
+    }
+
     pub fn expectFile(self: *Folder, name: Text, content: Text) !void {
         const found = try self.tmp.dir.readFileAlloc(io, name, gpa, .limited(1 << 20));
         defer gpa.free(found);

@@ -101,6 +101,11 @@ has all that is gone.
   now, and the defaults of its parameters, which were not filled in.
 - `parallel = false` of a stage was ignored. A stage gave no output of `share_output` to the stages after it,
   `retry_budget` began anew in each stage, and the line `done` stood under a stage that failed.
+- `ignore` of a workspace was never read, so `zr workspace run` ran tasks in the folders that it names too.
+- `zr workspace run` and `zr affected` ran a task in the members in the order of their names. Those that
+  others need come first now, as with `zr repo run`. `--profile` and `default_profile` count in a member.
+- `zr list --members` printed nothing. `zr affected --exclude-self --include-dependencies` ran the task in a
+  changed member if another one needs it.
 - In the members of a workspace and in repositories, `{{name}}` of a parameter stood as it is although it
   has a default, and `--force`, `--silent` and the filters for the output did nothing.
 - `${matrix.NAME}` of a workflow stood as it is in the `env`, `cwd` and hooks of its tasks. A matrix that

@@ -12,9 +12,6 @@ pub const Workspace = struct {
     /// Patterns to ignore when discovering members.
     /// Only present in root workspace config.
     ignore: []const []const u8,
-    /// Optional: list of workspace member paths this member depends on.
-    /// Only present in member configs (e.g., ["packages/core", "packages/utils"]).
-    member_dependencies: []const []const u8,
     /// Shared tasks defined at workspace level (v1.63.0).
     /// Only present in root workspace config. Members inherit these unless overridden.
     shared_tasks: std.StringHashMap(Task),
@@ -22,7 +19,6 @@ pub const Workspace = struct {
     pub fn deinit(self: *Workspace, allocator: std.mem.Allocator) void {
         owned.free(allocator, self.members);
         owned.free(allocator, self.ignore);
-        owned.free(allocator, self.member_dependencies);
         // The key is the name in the task.
         var tasks = self.shared_tasks.valueIterator();
         while (tasks.next()) |task| task.deinit(allocator);

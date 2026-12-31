@@ -12,20 +12,15 @@
 # is debt inherited by plan 001 (zero prior `zig build test`-time linting in this realm),
 # not new debt from this change: `zig build tidy` fails on any *new* violation from here on.
 
-src/cli/affected.zig:cmdAffected:172
-src/cli/affected.zig:doc-header:1
-src/cli/affected.zig:line-length:10
 src/cli/common.zig:doc-header:1
 src/cli/common.zig:line-length:6
 src/cli/explain.zig:cmdExplain:103
 src/cli/explain.zig:doc-header:1
 src/cli/explain.zig:line-length:10
 src/cli/explain.zig:printTaskText:186
-src/cli/graph.zig:ban-list:1
-src/cli/graph.zig:buildDependencyGraph:89
 src/cli/graph.zig:doc-header:1
-src/cli/graph.zig:graphCommand:179
-src/cli/graph.zig:line-length:12
+src/cli/graph.zig:graphCommand:154
+src/cli/graph.zig:line-length:8
 src/cli/graph.zig:renderHtml:104
 src/cli/graph.zig:renderTasksAscii:87
 src/cli/graph.zig:renderTasksDot:85
@@ -42,10 +37,7 @@ src/cli/tags.zig:doc-header:1
 src/cli/tags.zig:line-length:3
 src/cli/upgrade.zig:line-length:1
 src/cli/which.zig:line-length:1
-src/cli/workspace.zig:cmdWorkspaceList:90
-src/cli/workspace.zig:cmdWorkspaceRun:150
-src/cli/workspace.zig:doc-header:1
-src/cli/workspace.zig:line-length:21
+src/cli/workspace.zig:line-length:5
 src/config/expr.zig:ban-list:2
 src/config/expr.zig:line-length:6
 src/config/loader.zig:ban-list:2
@@ -75,8 +67,6 @@ src/output/filter.zig:line-length:1
 src/output/progress.zig:doc-header:1
 src/upgrade/installer.zig:ban-list:8
 src/upgrade/installer.zig:doc-header:1
-src/util/affected.zig:doc-header:1
-src/util/affected.zig:line-length:4
 src/util/error_codes.zig:doc-header:1
 src/util/error_codes.zig:line-length:1
 src/util/glob.zig:line-length:5
@@ -98,7 +88,6 @@ tests/38000_output_on_failure_test.zig:line-length:9
 tests/40000_env_file_test.zig:line-length:12
 tests/41000_status_test.zig:line-length:11
 tests/42000_task_args_test.zig:line-length:13
-tests/affected_test.zig:line-length:25
 tests/concurrency_groups_test.zig:line-length:5
 tests/confirm_test.zig:line-length:10
 tests/env_export_test.zig:line-length:17
@@ -147,4 +136,3 @@ tests/vars_test.zig:line-length:2
 tests/watch_test.zig:line-length:1
 tests/workflow_test.zig:line-length:11
 tests/workspace_inheritance_test.zig:line-length:2
-tests/workspace_test.zig:line-length:43

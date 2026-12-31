@@ -1,12 +1,10 @@
 const std = @import("std");
-const fs_util = @import("../util/fs_util.zig");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
-const workspace = @import("workspace.zig");
-const affected_mod = @import("../util/affected.zig");
-const synthetic = @import("../multirepo/synthetic.zig");
+const members = @import("members.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 const graph_levels = @import("graph_levels.zig");
 const options = @import("options.zig");
 
@@ -74,148 +72,33 @@ pub const SYNTAX: options.Syntax = .{
     .short = &.{.{ "--json", "--format=json" }},
 };
 
-/// Dependency graph node representing a workspace member
+/// A member of a workspace.
 pub const GraphNode = struct {
     path: []const u8,
-    dependencies: [][]const u8,
-    is_affected: bool,
+    dependencies: []const []const u8,
+    is_affected: bool = false,
 };
 
-/// Build dependency graph from workspace configuration
-pub fn buildDependencyGraph(
+/// The members of `project` in the order of their names. One that is no workspace is alone.
+fn membersOf(
     io: std.Io,
-    allocator: std.mem.Allocator,
-    config_path: []const u8,
-    ew: *std.Io.Writer,
+    arena: std.mem.Allocator,
+    project: *const members.Project,
 ) ![]GraphNode {
-    // Check if synthetic workspace is active first
-    var synthetic_workspace = try synthetic.loadSyntheticWorkspace(io, allocator);
-    if (synthetic_workspace) |*sw| {
-        defer sw.deinit(allocator);
-        return buildGraphFromSyntheticWorkspace(allocator, sw);
-    }
-
-    // Fall back to regular workspace configuration
-    var root_config = (try common.loadConfig(
-        io,
-        allocator,
-        config_path,
-        null,
-        ew,
-        true,
-    )) orelse return error.NoConfig;
-    defer root_config.deinit();
-
-    const ws = root_config.workspace orelse {
-        // No [workspace] section — treat the project root as a trivial
-        // single-member workspace so workspace-only rendering (html) and
-        // --affected's git-repo error path still work outside a monorepo.
-        const nodes = try allocator.alloc(GraphNode, 1);
-        nodes[0] = GraphNode{
-            .path = try allocator.dupe(u8, "."),
-            .dependencies = try allocator.alloc([]const u8, 0),
-            .is_affected = false,
-        };
-        return nodes;
+    const all = switch (project.*) {
+        .alone => return arena.dupe(GraphNode, &.{.{ .path = ".", .dependencies = &.{} }}),
+        .workspace => |*workspace| try workspace.members(io, arena),
     };
-
-    // Resolve workspace members
-    const members = try workspace.resolveWorkspaceMembers(io, allocator, ws, common.CONFIG_FILE);
-    defer {
-        for (members) |m| allocator.free(m);
-        allocator.free(members);
+    const nodes = try arena.alloc(GraphNode, all.len);
+    for (nodes, all) |*node, member| {
+        node.* = .{ .path = member.folder, .dependencies = member.needs };
     }
-
-    var nodes = std.ArrayList(GraphNode).empty;
-    errdefer {
-        for (nodes.items) |node| {
-            allocator.free(node.path);
-            for (node.dependencies) |dep| allocator.free(dep);
-            allocator.free(node.dependencies);
-        }
-        nodes.deinit(allocator);
-    }
-
-    // Build graph nodes
-    for (members) |member_path| {
-        const member_cfg = try std.fmt.allocPrint(allocator, "{s}/{s}", .{ member_path, common.CONFIG_FILE });
-        defer allocator.free(member_cfg);
-
-        var member_config = loader.loadFromFile(io, allocator, member_cfg) catch {
-            // Member without config - add with no dependencies
-            const path_copy = try allocator.dupe(u8, member_path);
-            const empty_deps = try allocator.alloc([]const u8, 0);
-            try nodes.append(allocator, GraphNode{
-                .path = path_copy,
-                .dependencies = empty_deps,
-                .is_affected = false,
-            });
-            continue;
-        };
-        defer member_config.deinit();
-
-        const path_copy = try allocator.dupe(u8, member_path);
-        var deps = std.ArrayList([]const u8).empty;
-        if (member_config.workspace) |member_ws| {
-            for (member_ws.member_dependencies) |dep| {
-                try deps.append(allocator, try allocator.dupe(u8, dep));
-            }
-        }
-
-        try nodes.append(allocator, GraphNode{
-            .path = path_copy,
-            .dependencies = try deps.toOwnedSlice(allocator),
-            .is_affected = false,
-        });
-    }
-
-    return nodes.toOwnedSlice(allocator);
+    std.mem.sort(GraphNode, nodes, {}, isBefore);
+    return nodes;
 }
 
-/// Build dependency graph from synthetic workspace
-fn buildGraphFromSyntheticWorkspace(
-    allocator: std.mem.Allocator,
-    sw: *const synthetic.SyntheticWorkspace,
-) ![]GraphNode {
-    var nodes = std.ArrayList(GraphNode).empty;
-    errdefer {
-        for (nodes.items) |node| {
-            allocator.free(node.path);
-            for (node.dependencies) |dep| allocator.free(dep);
-            allocator.free(node.dependencies);
-        }
-        nodes.deinit(allocator);
-    }
-
-    for (sw.members) |member_path| {
-        const path_copy = try allocator.dupe(u8, member_path);
-
-        // Get dependencies from synthetic workspace dependency map
-        var deps = std.ArrayList([]const u8).empty;
-        if (sw.dependencies.get(member_path)) |member_deps| {
-            for (member_deps) |dep| {
-                try deps.append(allocator, try allocator.dupe(u8, dep));
-            }
-        }
-
-        try nodes.append(allocator, GraphNode{
-            .path = path_copy,
-            .dependencies = try deps.toOwnedSlice(allocator),
-            .is_affected = false,
-        });
-    }
-
-    return nodes.toOwnedSlice(allocator);
-}
-
-/// Mark affected nodes in the graph
-pub fn markAffectedNodes(
-    nodes: []GraphNode,
-    affected_result: *const affected_mod.AffectedResult,
-) void {
-    for (nodes) |*node| {
-        node.is_affected = affected_result.contains(node.path);
-    }
+fn isBefore(_: void, a: GraphNode, b: GraphNode) bool {
+    return std.mem.lessThan(u8, a.path, b.path);
 }
 
 /// Render graph in ASCII format
@@ -1010,44 +893,19 @@ pub fn graphCommand(
         return 0;
     }
 
-    // Legacy workspace graph handling (unchanged)
-
-    const nodes = buildDependencyGraph(io, allocator, config_path, ew) catch |err| {
-        if (err == error.NoWorkspace) {
-            try color.printError(ew, use_color,
-                "graph: no [workspace] section in {s}\n\n  Hint: This command requires workspace configuration\n",
-                .{config_path});
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const settings: RunOptions = .{ .config_path = config_path, .use_color = use_color };
+    var project = try members.open(io, allocator, arena, &settings, ew) orelse return 1;
+    defer project.deinit();
+    const nodes = try membersOf(io, arena, &project);
+    if (affected_base) |base| {
+        const all = try arena.alloc(members.Member, nodes.len);
+        for (all, nodes) |*member, node| member.* = .{ .folder = node.path };
+        const marks = try members.markChanged(io, arena, all, base, "graph", use_color, ew) orelse
             return 1;
-        }
-        return err;
-    };
-    defer {
-        for (nodes) |node| {
-            allocator.free(node.path);
-            for (node.dependencies) |dep| allocator.free(dep);
-            allocator.free(node.dependencies);
-        }
-        allocator.free(nodes);
-    }
-
-    // Apply affected detection if requested
-    if (affected_base) |base_ref| {
-        const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch ".";
-        defer allocator.free(cwd);
-
-        const members = try allocator.alloc([]const u8, nodes.len);
-        defer allocator.free(members);
-        for (nodes, 0..) |node, idx| {
-            members[idx] = node.path;
-        }
-
-        var affected_result = affected_mod.detectAffected(io, allocator, base_ref, members, cwd) catch |err| {
-            try color.printError(ew, use_color, "graph: affected detection failed: {s}\n\n  Hint: Ensure git is installed and {s} is a valid git reference\n", .{ @errorName(err), base_ref });
-            return 1;
-        };
-        defer affected_result.deinit(allocator);
-
-        markAffectedNodes(nodes, &affected_result);
+        for (nodes, marks) |*node, mark| node.is_affected = mark;
     }
 
     // Render workspace graph in requested format
@@ -1063,93 +921,4 @@ pub fn graphCommand(
     }
 
     return 0;
-}
-
-test "markAffectedNodes" {
-    const allocator = std.testing.allocator;
-
-    var affected = affected_mod.AffectedResult{
-        .projects = std.StringHashMap(void).init(allocator),
-        .base_ref = try allocator.dupe(u8, "main"),
-    };
-    defer affected.deinit(allocator);
-
-    const proj1 = try allocator.dupe(u8, "packages/core");
-    try affected.projects.put(proj1, {});
-
-    var nodes = [_]GraphNode{
-        GraphNode{
-            .path = "packages/core",
-            .dependencies = &[_][]const u8{},
-            .is_affected = false,
-        },
-        GraphNode{
-            .path = "packages/ui",
-            .dependencies = &[_][]const u8{},
-            .is_affected = false,
-        },
-    };
-
-    markAffectedNodes(&nodes, &affected);
-
-    try std.testing.expect(nodes[0].is_affected);
-    try std.testing.expect(!nodes[1].is_affected);
-}
-
-test "buildGraphFromSyntheticWorkspace" {
-    const allocator = std.testing.allocator;
-
-    // Create a mock synthetic workspace
-    const members = try allocator.alloc([]const u8, 2);
-    members[0] = try allocator.dupe(u8, "repo1");
-    members[1] = try allocator.dupe(u8, "repo2");
-
-    var deps_map = std.StringHashMap([]const []const u8).init(allocator);
-
-    // repo1 depends on nothing
-    const repo1_deps = try allocator.alloc([]const u8, 0);
-    try deps_map.put(try allocator.dupe(u8, "repo1"), repo1_deps);
-
-    // repo2 depends on repo1
-    const repo2_deps = try allocator.alloc([]const u8, 1);
-    repo2_deps[0] = try allocator.dupe(u8, "repo1");
-    try deps_map.put(try allocator.dupe(u8, "repo2"), repo2_deps);
-
-    var sw = synthetic.SyntheticWorkspace{
-        .name = try allocator.dupe(u8, "test-workspace"),
-        .root_path = try allocator.dupe(u8, "/tmp/test"),
-        .members = members,
-        .dependencies = deps_map,
-    };
-    defer sw.deinit(allocator);
-
-    const nodes = try buildGraphFromSyntheticWorkspace(allocator, &sw);
-    defer {
-        for (nodes) |node| {
-            allocator.free(node.path);
-            for (node.dependencies) |dep| allocator.free(dep);
-            allocator.free(node.dependencies);
-        }
-        allocator.free(nodes);
-    }
-
-    try std.testing.expectEqual(@as(usize, 2), nodes.len);
-
-    // Find repo1 node
-    var repo1_node: ?*const GraphNode = null;
-    var repo2_node: ?*const GraphNode = null;
-    for (nodes) |*node| {
-        if (std.mem.eql(u8, node.path, "repo1")) {
-            repo1_node = node;
-        } else if (std.mem.eql(u8, node.path, "repo2")) {
-            repo2_node = node;
-        }
-    }
-
-    try std.testing.expect(repo1_node != null);
-    try std.testing.expect(repo2_node != null);
-
-    try std.testing.expectEqual(@as(usize, 0), repo1_node.?.dependencies.len);
-    try std.testing.expectEqual(@as(usize, 1), repo2_node.?.dependencies.len);
-    try std.testing.expectEqualStrings("repo1", repo2_node.?.dependencies[0]);
 }

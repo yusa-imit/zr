@@ -152,7 +152,7 @@ const Group = struct {
         const use_color = settings.use_color;
         settings.config_path =
             try std.fs.path.join(self.arena, &.{ member.folder, common.CONFIG_FILE });
-        var config = try loader.loadFromFile(io, gpa, settings.config_path);
+        var config = try self.load(settings.config_path);
         defer config.deinit();
         if (self.options.workspace) |above| {
             try loader.inheritWorkspaceSharedTasks(gpa, &config, above);
@@ -193,6 +193,16 @@ const Group = struct {
         const has_passed = result.total_success;
         if (!settings.as_json) try printState(member, has_passed, use_color, w, ew);
         return if (has_passed) .passed else .failed;
+    }
+
+    /// The settings of a member. The profile of this run counts in those that have it.
+    fn load(self: *const Group, path: []const u8) !loader.Config {
+        const name = common.profileOf(self.arena, self.settings.profile) orelse
+            return loader.load(self.io, self.gpa, path, .default);
+        return loader.load(self.io, self.gpa, path, .{ .name = name }) catch |err| switch (err) {
+            error.ProfileNotFound => loader.loadFromFile(self.io, self.gpa, path),
+            else => err,
+        };
     }
 
     fn keepAnswers(self: *Group, answers: *const run_answers.Answers) error{OutOfMemory}!void {

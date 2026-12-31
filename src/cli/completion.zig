@@ -17,7 +17,7 @@ const commands = @import("commands.zig");
 const common = @import("common.zig");
 const options = @import("options.zig");
 const project = @import("project.zig");
-const workspace = @import("workspace.zig");
+const members = @import("members.zig");
 
 const Shell = enum { bash, fish, powershell, zsh };
 
@@ -381,8 +381,7 @@ fn addNames(io: Io, found: *Answer, kind: Kind, given_config: ?[]const u8) !void
         },
         .member, .@"workspace member" => {
             const all = config.workspace orelse return;
-            const file = common.CONFIG_FILE;
-            const folders = workspace.resolveWorkspaceMembers(io, arena, all, file) catch return;
+            const folders = members.foldersOf(io, arena, all) catch return;
             for (folders) |folder| {
                 const is_path = kind == .member;
                 try found.add(if (is_path) folder else std.fs.path.basename(folder), "");

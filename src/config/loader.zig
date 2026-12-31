@@ -81,6 +81,24 @@ pub fn load(
     return config;
 }
 
+/// The members of its workspace that the one with the settings at `path` needs. It has none if they
+/// can't be read, which is said when they have something to do.
+pub fn dependenciesIn(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    path: []const u8,
+) error{OutOfMemory}![]const []const u8 {
+    var own: Reader = .{ .io = io, .gpa = arena, .arena = arena, .is_quiet = true };
+    own.read(path, path, null, null) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        else => return &.{},
+    };
+    for (own.sources.items) |source| {
+        if (source.file.workspace) |workspace| return workspace.dependencies;
+    }
+    return &.{};
+}
+
 /// Logs what is wrong with the file at `path`, and returns `err`.
 fn logged(err: parser.Error, path: []const u8, problem: *const parser.Diagnostics) parser.Error {
     switch (err) {
@@ -104,6 +122,8 @@ const Reader = struct {
     places: std.StringHashMapUnmanaged(void) = .empty,
     /// Where the workspace is, once `readWorkspaceAbove` has found one.
     folder: []const u8 = "",
+    /// Whether to say nothing about what is wrong.
+    is_quiet: bool = false,
 
     /// A file that is being read, and the one that includes it.
     const Step = struct { place: []const u8, by: ?*const Step };
@@ -135,7 +155,8 @@ const Reader = struct {
         const source = try self.arena.create(parser.Source);
         try self.sources.ensureUnusedCapacity(self.arena, 1);
         var problem: parser.Diagnostics = undefined;
-        source.init(self.gpa, text, &problem) catch |err| return logged(err, path, &problem);
+        source.init(self.gpa, text, &problem) catch |err|
+            return if (self.is_quiet) err else logged(err, path, &problem);
         source.name = name;
         self.sources.appendAssumeCapacity(source);
 
@@ -160,7 +181,8 @@ const Reader = struct {
         const place = fs_util.realpathAlloc(self.io, cwd, self.arena, target) catch |err| switch (err) {
             error.OutOfMemory => return error.OutOfMemory,
             else => {
-                std.log.err("{s}: cannot include \"{s}\": {t}", .{ path, include, err });
+                const wrong = "{s}: cannot include \"{s}\": {t}";
+                if (!self.is_quiet) std.log.err(wrong, .{ path, include, err });
                 return error.IncludeNotRead;
             },
         };

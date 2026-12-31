@@ -377,14 +377,11 @@ const Builder = struct {
         self.config.workspace = .{
             .members = &.{},
             .ignore = &.{},
-            .member_dependencies = &.{},
             .shared_tasks = .init(self.gpa),
         };
         const workspace = &self.config.workspace.?;
         workspace.members = try owned.copy(self.gpa, @as([]const Text, source.members));
         workspace.ignore = try owned.copy(self.gpa, @as([]const Text, source.ignore));
-        workspace.member_dependencies =
-            try owned.copy(self.gpa, @as([]const Text, source.dependencies));
         for (source.shared_tasks.items) |*item| {
             for (try self.tasksOf(item.name, &item.table)) |task| {
                 try workspace.shared_tasks.ensureUnusedCapacity(1);
