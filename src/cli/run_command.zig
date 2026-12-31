@@ -6,6 +6,7 @@ const Io = std.Io;
 const color = @import("../output/color.zig");
 const loader = @import("../config/loader.zig");
 const fs_util = @import("../util/fs_util.zig");
+const history = @import("../history/store.zig");
 const common = @import("common.zig");
 const explain = @import("explain.zig");
 const run_cmd = @import("run.zig");
@@ -57,6 +58,58 @@ pub fn run(
     }
     if (chosen.len == 1) return run_cmd.cmdRun(io, gpa, chosen[0], &options, true, w, ew);
     return runEach(io, gpa, "Running {d} task(s):\n", chosen, &options, w, ew);
+}
+
+/// `zr !!` runs the last task of the history again, and `zr !-3` the one before the last two, with
+/// the values that it had. `args` are more words and options for `zr run`.
+pub fn runAgain(
+    io: Io,
+    gpa: Allocator,
+    which: []const u8,
+    args: []const []const u8,
+    settings: RunOptions,
+    w: *Io.Writer,
+    ew: *Io.Writer,
+) !u8 {
+    const hint = "\n\n  Hint: Use !! for the last task or !-N for the Nth-to-last (e.g., !-2)\n";
+    const is_last = std.mem.eql(u8, which, "!!");
+    if (!is_last and !std.mem.startsWith(u8, which, "!-")) {
+        const text = "Unknown history syntax: {s}" ++ hint;
+        try color.printError(ew, settings.use_color, text, .{which});
+        return 1;
+    }
+    const back = if (is_last) 1 else std.fmt.parseInt(usize, which[2..], 10) catch 0;
+    if (back == 0) {
+        const text = "Invalid history index: {s}" ++ hint;
+        try color.printError(ew, settings.use_color, text, .{which});
+        return 1;
+    }
+
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const store: history.Store = try .init(arena, history.PATH);
+    const records = (try store.loadLast(io, arena, back)).items;
+    if (records.len == 0) {
+        const text = "No task history found\n\n  Hint: Run a task first to populate history\n";
+        try color.printError(ew, settings.use_color, text, .{});
+        return 1;
+    }
+    if (records.len < back) {
+        const text = "History index out of range: only {d} tasks in history\n";
+        try color.printError(ew, settings.use_color, text, .{records.len});
+        return 1;
+    }
+    const record = records[0];
+    const values = try history.splitParams(arena, record.params orelse "");
+    const has_values = record.params != null;
+    const words = if (has_values) try std.mem.join(arena, " ", values) else "";
+    const gap = if (has_values) " " else "";
+    const text = "Re-running: {s}{s}{s}\n";
+    try color.printInfo(w, settings.use_color, text, .{ record.task_name, gap, words });
+    const given: Names = if (has_values) values else &.{};
+    const all = try std.mem.concat(arena, []const u8, &.{ &.{record.task_name}, given, args });
+    return run(io, gpa, all, settings, w, ew);
 }
 
 /// `build.*` alone is no pattern: it stands for a group, and all of a group runs at once.

@@ -1417,7 +1417,8 @@ fn outputOptions(
     };
 }
 
-/// The values of the variables that `secrets` and `redact` name, in the task and in the shell.
+/// The values of the variables that `secrets` and `redact` name, in the task and in the shell, and
+/// the answers to the secret questions of all tasks.
 fn secretsOf(
     arena: std.mem.Allocator,
     ctx: *const WorkerCtx,
@@ -1434,6 +1435,13 @@ fn secretsOf(
                 else => continue,
             };
             try values.append(arena, value);
+        }
+    }
+    if (ctx.runtime_params) |params| {
+        var iterator = params.iterator();
+        while (iterator.next()) |param| {
+            const is_secret = ctx.config.isSecretInput(param.key_ptr.*);
+            if (is_secret) try values.append(arena, param.value_ptr.*);
         }
     }
     return task_output.secretsOf(arena, values.items);

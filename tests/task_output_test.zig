@@ -238,3 +238,30 @@ test "task output: a file that can't be written" {
     try std.testing.expect(std.mem.find(u8, result.stderr, "absent/log.txt") != null);
     try std.testing.expectError(error.FileNotFound, project.tmp.dir.access(io, "ran", .{}));
 }
+
+test "task output: the answer to a secret question is hidden in all tasks of the run" {
+    var project: Project = try .init(
+        \\[tasks.login]
+        \\cmd = "echo login {{token}}"
+        \\input_prompt = [{ name = "token", prompt = "Token", type = "secret" }]
+        \\
+        \\[tasks.after]
+        \\cmd = "echo after $T >&2"
+        \\env = { T = "-{{token}}-" }
+        \\deps = ["login"]
+        \\
+    );
+    defer project.deinit();
+    for ([_][]const []const u8{ &.{}, &.{"--json"}, &.{"--show-outputs"} }) |more| {
+        const args = &.{ "after", "--input", "token=sesame" };
+        const all_args = try std.mem.concat(gpa, []const u8, &.{ args, more });
+        defer gpa.free(all_args);
+        var result = try project.run(all_args);
+        defer result.deinit();
+        errdefer std.debug.print("{s}|{s}\n", .{ result.stdout, result.stderr });
+        try std.testing.expectEqual(0, result.exit_code);
+        try std.testing.expectEqual(0, count(&result, "sesame"));
+        try std.testing.expectEqual(1, count(&result, "login ***"));
+        try std.testing.expectEqual(1, count(&result, "after -***-"));
+    }
+}

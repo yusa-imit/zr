@@ -221,6 +221,17 @@ pub const Config = struct {
         };
     }
 
+    /// Whether `name` is the one of a secret question. All tasks of a run see its answer.
+    pub fn isSecretInput(self: *const Config, name: []const u8) bool {
+        var tasks = self.tasks.valueIterator();
+        while (tasks.next()) |task| {
+            for (task.input_prompts) |input| {
+                if (input.secret and std.mem.eql(u8, input.name, name)) return true;
+            }
+        }
+        return false;
+    }
+
     pub fn deinit(self: *Config) void {
         const gpa = self.allocator;
         // The key of each of these is the name in its value.

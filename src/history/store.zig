@@ -17,7 +17,7 @@ pub const Record = struct {
     retry_count: u32,
     /// Runtime tags added with --add-tag (comma-separated, owned if non-null).
     runtime_tags: ?[]const u8 = null,
-    /// Resolved task params, serialized as comma-separated "name=value" pairs (owned if non-null).
+    /// The values of the parameters, from `joinParams` (owned if non-null).
     params: ?[]const u8 = null,
 
     pub fn deinit(self: Record, allocator: std.mem.Allocator) void {
@@ -62,20 +62,18 @@ pub const Store = struct {
         // Seek to end for appending
         try fs_util.seekToEnd(io, file);
 
-        var line_buf: [2048]u8 = undefined;
-        const status = if (record.success) "ok" else "fail";
-        const tags_str = record.runtime_tags orelse "";
-        const params_str = record.params orelse "";
-        const line = try std.fmt.bufPrint(&line_buf, "{d}\t{s}\t{s}\t{d}\t{d}\t{d}\t0\t0\t{s}\t{s}\n", .{
+        const text = "{d}\t{s}\t{s}\t{d}\t{d}\t{d}\t0\t0\t{s}\t{s}\n";
+        const line = try std.fmt.allocPrint(self.allocator, text, .{
             record.timestamp,
             record.task_name,
-            status,
+            if (record.success) "ok" else "fail",
             record.duration_ms,
             record.task_count,
             record.retry_count,
-            tags_str,
-            params_str,
+            record.runtime_tags orelse "",
+            record.params orelse "",
         });
+        defer self.allocator.free(line);
         try file.writeStreamingAll(io, line);
     }
 
@@ -179,6 +177,68 @@ fn parseLine(allocator: std.mem.Allocator, line: []const u8) !Record {
         .runtime_tags = runtime_tags,
         .params = params,
     };
+}
+
+/// `pairs` as one text for a record, or null if there are none: `count=3,unit=km`. A character of a
+/// value that ends the pair or the line, or a `%`, is written as `%` and two digits. The caller owns
+/// the result.
+pub fn joinParams(
+    gpa: std.mem.Allocator,
+    pairs: []const [2][]const u8,
+) error{OutOfMemory}!?[]const u8 {
+    if (pairs.len == 0) return null;
+    var text: std.ArrayList(u8) = .empty;
+    errdefer text.deinit(gpa);
+    for (pairs, 0..) |pair, index| {
+        if (index > 0) try text.append(gpa, ',');
+        try text.appendSlice(gpa, pair[0]);
+        try text.append(gpa, '=');
+        for (pair[1]) |byte| switch (byte) {
+            0...31, ',', '%' => try text.print(gpa, "%{X:0>2}", .{byte}),
+            else => try text.append(gpa, byte),
+        };
+    }
+    return try text.toOwnedSlice(gpa);
+}
+
+/// What `joinParams` has joined, each pair as `name=value`.
+pub fn splitParams(
+    arena: std.mem.Allocator,
+    text: []const u8,
+) error{OutOfMemory}![]const []const u8 {
+    var pairs: std.ArrayList([]const u8) = .empty;
+    var parts = std.mem.splitScalar(u8, text, ',');
+    while (parts.next()) |part| {
+        const pair = try arena.dupe(u8, part);
+        // It gets only shorter, so it can be done in place.
+        const decoded = std.Uri.percentDecodeInPlace(pair);
+        const is_new = pairs.items.len == 0 or std.mem.findScalar(u8, part, '=') != null;
+        if (is_new) {
+            try pairs.append(arena, decoded);
+        } else {
+            // Up to 1.114.0, a comma in a value was written as it is.
+            const last = &pairs.items[pairs.items.len - 1];
+            last.* = try std.mem.concat(arena, u8, &.{ last.*, ",", decoded });
+        }
+    }
+    return pairs.items;
+}
+
+test "splitParams: takes apart what joinParams joined, and older texts" {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const pairs = [_][2][]const u8{ .{ "a", "1,b=2" }, .{ "c", "%2C\t\n" }, .{ "d", "" } };
+    const text = (try joinParams(arena, &pairs)).?;
+    try std.testing.expectEqualStrings("a=1%2Cb=2,c=%252C%09%0A,d=", text);
+    const cases = [_]struct { []const u8, []const []const u8 }{
+        .{ text, &.{ "a=1,b=2", "c=%2C\t\n", "d=" } },
+        .{ "a=1,2,b=50%", &.{ "a=1,2", "b=50%" } },
+    };
+    for (cases) |case| {
+        try std.testing.expectEqualDeep(case[1], try splitParams(arena, case[0]));
+    }
+    try std.testing.expectEqual(null, try joinParams(arena, &.{}));
 }
 
 /// Where the history of a project is, in its folder.

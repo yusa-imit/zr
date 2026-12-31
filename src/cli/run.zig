@@ -1096,7 +1096,7 @@ pub fn cmdRun(
     defer if (tags_str) |t| allocator.free(t);
 
     // Record to history (best-effort, ignore errors)
-    const params_str = try serializeParamsForHistory(allocator, &resolved_params);
+    const params_str = try paramsForHistory(allocator, &config, &resolved_params);
     defer if (params_str) |p| allocator.free(p);
     recordHistory(io, allocator, task_name, sched_result.total_success, elapsed_ms, @intCast(sched_result.results.items.len), total_retries, tags_str, params_str);
 
@@ -2163,33 +2163,26 @@ pub fn recordHistory(
     }) catch {};
 }
 
-/// Build a comma-separated "name=value" string from resolved task params, for history recording.
-/// Returns null if there are no params. Caller owns and must free the returned slice.
-fn serializeParamsForHistory(allocator: std.mem.Allocator, resolved_params: *const std.StringHashMap([]const u8)) !?[]const u8 {
-    if (resolved_params.count() == 0) return null;
-
-    var keys = std.ArrayList([]const u8).empty;
-    defer keys.deinit(allocator);
-    var it = resolved_params.iterator();
-    while (it.next()) |entry| {
-        try keys.append(allocator, entry.key_ptr.*);
+/// The values of the parameters for the history, without the answers to secret questions. The caller
+/// owns the result.
+fn paramsForHistory(
+    gpa: std.mem.Allocator,
+    config: *const loader.Config,
+    params: *const std.StringHashMap([]const u8),
+) error{OutOfMemory}!?[]const u8 {
+    var pairs: std.ArrayList([2][]const u8) = .empty;
+    defer pairs.deinit(gpa);
+    var iterator = params.iterator();
+    while (iterator.next()) |entry| {
+        const name = entry.key_ptr.*;
+        if (!config.isSecretInput(name)) try pairs.append(gpa, .{ name, entry.value_ptr.* });
     }
-    if (keys.items.len == 0) return null;
-    std.mem.sort([]const u8, keys.items, {}, struct {
-        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
+    std.mem.sort([2][]const u8, pairs.items, {}, struct {
+        fn lessThan(_: void, a: [2][]const u8, b: [2][]const u8) bool {
+            return std.mem.lessThan(u8, a[0], b[0]);
         }
     }.lessThan);
-
-    var buf = std.ArrayList(u8).empty;
-    defer buf.deinit(allocator);
-    for (keys.items, 0..) |key, i| {
-        if (i > 0) try buf.append(allocator, ',');
-        try buf.appendSlice(allocator, key);
-        try buf.append(allocator, '=');
-        try buf.appendSlice(allocator, resolved_params.get(key).?);
-    }
-    return try buf.toOwnedSlice(allocator);
+    return history.joinParams(gpa, pairs.items);
 }
 
 /// Emit a JSON object for the run result:
