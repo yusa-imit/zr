@@ -1,6 +1,6 @@
 # Task Result Caching & Memoization
 
-> **Feature Status**: Available in zr v1.82.0+ (metadata caching and remote backends); desktop notifications in v1.83.0+
+> **Feature Status**: Available in zr v1.82.0+; desktop notifications in v1.83.0+
 >
 > Cache task execution results to skip redundant computations across runs and machines.
 
@@ -463,7 +463,7 @@ zr list --show-cache  # Explicitly enable cache status display
 |---------|-----|-----|-----------|------|
 | **Cache key** | cmd + env | content hash | content hash | mtime |
 | **Hit detection** | SHA-256 | SHA-256 | SHA-256 | timestamp |
-| **Remote cache** | Planned | ✅ | ✅ | ❌ |
+| **Remote cache** | ❌ | ✅ | ✅ | ❌ |
 | **Output capture** | Planned | ✅ | ✅ | ❌ |
 | **CLI mgmt** | ✅ | ✅ | ✅ | ❌ |
 
@@ -578,7 +578,6 @@ Task result caching in zr provides:
 - ✅ **Hit detection**: Skip execution when inputs unchanged
 - ✅ **CLI management**: `cache clean/status/clear` commands
 - ✅ **List integration**: `--show-cache` flag shows cache status
-- ✅ **Remote backends**: S3, GCS, Azure, HTTP remote cache support
 - 🚧 **Output capture**: stdout/stderr replay on cache hit (planned)
 
 **Quick start**:

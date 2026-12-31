@@ -51,33 +51,6 @@ test "cwd: UNC path accepted in task configuration" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
-test "remote_cwd: UNC path accepted in remote task configuration" {
-    // Tests that remote_cwd can use UNC paths
-    if (comptime builtin.os.tag != .windows) return error.SkipZigTest;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
-    defer std.testing.allocator.free(tmp_path);
-
-    const toml_content =
-        \\[tasks.test]
-        \\description = "Remote test with UNC path"
-        \\cmd = "echo hello"
-        \\remote = "ssh://example.com"
-        \\remote_cwd = "\\\\server\\share\\project"
-        \\
-    ;
-
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml_content });
-
-    var result = try helpers.runZr(std.testing.allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
 test "workspace: UNC path in member directory" {
     // Tests that workspace members can reside on UNC paths
     if (comptime builtin.os.tag != .windows) return error.SkipZigTest;

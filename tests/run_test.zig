@@ -1940,8 +1940,6 @@ test "417: task with all optional fields populated validates successfully" {
         \\condition = "platform == 'darwin'"
         \\cache = true
         \\max_concurrent = 2
-        \\max_cpu = 50.0
-        \\max_memory = 512000000
         \\tags = ["test", "comprehensive"]
         \\
         \\[tasks.comprehensive.env]

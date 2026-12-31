@@ -1212,19 +1212,6 @@ fn copyWatch(allocator: std.mem.Allocator, watch: *const types.WatchConfig) !typ
     return copy;
 }
 
-fn copyCheckpoint(
-    allocator: std.mem.Allocator,
-    checkpoint: *const types.CheckpointConfig,
-) !types.CheckpointConfig {
-    const storage = try allocator.dupe(u8, checkpoint.storage);
-    errdefer allocator.free(storage);
-
-    var copy = checkpoint.*;
-    copy.storage = storage;
-    copy.checkpoint_dir = try allocator.dupe(u8, checkpoint.checkpoint_dir);
-    return copy;
-}
-
 fn copyDescription(
     allocator: std.mem.Allocator,
     description: types.TaskDescription,
@@ -1266,17 +1253,12 @@ fn detachOwnedFields(task: *Task) void {
     task.skip_if = null;
     task.output_if = null;
     task.tags = &.{};
-    task.cpu_affinity = null;
     task.watch = null;
     task.hooks = &.{};
     task.template = null;
     task.params = &.{};
-    task.checkpoint = null;
     task.output_file = null;
     task.output_mode = null;
-    task.remote = null;
-    task.remote_cwd = null;
-    task.remote_env = null;
     task.concurrency_group = null;
     task.mixins = &.{};
     task.aliases = &.{};
@@ -1331,17 +1313,12 @@ fn copyTask(allocator: std.mem.Allocator, task: *const Task) !Task {
     result.skip_if = try dupeOptionalString(allocator, task.skip_if);
     result.output_if = try dupeOptionalString(allocator, task.output_if);
     result.tags = try dupeStrings(allocator, task.tags);
-    result.cpu_affinity = if (task.cpu_affinity) |ids| try allocator.dupe(u32, ids) else null;
     result.watch = if (task.watch) |*watch| try copyWatch(allocator, watch) else null;
     result.hooks = try copyElements(types.TaskHook, allocator, task.hooks, copyTaskHookImpl);
     result.template = try dupeOptionalString(allocator, task.template);
     result.params = try dupePairs(allocator, task.params);
-    result.checkpoint = if (task.checkpoint) |*cp| try copyCheckpoint(allocator, cp) else null;
     result.output_file = try dupeOptionalString(allocator, task.output_file);
     result.output_mode = try dupeOptionalString(allocator, task.output_mode);
-    result.remote = try dupeOptionalString(allocator, task.remote);
-    result.remote_cwd = try dupeOptionalString(allocator, task.remote_cwd);
-    result.remote_env = if (task.remote_env) |pairs| try dupePairs(allocator, pairs) else null;
     result.concurrency_group = try dupeOptionalString(allocator, task.concurrency_group);
     result.mixins = try dupeStrings(allocator, task.mixins);
     result.aliases = try dupeStrings(allocator, task.aliases);
@@ -1971,7 +1948,6 @@ fn fullyPopulatedTask(arena: std.mem.Allocator) !Task {
         .skip_if = "b",
         .output_if = "c",
         .tags = try arena.dupe([]const u8, &words),
-        .cpu_affinity = try arena.dupe(u32, &[_]u32{ 0, 1 }),
         .watch = .{
             .patterns = try arena.dupe([]const u8, &words),
             .exclude_patterns = try arena.dupe([]const u8, &words),
@@ -1993,13 +1969,8 @@ fn fullyPopulatedTask(arena: std.mem.Allocator) !Task {
 /// Second half of `fullyPopulatedTask`, split out to respect the function length limit.
 fn populateTail(arena: std.mem.Allocator, task: *Task) !void {
     const words = [_][]const u8{ "alpha", "beta" };
-    const pairs = [_][2][]const u8{ .{ "KEY", "value" }, .{ "OTHER", "thing" } };
-    task.checkpoint = .{ .enabled = true, .storage = "file", .checkpoint_dir = "cp" };
     task.output_file = "out.log";
     task.output_mode = "stream";
-    task.remote = "user@host";
-    task.remote_cwd = "/srv";
-    task.remote_env = try arena.dupe([2][]const u8, &pairs);
     task.concurrency_group = "grp";
     task.mixins = try arena.dupe([]const u8, &words);
     task.aliases = try arena.dupe([]const u8, &words);
@@ -2042,7 +2013,6 @@ test "copyTask: every allocation failure releases what was already copied" {
     try std.testing.expectEqualStrings("lint", copy.deps_if[0].task);
     try std.testing.expectEqualStrings("hook-dir", copy.hooks[0].working_dir.?);
     try std.testing.expectEqualStrings("polling", copy.watch.?.mode.?);
-    try std.testing.expectEqualStrings("cp", copy.checkpoint.?.checkpoint_dir);
     try std.testing.expectEqualStrings("dist/app", copy.outputs.?.get("artifact").?);
     try std.testing.expectEqualStrings("release tag", copy.input_prompts[0].description.?);
     try std.testing.expectEqualStrings("target", copy.task_params[0].description.?);

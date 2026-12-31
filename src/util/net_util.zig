@@ -1,4 +1,4 @@
-//! TCP helpers shared by the live-reload server and the registry code.
+//! TCP helpers for the check for a new version.
 
 const std = @import("std");
 const builtin = @import("builtin");

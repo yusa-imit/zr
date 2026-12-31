@@ -239,9 +239,6 @@ zr run build --verbose
 
 # Check history for stderr
 zr history --failures
-
-# View failure reports
-zr failures list
 ```
 
 ---
@@ -388,14 +385,8 @@ zr run build --jobs 16
 # Reduce parallelism
 zr run build --jobs 4
 
-# Set global limit
-[resource_limits]
-max_workers = 8
-max_memory = 17179869184  # 16 GB
-
 # Set per-task limit
 [tasks.heavy-compile]
-max_memory = 4294967296  # 4 GB
 max_concurrent = 2  # Max 2 instances
 
 # Use concurrency groups
@@ -456,36 +447,6 @@ mkdir -p .zr/cache
 
 ---
 
-### Remote cache upload fails
-
-**Problem**: Missing AWS credentials or network issues.
-
-**Solution**:
-```bash
-# Check AWS credentials
-echo $AWS_ACCESS_KEY_ID
-echo $AWS_SECRET_ACCESS_KEY
-
-# Test S3 access
-aws s3 ls s3://my-build-cache/
-
-# Use verbose mode
-zr run build --verbose
-
-# Check cache config
-[cache.remote]
-type = "s3"
-bucket = "my-build-cache"
-region = "us-east-1"  # Must match bucket region
-
-# Use HTTP cache instead (simpler)
-[cache.remote]
-type = "http"
-endpoint = "https://cache.example.com"
-```
-
----
-
 ### Cache grows too large
 
 **Problem**: Old cache entries not cleaned up.
@@ -497,10 +458,6 @@ du -sh .zr/cache
 
 # Clear old entries (manual)
 zr cache clear
-
-# Use TTL in remote cache (S3 lifecycle policy)
-# AWS Console → S3 → Bucket → Management → Lifecycle rules
-# Delete objects older than 30 days
 ```
 
 ---
@@ -608,39 +565,13 @@ before_script:
 
 ---
 
-### Remote cache not working in CI
-
-**Problem**: Missing credentials or wrong permissions.
-
-**Solution**:
-```yaml
-# GitHub Actions: Set secrets
-env:
-  AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
-  AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
-
-# GitLab CI: Use CI variables
-variables:
-  AWS_ACCESS_KEY_ID: $CI_AWS_ACCESS_KEY_ID
-  AWS_SECRET_ACCESS_KEY: $CI_AWS_SECRET_ACCESS_KEY
-
-# Test cache access
-- run: aws s3 ls s3://build-cache/
-```
-
----
-
 ### Parallel CI jobs have cache conflicts
 
 **Problem**: Multiple runners writing to same cache keys.
 
 **Solution**:
 ```toml
-# Use unique cache prefix per job
-[cache.remote]
-prefix = "zr-cache/${env.CI_JOB_ID}/"
-
-# Or use job-specific workspace
+# Use a cache of its own for each job
 [cache]
 dir = ".zr/cache-${env.CI_JOB_ID}"
 ```
@@ -694,25 +625,6 @@ deps = ["docker-up"]
 
 ---
 
-### How do I run tasks on remote machines?
-
-Use the `remote` field.
-
-```toml
-[tasks.deploy-prod]
-cmd = "./deploy.sh"
-remote = "user@prod-server.example.com"
-remote_cwd = "/var/www/app"
-remote_env = { DEPLOY_ENV = "production" }
-```
-
-**Requirements**:
-- SSH access to remote host
-- zr installed on remote (optional, runs via SSH)
-- SSH key authentication (passwordless)
-
----
-
 ### Can I use zr with Docker?
 
 Yes, three ways:
@@ -763,10 +675,7 @@ zr run deploy --dry-run
 # 3. History
 zr history --failures
 
-# 4. Failure reports
-zr failures list
-
-# 5. Environment inspection
+# 4. Environment inspection
 zr env --task build
 ```
 

@@ -6,12 +6,12 @@ const helpers = @import("helpers.zig");
 test "a command that was removed says so" {
     const allocator = std.testing.allocator;
     for ([_][]const u8{
-        "add",        "analytics",   "artifacts",   "bench",           "ci",
-        "codeowners", "conformance", "context",     "deps",            "doctor",
-        "edit",       "estimate",    "interactive", "interactive-run", "irun",
-        "lint",       "live",        "lsp",         "mcp",             "monitor",
-        "plugin",     "publish",     "registry",    "schedule",        "secrets",
-        "setup",      "template",    "tools",
+        "add",        "analytics",   "artifacts", "bench",       "ci",
+        "codeowners", "conformance", "context",   "deps",        "doctor",
+        "edit",       "estimate",    "failures",  "interactive", "interactive-run",
+        "irun",       "lint",        "live",      "lsp",         "mcp",
+        "monitor",    "plugin",      "publish",   "registry",    "schedule",
+        "secrets",    "setup",       "template",  "tools",
     }) |command| {
         var result = try helpers.runZr(allocator, &.{ command, "--help" }, null);
         defer result.deinit();
@@ -62,9 +62,9 @@ fn expectRefused(file: []const u8, words: []const u8) !void {
 
 test "a section that was removed is an error that names it" {
     inline for (.{
-        "[plugins.env]", "[[constraints]]", "[metadata]",
-        "[versioning]", "[conformance]", "[[conformance.rules]]",
-        "[tools]", "[tasks.build.toolchain]",
+        "[plugins.env]", "[[constraints]]",         "[metadata]",
+        "[versioning]",  "[conformance]",           "[[conformance.rules]]",
+        "[tools]",       "[tasks.build.toolchain]", "[cache.remote]",
     }) |section| {
         const file = "[tasks.build]\ncmd = \"echo built\"\n\n" ++ section ++ "\na = 1\n";
         const words = "zr.toml:4: the section [" ++ comptime std.mem.trim(u8, section, "[]") ++
@@ -76,7 +76,9 @@ test "a section that was removed is an error that names it" {
 test "a setting of a task that was removed is an error that names the task" {
     inline for (.{
         "artifacts = [\"a\"]",       "artifact_retention = \"7d\"",  "compress_artifacts = false",
-        "toolchain = [\"node@20\"]", "requires = { node = \"20\" }",
+        "toolchain = [\"node@20\"]", "requires = { node = \"20\" }", "max_cpu = 2",
+        "max_memory = \"1GB\"",      "cpu_affinity = [0]",           "numa_node = 0",
+        "remote = \"ci@host\"",      "remote_cwd = \"/srv\"",        "remote_env = { A = \"b\" }",
     }) |line| {
         const file = "[tasks.build]\ncmd = \"echo built\"\n" ++ line ++ "\n";
         const key = line[0..comptime std.mem.findScalar(u8, line, ' ').?];

@@ -511,62 +511,6 @@ test "5015: concurrency group serializes long and short tasks" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
-// Test 5016: Concurrency group with CPU affinity
-test "5016: concurrency groups work with CPU affinity" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const toml =
-        \\[concurrency_groups.gpu]
-        \\max_workers = 1
-        \\
-        \\[tasks.gpu_affinity]
-        \\cmd = "echo gpu with affinity"
-        \\concurrency_group = "gpu"
-        \\cpu_affinity = [0, 1]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "gpu_affinity" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-// Test 5017: Concurrency group with NUMA node hint
-test "5017: concurrency groups work with NUMA hints" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const toml =
-        \\[concurrency_groups.gpu]
-        \\max_workers = 1
-        \\
-        \\[tasks.gpu_numa]
-        \\cmd = "echo gpu with numa"
-        \\concurrency_group = "gpu"
-        \\numa_node = 0
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "gpu_numa" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
 // Test 5018: Concurrency group with timeout
 test "5018: concurrency groups work with task timeout" {
     const allocator = std.testing.allocator;

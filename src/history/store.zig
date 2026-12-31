@@ -15,10 +15,6 @@ pub const Record = struct {
     task_count: u32,
     /// Total number of retry attempts across all tasks (0 if all succeeded on first try).
     retry_count: u32,
-    /// Peak memory usage in bytes (0 if not captured).
-    peak_memory_bytes: u64 = 0,
-    /// Average CPU percentage during execution (0.0 if not captured).
-    avg_cpu_percent: f64 = 0.0,
     /// Runtime tags added with --add-tag (comma-separated, owned if non-null).
     runtime_tags: ?[]const u8 = null,
     /// Resolved task params, serialized as comma-separated "name=value" pairs (owned if non-null).
@@ -32,7 +28,8 @@ pub const Record = struct {
 };
 
 /// History store backed by a line-delimited text file.
-/// Each line: `<timestamp>\t<task_name>\t<ok|fail>\t<duration_ms>\t<task_count>\t<retry_count>\t<peak_memory_bytes>\t<avg_cpu_percent>`
+/// Each line: `<timestamp>\t<task_name>\t<ok|fail>\t<duration_ms>\t<task_count>\t<retry_count>\t0\t0\t<tags>\t<params>`.
+/// The two zeros were the memory and the processor time of a run, up to 1.114.0.
 pub const Store = struct {
     path: []const u8, // owned
     allocator: std.mem.Allocator,
@@ -69,15 +66,13 @@ pub const Store = struct {
         const status = if (record.success) "ok" else "fail";
         const tags_str = record.runtime_tags orelse "";
         const params_str = record.params orelse "";
-        const line = try std.fmt.bufPrint(&line_buf, "{d}\t{s}\t{s}\t{d}\t{d}\t{d}\t{d}\t{d:.2}\t{s}\t{s}\n", .{
+        const line = try std.fmt.bufPrint(&line_buf, "{d}\t{s}\t{s}\t{d}\t{d}\t{d}\t0\t0\t{s}\t{s}\n", .{
             record.timestamp,
             record.task_name,
             status,
             record.duration_ms,
             record.task_count,
             record.retry_count,
-            record.peak_memory_bytes,
-            record.avg_cpu_percent,
             tags_str,
             params_str,
         });
@@ -130,8 +125,6 @@ pub const Store = struct {
                 .duration_ms = r.duration_ms,
                 .task_count = r.task_count,
                 .retry_count = r.retry_count,
-                .peak_memory_bytes = r.peak_memory_bytes,
-                .avg_cpu_percent = r.avg_cpu_percent,
                 .runtime_tags = if (r.runtime_tags) |t| try allocator.dupe(u8, t) else null,
                 .params = if (r.params) |p| try allocator.dupe(u8, p) else null,
             };
@@ -163,8 +156,8 @@ fn parseLine(allocator: std.mem.Allocator, line: []const u8) !Record {
     const dur_str = it.next() orelse return error.InvalidFormat;
     const count_str = it.next() orelse return error.InvalidFormat;
     const retry_str = it.next(); // Optional for backward compatibility
-    const mem_str = it.next(); // Optional (v1.16.0+)
-    const cpu_str = it.next(); // Optional (v1.16.0+)
+    _ = it.next(); // The memory of the run, up to 1.114.0
+    _ = it.next(); // Its processor time, too
     const tags_str = it.next(); // Optional (v1.102.0+)
     const params_str = it.next(); // Optional (params-in-history feature)
 
@@ -172,8 +165,6 @@ fn parseLine(allocator: std.mem.Allocator, line: []const u8) !Record {
     const duration_ms = std.fmt.parseInt(u64, dur_str, 10) catch return error.InvalidFormat;
     const task_count = std.fmt.parseInt(u32, count_str, 10) catch return error.InvalidFormat;
     const retry_count = if (retry_str) |s| std.fmt.parseInt(u32, s, 10) catch 0 else 0;
-    const peak_memory_bytes = if (mem_str) |s| std.fmt.parseInt(u64, s, 10) catch 0 else 0;
-    const avg_cpu_percent = if (cpu_str) |s| std.fmt.parseFloat(f64, s) catch 0.0 else 0.0;
     const success = std.mem.eql(u8, status_str, "ok");
     const runtime_tags = if (tags_str) |s| (if (s.len > 0) try allocator.dupe(u8, s) else null) else null;
     const params = if (params_str) |s| (if (s.len > 0) try allocator.dupe(u8, s) else null) else null;
@@ -185,8 +176,6 @@ fn parseLine(allocator: std.mem.Allocator, line: []const u8) !Record {
         .duration_ms = duration_ms,
         .task_count = task_count,
         .retry_count = retry_count,
-        .peak_memory_bytes = peak_memory_bytes,
-        .avg_cpu_percent = avg_cpu_percent,
         .runtime_tags = runtime_tags,
         .params = params,
     };

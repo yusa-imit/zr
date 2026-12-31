@@ -6,7 +6,6 @@ This document describes the complete `zr.toml` configuration schema.
 
 - [Tasks](#tasks)
   - [Execution Hooks](#execution-hooks-v1240)
-  - [Remote Execution](#remote-execution-v1460)
 - [Workflows](#workflows)
 - [Profiles](#profiles)
 - [Settings](#settings-v1920)
@@ -17,7 +16,6 @@ This document describes the complete `zr.toml` configuration schema.
   - [Root Configuration](#root-configuration)
   - [Member Configuration](#member-configuration)
   - [Workspace-Level Task Inheritance](#workspace-level-task-inheritance-v1630)
-- [Resource Limits](#resource-limits)
 - [Concurrency Groups](#concurrency-groups-v1620)
 - [Aliases](#aliases)
 - [Schedules](#schedules)
@@ -66,18 +64,10 @@ cmd = "npm run build"
 | `condition` | string | ❌ | null | Expression to evaluate before running |
 | `cache` | boolean | ❌ | false | Cache successful runs |
 | `max_concurrent` | integer | ❌ | 0 | Max concurrent instances (0 = unlimited) |
-| `max_cpu` | integer | ❌ | null | Max CPU cores for this task |
-| `max_memory` | integer | ❌ | null | Max memory in bytes |
-| `cpu_affinity` | array | ❌ | [] | Bind task to specific CPU cores (e.g., `[0, 1, 2]`) |
-| `numa_node` | integer | ❌ | null | Bind task to specific NUMA node |
 | `tags` | array | ❌ | [] | Categorization tags |
 | `watch` | table | ❌ | null | Watch mode configuration (v1.17.0, see [Watch Mode Configuration](#watch-mode-configuration-v1170)) |
 | `hooks` | array | ❌ | [] | Execution hooks (v1.24.0, see [Execution Hooks](#execution-hooks-v1240)) |
 | `circuit_breaker` | table | ❌ | null | Circuit breaker configuration (v1.30.0, see [Circuit Breaker](#circuit-breaker-v1300)) |
-| `checkpoint` | table | ❌ | null | Checkpoint/resume configuration (v1.31.0, see [Checkpoint/Resume](#checkpointresume-v1310)) |
-| `remote` | string | ❌ | null | Remote execution target (v1.46.0, see [Remote Execution](#remote-execution-v1460)) |
-| `remote_cwd` | string | ❌ | null | Working directory on remote host (v1.46.0) |
-| `remote_env` | table | ❌ | {} | Environment variables for remote execution (v1.46.0) |
 
 ### Dependencies
 
@@ -724,230 +714,6 @@ With this config:
 
 **Note:** Circuit breaker state is per-task and resets between `zr run` invocations. For persistent circuit breaker state across runs, consider using external monitoring tools.
 
-### Checkpoint/Resume (v1.31.0)
-
-Checkpoints allow long-running tasks to save their progress and resume from the last checkpoint if interrupted or restarted.
-
-```toml
-[tasks.long-training]
-cmd = "./train-model.sh"
-timeout_ms = 3600000  # 1 hour
-
-[tasks.long-training.checkpoint]
-enabled = true
-interval_ms = 60000           # Save checkpoint every 60 seconds
-storage = "filesystem"        # Storage backend (only "filesystem" currently)
-checkpoint_dir = ".zr/checkpoints"  # Directory for checkpoint files
-```
-
-**Checkpoint Fields:**
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `enabled` | boolean | false | Enable checkpoint/resume for this task |
-| `interval_ms` | integer | 60000 | Minimum interval between checkpoints (ms) |
-| `storage` | string | "filesystem" | Storage backend (currently only "filesystem") |
-| `checkpoint_dir` | string | ".zr/checkpoints" | Directory to store checkpoint files |
-
-**How Checkpointing Works:**
-
-1. **Task Emits Checkpoint Markers**: Your task prints a JSON marker to stdout:
-   ```bash
-   echo "CHECKPOINT: {\"step\": 42, \"loss\": 0.123}"
-   ```
-
-2. **zr Captures and Saves**: The scheduler monitors stdout, parses the marker, and saves the checkpoint to disk (respecting `interval_ms` to avoid excessive I/O).
-
-3. **Resume on Next Run**: When the task runs again, zr loads the last checkpoint and passes it via the `ZR_CHECKPOINT` environment variable:
-   ```bash
-   # In your script:
-   if [ -n "$ZR_CHECKPOINT" ]; then
-     # Parse checkpoint JSON and resume
-     STEP=$(echo "$ZR_CHECKPOINT" | jq -r '.state.step')
-     echo "Resuming from step $STEP"
-   else
-     echo "Starting fresh"
-   fi
-   ```
-
-**Example: Machine Learning Training**
-
-```toml
-[tasks.train-neural-net]
-cmd = "./train.py"
-timeout_ms = 7200000  # 2 hours
-
-[tasks.train-neural-net.checkpoint]
-enabled = true
-interval_ms = 120000  # Checkpoint every 2 minutes
-```
-
-Python script (`train.py`):
-```python
-import json
-import os
-import sys
-
-# Resume from checkpoint if available
-start_epoch = 0
-if 'ZR_CHECKPOINT' in os.environ:
-    checkpoint = json.loads(os.environ['ZR_CHECKPOINT'])
-    start_epoch = checkpoint.get('state', {}).get('epoch', 0)
-    print(f"Resuming from epoch {start_epoch}")
-
-for epoch in range(start_epoch, 100):
-    # Training logic...
-    loss = train_epoch(epoch)
-
-    # Emit checkpoint marker
-    checkpoint_data = {"epoch": epoch + 1, "loss": loss}
-    print(f"CHECKPOINT: {json.dumps(checkpoint_data)}", flush=True)
-```
-
-**Limitations:**
-
-- Checkpoint monitoring only works when `inherit_stdio=false` (default for most tasks)
-- Interactive tasks (`inherit_stdio=true`) cannot emit checkpoints
-- Checkpoint state is task-local (not shared across different tasks)
-- Only JSON format is supported for checkpoint markers
-
-**Note:** The checkpoint marker line is removed from task output to avoid cluttering logs. Only the actual task output is displayed.
-
-### Remote Execution (v1.46.0)
-
-Execute tasks on remote machines via SSH or HTTP workers. This enables distributed builds, offloading resource-intensive tasks, and leveraging remote compute resources.
-
-```toml
-[tasks.build-on-server]
-cmd = "cargo build --release"
-remote = "user@build-server.example.com:22"
-remote_cwd = "/home/user/project"
-remote_env = { RUST_LOG = "debug" }
-```
-
-**Remote Execution Fields:**
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `remote` | string | null | Remote target specification (SSH or HTTP) |
-| `remote_cwd` | string | null | Working directory on remote host (overrides local `cwd`) |
-| `remote_env` | table | {} | Additional environment variables for remote execution |
-
-**Supported Target Formats:**
-
-1. **SSH (short format)**: `user@host[:port]`
-   ```toml
-   remote = "deploy@server.local:22"
-   ```
-
-2. **SSH (URI format)**: `ssh://user@host[:port]`
-   ```toml
-   remote = "ssh://ci@build-01.company.internal:2222"
-   ```
-
-3. **HTTP/HTTPS**: `http://host[:port]` or `https://host[:port]`
-   ```toml
-   remote = "http://worker.example.com:8080"
-   ```
-
-**SSH Remote Execution:**
-
-SSH targets execute commands via `ssh user@host 'command'`. Requires:
-- SSH key-based authentication (password prompts not supported)
-- Remote host in `~/.ssh/known_hosts`
-- Necessary permissions on remote machine
-
-```toml
-[tasks.deploy]
-cmd = "./deploy.sh production"
-remote = "deploy@prod-server.example.com"
-remote_cwd = "/opt/app"
-remote_env = { DEPLOY_ENV = "production", LOG_LEVEL = "info" }
-deps = ["build", "test"]  # Run local deps first, then deploy remotely
-```
-
-**HTTP Remote Execution:**
-
-HTTP targets POST task metadata as JSON to a remote worker service. The worker must implement the zr remote execution protocol:
-- Endpoint: `POST /execute`
-- Request: `{ "cmd": "...", "cwd": "...", "env": {...} }`
-- Response: `{ "exit_code": 0, "stdout": "...", "stderr": "...", "duration_ms": 123 }`
-
-```toml
-[tasks.process-video]
-cmd = "./encode.sh input.mp4"
-remote = "https://gpu-worker-01.local:443"
-remote_env = { GPU_DEVICE = "0" }
-timeout_ms = 3600000  # 1 hour
-```
-
-**How It Works:**
-
-1. **Local Dependencies**: All dependencies (`deps`, `deps_serial`, etc.) run locally first
-2. **Task Serialization**: Task command, environment, and working directory are serialized
-3. **Remote Execution**:
-   - **SSH**: Command is executed via `ssh -p PORT user@host 'cd CWD && ENV=val CMD'`
-   - **HTTP**: JSON payload is POSTed to remote worker endpoint
-4. **Output Capture**: stdout/stderr are captured and returned to local zr process
-5. **Exit Code**: Remote exit code determines task success/failure
-
-**Error Handling:**
-
-- **Connection Failures**: SSH exit code 255 or HTTP network errors → task fails with error
-- **Timeouts**: `timeout_ms` applies to remote execution (includes network latency)
-- **Retries**: Use `retry_max` and `retry_delay_ms` for transient network failures
-
-```toml
-[tasks.flaky-remote-build]
-cmd = "make all"
-remote = "builder@ci-agent-pool.local"
-timeout_ms = 600000      # 10 minutes
-retry_max = 3            # Retry on network failures
-retry_delay_ms = 5000    # Wait 5 seconds between retries
-```
-
-**Use Cases:**
-
-- **Distributed Builds**: Offload compilation to powerful build servers
-- **GPU Processing**: Execute ML training or video encoding on GPU-equipped machines
-- **Multi-Platform Testing**: Run tests on different OS/architectures via remote workers
-- **CI/CD Pipeline**: Distribute test suite across multiple agents
-- **Resource Isolation**: Execute memory/CPU-intensive tasks on dedicated machines
-
-**Limitations:**
-
-- SSH requires key-based authentication (no password prompt support)
-- HTTP workers must implement the zr remote execution protocol
-- File synchronization not automatic (use `rsync` in task `cmd` or remote cache)
-- Interactive tasks (`inherit_stdio=true`) not supported for remote execution
-- Remote tasks cannot spawn local subprocesses (all execution is remote)
-
-**Example: Multi-Stage CI with Remote Execution**
-
-```toml
-[tasks.test-linux]
-cmd = "./run-tests.sh"
-remote = "ssh://ci@linux-builder.local:22"
-remote_cwd = "/tmp/project"
-tags = ["ci", "linux"]
-
-[tasks.test-macos]
-cmd = "./run-tests.sh"
-remote = "ssh://ci@macos-builder.local:22"
-remote_cwd = "/tmp/project"
-tags = ["ci", "macos"]
-
-[tasks.test-windows]
-cmd = "powershell ./run-tests.ps1"
-remote = "http://windows-worker.local:8080"
-tags = ["ci", "windows"]
-
-[workflows.ci-full]
-stages = [
-  ["test-linux", "test-macos", "test-windows"]  # All platforms in parallel
-]
-```
-
 ### Conditional Execution
 
 ```toml
@@ -962,20 +728,6 @@ condition = "${platform.is_linux} && ${env.CI == 'true'}"
 [tasks.expensive-build]
 cmd = "cargo build --release"
 cache = true  # skips if cmd + env unchanged and succeeded before
-```
-
-### Resource Limits
-
-```toml
-[tasks.memory-intensive]
-cmd = "./process-large-data"
-max_cpu = 4  # max 4 cores
-max_memory = 4294967296  # 4GB
-
-[tasks.performance-critical]
-cmd = "./run-simulation"
-cpu_affinity = [0, 1]  # pin to cores 0-1
-numa_node = 0  # bind to NUMA node 0
 ```
 
 ### Concurrency Groups (v1.62.0)
@@ -1071,7 +823,6 @@ concurrency_group = "api_calls"
 **Integration with Other Features:**
 - Works with dependencies (`deps`, `deps_serial`, `deps_if`)
 - Compatible with `retry_max`, `cache`, `max_concurrent` (per-task limit)
-- Respects `cpu_affinity` and `numa_node` hints
 - Works in workflows and stages
 - Independent of `--jobs` flag (groups have their own limits)
 
@@ -1650,23 +1401,6 @@ enabled = true
 local_dir = "$HOME/.zr/cache"  # default
 ```
 
-### Remote Cache
-
-```toml
-[cache]
-enabled = true
-
-[cache.remote]
-type = "s3"
-bucket = "my-build-cache"
-region = "us-west-2"
-prefix = "zr-cache/"
-```
-
-Supported backends: `s3`, `gcs`, `azure`, `http`.
-
----
-
 ## Workspace
 
 For monorepos, define a workspace in the root `zr.toml`.
@@ -1749,148 +1483,6 @@ zr run test          # Runs member-specific cargo test
 - **Consistency**: All members use the same lint/test/format commands by default
 - **Flexibility**: Members can override any shared task when needed
 - **Discoverability**: `(inherited)` marker shows which tasks come from workspace
-
----
-
-## Resource Limits
-
-Global resource limits for all task execution.
-
-```toml
-[resources]
-max_workers = 8  # max concurrent tasks
-max_total_memory = 17179869184  # 16GB total
-max_cpu_percent = 80  # 80% CPU usage cap
-```
-
-### CPU Affinity and NUMA
-
-For performance-critical tasks, you can pin tasks to specific CPU cores or NUMA nodes:
-
-```toml
-[tasks.build]
-cmd = "make -j4"
-cpu_affinity = [0, 1, 2, 3]  # Run only on cores 0-3
-description = "Build on specific cores for cache locality"
-
-[tasks.database]
-cmd = "./run-db"
-numa_node = 0  # Bind to NUMA node 0 (closer memory)
-description = "Run database on NUMA node 0"
-
-[tasks.compute]
-cmd = "./train-model"
-cpu_affinity = [4, 5, 6, 7]
-numa_node = 1  # Cores 4-7 on NUMA node 1
-description = "Run ML training on isolated cores"
-```
-
-**CPU Affinity (`cpu_affinity`):**
-- Array of CPU core IDs (0-indexed)
-- Task threads use **work-stealing** across ALL specified cores (not just the first)
-- Enables load balancing while maintaining cache locality
-- Validation: warns if CPU IDs exceed available cores, continues best-effort
-- Use case: Multi-threaded tasks that benefit from cache locality without single-core pinning
-- Example: `[0, 1, 2, 3]` allows task to run on any of cores 0-3 (better than pinning to core 0)
-
-**NUMA Node (`numa_node`):**
-- Single NUMA node ID (0-indexed)
-- **Fully enforced**: all task-scoped allocations bound to specified NUMA node
-- Memory binding via platform-specific APIs (see Platform Support below)
-- Best-effort: allocation succeeds even if NUMA binding fails (falls back to default allocator)
-- Invalid node IDs are handled gracefully (no task failure)
-- Use case: Reduce memory access latency on multi-socket systems by co-locating memory and CPU
-
-**Platform Support:**
-- **Linux**: Full support
-  - CPU affinity: `sched_setaffinity()` with cpuset mask for all specified cores
-  - NUMA: `mbind()` syscall with `MPOL_BIND` policy for memory allocation
-- **Windows**: Partial support
-  - CPU affinity: `SetThreadAffinityMask()` with bitmask for all specified cores
-  - NUMA: Reserved for future `VirtualAllocExNuma` (currently best-effort fallback)
-- **macOS**: Best-effort
-  - CPU affinity: Thread policy API (advisory, not guaranteed)
-  - NUMA: No-op (unified memory architecture, no NUMA support)
-- **Other**: Silently ignored (no failures)
-
-**Performance Characteristics:**
-- **No overhead when not used**: Tasks without `cpu_affinity` or `numa_node` use default allocator and no affinity calls
-- **Overhead when used**:
-  - CPU affinity: Single `sched_setaffinity()` call per worker thread (~microseconds)
-  - NUMA: `mbind()` syscall on every allocation (~10-100ns per allocation on Linux)
-- **Benefits**:
-  - CPU affinity: 2-10% speedup for multi-threaded tasks (cache locality)
-  - NUMA: 20-50% speedup for memory-intensive tasks on multi-socket systems (reduced memory latency)
-
-**Example Use Cases:**
-1. **Database server**: Pin to node 0 with its local memory
-2. **Web server**: Pin to node 1 to avoid contention
-3. **Build tasks**: Pin to specific cores for reproducible cache behavior
-4. **ML training**: Isolate on dedicated cores to avoid interruptions
-
-### NUMA Best Practices
-
-**When to Use NUMA:**
-- Multi-socket systems with > 2 NUMA nodes (check with `numactl --hardware` on Linux)
-- Memory-intensive tasks (> 1GB allocations)
-- Tasks with high memory bandwidth requirements (> 10GB/s)
-- Long-running compute tasks (> 10 seconds)
-
-**When NOT to Use NUMA:**
-- Single-socket systems (no benefit, adds overhead)
-- Short-lived tasks (< 1 second — overhead exceeds benefit)
-- I/O-bound tasks (NUMA doesn't improve I/O latency)
-- Tasks with small allocations (< 100MB — NUMA overhead dominates)
-
-**Combining CPU Affinity and NUMA:**
-```toml
-[tasks.optimal_compute]
-cmd = "./train-model --threads 4"
-cpu_affinity = [0, 1, 2, 3]  # Cores on NUMA node 0
-numa_node = 0                 # Memory on NUMA node 0
-description = "Optimal: CPU and memory co-located"
-```
-
-**Topology Mapping:**
-On Linux, check CPU-to-NUMA mapping:
-```bash
-numactl --hardware
-# Example output:
-# available: 2 nodes (0-1)
-# node 0 cpus: 0 1 2 3
-# node 1 cpus: 4 5 6 7
-```
-
-**Anti-Patterns:**
-```toml
-# ❌ BAD: CPU and memory on different nodes (cross-node traffic)
-[tasks.bad_split]
-cpu_affinity = [0, 1]  # Node 0 cores
-numa_node = 1          # Node 1 memory (high latency!)
-
-# ✅ GOOD: Co-locate CPU and memory
-[tasks.good_split]
-cpu_affinity = [0, 1]  # Node 0 cores
-numa_node = 0          # Node 0 memory (low latency)
-
-# ❌ BAD: NUMA for short tasks
-[tasks.bad_short]
-cmd = "echo hello"
-numa_node = 0  # Overhead > task duration
-
-# ✅ GOOD: NUMA for long tasks
-[tasks.good_long]
-cmd = "./process-large-dataset"
-numa_node = 0  # Benefit > overhead
-```
-
-**Verification:**
-On Linux, verify NUMA binding with:
-```bash
-# While task is running:
-cat /proc/<pid>/numa_maps | grep bind
-# Should show "bind:0" for NUMA node 0 allocations
-```
 
 ---
 
@@ -2181,27 +1773,6 @@ cmd = "pytest"
 mixins = ["python-project"]
 ```
 
-**4. Resource Constraints**
-```toml
-[mixins.heavy-cpu]
-max_cpu = 8
-max_memory = 8589934592  # 8GB
-tags = ["high-resource"]
-
-[mixins.light-cpu]
-max_cpu = 2
-max_memory = 2147483648  # 2GB
-tags = ["low-resource"]
-
-[tasks.compile-rust]
-cmd = "cargo build --release"
-mixins = ["heavy-cpu"]
-
-[tasks.format-code]
-cmd = "prettier --write ."
-mixins = ["light-cpu"]
-```
-
 ### Benefits
 
 1. **DRY Principle**: Define common configurations once, reuse everywhere
@@ -2293,7 +1864,7 @@ Templates support the same fields as tasks:
 - **Dependencies**: `deps`, `deps_serial`, `deps_if`, `deps_optional`
 - **Execution**: `timeout`, `allow_failure`, `retry`, `condition`
 - **Environment**: `env`
-- **Resources**: `max_cpu`, `max_memory`, `max_concurrent`
+- **Concurrency**: `max_concurrent`
 - **Cache**: `cache`, `cache_policy`
 - **Hooks**: `on_before`, `on_after`, `on_success`, `on_failure`, `on_timeout`
 

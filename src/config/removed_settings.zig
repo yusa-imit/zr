@@ -5,6 +5,7 @@
 const std = @import("std");
 
 const sections = [_][]const u8{
+    "cache.remote",
     "conformance",
     "constraints",
     "metadata",
@@ -17,6 +18,13 @@ const task_settings = [_][]const u8{
     "artifact_retention",
     "artifacts",
     "compress_artifacts",
+    "cpu_affinity",
+    "max_cpu",
+    "max_memory",
+    "numa_node",
+    "remote",
+    "remote_cwd",
+    "remote_env",
     "requires",
     "toolchain",
 };

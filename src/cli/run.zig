@@ -9,7 +9,6 @@ const scheduler = @import("../exec/scheduler.zig");
 const history = @import("../history/store.zig");
 const watcher = @import("../watch/watcher.zig");
 const debounce = @import("../watch/debounce.zig");
-const livereload = @import("../watch/livereload.zig");
 const progress = @import("../output/progress.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const matrix = @import("../exec/matrix.zig");
@@ -1132,18 +1131,9 @@ pub fn cmdRun(
 
     // Calculate aggregate stats across all tasks
     var total_retries: u32 = 0;
-    var peak_memory: u64 = 0;
-    var cpu_sum: f64 = 0.0;
-    var cpu_count: usize = 0;
     for (sched_result.results.items) |result| {
         total_retries += result.retry_count;
-        peak_memory = @max(peak_memory, result.peak_memory_bytes);
-        if (result.avg_cpu_percent > 0.0) {
-            cpu_sum += result.avg_cpu_percent;
-            cpu_count += 1;
-        }
     }
-    const avg_cpu = if (cpu_count > 0) cpu_sum / @as(f64, @floatFromInt(cpu_count)) else 0.0;
 
     // Build runtime tags string (comma-separated)
     const tags_str: ?[]const u8 = if (runtime_tags.len > 0) blk: {
@@ -1160,7 +1150,7 @@ pub fn cmdRun(
     // Record to history (best-effort, ignore errors)
     const params_str = try serializeParamsForHistory(allocator, &resolved_params);
     defer if (params_str) |p| allocator.free(p);
-    recordHistory(io, allocator, task_name, sched_result.total_success, elapsed_ms, @intCast(sched_result.results.items.len), total_retries, peak_memory, avg_cpu, tags_str, params_str);
+    recordHistory(io, allocator, task_name, sched_result.total_success, elapsed_ms, @intCast(sched_result.results.items.len), total_retries, tags_str, params_str);
 
     // Save/clear last-failures.txt for --retry-failed support (v1.107.0)
     // Suppressed when track_failures=false (multi-task runs handle this externally).
@@ -1308,8 +1298,6 @@ pub fn cmdWatch(
     // Verify task exists and extract WatchConfig before starting the watch loop (v1.17.0).
     var watch_options = watcher.WatcherOptions{};
     var use_adaptive_debounce = false;
-    var use_live_reload = false;
-    var live_reload_port: u16 = 35729;
     {
         var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
         defer config.deinit();
@@ -1320,8 +1308,6 @@ pub fn cmdWatch(
                 watch_options.patterns = watch_cfg.patterns;
                 watch_options.exclude_patterns = watch_cfg.exclude_patterns;
                 use_adaptive_debounce = watch_cfg.adaptive_debounce;
-                use_live_reload = watch_cfg.live_reload;
-                live_reload_port = watch_cfg.live_reload_port;
             }
         } else {
             // Build list of available task names for suggestions
@@ -1384,14 +1370,6 @@ pub fn cmdWatch(
     }
     defer if (adaptive_debouncer) |*d| d.deinit(allocator);
 
-    // Initialize live reload server if enabled
-    var live_reload_server: ?livereload.LiveReloadServer = null;
-    if (use_live_reload) {
-        live_reload_server = try livereload.LiveReloadServer.init(allocator, live_reload_port);
-        try live_reload_server.?.start(io);
-    }
-    defer if (live_reload_server) |*server| server.deinit(io);
-
     // Log which mode we're using
     const mode_str = switch (watch.mode) {
         .native => "native",
@@ -1410,9 +1388,6 @@ pub fn cmdWatch(
     }
     if (watch_options.exclude_patterns.len > 0) {
         try color.printDim(w, use_color, ", excludes: {d}", .{watch_options.exclude_patterns.len});
-    }
-    if (use_live_reload) {
-        try color.printDim(w, use_color, ", live-reload: {d}", .{live_reload_port});
     }
     try color.printDim(w, use_color, ")\n", .{});
 
@@ -1490,16 +1465,8 @@ pub fn cmdWatch(
         const elapsed_ms: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - start_ns, std.time.ns_per_ms));
 
         var total_retries: u32 = 0;
-        var peak_memory: u64 = 0;
-        var cpu_sum: f64 = 0.0;
-        var cpu_count: usize = 0;
         for (sched_result.results.items) |task_result| {
             total_retries += task_result.retry_count;
-            peak_memory = @max(peak_memory, task_result.peak_memory_bytes);
-            if (task_result.avg_cpu_percent > 0.0) {
-                cpu_sum += task_result.avg_cpu_percent;
-                cpu_count += 1;
-            }
             if (task_result.success) {
                 try color.printSuccess(w, use_color, "{s} ", .{task_result.task_name});
                 try color.printDim(w, use_color, "({d}ms)\n", .{task_result.duration_ms});
@@ -1508,7 +1475,6 @@ pub fn cmdWatch(
                 try color.printDim(err_writer, use_color, "(exit: {d})\n", .{task_result.exit_code});
             }
         }
-        const avg_cpu = if (cpu_count > 0) cpu_sum / @as(f64, @floatFromInt(cpu_count)) else 0.0;
 
         // Build runtime tags string (comma-separated)
         const tags_str: ?[]const u8 = if (runtime_tags.len > 0) blk: {
@@ -1522,20 +1488,7 @@ pub fn cmdWatch(
         } else null;
         defer if (tags_str) |t| allocator.free(t);
 
-        recordHistory(io, allocator, task_name, sched_result.total_success, elapsed_ms, @intCast(sched_result.results.items.len), total_retries, peak_memory, avg_cpu, tags_str, null);
-
-        // Trigger live reload if enabled and task succeeded
-        if (use_live_reload and sched_result.total_success) {
-            if (live_reload_server) |*server| {
-                const reload_path = changed_path orelse "/";
-                server.trigger(io, reload_path) catch |err| {
-                    try color.printDim(w, use_color, "  (live-reload trigger failed: {s})\n", .{@errorName(err)});
-                };
-                if (server.clientCount(io) > 0) {
-                    try color.printDim(w, use_color, "  (live-reload: sent to {d} client(s))\n", .{server.clientCount(io)});
-                }
-            }
-        }
+        recordHistory(io, allocator, task_name, sched_result.total_success, elapsed_ms, @intCast(sched_result.results.items.len), total_retries, tags_str, null);
 
         try color.printDim(w, use_color, "Watching for changes (Ctrl+C to stop)...\n", .{});
     }
@@ -2214,8 +2167,6 @@ pub fn recordHistory(
     duration_ms: u64,
     task_count: u32,
     retry_count: u32,
-    peak_memory_bytes: u64,
-    avg_cpu_percent: f64,
     runtime_tags: ?[]const u8,
     params: ?[]const u8,
 ) void {
@@ -2232,8 +2183,6 @@ pub fn recordHistory(
         .duration_ms = duration_ms,
         .task_count = task_count,
         .retry_count = retry_count,
-        .peak_memory_bytes = peak_memory_bytes,
-        .avg_cpu_percent = avg_cpu_percent,
         .runtime_tags = runtime_tags,
         .params = params,
     }) catch {};

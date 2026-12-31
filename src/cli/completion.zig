@@ -272,9 +272,7 @@ pub const POWERSHELL_COMPLETION =
     \\        'run', 'watch', 'workflow', 'list', 'graph', 'history', 'workspace', 'affected',
     \\        'cache', 'clean',
     \\        'init', 'validate', 'completion', 'repo',
-    \\        'version', 
-    \\        'env', 'export', 'upgrade', 'alias', 'show',
-    \\        'failures'
+    \\        'version', 'env', 'export', 'upgrade', 'alias', 'show'
     \\    )
     \\
     \\    $globalOptions = @(

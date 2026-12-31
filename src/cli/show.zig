@@ -766,27 +766,6 @@ pub fn cmdShow(
         try w.print("\n", .{});
     }
 
-    // Resource limits
-    if (task.max_cpu != null or task.max_memory != null) {
-        try color.printBold(w, use_color, "Resource Limits:\n", .{});
-
-        if (task.max_cpu) |max_cpu| {
-            try w.print("  CPU: {d}%\n", .{max_cpu});
-        }
-
-        if (task.max_memory) |max_mem| {
-            const mb = max_mem / (1024 * 1024);
-            const gb = @as(f64, @floatFromInt(max_mem)) / (1024.0 * 1024.0 * 1024.0);
-            if (mb < 1024) {
-                try w.print("  Memory: {d}MB\n", .{mb});
-            } else {
-                try w.print("  Memory: {d:.1}GB\n", .{gb});
-            }
-        }
-
-        try w.print("\n", .{});
-    }
-
     // Condition
     if (task.condition) |cond| {
         try color.printBold(w, use_color, "Condition:\n", .{});

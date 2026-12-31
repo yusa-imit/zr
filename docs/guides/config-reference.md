@@ -11,7 +11,6 @@ Quick reference for all `zr.toml` configuration fields. For detailed examples an
 - [Variables](#variables)
 - [Workspace](#workspace)
 - [Cache](#cache)
-- [Resource Limits](#resource-limits)
 - [Concurrency Groups](#concurrency-groups)
 - [Aliases](#aliases)
 - [Mixins](#mixins)
@@ -100,15 +99,11 @@ retry_on_codes = [429, 503]  # rate limit, service unavailable
 retry_on_patterns = ["timeout", "connection refused"]
 ```
 
-### Resource Limits
+### Concurrency
 
 | Field | Type | Default | Description |
 |-------|------|---------|-------------|
 | `max_concurrent` | integer | `0` | Max concurrent instances (0 = unlimited) |
-| `max_cpu` | integer | null | Max CPU cores for this task |
-| `max_memory` | integer | null | Max memory in bytes |
-| `cpu_affinity` | array of ints | `[]` | Bind to specific CPU cores (e.g., `[0, 1, 2]`) |
-| `numa_node` | integer | null | Bind to specific NUMA node |
 | `concurrency_group` | string | null | Assign to named concurrency group |
 
 Example:
@@ -116,9 +111,6 @@ Example:
 [tasks.gpu-training]
 cmd = "python train.py"
 concurrency_group = "gpu"
-max_memory = 8589934592  # 8 GB
-cpu_affinity = [0, 1, 2, 3]
-numa_node = 0
 ```
 
 ### Caching
@@ -187,23 +179,6 @@ Example:
 [tasks.health-check]
 cmd = "./check-service.sh"
 circuit_breaker = { failure_threshold = 3, success_threshold = 2, timeout_ms = 30000 }
-```
-
-### Remote Execution
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `remote` | string | null | Remote execution target (SSH host or alias) |
-| `remote_cwd` | string | null | Working directory on remote host |
-| `remote_env` | table | `{}` | Environment variables for remote execution |
-
-Example:
-```toml
-[tasks.deploy-production]
-cmd = "./deploy.sh"
-remote = "user@prod-server.example.com"
-remote_cwd = "/var/www/app"
-remote_env = { DEPLOY_ENV = "production" }
 ```
 
 ### Desktop Notifications
@@ -424,52 +399,6 @@ Defined in `[cache]` section.
 |-------|------|---------|-------------|
 | `enabled` | boolean | `true` | Enable local cache |
 | `dir` | string | `.zr/cache` | Local cache directory |
-| `remote` | table | null | Remote cache configuration |
-
-### Remote Cache
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `remote.type` | string | Backend type: `"s3"`, `"gcs"`, `"azure"`, `"http"` |
-| `remote.bucket` | string | Bucket/container name |
-| `remote.prefix` | string | Key prefix for cache entries |
-| `remote.endpoint` | string | Custom endpoint URL (optional) |
-| `remote.region` | string | Region (S3/GCS) |
-
-Example:
-```toml
-[cache]
-enabled = true
-dir = ".zr/cache"
-
-[cache.remote]
-type = "s3"
-bucket = "my-build-cache"
-prefix = "zr-cache/"
-region = "us-east-1"
-```
-
----
-
-## Resource Limits
-
-Defined in `[resource_limits]` section.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `max_workers` | integer | CPU count | Max parallel tasks globally |
-| `max_memory` | integer | null | Max total memory (bytes) |
-| `max_cpu` | integer | CPU count | Max total CPU cores |
-
-Example:
-```toml
-[resource_limits]
-max_workers = 8
-max_memory = 17179869184  # 16 GB
-max_cpu = 12
-```
-
----
 
 ## Concurrency Groups
 
@@ -644,13 +573,6 @@ tags = ["ci"]
 
 [cache]
 enabled = true
-[cache.remote]
-type = "s3"
-bucket = "build-cache"
-region = "us-east-1"
-
-[resource_limits]
-max_workers = 8
 
 [concurrency_groups.gpu]
 max_workers = 2
@@ -672,7 +594,6 @@ retry_backoff_multiplier = 2.0
 cmd = "./deploy.sh"
 deps_serial = ["build", "test"]
 condition = "${git.branch == 'main'}"
-remote = "user@prod-server.com"
 
 [workflows.ci]
 stages = [

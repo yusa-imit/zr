@@ -110,8 +110,6 @@ pub fn addMatrixTask(
     condition: ?[]const u8,
     max_concurrent: u32,
     cache: bool,
-    max_cpu: ?u32,
-    max_memory: ?u64,
     matrix_raw: []const u8,
 ) !void {
     // Parse the matrix inline table into dims
@@ -125,7 +123,7 @@ pub fn addMatrixTask(
     // If cmd is empty or no matrix dims parsed, fall back to plain task
     // (cmd-less tasks with matrix are treated as regular cmd-less tasks)
     if (dims.items.len == 0 or cmd.len == 0) {
-        return addTaskImpl(config, allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, deps_serial, &[_]types.ConditionalDep{}, &[_][]const u8{}, env, timeout_ms, allow_failure, retry_max, retry_delay_ms, retry_backoff, condition, null, null, max_concurrent, cache, max_cpu, max_memory, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]types.TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]types.TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]types.InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+        return addTaskImpl(config, allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, deps_serial, &[_]types.ConditionalDep{}, &[_][]const u8{}, env, timeout_ms, allow_failure, retry_max, retry_delay_ms, retry_backoff, condition, null, null, max_concurrent, cache, &[_][]const u8{}, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]types.TaskHook{}, null, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]types.TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]types.InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
     }
 
     // Build sorted key list for deterministic variant name ordering
@@ -200,7 +198,7 @@ pub fn addMatrixTask(
         }
 
         // Add the variant task (addTaskImpl dupes everything, so our locals can be freed)
-        try addTaskImpl(config, allocator, vname, v_cmd, v_cwd, v_desc, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, deps_serial, &[_]types.ConditionalDep{}, &[_][]const u8{}, v_env_list.items, timeout_ms, allow_failure, retry_max, retry_delay_ms, retry_backoff, condition, null, null, max_concurrent, cache, max_cpu, max_memory, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]types.TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]types.TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]types.InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+        try addTaskImpl(config, allocator, vname, v_cmd, v_cwd, v_desc, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, deps_serial, &[_]types.ConditionalDep{}, &[_][]const u8{}, v_env_list.items, timeout_ms, allow_failure, retry_max, retry_delay_ms, retry_backoff, condition, null, null, max_concurrent, cache, &[_][]const u8{}, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]types.TaskHook{}, null, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]types.TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]types.InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
 
         // Free our allocations (addTaskImpl duped them)
         allocator.free(v_cmd);
@@ -231,7 +229,7 @@ pub fn addMatrixTask(
     const meta_cmd = try std.fmt.allocPrint(allocator, "echo \"Matrix task: {s}\"", .{name});
     defer allocator.free(meta_cmd);
 
-    try addTaskImpl(config, allocator, name, meta_cmd, null, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, variant_names.items, &[_][]const u8{}, &[_]types.ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, null, null, &[_][]const u8{}, &[_]u32{}, null, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]types.TaskHook{}, null, &[_][2][]const u8{}, null, null, null, null, &[_][2][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]types.TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]types.InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+    try addTaskImpl(config, allocator, name, meta_cmd, null, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, variant_names.items, &[_][]const u8{}, &[_]types.ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, &[_][]const u8{}, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]types.TaskHook{}, null, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]types.TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]types.InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
 }
 
 test "matrix: simple expansion single dimension" {

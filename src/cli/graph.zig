@@ -924,15 +924,6 @@ fn renderTasksJson(
             try obj.writer.print(",\"timeout_ms\":{d}", .{timeout});
         }
 
-        // Resource limits
-        if (task.max_cpu) |cpu| {
-            try obj.writer.print(",\"max_cpu\":{d}", .{cpu});
-        }
-
-        if (task.max_memory) |mem| {
-            try obj.writer.print(",\"max_memory\":{d}", .{mem});
-        }
-
         try obj.end();
     }
 

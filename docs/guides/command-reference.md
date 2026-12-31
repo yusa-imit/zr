@@ -30,7 +30,6 @@ Complete reference for all `zr` CLI commands.
   - [env](#env) — Display environment
   - [export](#export) — Export shell variables
   - [cd](#cd) — Workspace member path
-  - [failures](#failures) — View failure reports
   - [version](#version) — Version management
   - [upgrade](#upgrade) — Upgrade zr
   - [completion](#completion) — Shell completion
@@ -506,9 +505,6 @@ zr cache clear
 
 # Clear specific task
 zr cache clear build
-
-# Clear remote cache (S3/GCS/HTTP)
-zr cache clear --remote
 ```
 
 **See also**: [cache status](#cache-status), [clean](#clean)
@@ -539,7 +535,6 @@ Cache Statistics:
   Entries: 127
   Total size: 2.3 GB
   Hit rate: 67.4%
-  Remote cache: enabled (S3)
 ```
 
 **See also**: [Configuration guide on caching](configuration.md#caching)
@@ -731,31 +726,6 @@ zrcd() { cd $(zr cd "$1"); }
 ```
 
 **See also**: [workspace list](#workspace-list)
-
----
-
-### failures
-
-View or clear captured task failure reports.
-
-**Syntax**:
-```bash
-zr failures [list|clear] [options]
-```
-
-**Examples**:
-```bash
-# List failures
-zr failures list
-
-# Clear failures
-zr failures clear
-
-# Show specific failure
-zr failures list --task build
-```
-
-**See also**: [history](#history)
 
 ---
 

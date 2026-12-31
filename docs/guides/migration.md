@@ -776,7 +776,6 @@ After successful migration:
 2. **Explore zr features** that your old tool didn't have:
    - Workflow pipelines with stages
    - Expression engine for conditional execution
-   - Resource limits and monitoring
 
 3. **Optimize your setup**:
    - Enable caching for slow tasks

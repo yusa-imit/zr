@@ -27,6 +27,14 @@ has all that is gone.
 - The manager of toolchains: `zr tools`, `deps`, `setup` and `doctor`, the section `[tools]` and the
   settings `toolchain` and `requires` of a task, which are errors now. It installed what it downloaded
   without a look at the checksum. `zr clean --toolchains` stays for what an older zr has installed.
+- What ran beside a task: `[cache.remote]`, which uploaded empty files and never downloaded one, tasks on
+  other machines (`remote`, `remote_cwd`, `remote_env`), `cpu_affinity`, `numa_node`, and `max_cpu` and
+  `max_memory`, which limited nothing. These settings of a task are errors now. A task used to take
+  0.1 seconds longer, because zr measured its memory.
+- `zr failures`. For each task that failed, zr wrote the command and the variables of the task into
+  `.zr/failures`. That folder can be deleted. `zr run --retry-failed` and `zr status` stay as they are.
+- The setting `checkpoint` of a task and `live_reload` of `watch`. The guides described both, but zr never
+  read them from the file.
 
 ### Added
 - **Assertion baseline, `src/cache/store.zig`** (plan 001 item 3, partial): pre/post
