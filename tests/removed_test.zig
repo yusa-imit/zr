@@ -5,7 +5,12 @@ const helpers = @import("helpers.zig");
 
 test "a command that was removed says so" {
     const allocator = std.testing.allocator;
-    for ([_][]const u8{ "mcp", "lsp", "plugin", "registry" }) |command| {
+    for ([_][]const u8{
+        "analytics",   "artifacts", "bench",    "ci",      "codeowners",
+        "conformance", "context",   "estimate", "lint",    "lsp",
+        "mcp",         "monitor",   "plugin",   "publish", "registry",
+        "schedule",    "secrets",   "template",
+    }) |command| {
         var result = try helpers.runZr(allocator, &.{ command, "--help" }, null);
         defer result.deinit();
         try std.testing.expectEqual(1, result.exit_code);
@@ -15,18 +20,31 @@ test "a command that was removed says so" {
     }
 }
 
-test "a section that was removed is an error that names it" {
+test "a command that was removed says how to run a task of that name" {
+    var result = try helpers.runZr(std.testing.allocator, &.{"lint"}, null);
+    defer result.deinit();
+    errdefer std.debug.print("{s}\n", .{result.stderr});
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr run lint") != null);
+}
+
+test "zr version shows the version and does not change one" {
+    const allocator = std.testing.allocator;
+    var shown = try helpers.runZr(allocator, &.{"version"}, null);
+    defer shown.deinit();
+    try std.testing.expectEqual(0, shown.exit_code);
+    try std.testing.expect(std.mem.startsWith(u8, shown.stdout, "zr "));
+    var bump = try helpers.runZr(allocator, &.{ "version", "--bump=major" }, null);
+    defer bump.deinit();
+    try std.testing.expectEqual(1, bump.exit_code);
+    try std.testing.expect(std.mem.find(u8, bump.stderr, "zr 1.114.0") != null);
+}
+
+/// Every command that reads the file refuses it with these words.
+fn expectRefused(file: []const u8, words: []const u8) !void {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const config = try helpers.writeTmpConfig(allocator, tmp.dir,
-        \\[tasks.build]
-        \\cmd = "echo built"
-        \\
-        \\[plugins.env]
-        \\source = "builtin:env"
-        \\
-    );
+    const config = try helpers.writeTmpConfig(allocator, tmp.dir, file);
     defer allocator.free(config);
     for ([_][]const []const u8{ &.{ "run", "build" }, &.{"list"}, &.{"validate"} }) |command| {
         var args: [4][]const u8 = .{ "--config", config, command[0], "" };
@@ -35,8 +53,52 @@ test "a section that was removed is an error that names it" {
         defer result.deinit();
         errdefer std.debug.print("zr {s}: {s}\n", .{ command[0], result.stderr });
         try std.testing.expectEqual(1, result.exit_code);
-        const expected = "zr.toml:4: the section [plugins.env] was removed in 2.0.0";
-        try std.testing.expect(std.mem.find(u8, result.stderr, expected) != null);
+        try std.testing.expect(std.mem.find(u8, result.stderr, words) != null);
         try std.testing.expect(std.mem.find(u8, result.stdout, "built") == null);
     }
+}
+
+test "a section that was removed is an error that names it" {
+    inline for (.{
+        "[plugins.env]",         "[[constraints]]", "[metadata]", "[versioning]", "[conformance]",
+        "[[conformance.rules]]",
+    }) |section| {
+        const file = "[tasks.build]\ncmd = \"echo built\"\n\n" ++ section ++ "\na = 1\n";
+        const words = "zr.toml:4: the section [" ++ comptime std.mem.trim(u8, section, "[]") ++
+            "] was removed in 2.0.0";
+        try expectRefused(file, words);
+    }
+}
+
+test "a setting of a task that was removed is an error that names the task" {
+    inline for (.{
+        "artifacts = [\"a\"]", "artifact_retention = \"7d\"", "compress_artifacts = false",
+    }) |line| {
+        const file = "[tasks.build]\ncmd = \"echo built\"\n" ++ line ++ "\n";
+        const key = line[0..comptime std.mem.findScalar(u8, line, ' ').?];
+        try expectRefused(file, "the task 'build' uses " ++ key ++ ", which was removed in 2.0.0");
+    }
+}
+
+test "names of things that were removed can be used in a script and as variables" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const config = try helpers.writeTmpConfig(allocator, tmp.dir,
+        \\[tasks.build.env]
+        \\artifacts = "built"
+        \\
+        \\[tasks.build]
+        \\cmd = "echo $artifacts"
+        \\description = """
+        \\[plugins.env]
+        \\"""
+        \\
+    );
+    defer allocator.free(config);
+    var result = try helpers.runZr(allocator, &.{ "--config", config, "run", "build" }, null);
+    defer result.deinit();
+    errdefer std.debug.print("{s}\n", .{result.stderr});
+    try std.testing.expectEqual(0, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "built") != null);
 }

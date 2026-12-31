@@ -1,8 +1,8 @@
 const std = @import("std");
 const subprocess = @import("../util/subprocess.zig");
+const removed_settings = @import("removed_settings.zig");
 const types = @import("types.zig");
 const matrix = @import("matrix.zig");
-const conformance_types = @import("../conformance/types.zig");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
 
@@ -165,53 +165,6 @@ fn tryAddGroupConfig(
     try config.group_configs.put(key, gc);
     assert(config.group_configs.contains(name)); // Postcondition: group config now present.
     return true;
-}
-
-/// Parse a constraint scope value from TOML (e.g., { tag = "app" } or "path/to/project").
-/// Returns non-owning slices into the value string.
-fn parseScopeValue(value: []const u8) !?types.ConstraintScope {
-    stdx.maybe(value.len == 0); // Malformed/empty config values are user data, not our contract.
-
-    if (std.mem.eql(u8, value, "all")) return .all;
-
-    // Check for inline table: { tag = "value" } or { path = "value" }
-    if (std.mem.startsWith(u8, value, "{") and std.mem.endsWith(u8, value, "}")) {
-        const inner = std.mem.trim(u8, value[1 .. value.len - 1], " \t");
-        const eq_idx = std.mem.indexOf(u8, inner, "=") orelse return null;
-        const k = std.mem.trim(u8, inner[0..eq_idx], " \t");
-        var v = std.mem.trim(u8, inner[eq_idx + 1 ..], " \t");
-
-        // Strip quotes
-        if (v.len >= 2 and v[0] == '"' and v[v.len - 1] == '"') {
-            v = v[1 .. v.len - 1];
-        }
-        assert(v.len <= inner.len); // v is trim()med/dequoted substring of inner, never longer.
-
-        if (std.mem.eql(u8, k, "tag")) {
-            return types.ConstraintScope{ .tag = v };
-        } else if (std.mem.eql(u8, k, "path")) {
-            return types.ConstraintScope{ .path = v };
-        }
-    }
-
-    // Plain string is treated as a path
-    return types.ConstraintScope{ .path = value };
-}
-
-/// Dupe a ConstraintScope, allocating owned copies of strings.
-fn dupeConstraintScope(allocator: std.mem.Allocator, scope: types.ConstraintScope) !types.ConstraintScope {
-    const duped: types.ConstraintScope = switch (scope) {
-        .all => .all,
-        .tag => |t| types.ConstraintScope{ .tag = try allocator.dupe(u8, t) },
-        .path => |p| types.ConstraintScope{ .path = try allocator.dupe(u8, p) },
-    };
-    // dupe() preserves the exact byte length on both owned-string variants.
-    switch (scope) {
-        .all => assert(duped == .all),
-        .tag => |t| assert(duped.tag.len == t.len),
-        .path => |p| assert(duped.path.len == p.len),
-    }
-    return duped;
 }
 
 /// Copy a ConditionalDep, allocating owned copies of strings.
@@ -778,9 +731,6 @@ fn addWorkspaceSharedTask(
         .remote_cwd = null,
         .remote_env = &.{},
         .concurrency_group = null,
-        .artifacts = null,
-        .artifact_retention = null,
-        .compress_artifacts = true,
     };
 
     try shared_tasks.put(task_name, task);
@@ -1271,13 +1221,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
     // Task secrets (v1.98.0) — non-owning slices for secret var names
     var task_secrets = std.ArrayList([]const u8).empty;
     defer task_secrets.deinit(allocator);
-    // Task artifacts (v1.80.0) — non-owning slices for artifact patterns
-    var task_artifacts = std.ArrayList([]const u8).empty;
-    defer task_artifacts.deinit(allocator);
-    // Task artifact retention policy (v1.80.0)
-    var task_artifact_retention: ?types.ArtifactRetention = null;
-    // Task compress artifacts flag (v1.80.0)
-    var task_compress_artifacts: bool = true;
     // Task notification fields (v1.83.1)
     var task_notify: bool = false;
     var task_notify_on: ?[]const u8 = null;
@@ -1549,28 +1492,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
     // Settings parsing state — [settings] section
     var in_settings: bool = false;
 
-    // Constraint parsing state (Phase 6) — [[constraints]]
-    var in_constraint: bool = false;
-    var constraint_rule: ?types.ConstraintRule = null;
-    var constraint_scope: ?types.ConstraintScope = null;
-    var constraint_from: ?types.ConstraintScope = null;
-    var constraint_to: ?types.ConstraintScope = null;
-    var constraint_allow: bool = true;
-    var constraint_message: ?[]const u8 = null;
-    // Collected constraints (owned)
-    var constraint_list = std.ArrayList(types.Constraint).empty;
-    defer {
-        for (constraint_list.items) |*c| c.deinit(allocator);
-        constraint_list.deinit(allocator);
-    }
-
-    // Metadata parsing state (Phase 6) — [metadata]
-    var in_metadata: bool = false;
-    var metadata_tags = std.ArrayList([]const u8).empty;
-    defer metadata_tags.deinit(allocator);
-    var metadata_deps = std.ArrayList([]const u8).empty;
-    defer metadata_deps.deinit(allocator);
-
     // Imports parsing state (v1.55.0) — [imports]
     var in_imports: bool = false;
     var import_files = std.ArrayList([]const u8).empty;
@@ -1589,53 +1510,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
     var cache_remote_auth: ?[]const u8 = null;
     var cache_remote_compression: bool = true; // default true
     var cache_remote_incremental_sync: bool = false; // default false
-
-    // Versioning parsing state (Phase 8) — [versioning]
-    var in_versioning: bool = false;
-    var versioning_mode: ?types.VersioningMode = null;
-    var versioning_convention: ?types.VersioningConvention = null;
-
-    // Conformance parsing state (Phase 8) — [conformance] and [[conformance.rules]]
-    var in_conformance: bool = false;
-    var in_conformance_rule: bool = false;
-    var conformance_fail_on_warning: bool = false;
-    // Ownership of conformance_ignore/conformance_rules items transfers to
-    // config.conformance via @memcpy near the end of this function. Once
-    // transferred, this defer must NOT also free the item contents (the
-    // copied-out config would be left with dangling pointers) — only the
-    // temporary ArrayList backing storage itself.
-    var conformance_data_transferred = false;
-    var conformance_ignore = std.ArrayList([]const u8).empty;
-    defer {
-        if (!conformance_data_transferred) {
-            for (conformance_ignore.items) |item| allocator.free(item);
-        }
-        conformance_ignore.deinit(allocator);
-    }
-    var conformance_rules = std.ArrayList(conformance_types.ConformanceRule).empty;
-    defer {
-        if (!conformance_data_transferred) {
-            for (conformance_rules.items) |*rule| rule.deinit();
-        }
-        conformance_rules.deinit(allocator);
-    }
-    // Current conformance rule being parsed
-    var current_rule_id: ?[]const u8 = null;
-    var current_rule_type: ?conformance_types.RuleType = null;
-    var current_rule_severity: conformance_types.Severity = .err;
-    var current_rule_scope: ?[]const u8 = null;
-    var current_rule_pattern: ?[]const u8 = null;
-    var current_rule_message: ?[]const u8 = null;
-    var current_rule_fixable: bool = false;
-    var current_rule_config = std.StringHashMap([]const u8).init(allocator);
-    defer {
-        var it = current_rule_config.iterator();
-        while (it.next()) |entry| {
-            allocator.free(entry.key_ptr.*);
-            allocator.free(entry.value_ptr.*);
-        }
-        current_rule_config.deinit();
-    }
 
     while (lines.next()) |line| {
         const trimmed = std.mem.trim(u8, line, " \t\r");
@@ -1870,7 +1744,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                     if (task_matrix_raw) |mraw| {
                         try addMatrixTask(&config, allocator, task_name, cmd, task_cwd, task_desc, task_deps.items, task_deps_serial.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, mraw);
                     } else {
-                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_artifacts.items, task_artifact_retention, task_compress_artifacts, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
+                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
                     }
                 }
                 task_deps.clearRetainingCapacity();
@@ -2046,7 +1920,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                     if (task_matrix_raw) |mraw| {
                         try addMatrixTask(&config, allocator, task_name, cmd, task_cwd, task_desc, task_deps.items, task_deps_serial.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, mraw);
                     } else {
-                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_artifacts.items, task_artifact_retention, task_compress_artifacts, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
+                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
                     }
                 }
                 task_deps.clearRetainingCapacity();
@@ -2175,7 +2049,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                     if (task_matrix_raw) |mraw| {
                         try addMatrixTask(&config, allocator, task_name, cmd, task_cwd, task_desc, task_deps.items, task_deps_serial.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, mraw);
                     } else {
-                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_artifacts.items, task_artifact_retention, task_compress_artifacts, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
+                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
                     }
                 }
                 task_deps.clearRetainingCapacity();
@@ -2310,7 +2184,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                     if (task_matrix_raw) |mraw| {
                         try addMatrixTask(&config, allocator, task_name, cmd, task_cwd, task_desc, task_deps.items, task_deps_serial.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, mraw);
                     } else {
-                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_artifacts.items, task_artifact_retention, task_compress_artifacts, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
+                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
                     }
                 }
                 task_deps.clearRetainingCapacity();
@@ -2427,7 +2301,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
             }
             in_workspace = false;
             in_tools = true;
-            in_constraint = false;
             in_vars = false;
         } else if (std.mem.eql(u8, trimmed, "[vars]")) {
             // Flush pending sections
@@ -2439,7 +2312,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                     if (task_matrix_raw) |mraw| {
                         try addMatrixTask(&config, allocator, task_name, cmd, task_cwd, task_desc, task_deps.items, task_deps_serial.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, mraw);
                     } else {
-                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_artifacts.items, task_artifact_retention, task_compress_artifacts, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
+                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
                     }
                 }
                 task_deps.clearRetainingCapacity();
@@ -2556,7 +2429,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
             }
             in_workspace = false;
             in_tools = false;
-            in_constraint = false;
             in_vars = true;
             in_settings = false;
         } else if (std.mem.eql(u8, trimmed, "[settings]")) {
@@ -2569,7 +2441,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                     if (task_matrix_raw) |mraw| {
                         try addMatrixTask(&config, allocator, task_name, cmd, task_cwd, task_desc, task_deps.items, task_deps_serial.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, mraw);
                     } else {
-                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_artifacts.items, task_artifact_retention, task_compress_artifacts, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
+                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
                     }
                 }
                 task_deps.clearRetainingCapacity();
@@ -2686,196 +2558,36 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
             }
             in_workspace = false;
             in_tools = false;
-            in_constraint = false;
             in_vars = false;
             in_settings = true;
-        } else if (std.mem.eql(u8, trimmed, "[[constraints]]")) {
-            // Flush pending constraint (if any)
-            if (constraint_rule) |rule| {
-                const owned_from = if (constraint_from) |f| try dupeConstraintScope(allocator, f) else null;
-                errdefer if (owned_from) |*f| {
-                    var scope_copy = f.*;
-                    scope_copy.deinit(allocator);
-                };
-                const owned_to = if (constraint_to) |t| try dupeConstraintScope(allocator, t) else null;
-                errdefer if (owned_to) |*t| {
-                    var scope_copy = t.*;
-                    scope_copy.deinit(allocator);
-                };
-
-                try constraint_list.append(allocator, types.Constraint{
-                    .rule = rule,
-                    .scope = if (constraint_scope) |s| try dupeConstraintScope(allocator, s) else .all,
-                    .from = owned_from,
-                    .to = owned_to,
-                    .allow = constraint_allow,
-                    .message = if (constraint_message) |m| try allocator.dupe(u8, m) else null,
-                });
-                constraint_rule = null;
-                constraint_scope = null;
-                constraint_from = null;
-                constraint_to = null;
-                constraint_allow = true;
-                constraint_message = null;
-            }
-            in_workspace = false;
-            in_tools = false;
-            in_constraint = true;
-            in_metadata = false;
-            in_vars = false;
-            in_settings = false;
-        } else if (std.mem.eql(u8, trimmed, "[metadata]")) {
-            // Flush pending sections
-            if (constraint_rule) |rule| {
-                const owned_from = if (constraint_from) |f| try dupeConstraintScope(allocator, f) else null;
-                errdefer if (owned_from) |*f| {
-                    var scope_copy = f.*;
-                    scope_copy.deinit(allocator);
-                };
-                const owned_to = if (constraint_to) |t| try dupeConstraintScope(allocator, t) else null;
-                errdefer if (owned_to) |*t| {
-                    var scope_copy = t.*;
-                    scope_copy.deinit(allocator);
-                };
-                try constraint_list.append(allocator, types.Constraint{
-                    .rule = rule,
-                    .scope = if (constraint_scope) |s| try dupeConstraintScope(allocator, s) else .all,
-                    .from = owned_from,
-                    .to = owned_to,
-                    .allow = constraint_allow,
-                    .message = if (constraint_message) |m| try allocator.dupe(u8, m) else null,
-                });
-                constraint_rule = null;
-                constraint_scope = null;
-                constraint_from = null;
-                constraint_to = null;
-                constraint_allow = true;
-                constraint_message = null;
-            }
-            in_workspace = false;
-            in_tools = false;
-            in_constraint = false;
-            in_metadata = true;
-            in_imports = false;
-            in_cache = false;
-            in_cache_remote = false;
-            in_versioning = false;
-            in_vars = false;
-            in_settings = false;
         } else if (std.mem.eql(u8, trimmed, "[imports]")) {
             in_workspace = false;
             in_tools = false;
-            in_constraint = false;
-            in_metadata = false;
             in_imports = true;
             in_cache = false;
             in_cache_remote = false;
-            in_versioning = false;
-            in_conformance = false;
             in_vars = false;
             in_settings = false;
         } else if (std.mem.eql(u8, trimmed, "[cache]")) {
             in_workspace = false;
             in_tools = false;
-            in_constraint = false;
-            in_metadata = false;
             in_imports = false;
             in_cache = true;
             in_cache_remote = false;
-            in_versioning = false;
-            in_conformance = false;
             in_vars = false;
             in_settings = false;
         } else if (std.mem.eql(u8, trimmed, "[cache.remote]")) {
             in_workspace = false;
             in_tools = false;
-            in_constraint = false;
-            in_metadata = false;
             in_imports = false;
             in_cache = false;
             in_cache_remote = true;
-            in_versioning = false;
-            in_conformance = false;
             in_vars = false;
             in_settings = false;
-        } else if (std.mem.eql(u8, trimmed, "[versioning]")) {
-            in_workspace = false;
-            in_tools = false;
-            in_constraint = false;
-            in_metadata = false;
-            in_imports = false;
-            in_cache = false;
-            in_cache_remote = false;
-            in_versioning = true;
-            in_conformance = false;
-            in_conformance_rule = false;
-            in_vars = false;
-            in_settings = false;
-        } else if (std.mem.eql(u8, trimmed, "[conformance]")) {
-            in_workspace = false;
-            in_tools = false;
-            in_constraint = false;
-            in_metadata = false;
-            in_imports = false;
-            in_cache = false;
-            in_cache_remote = false;
-            in_versioning = false;
-            in_conformance = true;
-            in_conformance_rule = false;
-            in_vars = false;
-            in_settings = false;
-        } else if (std.mem.eql(u8, trimmed, "[[conformance.rules]]")) {
-            // Flush pending conformance rule
-            if (in_conformance_rule) {
-                var rule_built = false;
-                if (current_rule_id) |id| {
-                    if (current_rule_type) |rule_type| {
-                        if (current_rule_scope) |scope| {
-                            if (current_rule_message) |message| {
-                                var rule = conformance_types.ConformanceRule.init(
-                                    allocator,
-                                    id,
-                                    rule_type,
-                                    current_rule_severity,
-                                    scope,
-                                    message,
-                                );
-                                rule.pattern = current_rule_pattern;
-                                rule.fixable = current_rule_fixable;
-                                rule.config = current_rule_config;
-                                try conformance_rules.append(allocator, rule);
-                                // Reset config for next rule
-                                current_rule_config = std.StringHashMap([]const u8).init(allocator);
-                                rule_built = true;
-                            }
-                        }
-                    }
-                }
-                // Required field(s) missing — the rule was dropped, so the
-                // heap-duped strings gathered for it must be freed here
-                // instead of leaking (they're never transferred to a rule).
-                if (!rule_built) {
-                    if (current_rule_id) |id| allocator.free(id);
-                    if (current_rule_scope) |scope| allocator.free(scope);
-                    if (current_rule_pattern) |pattern| allocator.free(pattern);
-                    if (current_rule_message) |message| allocator.free(message);
-                }
-            }
-            // Start new conformance rule
-            in_conformance = false;
-            in_conformance_rule = true;
-            current_rule_id = null;
-            current_rule_type = null;
-            current_rule_severity = .err;
-            current_rule_scope = null;
-            current_rule_pattern = null;
-            current_rule_message = null;
-            current_rule_fixable = false;
         } else if (std.mem.startsWith(u8, trimmed, "[concurrency_groups.") and !std.mem.startsWith(u8, trimmed, "[[")) {
             // Section: [concurrency_groups.X] — v1.62.0 concurrency group definition
             in_workspace = false;
             in_tools = false;
-            in_constraint = false;
             in_vars = false;
             in_settings = false;
             // Flush pending concurrency group (if any)
@@ -3265,7 +2977,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                         if (task_matrix_raw) |mraw| {
                             try addMatrixTask(&config, allocator, task_name, cmd, task_cwd, task_desc, task_deps.items, task_deps_serial.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, mraw);
                         } else {
-                            try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_artifacts.items, task_artifact_retention, task_compress_artifacts, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
+                            try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
                         }
                     }
                 }
@@ -3285,7 +2997,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                 task_sources.clearRetainingCapacity();
                 task_generates.clearRetainingCapacity();
                 task_env_file.clearRetainingCapacity();
-                task_artifacts.clearRetainingCapacity();
                 task_required_env.clearRetainingCapacity();
                 task_secrets.clearRetainingCapacity();
                 for (task_task_params.items) |*p| p.deinit(allocator);
@@ -3324,8 +3035,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                 task_silent = false;
                 task_internal = false;
                 task_priority = 0;
-                task_artifact_retention = null;
-                task_compress_artifacts = true;
                 task_notify = false;
                 task_notify_on = null;
                 task_notify_title = null;
@@ -3690,7 +3399,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
             }
 
             // Top-level include = [...] key (v1.99.0) — feeds same machinery as [imports]
-            if (std.mem.eql(u8, key, "include") and current_task == null and current_profile == null and current_workflow == null and !in_workspace and !in_metadata and !in_imports and !in_settings and !in_vars and !in_constraint and !in_cache and !in_cache_remote and !in_versioning and !in_conformance and !in_tools and !in_task_env and !in_task_watch and !in_task_matrix and !in_task_hooks and !in_task_retry and !in_task_description and !in_task_outputs and !in_profile_vars) {
+            if (std.mem.eql(u8, key, "include") and current_task == null and current_profile == null and current_workflow == null and !in_workspace and !in_imports and !in_settings and !in_vars and !in_cache and !in_cache_remote and !in_tools and !in_task_env and !in_task_watch and !in_task_matrix and !in_task_hooks and !in_task_retry and !in_task_description and !in_task_outputs and !in_profile_vars) {
                 if (std.mem.startsWith(u8, value, "[") and std.mem.endsWith(u8, value, "]")) {
                     const items_str = value[1 .. value.len - 1];
                     var items_it = std.mem.splitScalar(u8, items_str, ',');
@@ -3699,7 +3408,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                         if (f.len > 0) try import_files.append(allocator, f);
                     }
                 }
-            } else if (std.mem.eql(u8, key, "load_dotenv") and current_task == null and current_profile == null and current_workflow == null and !in_workspace and !in_metadata and !in_imports and !in_settings and !in_vars and !in_constraint and !in_cache and !in_cache_remote and !in_versioning and !in_conformance and !in_tools and !in_task_env and !in_task_watch and !in_task_matrix and !in_task_hooks and !in_task_retry and !in_task_description and !in_task_outputs and !in_profile_vars) {
+            } else if (std.mem.eql(u8, key, "load_dotenv") and current_task == null and current_profile == null and current_workflow == null and !in_workspace and !in_imports and !in_settings and !in_vars and !in_cache and !in_cache_remote and !in_tools and !in_task_env and !in_task_watch and !in_task_matrix and !in_task_hooks and !in_task_retry and !in_task_description and !in_task_outputs and !in_profile_vars) {
                 config.load_dotenv = std.mem.eql(u8, std.mem.trim(u8, value, " \t\""), "true");
             } else if (in_profile_vars) {
                 // Inside [profiles.X.vars] — parse key = "value" pairs into profile vars (v1.86.0)
@@ -3935,21 +3644,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                 } else if (std.mem.eql(u8, key, "on_success")) {
                     config.settings.on_success = try parseSettingsTaskArray(allocator, value, config.settings.on_success);
                 }
-            } else if (in_constraint) {
-                // Inside [[constraints]] — parse constraint fields
-                if (std.mem.eql(u8, key, "rule")) {
-                    constraint_rule = types.ConstraintRule.parse(value) catch null;
-                } else if (std.mem.eql(u8, key, "scope")) {
-                    constraint_scope = if (std.mem.eql(u8, value, "all")) .all else null;
-                } else if (std.mem.eql(u8, key, "from")) {
-                    constraint_from = try parseScopeValue(value);
-                } else if (std.mem.eql(u8, key, "to")) {
-                    constraint_to = try parseScopeValue(value);
-                } else if (std.mem.eql(u8, key, "allow")) {
-                    constraint_allow = std.mem.eql(u8, value, "true");
-                } else if (std.mem.eql(u8, key, "message")) {
-                    constraint_message = value;
-                }
             } else if (current_concurrency_group != null and current_task == null and current_workflow == null and current_profile == null and !in_workspace) {
                 // Inside [concurrency_groups.X] — parse max_workers (v1.62.0)
                 if (std.mem.eql(u8, key, "max_workers")) {
@@ -4106,27 +3800,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                         }
                     }
                 }
-            } else if (in_metadata) {
-                // Inside [metadata] — parse tags and dependencies arrays
-                if (std.mem.eql(u8, key, "tags")) {
-                    if (std.mem.startsWith(u8, value, "[") and std.mem.endsWith(u8, value, "]")) {
-                        const items_str = value[1 .. value.len - 1];
-                        var items_it = std.mem.splitScalar(u8, items_str, ',');
-                        while (items_it.next()) |item| {
-                            const t = std.mem.trim(u8, item, " \t\"");
-                            if (t.len > 0) try metadata_tags.append(allocator, t);
-                        }
-                    }
-                } else if (std.mem.eql(u8, key, "dependencies")) {
-                    if (std.mem.startsWith(u8, value, "[") and std.mem.endsWith(u8, value, "]")) {
-                        const items_str = value[1 .. value.len - 1];
-                        var items_it = std.mem.splitScalar(u8, items_str, ',');
-                        while (items_it.next()) |item| {
-                            const t = std.mem.trim(u8, item, " \t\"");
-                            if (t.len > 0) try metadata_deps.append(allocator, t);
-                        }
-                    }
-                }
             } else if (in_imports) {
                 // Inside [imports] — parse files array
                 if (std.mem.eql(u8, key, "files")) {
@@ -4164,74 +3837,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                     cache_remote_compression = std.mem.eql(u8, value, "true");
                 } else if (std.mem.eql(u8, key, "incremental_sync")) {
                     cache_remote_incremental_sync = std.mem.eql(u8, value, "true");
-                }
-            } else if (in_versioning) {
-                // Inside [versioning] — parse mode and convention
-                if (std.mem.eql(u8, key, "mode")) {
-                    versioning_mode = types.VersioningMode.fromString(value);
-                } else if (std.mem.eql(u8, key, "convention")) {
-                    versioning_convention = types.VersioningConvention.fromString(value);
-                }
-            } else if (in_conformance) {
-                // Inside [conformance] — parse fail_on_warning and ignore
-                if (std.mem.eql(u8, key, "fail_on_warning")) {
-                    conformance_fail_on_warning = std.mem.eql(u8, value, "true");
-                } else if (std.mem.eql(u8, key, "ignore")) {
-                    if (std.mem.startsWith(u8, value, "[") and std.mem.endsWith(u8, value, "]")) {
-                        const items_str = value[1 .. value.len - 1];
-                        var items_it = std.mem.splitScalar(u8, items_str, ',');
-                        while (items_it.next()) |item| {
-                            const t = std.mem.trim(u8, item, " \t\"");
-                            if (t.len > 0) {
-                                const duped = try allocator.dupe(u8, t);
-                                try conformance_ignore.append(allocator, duped);
-                            }
-                        }
-                    }
-                }
-            } else if (in_conformance_rule) {
-                // Inside [[conformance.rules]] — parse rule fields.
-                // id/scope/pattern/message must be duped: `value` borrows
-                // directly from the source file buffer, which the caller
-                // frees right after parseToml returns (loader.zig) — storing
-                // the borrowed slice here would leave the returned config
-                // with dangling pointers (use-after-free).
-                if (std.mem.eql(u8, key, "id")) {
-                    current_rule_id = try allocator.dupe(u8, value);
-                } else if (std.mem.eql(u8, key, "type")) {
-                    if (std.mem.eql(u8, value, "import_pattern")) {
-                        current_rule_type = .import_pattern;
-                    } else if (std.mem.eql(u8, value, "file_naming")) {
-                        current_rule_type = .file_naming;
-                    } else if (std.mem.eql(u8, value, "file_size")) {
-                        current_rule_type = .file_size;
-                    } else if (std.mem.eql(u8, value, "directory_depth")) {
-                        current_rule_type = .directory_depth;
-                    } else if (std.mem.eql(u8, value, "file_extension")) {
-                        current_rule_type = .file_extension;
-                    }
-                } else if (std.mem.eql(u8, key, "severity")) {
-                    if (std.mem.eql(u8, value, "error")) {
-                        current_rule_severity = .err;
-                    } else if (std.mem.eql(u8, value, "warning")) {
-                        current_rule_severity = .warning;
-                    } else if (std.mem.eql(u8, value, "info")) {
-                        current_rule_severity = .info;
-                    }
-                } else if (std.mem.eql(u8, key, "scope")) {
-                    current_rule_scope = try allocator.dupe(u8, value);
-                } else if (std.mem.eql(u8, key, "pattern")) {
-                    current_rule_pattern = try allocator.dupe(u8, value);
-                } else if (std.mem.eql(u8, key, "message")) {
-                    current_rule_message = try allocator.dupe(u8, value);
-                } else if (std.mem.eql(u8, key, "fixable")) {
-                    current_rule_fixable = std.mem.eql(u8, value, "true");
-                } else if (std.mem.startsWith(u8, key, "config.")) {
-                    // Parse config.KEY = VALUE
-                    const config_key = key[7..]; // Skip "config."
-                    const config_key_duped = try allocator.dupe(u8, config_key);
-                    const config_value_duped = try allocator.dupe(u8, value);
-                    try current_rule_config.put(config_key_duped, config_value_duped);
                 }
             } else if (in_task_watch) {
                 // Inside [tasks.X.watch] section (v1.17.0)
@@ -4384,6 +3989,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                 try task_outputs_keys.append(allocator, key);
                 try task_outputs_values.append(allocator, value);
             } else if (current_task != null) {
+                try removed_settings.checkTask(current_task.?, key);
                 // Task-level key=value parsing
                 if (std.mem.eql(u8, key, "cmd")) {
                     task_cmd = value;
@@ -4862,45 +4468,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                             }
                         }
                     }
-                } else if (std.mem.eql(u8, key, "artifacts")) {
-                    // Artifact collection patterns (v1.80.0)
-                    // Parse array: ["dist/*.wasm", "logs/*.log"]
-                    if (std.mem.startsWith(u8, value, "[") and std.mem.endsWith(u8, value, "]")) {
-                        const artifacts_str = value[1 .. value.len - 1];
-                        var artifacts_it = std.mem.splitScalar(u8, artifacts_str, ',');
-                        while (artifacts_it.next()) |artifact_pattern| {
-                            const trimmed_artifact = std.mem.trim(u8, artifact_pattern, " \t\"");
-                            if (trimmed_artifact.len > 0) {
-                                try task_artifacts.append(allocator, trimmed_artifact);
-                            }
-                        }
-                    }
-                } else if (std.mem.eql(u8, key, "artifact_retention")) {
-                    // Artifact retention policy (v1.80.0)
-                    // Can be time-based: "7d", "30d", etc.
-                    // Or count-based: { count = 10 }
-                    const trimmed_value = std.mem.trim(u8, value, " \t");
-                    if (std.mem.startsWith(u8, trimmed_value, "\"")) {
-                        // Time-based format: "7d"
-                        const time_str = std.mem.trim(u8, trimmed_value, "\"");
-                        task_artifact_retention = types.ArtifactRetention{ .time_based = try allocator.dupe(u8, time_str) };
-                    } else if (std.mem.startsWith(u8, trimmed_value, "{") and std.mem.endsWith(u8, trimmed_value, "}")) {
-                        // Count-based format: { count = 10 }
-                        const inner = std.mem.trim(u8, trimmed_value[1 .. trimmed_value.len - 1], " \t");
-                        if (std.mem.indexOf(u8, inner, "count")) |idx| {
-                            const after_count = inner[idx + 5 ..]; // Skip "count"
-                            if (std.mem.indexOf(u8, after_count, "=")) |eq_pos| {
-                                const count_str = std.mem.trim(u8, after_count[eq_pos + 1 ..], " \t");
-                                if (std.fmt.parseInt(u32, count_str, 10)) |count_val| {
-                                    task_artifact_retention = types.ArtifactRetention{ .count_based = .{ .count = count_val } };
-                                } else |_| {}
-                            }
-                        }
-                    }
-                } else if (std.mem.eql(u8, key, "compress_artifacts")) {
-                    // Compression flag for artifacts (v1.80.0)
-                    const trimmed_value = std.mem.trim(u8, value, " \t");
-                    task_compress_artifacts = !std.mem.eql(u8, trimmed_value, "false");
                 } else if (std.mem.eql(u8, key, "notify")) {
                     // Desktop notification (v1.83.1)
                     task_notify = std.mem.eql(u8, std.mem.trim(u8, value, " \t"), "true");
@@ -5725,7 +5292,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
             if (task_matrix_raw) |mraw| {
                 try addMatrixTask(&config, allocator, task_name, cmd, task_cwd, task_desc, task_deps.items, task_deps_serial.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, mraw);
             } else {
-                try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_artifacts.items, task_artifact_retention, task_compress_artifacts, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
+                try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
             }
         }
     }
@@ -5867,36 +5434,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
         };
     }
 
-    // Flush metadata if present
-    if (in_metadata or metadata_tags.items.len > 0 or metadata_deps.items.len > 0) {
-        const tags = try allocator.alloc([]const u8, metadata_tags.items.len);
-        var tduped: usize = 0;
-        errdefer {
-            for (tags[0..tduped]) |t| allocator.free(t);
-            if (tags.len > 0) allocator.free(tags);
-        }
-        for (metadata_tags.items, 0..) |t, i| {
-            tags[i] = try allocator.dupe(u8, t);
-            tduped += 1;
-        }
-
-        const deps = try allocator.alloc([]const u8, metadata_deps.items.len);
-        var dduped: usize = 0;
-        errdefer {
-            for (deps[0..dduped]) |d| allocator.free(d);
-            if (deps.len > 0) allocator.free(deps);
-        }
-        for (metadata_deps.items, 0..) |d, i| {
-            deps[i] = try allocator.dupe(u8, d);
-            dduped += 1;
-        }
-
-        config.metadata = types.Metadata{
-            .tags = tags,
-            .dependencies = deps,
-        };
-    }
-
     // Flush final pending concurrency group (v1.62.0)
     if (current_concurrency_group) |cgn| {
         const cg = types.ConcurrencyGroup{
@@ -5912,37 +5449,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
         @memcpy(owned_tools, tools_specs.items);
         tools_specs.clearRetainingCapacity();
         config.toolchains.tools = owned_tools;
-    }
-
-    // Flush final constraint (Phase 6)
-    if (constraint_rule) |rule| {
-        const owned_from = if (constraint_from) |f| try dupeConstraintScope(allocator, f) else null;
-        errdefer if (owned_from) |*f| {
-            var scope_copy = f.*;
-            scope_copy.deinit(allocator);
-        };
-        const owned_to = if (constraint_to) |t| try dupeConstraintScope(allocator, t) else null;
-        errdefer if (owned_to) |*t| {
-            var scope_copy = t.*;
-            scope_copy.deinit(allocator);
-        };
-
-        try constraint_list.append(allocator, types.Constraint{
-            .rule = rule,
-            .scope = if (constraint_scope) |s| try dupeConstraintScope(allocator, s) else .all,
-            .from = owned_from,
-            .to = owned_to,
-            .allow = constraint_allow,
-            .message = if (constraint_message) |m| try allocator.dupe(u8, m) else null,
-        });
-    }
-
-    // Transfer constraints to config
-    if (constraint_list.items.len > 0) {
-        const owned_constraints = try allocator.alloc(types.Constraint, constraint_list.items.len);
-        @memcpy(owned_constraints, constraint_list.items);
-        constraint_list.clearRetainingCapacity();
-        config.constraints = owned_constraints;
     }
 
     // Assemble cache config (Phase 7)
@@ -5961,56 +5467,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
         };
     }
 
-    // Assign versioning config if parsed (Phase 8)
-    if (versioning_mode != null and versioning_convention != null) {
-        config.versioning = types.VersioningConfig.init(versioning_mode.?, versioning_convention.?);
-    }
-
-    // Flush pending conformance rule (if any)
-    if (in_conformance_rule) {
-        var rule_built = false;
-        if (current_rule_id) |id| {
-            if (current_rule_type) |rule_type| {
-                if (current_rule_scope) |scope| {
-                    if (current_rule_message) |message| {
-                        var rule = conformance_types.ConformanceRule.init(
-                            allocator,
-                            id,
-                            rule_type,
-                            current_rule_severity,
-                            scope,
-                            message,
-                        );
-                        rule.pattern = current_rule_pattern;
-                        rule.fixable = current_rule_fixable;
-                        rule.config = current_rule_config;
-                        try conformance_rules.append(allocator, rule);
-                        rule_built = true;
-                    }
-                }
-            }
-        }
-        // Required field(s) missing — the rule was dropped, so the
-        // heap-duped strings gathered for it must be freed here instead of
-        // leaking (they're never transferred to a rule).
-        if (!rule_built) {
-            if (current_rule_id) |id| allocator.free(id);
-            if (current_rule_scope) |scope| allocator.free(scope);
-            if (current_rule_pattern) |pattern| allocator.free(pattern);
-            if (current_rule_message) |message| allocator.free(message);
-        }
-    }
-
-    // Build conformance config
-    if (conformance_rules.items.len > 0 or conformance_ignore.items.len > 0 or conformance_fail_on_warning) {
-        config.conformance.fail_on_warning = conformance_fail_on_warning;
-        config.conformance.ignore = try allocator.alloc([]const u8, conformance_ignore.items.len);
-        @memcpy(config.conformance.ignore, conformance_ignore.items);
-        config.conformance.rules = try allocator.alloc(conformance_types.ConformanceRule, conformance_rules.items.len);
-        @memcpy(config.conformance.rules, conformance_rules.items);
-        conformance_data_transferred = true;
-    }
-
     // Transfer imports (v1.55.0)
     if (import_files.items.len > 0) {
         const owned_imports = try allocator.alloc([]const u8, import_files.items.len);
@@ -6025,12 +5481,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
         }
         config.imports = owned_imports;
         assert(config.imports.len == import_files.items.len); // No import path lost/duplicated.
-    }
-
-    if (conformance_data_transferred) {
-        // memcpy'd above from conformance_rules/conformance_ignore — count must match exactly.
-        assert(config.conformance.rules.len == conformance_rules.items.len);
-        assert(config.conformance.ignore.len == conformance_ignore.items.len);
     }
 
     // Apply group config defaults to tasks (v1.95.0)
@@ -6843,42 +6293,6 @@ test "workspace null when no workspace section" {
     try std.testing.expect(config.workspace == null);
 }
 
-test "parse metadata section from toml" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[tasks.test]
-        \\cmd = "npm test"
-        \\
-        \\[metadata]
-        \\tags = ["app", "frontend"]
-        \\dependencies = ["packages/core", "packages/utils"]
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-
-    try std.testing.expect(config.metadata != null);
-    const meta = config.metadata.?;
-    try std.testing.expectEqual(@as(usize, 2), meta.tags.len);
-    try std.testing.expectEqualStrings("app", meta.tags[0]);
-    try std.testing.expectEqualStrings("frontend", meta.tags[1]);
-    try std.testing.expectEqual(@as(usize, 2), meta.dependencies.len);
-    try std.testing.expectEqualStrings("packages/core", meta.dependencies[0]);
-    try std.testing.expectEqualStrings("packages/utils", meta.dependencies[1]);
-}
-
-test "metadata null when no metadata section" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[tasks.build]
-        \\cmd = "make"
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expect(config.metadata == null);
-}
-
 test "parse cache = true from toml" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
@@ -6974,38 +6388,6 @@ test "parse cache config with HTTP remote" {
     try std.testing.expectEqualStrings("https://cache.example.com", remote.url.?);
     try std.testing.expect(remote.auth != null);
     try std.testing.expectEqualStrings("bearer:SECRET", remote.auth.?);
-}
-
-test "parse versioning config" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[versioning]
-        \\mode = "independent"
-        \\convention = "conventional"
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expect(config.versioning != null);
-    const versioning = config.versioning.?;
-    try std.testing.expectEqual(types.VersioningMode.independent, versioning.mode);
-    try std.testing.expectEqual(types.VersioningConvention.conventional, versioning.convention);
-}
-
-test "parse versioning config with fixed mode" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[versioning]
-        \\mode = "fixed"
-        \\convention = "manual"
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expect(config.versioning != null);
-    const versioning = config.versioning.?;
-    try std.testing.expectEqual(types.VersioningMode.fixed, versioning.mode);
-    try std.testing.expectEqual(types.VersioningConvention.manual, versioning.convention);
 }
 
 test "parse workflow with approval and on_failure" {
@@ -7814,24 +7196,6 @@ test "parse task with HTTP remote and env vars set" {
     try std.testing.expectEqual(@as(usize, 1), task.remote_env.?.len);
     try std.testing.expectEqualStrings("JVM_OPTS", task.remote_env.?[0][0]);
     try std.testing.expectEqualStrings("-Xmx2g", task.remote_env.?[0][1]);
-}
-
-test "parse task with artifacts field" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\artifacts = ["dist/*.wasm", "logs/*.log"]
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-
-    const task = config.tasks.get("build").?;
-    try std.testing.expect(task.artifacts != null);
-    try std.testing.expectEqual(@as(usize, 2), task.artifacts.?.len);
-    try std.testing.expectEqualStrings("dist/*.wasm", task.artifacts.?[0]);
-    try std.testing.expectEqualStrings("logs/*.log", task.artifacts.?[1]);
 }
 
 test "parse [settings] section with default_profile" {

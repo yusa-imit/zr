@@ -156,7 +156,7 @@ zr test-watch
 
 ### Run Benchmarks
 ```bash
-zr bench
+zr run bench
 ```
 
 ## Building for Production
@@ -199,7 +199,7 @@ zr test-watch       # Tests in watch mode
 
 # Quality Checks
 zr check            # Type check
-zr lint             # Lint code
+zr run lint         # Lint code
 zr format           # Format code
 
 # Production

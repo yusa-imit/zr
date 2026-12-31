@@ -3,10 +3,24 @@
 const std = @import("std");
 
 const commands = [_][]const u8{
+    "analytics",
+    "artifacts",
+    "bench",
+    "ci",
+    "codeowners",
+    "conformance",
+    "context",
+    "estimate",
+    "lint",
     "lsp",
     "mcp",
+    "monitor",
     "plugin",
+    "publish",
     "registry",
+    "schedule",
+    "secrets",
+    "template",
 };
 
 /// Whether an older zr had this command.
@@ -17,9 +31,12 @@ pub fn isOne(command: []const u8) bool {
     return false;
 }
 
-pub const hint =
-    "It was removed in 2.0.0, since zr runs tasks and nothing else.\n" ++
-    "zr 1.114.0 is the last version that has it.";
+/// What to do instead of `zr command`.
+pub fn writeHint(w: *std.Io.Writer, command: []const u8) !void {
+    try w.writeAll("It was removed in 2.0.0, since zr runs tasks and nothing else.\n" ++
+        "zr 1.114.0 is the last version that has it.\n");
+    try w.print("To run a task of that name: zr run {s}", .{command});
+}
 
 test isOne {
     try std.testing.expect(isOne("mcp"));

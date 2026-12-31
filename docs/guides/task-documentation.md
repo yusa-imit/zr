@@ -445,9 +445,6 @@ This allows users to explore tasks and their documentation without leaving the i
 zr can validate task documentation:
 
 ```bash
-# Check for missing descriptions
-$ zr lint --check-docs
-
 # Show tasks without examples
 $ zr list --no-examples
 

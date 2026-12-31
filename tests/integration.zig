@@ -8,17 +8,11 @@ comptime {
     _ = @import("add_interactive_test.zig");
     _ = @import("affected_test.zig");
     _ = @import("alias_test.zig");
-    _ = @import("analytics_test.zig");
-    _ = @import("artifact_management_test.zig");
-    _ = @import("bench_test.zig");
-    _ = @import("builtin_templates_test.zig");
     _ = @import("cache_test.zig");
     _ = @import("cache_storage_test.zig");
     _ = @import("cd_test.zig");
     _ = @import("checkpoint_test.zig");
-    _ = @import("ci_templates_test.zig");
     _ = @import("clean_test.zig");
-    _ = @import("codeowners_test.zig");
     _ = @import("completion_test.zig");
     _ = @import("concurrency_groups_test.zig");
     _ = @import("conditional_test.zig");
@@ -26,8 +20,6 @@ comptime {
     _ = @import("conditional_deps_dryrun_test.zig");
     _ = @import("deps_test.zig");
     _ = @import("confirm_test.zig");
-    _ = @import("conformance_test.zig");
-    _ = @import("context_test.zig");
     _ = @import("doctor_test.zig");
     _ = @import("dry_run_test.zig");
     _ = @import("edit_test.zig");
@@ -39,7 +31,6 @@ comptime {
     _ = @import("integration_dotenv.zig");
     _ = @import("error_recovery_test.zig");
     _ = @import("error_messages_test.zig");
-    _ = @import("estimate_test.zig");
     _ = @import("export_test.zig");
     _ = @import("fail_fast_test.zig");
     _ = @import("failures_test.zig");
@@ -61,7 +52,6 @@ comptime {
     _ = @import("integration_windows.zig");
     _ = @import("integration_windows_paths.zig");
     _ = @import("lang_provider_test.zig");
-    _ = @import("lint_test.zig");
     _ = @import("list_test.zig");
     _ = @import("list_sort_test.zig");
     _ = @import("live_test.zig");
@@ -95,7 +85,6 @@ comptime {
     _ = @import("40000_env_file_test.zig");
     _ = @import("41000_status_test.zig");
     _ = @import("42000_task_args_test.zig");
-    _ = @import("publish_test.zig");
     _ = @import("remote_test.zig");
     _ = @import("repo_test.zig");
     _ = @import("retry_strategy_test.zig");
@@ -105,7 +94,6 @@ comptime {
     _ = @import("removed_test.zig");
     _ = @import("run_test.zig");
     _ = @import("run_only_test.zig");
-    _ = @import("schedule_test.zig");
     _ = @import("skip_test.zig");
     _ = @import("task_picker_test.zig");
     _ = @import("setup_test.zig");
@@ -119,14 +107,12 @@ comptime {
     _ = @import("task_params_test.zig");
     _ = @import("task_documentation_test.zig");
     _ = @import("task_documentation_parser_test.zig");
-    _ = @import("template_test.zig");
     _ = @import("tools_test.zig");
     _ = @import("tui_test.zig");
     _ = @import("upgrade_test.zig");
     _ = @import("uptodate_test.zig");
     _ = @import("validate_test.zig");
     _ = @import("vars_test.zig");
-    _ = @import("version_test.zig");
     _ = @import("watch_test.zig");
     _ = @import("tags_test.zig");
     _ = @import("which_test.zig");

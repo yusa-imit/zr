@@ -181,8 +181,6 @@ fn createMinimalTask(name: []const u8, cmd: []const u8) Task {
         .sources = &[_][]const u8{},
         .generates = &[_][]const u8{},
         .task_params = &[_]types.TaskParam{},
-        .artifacts = null,
-        .compress_artifacts = false,
     };
 }
 

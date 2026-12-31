@@ -34,7 +34,7 @@ change, so that each can be taken back alone:
 
 ## What follows
 
-- The next release is 2.0.0. A `zr.toml` that uses a removed section gets an error that names it.
+- The next release is 2.0.0. A `zr.toml` that uses a removed section or setting gets an error that names it.
 - To get a part back: `git show v1.114.0:PATH`.
 - After the cuts, the parser that is written by hand is replaced by sigil's TOML reader. Fewer settings
   have to move then.

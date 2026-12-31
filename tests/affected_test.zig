@@ -231,7 +231,7 @@ test "183: affected command with --include-dependents expands dependency graph" 
     try tmp.dir.createDirPath(io, "packages/app");
     try tmp.dir.writeFile(io, .{
         .sub_path = "packages/app/zr.toml",
-        .data = "[metadata]\ndependencies = [\"lib\"]\n\n[tasks.build]\ncmd = \"echo app build\"",
+        .data = "[workspace]\ndependencies = [\"lib\"]\n\n[tasks.build]\ncmd = \"echo app build\"",
     });
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
@@ -810,7 +810,7 @@ test "539: affected with --include-dependents and --format json shows transitive
     try tmp.dir.createDir(io, "app", .default_dir);
     const app_toml = try tmp.dir.createFile(io, "app/zr.toml", .{});
     defer app_toml.close(io);
-    try app_toml.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo app-test\"\n[metadata]\ndependencies = [\"lib\"]");
+    try app_toml.writeStreamingAll(io, "[tasks.test]\ncmd = \"echo app-test\"\n[workspace]\ndependencies = [\"lib\"]");
 
     const git_add = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "add", "." },
@@ -896,7 +896,7 @@ test "548: affected with --exclude-self and --include-dependencies shows depende
     try tmp.dir.createDir(io, "app", .default_dir);
     const app_config = try tmp.dir.createFile(io, "app/zr.toml", .{});
     defer app_config.close(io);
-    try app_config.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo build app\"\n[metadata]\ndependencies = [\"lib\"]");
+    try app_config.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo build app\"\n[workspace]\ndependencies = [\"lib\"]");
 
     const git_add = try std.process.run(allocator, io, .{
         .argv = &.{ "git", "add", "." },

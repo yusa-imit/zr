@@ -15,6 +15,12 @@ has all that is gone.
   output of the task and stopped after its first error, and nobody used the LSP server.
 - `zr plugin`, `zr registry` and the section `[plugins.NAME]` of `zr.toml`, which is an error now.
   Plugins were read from the file and never called.
+- `zr analytics`, `artifacts`, `bench`, `ci`, `codeowners`, `conformance`, `context`, `estimate`,
+  `lint`, `monitor`, `publish`, `schedule`, `secrets`, `template` and `version --bump`, with the
+  sections `[conformance]`, `[[constraints]]`, `[metadata]` and `[versioning]` and the settings
+  `artifacts`, `artifact_retention` and `compress_artifacts` of a task. Such a section or setting is
+  an error now. `zr schedule` wrote a file and never ran anything. `secrets` in a task still hides
+  the values in what the task prints, and `[templates.NAME]` stays too.
 
 ### Added
 - **Assertion baseline, `src/cache/store.zig`** (plan 001 item 3, partial): pre/post

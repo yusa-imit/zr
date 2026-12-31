@@ -2196,7 +2196,7 @@ test "598: workspace affected with --exclude-self shows only dependents" {
         \\[tasks.build]
         \\cmd = "echo pkg2"
         \\
-        \\[metadata]
+        \\[workspace]
         \\dependencies = ["pkg1"]
         \\
     ;

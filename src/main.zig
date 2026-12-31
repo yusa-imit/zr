@@ -49,15 +49,7 @@ const interactive_run = @import("cli/interactive_run.zig");
 const validate_cmd = @import("cli/validate.zig");
 const tools_cmd = @import("cli/tools.zig");
 const graph_cmd = @import("cli/graph.zig");
-const lint_cmd = @import("cli/lint.zig");
 const repo_cmd = @import("cli/repo.zig");
-const codeowners_cmd = @import("cli/codeowners.zig");
-const version_cmd = @import("cli/version.zig");
-const publish_cmd = @import("cli/publish.zig");
-const analytics_cmd = @import("cli/analytics.zig");
-const context_cmd = @import("cli/context.zig");
-const conformance_cmd = @import("cli/conformance.zig");
-const bench_cmd = @import("cli/bench.zig");
 const doctor_cmd = @import("cli/doctor.zig");
 const which_cmd = @import("cli/which.zig");
 const cd_cmd = @import("cli/cd.zig");
@@ -65,7 +57,6 @@ const shell_hook_cmd = @import("cli/shell_hook.zig");
 const abbreviations = @import("cli/abbreviations.zig");
 const setup_cmd = @import("cli/setup.zig");
 const env_cmd = @import("cli/env.zig");
-const secrets_cmd = @import("cli/secrets.zig");
 const export_cmd = @import("cli/export.zig");
 const explain_cmd = @import("cli/explain.zig");
 const affected_cmd = @import("cli/affected.zig");
@@ -76,14 +67,7 @@ const add_cmd = @import("cli/add.zig");
 const config_editor = @import("cli/config_editor.zig");
 const failures_cmd = @import("cli/failures.zig");
 const status_cmd = @import("cli/status.zig");
-const template_cmd = @import("cli/template.zig");
-const ci_cmd = @import("cli/ci.zig");
-const estimate_cmd = @import("cli/estimate.zig");
 const show_cmd = @import("cli/show.zig");
-const schedule_cmd = @import("cli/schedule.zig");
-const monitor_dashboard = @import("cli/monitor.zig");
-const monitor_cmd = @import("cli/monitor.zig");
-const artifacts_cmd = @import("cli/artifacts.zig");
 const deps_cmd = @import("cli/deps.zig");
 const tags_cmd = @import("cli/tags.zig");
 const platform = @import("util/platform.zig");
@@ -104,7 +88,6 @@ const toolchain_installer = @import("toolchain/installer.zig");
 const toolchain_downloader = @import("toolchain/downloader.zig");
 const toolchain_path = @import("toolchain/path.zig");
 const toolchain_version = @import("toolchain/version.zig");
-const constraints_mod = @import("config/constraints.zig");
 const constraint_mod = @import("config/constraint.zig");
 const lock_mod = @import("config/lock.zig");
 const repos = @import("config/repos.zig");
@@ -113,8 +96,6 @@ const multirepo_status = @import("multirepo/status.zig");
 const multirepo_graph = @import("multirepo/graph.zig");
 const multirepo_run = @import("multirepo/run.zig");
 const multirepo_synthetic = @import("multirepo/synthetic.zig");
-const codeowners_types = @import("codeowners/types.zig");
-const codeowners_generator = @import("codeowners/generator.zig");
 const aliases = @import("config/aliases.zig");
 const levenshtein = @import("util/levenshtein.zig");
 const removed = @import("cli/removed.zig");
@@ -135,15 +116,12 @@ pub const exec_output_capture = output_capture;
 comptime {
     _ = aliases;
     _ = alias_cmd;
-    _ = estimate_cmd;
-    _ = schedule_cmd;
     _ = loader;
-    _ = @import("config/removed_sections.zig");
+    _ = @import("config/removed_settings.zig");
     _ = parser;
     _ = expr;
     _ = expr_diagnostics;
     _ = matrix;
-    _ = constraints_mod;
     _ = constraint_mod;
     _ = lock_mod;
     _ = dag_mod;
@@ -180,9 +158,7 @@ comptime {
     _ = validate_cmd;
     _ = tools_cmd;
     _ = graph_cmd;
-    _ = lint_cmd;
     _ = repo_cmd;
-    _ = codeowners_cmd;
     _ = platform;
     _ = semver;
     _ = hash_util;
@@ -204,35 +180,8 @@ comptime {
     _ = multirepo_graph;
     _ = multirepo_run;
     _ = multirepo_synthetic;
-    _ = codeowners_types;
-    _ = codeowners_generator;
-    _ = version_cmd;
-    _ = publish_cmd;
-    _ = analytics_cmd;
     _ = @import("cli/line_input.zig");
-    _ = @import("versioning/types.zig");
-    _ = @import("versioning/bump.zig");
-    _ = @import("versioning/conventional.zig");
-    _ = @import("versioning/changelog.zig");
-    _ = @import("analytics/types.zig");
-    _ = @import("analytics/collector.zig");
-    _ = @import("analytics/html.zig");
-    _ = @import("analytics/json.zig");
-    _ = context_cmd;
-    _ = @import("context/types.zig");
-    _ = @import("context/generator.zig");
-    _ = @import("context/json.zig");
     _ = explain_cmd;
-    _ = @import("context/yaml.zig");
-    _ = conformance_cmd;
-    _ = @import("conformance/types.zig");
-    _ = @import("conformance/engine.zig");
-    _ = @import("conformance/parser.zig");
-    _ = @import("conformance/fixer.zig");
-    _ = bench_cmd;
-    _ = @import("bench/types.zig");
-    _ = @import("bench/runner.zig");
-    _ = @import("bench/formatter.zig");
     _ = doctor_cmd;
     _ = setup_cmd;
     _ = env_cmd;
@@ -244,7 +193,6 @@ comptime {
     _ = checker;
     _ = @import("upgrade/installer.zig");
     _ = alias_cmd;
-    _ = estimate_cmd;
     _ = show_cmd;
     _ = @import("util/levenshtein.zig");
     _ = config_editor;
@@ -317,7 +265,7 @@ fn printUnknownCommandError(
         try hint_writer.print("function using \"$*\" (joins args) instead of \"$@\".\n", .{});
         try hint_writer.print("Run: type zr   to inspect, or restart your shell session.", .{});
     } else if (removed.isOne(unknown_cmd)) {
-        try hint_writer.writeAll(removed.hint);
+        try removed.writeHint(hint_writer, unknown_cmd);
     } else if (suggestions.len > 0) {
         try hint_writer.print("Did you mean one of these?\n", .{});
         for (suggestions) |suggestion| {
@@ -434,9 +382,6 @@ fn isGlobalFlag(arg: []const u8) ?GlobalFlagInfo {
 /// the flag over: if it used the flag up, the command would run without it.
 fn isCommandFlag(command: []const u8, flag: []const u8) bool {
     const eql = std.mem.eql;
-    if (eql(u8, flag, "-n")) { // A number of runs or entries there, not --dry-run.
-        return eql(u8, command, "bench") or eql(u8, command, "analytics");
-    }
     if (eql(u8, flag, "--affected") or eql(u8, flag, "--config")) {
         return eql(u8, command, "repo"); // `--affected [ref]`, and the path of a zr-repos.toml.
     }
@@ -455,19 +400,15 @@ const DryRunSupport = enum {
 
 /// A command that is missing here refuses --dry-run: better no preview than one that does the work.
 fn dryRunSupport(command: []const u8, subcommand: []const u8) DryRunSupport {
-    const own_flag = [_][]const u8{ "clean", "publish" };
-    const global = [_][]const u8{
-        "run",      "workflow", "affected", "init",
-        "list",     "graph",    "validate", "show",
-        "explain",  "which",    "status",   "tags",
-        "estimate", "help",     "man",      "doctor",
-        "lint",     "env",      "export",   "context",
+        const global = [_][]const u8{
+        "run",     "workflow", "affected", "init",
+        "list",    "graph",    "validate", "show",
+        "explain", "which",    "status",   "tags",
+        "help",    "man",      "doctor",   "env",
+        "export",
     };
-    for (own_flag) |name| if (std.mem.eql(u8, command, name)) return .own_flag;
+    if (std.mem.eql(u8, command, "clean")) return .own_flag;
     for (global) |name| if (std.mem.eql(u8, command, name)) return .global;
-    if (std.mem.eql(u8, command, "codeowners")) {
-        return if (std.mem.eql(u8, subcommand, "generate")) .own_flag else .none;
-    }
     const is_run = std.mem.eql(u8, subcommand, "run");
     if (std.mem.eql(u8, command, "repo")) return if (is_run) .own_flag else .none;
     if (std.mem.eql(u8, command, "workspace")) {
@@ -490,7 +431,7 @@ fn returnCommandFlags(
     const subcommand = if (args.items.len > 2) args.items[2] else "";
     const support = dryRunSupport(command, subcommand);
     const is_repo = std.mem.eql(u8, command, "repo") and subcommand.len > 0;
-    const index: usize = if (is_repo or std.mem.eql(u8, command, "codeowners")) 3 else 2;
+    const index: usize = if (is_repo) 3 else 2;
     if (dry_run and support == .own_flag) try args.insert(allocator, index, "--dry-run");
     if (affected_base) |base| if (is_repo) {
         try args.insertSlice(allocator, index, &.{ "--affected", base });
@@ -705,7 +646,7 @@ fn run(
                         }
                     } else if (i + 1 < args.len) {
                         const value = args[i + 1];
-                        // --format is a global flag but subcommands (bench, etc.) have their
+                        // --format is a global flag but subcommands (graph, etc.) have their
                         // own extended format support (csv, xml, ...). Only consume it globally
                         // when the value is a known global format; otherwise let the subcommand handle it.
                         if ((std.mem.eql(u8, flag_info.long_name, "--format") and
@@ -962,14 +903,13 @@ fn run(
         "graph",      "history",    "init",       "validate",
         "completion", "workspace",  "cache",
         "interactive", "i",          "live",
-        "monitor",    "interactive-run", "irun",       "tools",      "lint",
-        "repo",       "codeowners", "version",    "publish",
-        "analytics",  "context",    "conformance", "bench",
+        "interactive-run", "irun",       "tools",
+        "repo",       "version",
         "doctor",     "cd",         "shell-hook", "setup",      "env",        "export",
         "affected",   "clean",      "upgrade",    "alias",
-        "estimate",   "show",       "schedule",   "secrets",
+        "show",
         "explain",    "add",        "edit",       "failures",
-        "template",   "which",      "ci",         "deps",       "artifacts",
+        "which",      "deps",
         "tags",       "status",     "help",       "man",
     };
     var is_builtin = false;
@@ -2246,30 +2186,6 @@ fn run(
         }
         const task_names = effective_args[2..];
         return live_cmd.cmdLive(io, allocator, task_names, profile_name, max_jobs, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "monitor")) {
-        if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(effective_w, effective_color,
-                "Usage: zr monitor <WORKFLOW> [OPTIONS]\n\n" ++
-                "Run a workflow with a real-time resource monitoring dashboard.\n\n" ++
-                "ARGUMENTS:\n" ++
-                "  <workflow>            Workflow name to monitor (required)\n\n" ++
-                "GLOBAL OPTIONS:\n" ++
-                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                "  --profile, -p NAME    Activate a named profile\n" ++
-                "  -h, --help            Show this help\n\n" ++
-                "EXAMPLES:\n" ++
-                "  zr monitor deploy               # Monitor deploy workflow resource usage\n" ++
-                "  zr monitor build                # Show CPU/memory during build workflow\n",
-                .{},
-            );
-            return 0;
-        }
-        if (effective_args.len < 3) {
-            try color.printError(ew, effective_color, "monitor: missing workflow name\n\n  Hint: zr monitor <workflow-name>\n", .{});
-            return 1;
-        }
-        const workflow_name = effective_args[2];
-        return monitor_dashboard.cmdMonitor(io, allocator, workflow_name, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "interactive-run") or std.mem.eql(u8, cmd, "irun")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
             try color.printInfo(effective_w, effective_color,
@@ -2301,38 +2217,18 @@ fn run(
     } else if (std.mem.eql(u8, cmd, "graph")) {
         const graph_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return graph_cmd.graphCommand(io, allocator, graph_args, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "lint")) {
-        const lint_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return lint_cmd.run(io, allocator, lint_args, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "repo")) {
         const sub = if (effective_args.len >= 3) effective_args[2] else "";
         return repo_cmd.cmdRepo(io, allocator, sub, effective_args, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "codeowners")) {
-        const codeowners_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return codeowners_cmd.cmdCodeowners(io, allocator, codeowners_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "version")) {
-        const version_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        try version_cmd.cmdVersion(io, allocator, version_args);
+        if (effective_args.len > 2 and !isHelp(effective_args[2])) {
+            const text = "version: '{s}': it only shows the version of zr since 2.0.0\n\n" ++
+                "  Hint: zr 1.114.0 is the last version that can raise the one of a package\n";
+            try color.printError(ew, effective_color, text, .{effective_args[2]});
+            return 1;
+        }
+        try printVersion(effective_w, effective_color);
         return 0;
-    } else if (std.mem.eql(u8, cmd, "publish")) {
-        const publish_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return publish_cmd.cmdPublish(io, allocator, publish_args, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "analytics")) {
-        const analytics_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return analytics_cmd.cmdAnalytics(io, allocator, analytics_args, json_output, effective_w, ew);
-    } else if (std.mem.eql(u8, cmd, "context")) {
-        const context_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return context_cmd.cmdContext(io, allocator, context_args, effective_w, ew);
-    } else if (std.mem.eql(u8, cmd, "secrets")) {
-        // Secret management: zr secrets list|check (v1.98.0)
-        const secrets_args = if (effective_args.len >= 2) effective_args[1..] else &[_][]const u8{};
-        return try secrets_cmd.secretsCommand(io, allocator, secrets_args, effective_w, ew, config_path, effective_color);
-    } else if (std.mem.eql(u8, cmd, "conformance")) {
-        const conformance_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return conformance_cmd.cmdConformance(io, allocator, conformance_args, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "bench")) {
-        const bench_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return bench_cmd.cmdBench(io, allocator, bench_args, effective_w, ew, json_output);
     } else if (std.mem.eql(u8, cmd, "doctor")) {
         const doctor_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         var opts = doctor_cmd.DoctorOptions{ .config_path = if (flag_parser.get("config")) |v| (v.asString() catch null) else null };
@@ -2400,84 +2296,6 @@ fn run(
     } else if (std.mem.eql(u8, cmd, "alias")) {
         const alias_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return alias_cmd.cmdAlias(io, allocator, alias_args, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "estimate")) {
-        if (effective_args.len < 3) {
-            try color.printError(ew, effective_color, "Usage: zr estimate <task|workflow> [--limit N] [--format json]\n", .{});
-            try effective_w.writeAll("\n");
-            try color.printBold(effective_w, effective_color, "Description:\n", .{});
-            try effective_w.writeAll("  Estimate task duration based on execution history\n\n");
-            try color.printBold(effective_w, effective_color, "Options:\n", .{});
-            try effective_w.writeAll("  --limit N         Limit history sample to last N executions (default: 20)\n");
-            try effective_w.writeAll("  --format json     Output estimation in JSON format\n");
-            try effective_w.writeAll("  --help, -h        Show this help message\n");
-            return 1;
-        }
-        const task_name = effective_args[2];
-
-        // Check for --help flag
-        if (std.mem.eql(u8, task_name, "--help") or std.mem.eql(u8, task_name, "-h")) {
-            try effective_w.writeAll("Usage: zr estimate <task|workflow> [--limit N] [--format json]\n\n");
-            try color.printBold(effective_w, effective_color, "Description:\n", .{});
-            try effective_w.writeAll("  Estimate task duration based on execution history\n\n");
-            try color.printBold(effective_w, effective_color, "Options:\n", .{});
-            try effective_w.writeAll("  --limit N         Limit history sample to last N executions (default: 20)\n");
-            try effective_w.writeAll("  --format json     Output estimation in JSON format\n");
-            try effective_w.writeAll("  --help, -h        Show this help message\n");
-            return 0;
-        }
-
-        // Parse --limit and --format flags from remaining args
-        var limit: usize = 20; // Default to last 20 runs
-        var estimate_json = json_output; // inherit global --format json
-        var i: usize = 3;
-        while (i < effective_args.len) : (i += 1) {
-            const arg = effective_args[i];
-            if (std.mem.eql(u8, arg, "--limit")) {
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "[Estimate]: --limit requires a number\n", .{});
-                    return 1;
-                }
-                limit = std.fmt.parseInt(usize, effective_args[i], 10) catch {
-                    try color.printError(ew, effective_color, "[Estimate]: invalid limit value: {s}\n", .{effective_args[i]});
-                    return 1;
-                };
-                if (limit == 0) {
-                    try color.printError(ew, effective_color, "[Estimate]: --limit must be greater than 0\n", .{});
-                    return 1;
-                }
-            } else if (std.mem.startsWith(u8, arg, "--limit=")) {
-                const val = arg["--limit=".len..];
-                limit = std.fmt.parseInt(usize, val, 10) catch {
-                    try color.printError(ew, effective_color, "[Estimate]: invalid limit value: {s}\n", .{val});
-                    return 1;
-                };
-                if (limit == 0) {
-                    try color.printError(ew, effective_color, "[Estimate]: --limit must be greater than 0\n", .{});
-                    return 1;
-                }
-            } else if (std.mem.eql(u8, arg, "--format")) {
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "[Estimate]: --format requires a value (text|json)\n", .{});
-                    return 1;
-                }
-                if (std.mem.eql(u8, effective_args[i], "json")) {
-                    estimate_json = true;
-                } else if (std.mem.eql(u8, effective_args[i], "text")) {
-                    estimate_json = false;
-                }
-            } else if (std.mem.eql(u8, arg, "--format=json")) {
-                estimate_json = true;
-            } else if (std.mem.eql(u8, arg, "--format=text")) {
-                estimate_json = false;
-            }
-        }
-
-        // Convert json_output to estimate's OutputFormat
-        const estimate_format: estimate_cmd.OutputFormat = if (estimate_json) .json else .text;
-
-        return estimate_cmd.cmdEstimate(io, allocator, task_name, config_path, limit, effective_w, ew, effective_color, estimate_format);
     } else if (std.mem.eql(u8, cmd, "show")) {
         if (effective_args.len < 3) {
             try color.printError(ew, effective_color, "Usage: zr show <task> [--output]\n", .{});
@@ -2581,9 +2399,6 @@ fn run(
         };
 
         return show_cmd.cmdShow(io, allocator, resolved_task_name, config_path, effective_w, ew, effective_color, output_flag, output_opts);
-    } else if (std.mem.eql(u8, cmd, "schedule")) {
-        const schedule_args = if (effective_args.len > 2) effective_args[2..] else &[_][]const u8{};
-        return schedule_cmd.cmdSchedule(io, allocator, schedule_args, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "add")) {
         const add_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return add_cmd.cmdAdd(io, allocator, add_args, config_path, effective_w, ew, effective_color);
@@ -2684,118 +2499,6 @@ fn run(
             }
         }
         return status_cmd.cmdStatus(io, allocator, status_opts, effective_w, ew);
-    } else if (std.mem.eql(u8, cmd, "template")) {
-        const template_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        if (template_args.len == 0) {
-            try color.printError(ew, effective_color, "Usage: zr template <list|show|add> [--builtin] [args...]\n", .{});
-            return 1;
-        }
-        if (std.mem.eql(u8, template_args[0], "--help") or std.mem.eql(u8, template_args[0], "-h")) {
-            try color.printInfo(effective_w, effective_color,
-                "Usage: zr template <SUBCOMMAND> [OPTIONS]\n\n" ++
-                "Manage and apply task/workflow templates.\n\n" ++
-                "SUBCOMMANDS:\n" ++
-                "  list                  List available templates\n" ++
-                "  show <name>           Show template details\n" ++
-                "  add <name>            Apply a template to the current project\n\n" ++
-                "OPTIONS:\n" ++
-                "  --builtin             Show/use built-in templates only\n\n" ++
-                "GLOBAL OPTIONS:\n" ++
-                "  --config <path>       Config file path (default: zr.toml)\n" ++
-                "  -h, --help            Show this help\n\n" ++
-                "EXAMPLES:\n" ++
-                "  zr template list                # List all available templates\n" ++
-                "  zr template list --builtin      # List built-in templates only\n" ++
-                "  zr template add ci-github       # Apply the GitHub CI template\n",
-                .{},
-            );
-            return 0;
-        }
-
-        const subcommand = template_args[0];
-        const sub_args = if (template_args.len > 1) template_args[1..] else &[_][]const u8{};
-
-        // Check for --builtin flag
-        var use_builtin = false;
-        for (sub_args) |arg| {
-            if (std.mem.eql(u8, arg, "--builtin")) {
-                use_builtin = true;
-                break;
-            }
-        }
-
-        if (std.mem.eql(u8, subcommand, "list")) {
-            if (use_builtin) {
-                return template_cmd.listBuiltinTemplates(io, allocator, sub_args);
-            } else {
-                return template_cmd.listTemplates(io, allocator, sub_args);
-            }
-        } else if (std.mem.eql(u8, subcommand, "show")) {
-            if (use_builtin) {
-                return template_cmd.showBuiltinTemplate(io, allocator, sub_args);
-            } else {
-                return template_cmd.showTemplate(io, allocator, sub_args);
-            }
-        } else if (std.mem.eql(u8, subcommand, "add")) {
-            if (use_builtin) {
-                return template_cmd.addBuiltinTemplate(io, allocator, sub_args);
-            } else {
-                return template_cmd.applyTemplate(io, allocator, sub_args);
-            }
-        } else if (std.mem.eql(u8, subcommand, "apply")) {
-            // 'apply' is the old name for user-defined templates
-            return template_cmd.applyTemplate(io, allocator, sub_args);
-        } else {
-            try color.printError(ew, effective_color, "Unknown template subcommand: {s}\n", .{subcommand});
-            try color.printError(ew, effective_color, "Usage: zr template <list|show|add> [--builtin] [args...]\n", .{});
-            return 1;
-        }
-    } else if (std.mem.eql(u8, cmd, "ci")) {
-        const ci_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        if (ci_args.len == 0) {
-            try ci_cmd.printHelp(effective_w);
-            return 0;
-        }
-        const subcommand = ci_args[0];
-        const sub_args = if (ci_args.len > 1) ci_args[1..] else &[_][]const u8{};
-
-        if (std.mem.eql(u8, subcommand, "--help") or std.mem.eql(u8, subcommand, "-h")) {
-            try ci_cmd.printHelp(effective_w);
-            return 0;
-        } else if (std.mem.eql(u8, subcommand, "generate")) {
-            // Parse flags
-            var ci_platform: ?[]const u8 = null;
-            var ci_template_type: ?[]const u8 = null;
-            var ci_output_path: ?[]const u8 = null;
-
-            for (sub_args) |arg| {
-                if (std.mem.startsWith(u8, arg, "--platform=")) {
-                    ci_platform = arg["--platform=".len..];
-                } else if (std.mem.startsWith(u8, arg, "--type=")) {
-                    ci_template_type = arg["--type=".len..];
-                } else if (std.mem.startsWith(u8, arg, "--output=")) {
-                    ci_output_path = arg["--output=".len..];
-                } else if (!std.mem.startsWith(u8, arg, "-")) {
-                    // Positional arg: first non-flag is the platform name
-                    if (ci_platform == null) ci_platform = arg;
-                }
-            }
-
-            return ci_cmd.cmdGenerate(io, allocator, ci_platform, ci_template_type, ci_output_path, effective_w, ew, effective_color) catch |err| {
-                if (err == error.InvalidPlatform or err == error.InvalidTemplateType or
-                    err == error.PlatformNotDetected or err == error.TemplateNotFound)
-                {
-                    return 1;
-                }
-                return err;
-            };
-        } else if (std.mem.eql(u8, subcommand, "list")) {
-            return ci_cmd.cmdList(allocator, effective_w, effective_color);
-        } else {
-            try color.printError(ew, effective_color, "Unknown ci subcommand: {s}\n", .{subcommand});
-            try ci_cmd.printHelp(ew);
-            return 1;
-        }
     } else if (std.mem.eql(u8, cmd, "which")) {
         if (effective_args.len < 3 or std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h")) {
             if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
@@ -2819,19 +2522,14 @@ fn run(
         }
         const task_name = effective_args[2];
         return which_cmd.cmdWhich(io, allocator, task_name, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "artifacts")) {
-        // Handle artifact management: zr artifacts get/clean
-        // Pass effective_args[1..] so artifacts.handle sees args[0]="artifacts", args[1]=subcommand
-        const artifacts_argv = if (effective_args.len >= 2) effective_args[1..] else effective_args;
-        artifacts_cmd.handle(io, allocator, artifacts_argv, effective_w, ew) catch |err| {
-            try color.printError(ew, effective_color, "artifacts error: {}\n", .{err});
-            return 1;
-        };
-        return 0;
     }
 
     // This should never be reached due to alias expansion logic above
     unreachable;
+}
+
+fn isHelp(arg: []const u8) bool {
+    return std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h");
 }
 
 fn printVersion(w: *std.Io.Writer, use_color: bool) !void {
@@ -2865,8 +2563,6 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  affected <task>        Run task on affected workspace members\n", .{});
     try w.print("  cache clear            Clear all cached task results\n", .{});
     try w.print("  cache status           Show cache statistics\n", .{});
-    try w.print("  artifacts get <task>   List/retrieve stored task output artifacts\n", .{});
-    try w.print("  artifacts clean        Remove old artifacts based on retention policy\n", .{});
     try w.print("  deps check             Verify all dependencies satisfy constraints\n", .{});
     try w.print("  deps install           List or install missing dependencies\n", .{});
     try w.print("  deps outdated          Show available updates for dependencies\n", .{});
@@ -2874,7 +2570,6 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  clean [OPTIONS]        Clean zr data (cache, history, toolchains, plugins)\n", .{});
     try w.print("  interactive, i         Launch interactive TUI task picker\n", .{});
     try w.print("  live <task>            Run task with live TUI log streaming\n", .{});
-    try w.print("  monitor <workflow>     Real-time resource dashboard for workflow execution\n", .{});
     try w.print("  interactive-run, irun  Run task with cancel/retry controls\n", .{});
     try w.print("  init                   Scaffold a new zr.toml in the current directory\n", .{});
     try w.print("    --detect             Auto-detect project languages and generate tasks\n", .{});
@@ -2883,35 +2578,23 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("    --from-just          Migrate from justfile\n", .{});
     try w.print("    --from-task          Migrate from Taskfile.yml\n", .{});
     try w.print("    --dry-run            Preview migration without creating files\n", .{});
-    try w.print("  template list          List available task/workflow templates\n", .{});
-    try w.print("  template add <name>    Apply a template to current project\n", .{});
-    try w.print("  ci list                List available CI/CD integration templates\n", .{});
-    try w.print("  ci generate <provider> Generate CI pipeline config (github|gitlab|circleci)\n", .{});
     try w.print("  add <type> [name]      Interactively add a task, workflow, or profile\n", .{});
     try w.print("  edit <type>            TUI editor for creating tasks, workflows, or profiles\n", .{});
     try w.print("  setup                  Set up project (install tools, run setup tasks)\n", .{});
     try w.print("  validate               Validate zr.toml configuration file\n", .{});
-    try w.print("  lint                   Validate architecture constraints\n", .{});
-    try w.print("  conformance [OPTIONS]  Check code conformance against rules\n", .{});
     try w.print("  completion <shell>     Print shell completion script (bash|zsh|fish|powershell)\n", .{});
     try w.print("  tools list [kind]      List installed toolchain versions\n", .{});
     try w.print("  tools install <k>@<v>  Install a toolchain (e.g., node@20.11.1)\n", .{});
     try w.print("  tools outdated [kind]  Check for outdated toolchains\n", .{});
     try w.print("  repo sync              Sync all multi-repo repositories\n", .{});
     try w.print("  repo status            Show git status of all repositories\n", .{});
-    try w.print("  codeowners generate    Generate CODEOWNERS file from workspace\n", .{});
-    try w.print("  version [--bump=TYPE]  Show or bump package version (major|minor|patch)\n", .{});
-    try w.print("  publish [OPTIONS]      Publish a new version (auto or manual)\n", .{});
-    try w.print("  analytics [OPTIONS]    Generate build analysis reports\n", .{});
-    try w.print("  context [OPTIONS]      Generate AI-friendly project metadata\n", .{});
-    try w.print("  bench <task> [OPTIONS] Benchmark task performance with statistics\n", .{});
+    try w.print("  version                Show the version of zr\n", .{});
     try w.print("  doctor                 Diagnose environment and toolchain setup\n", .{});
     try w.print("  cd <member>            Print path to workspace member (for shell integration)\n", .{});
     try w.print("  env [OPTIONS]          Display environment variables for tasks\n", .{});
     try w.print("  export [OPTIONS]       Export env vars in shell-sourceable format\n", .{});
     try w.print("  upgrade [OPTIONS]      Upgrade zr to the latest version\n", .{});
     try w.print("  alias <subcommand>     Manage command aliases (add|list|remove|show)\n", .{});
-    try w.print("  estimate <task|workflow> Estimate task/workflow duration based on execution history\n", .{});
     try w.print("  show <task>            Display detailed information about a task\n", .{});
     try w.print("  explain <task>         Show execution plan and dependency chain for a task\n", .{});
     try w.print("    --tree               Display dependency tree visually\n", .{});
@@ -2922,8 +2605,6 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  help <task>            Show rich formatted help for a task\n", .{});
     try w.print("  man <task>             Show man-page style documentation for a task\n", .{});
     try w.print("  failures [list|clear]  View or clear captured task failure reports\n", .{});
-    try w.print("  schedule <subcommand>  Schedule tasks to run at specific times (add|list|remove|show)\n", .{});
-    try w.print("  monitor <workflow>     Execute workflow with real-time resource monitoring dashboard\n", .{});
     try w.print("  <alias>                Run a user-defined alias (e.g., 'zr dev' if 'dev' is defined)\n\n", .{});
     try color.printBold(w, use_color, "Options:\n", .{});
     try w.print("  --help, -h            Show this help message\n", .{});
@@ -3236,23 +2917,6 @@ test "live --help shows help instead of treating flag as task name" {
     var err_w = null_file.writer(io, &err_buf);
 
     const fake_args = [_][]const u8{ "zr", "live", "--help" };
-    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 0), code);
-}
-
-test "monitor --help shows help instead of treating flag as workflow name" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
-    defer null_file.close(io);
-
-    var out_buf: [4096]u8 = undefined;
-    var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(io, &out_buf);
-    var err_w = null_file.writer(io, &err_buf);
-
-    const fake_args = [_][]const u8{ "zr", "monitor", "--help" };
     const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }

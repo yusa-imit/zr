@@ -27,7 +27,6 @@ const retry_strategy = @import("retry_strategy.zig");
 const filter_mod = @import("../output/filter.zig");
 const uptodate = @import("uptodate.zig");
 const env_loader = @import("../config/env_loader.zig");
-const artifacts = @import("artifacts.zig");
 const cache_storage = @import("cache_store.zig");
 const notification = @import("notification.zig");
 
@@ -678,12 +677,6 @@ const WorkerCtx = struct {
     /// Number of env vars explicitly set in TOML (before auto-dotenv merge, v1.114.0).
     /// Used to give env_file correct priority over auto-dotenv vars.
     env_explicit_count: usize = 0,
-    /// Artifact patterns for collecting task outputs (v1.80.0).
-    artifacts: ?[]const []const u8,
-    /// Artifact retention policy (v1.80.0).
-    artifact_retention: ?types.ArtifactRetention,
-    /// Whether to compress collected artifacts (v1.80.0).
-    compress_artifacts: bool,
     /// Whether to send desktop notification after task completion (v1.83.1).
     notify: bool,
     /// Notification trigger condition (v1.83.1).
@@ -1782,29 +1775,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         _ = executeHooks(io, task_allocator, ctx.task_hooks, .timeout, after_ctx);
     } else if (proc_result.success) {
         _ = executeHooks(io, task_allocator, ctx.task_hooks, .success, after_ctx);
-
-        // Collect artifacts after successful task execution (v1.80.0)
-        if (ctx.artifacts) |artifact_patterns| {
-            if (artifact_patterns.len > 0) {
-                const artifact_task = loader.Task{
-                    .name = ctx.task_name,
-                    .cmd = effective_cmd,
-                    .cwd = effective_cwd,
-                    .deps = &.{},
-                    .deps_serial = &.{},
-                    .env = &.{},
-                    .artifacts = @constCast(artifact_patterns),
-                    .artifact_retention = ctx.artifact_retention,
-                    .compress_artifacts = ctx.compress_artifacts,
-                };
-                artifacts.collectArtifacts(io, task_allocator, artifact_task, proc_result.exit_code, proc_result.duration_ms) catch |err| {
-                    std.debug.print("Warning: Failed to collect artifacts for task '{s}': {}\n", .{ ctx.task_name, err });
-                };
-                artifacts.enforceRetentionPolicy(io, task_allocator, artifact_task) catch |err| {
-                    std.debug.print("Warning: Failed to enforce retention policy for task '{s}': {}\n", .{ ctx.task_name, err });
-                };
-            }
-        }
     } else {
         _ = executeHooks(io, task_allocator, ctx.task_hooks, .failure, after_ctx);
     }
@@ -2648,18 +2618,6 @@ fn runTaskSync(
                 std.debug.print("Warning: Failed to store cache for task '{s}': {}\n", .{ task.name, err });
             };
         }
-
-        // Collect artifacts after successful task execution (v1.80.0)
-        artifacts.collectArtifacts(io, allocator, task, proc_result.exit_code, task_duration) catch |err| {
-            // Log error but don't fail the task
-            std.debug.print("Warning: Failed to collect artifacts for task '{s}': {}\n", .{ task.name, err });
-        };
-
-        // Enforce retention policy after collecting artifacts (v1.80.0)
-        artifacts.enforceRetentionPolicy(io, allocator, task) catch |err| {
-            // Log error but don't fail the task
-            std.debug.print("Warning: Failed to enforce retention policy for task '{s}': {}\n", .{ task.name, err });
-        };
     } else {
         _ = executeHooks(io, allocator, task.hooks, .failure, after_ctx);
     }
@@ -3234,9 +3192,6 @@ pub fn run(
                 .env_file = task.env_file orelse &[_][]const u8{},
                 .task_cwd = task.cwd orelse sched_config.project_root,
                 .env_explicit_count = task.env_explicit_count,
-                .artifacts = task.artifacts,
-                .artifact_retention = task.artifact_retention,
-                .compress_artifacts = task.compress_artifacts,
                 .notify = sched_config.notify_override or task.notify,
                 .notify_on = task.notify_on,
                 .notify_title = task.notify_title,
