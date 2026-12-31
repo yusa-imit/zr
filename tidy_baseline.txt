@@ -56,7 +56,7 @@ src/cli/junit.zig:doc-header:1
 src/cli/junit.zig:line-length:6
 src/cli/junit.zig:writeJunitXml:80
 src/cli/list.zig:cmdGraph:110
-src/cli/list.zig:cmdList:936
+src/cli/list.zig:cmdList:932
 src/cli/list.zig:doc-header:1
 src/cli/list.zig:line-length:26
 src/cli/list.zig:printVerboseMetadata:84
@@ -64,11 +64,10 @@ src/cli/repo.zig:line-length:1
 src/cli/run.zig:ban-list:13
 src/cli/run.zig:cmdHistory:138
 src/cli/run.zig:cmdHistoryStats:75
-src/cli/run.zig:cmdRun:959
 src/cli/run.zig:cmdWatch:177
 src/cli/run.zig:cmdWorkflow:376
 src/cli/run.zig:doc-header:1
-src/cli/run.zig:line-length:113
+src/cli/run.zig:line-length:65
 src/cli/run.zig:printDryRunPlan:122
 src/cli/run.zig:printRunSummaryTable:105
 src/cli/run.zig:printTaskEnvironment:133
@@ -85,8 +84,6 @@ src/cli/status.zig:line-length:1
 src/cli/tags.zig:cmdTags:156
 src/cli/tags.zig:doc-header:1
 src/cli/tags.zig:line-length:3
-src/cli/task_selector.zig:doc-header:1
-src/cli/task_selector.zig:selectTasks:82
 src/cli/upgrade.zig:line-length:1
 src/cli/validate.zig:cmdValidate:451
 src/cli/validate.zig:doc-header:1
@@ -129,10 +126,9 @@ src/exec/retry_strategy.zig:line-length:4
 src/exec/scheduler.zig:ban-list:37
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:interpolateParams:83
-src/exec/scheduler.zig:line-length:42
+src/exec/scheduler.zig:line-length:39
 src/exec/scheduler.zig:loadAndMergeEnvFiles:168
-src/exec/scheduler.zig:run:337
-src/exec/scheduler.zig:workerFn:458
+src/exec/scheduler.zig:workerFn:451
 src/graph/ascii.zig:doc-header:1
 src/graph/ascii.zig:line-length:1
 src/graph/ascii.zig:renderGraph:74

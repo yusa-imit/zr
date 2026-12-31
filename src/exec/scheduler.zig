@@ -1,11 +1,11 @@
 const std = @import("std");
 const environ = @import("../util/environ.zig");
-const fs_util = @import("../util/fs_util.zig");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
 const loader = @import("../config/loader.zig");
 const task_graph = @import("../graph/task_graph.zig");
 const topo_sort = @import("../graph/topo_sort.zig");
+const DAG = @import("../graph/dag.zig").DAG;
 const process = @import("process.zig");
 const expr = @import("../config/expr.zig");
 const hooks = @import("hooks.zig");
@@ -50,13 +50,8 @@ pub const SchedulerConfig = struct {
     /// Whether child processes inherit parent stdio.
     /// Set to false in tests to prevent deadlock in background test environments.
     inherit_stdio: bool = true,
-    /// If true, compute the execution plan but do not run any tasks.
-    /// Each task appears in the result with skipped=true, success=true, duration_ms=0.
-    dry_run: bool = false,
-    /// If true, display live resource usage (CPU/memory) during execution.
     /// Whether to use color in output.
     use_color: bool = false,
-    /// If provided, allows interactive control of task execution.
     /// Optional workflow-level retry budget (v1.34.0).
     /// If set, limits the total number of retries across all tasks in the workflow.
     /// This is typically extracted from workflow.retry_budget when executing workflow stages.
@@ -73,10 +68,6 @@ pub const SchedulerConfig = struct {
     /// If true, ignore up-to-date checks and always run tasks (v1.74.0).
     /// Controlled by --force CLI flag.
     force_run: bool = false,
-    /// Runtime task parameters (v1.75.0).
-    /// Key-value map of parameter names to values passed from CLI.
-    /// Used for {{param}} interpolation in task commands and env vars.
-    runtime_params: ?*const std.StringHashMap([]const u8) = null,
     /// List of task names to skip (v1.83.0).
     /// Tasks in this list are marked as skipped (success=true, skipped=true, exit_code=0)
     /// instead of being executed.
@@ -102,6 +93,26 @@ pub const SchedulerConfig = struct {
     /// What ran before this call, for expressions like `stages['build'].success`: the stages and
     /// tasks of the workflow so far. The tasks of this call are seen without it.
     ran_before: ?*const expr.RuntimeState = null,
+    /// Whether a failure ends only what needs the task that has failed, and not the whole run.
+    keep_going: bool = false,
+};
+
+/// Tasks that are asked for together.
+pub const Step = struct {
+    names: []const []const u8,
+    /// The values for `{{name}}` in them and in what they need.
+    params: ?*const std.StringHashMap([]const u8) = null,
+
+    /// Whether some name has one value in `a` and another one in `b`.
+    pub fn contradicts(a: Step, b: Step) bool {
+        var values = (a.params orelse return false).iterator();
+        const others = b.params orelse return false;
+        while (values.next()) |value| {
+            const other = others.get(value.key_ptr.*) orelse continue;
+            if (!std.mem.eql(u8, value.value_ptr.*, other)) return true;
+        }
+        return false;
+    }
 };
 
 /// Evaluates a condition of a task. It sees what ran before this call and the tasks that this call
@@ -306,89 +317,62 @@ const RetryBudgetTracker = struct {
     }
 };
 
-/// A single level in the dry-run execution plan.
-pub const DryRunLevel = struct {
-    /// Task names that would run at this level (owned, duped).
-    tasks: [][]const u8,
+/// What runs in which order. The tasks of a level run at the same time.
+pub const DryRunPlan = struct { levels: []const DryRunLevel };
+pub const DryRunLevel = struct { tasks: []const []const u8 };
 
-    pub fn deinit(self: DryRunLevel, allocator: std.mem.Allocator) void {
-        const task_count = self.tasks.len;
-        for (self.tasks) |t| allocator.free(t);
-        assert(self.tasks.len == task_count); // Freeing each task name doesn't resize the slice.
-        allocator.free(self.tasks);
-    }
-};
-
-/// The result of a dry-run: ordered list of levels with task names per level.
-pub const DryRunPlan = struct {
-    levels: []DryRunLevel,
-    allocator: std.mem.Allocator,
-
-    pub fn deinit(self: *DryRunPlan) void {
-        const level_count = self.levels.len;
-        for (self.levels) |level| level.deinit(self.allocator);
-        assert(self.levels.len == level_count); // Freeing each level doesn't resize the slice.
-        self.allocator.free(self.levels);
-    }
-};
-
-/// Compute the execution plan (what would run, in what order) without running anything.
-/// Returns an ordered slice of levels, each containing the task names that would
-/// execute in parallel at that level.
-/// If only_mode is true, only the explicitly requested tasks are included (no dependencies).
+/// What `runSteps` would run.
 pub fn planDryRun(
     io: std.Io,
-    allocator: std.mem.Allocator,
+    arena: std.mem.Allocator,
     config: *const loader.Config,
-    task_names: []const []const u8,
+    steps: []const Step,
     only_mode: bool,
 ) SchedulerError!DryRunPlan {
-    stdx.maybe(task_names.len == 0); // Running with no explicit targets is legitimate.
-    var graph = try task_graph.graphOf(io, allocator, config, task_names, only_mode);
-    defer graph.deinit();
-
-    var levels = topo_sort.getExecutionLevels(allocator, &graph) catch {
-        return error.CycleDetected;
-    };
-    defer levels.deinit(allocator);
-
-    // Build owned DryRunLevel array
-    const plan_levels = try allocator.alloc(DryRunLevel, levels.levels.items.len);
-    assert(plan_levels.len == levels.levels.items.len); // Allocation matches the level count.
-    var levels_built: usize = 0;
-    errdefer {
-        for (plan_levels[0..levels_built]) |lvl| lvl.deinit(allocator);
-        allocator.free(plan_levels);
-    }
-
-    for (levels.levels.items, 0..) |level, i| {
-        const tasks = try allocator.alloc([]const u8, level.items.len);
-        var tasks_duped: usize = 0;
-        errdefer {
-            for (tasks[0..tasks_duped]) |t| allocator.free(t);
-            allocator.free(tasks);
+    var turns: Turns = .init(arena, steps);
+    var levels: std.ArrayList(DryRunLevel) = .empty;
+    for (steps, 0..) |step, index| {
+        const graph = try task_graph.graphOf(io, arena, config, step.names, only_mode);
+        const found = topo_sort.getExecutionLevels(arena, &graph) catch return error.CycleDetected;
+        for (found.levels.items) |level| {
+            var names: std.ArrayList([]const u8) = .empty;
+            for (try sortLevel(arena, config, level.items)) |task| {
+                if (turns.isOver(task.name, index)) continue;
+                try turns.ended.put(task.name, .{ .step = index, .is_ok = true });
+                try names.append(arena, task.name);
+            }
+            if (names.items.len > 0) try levels.append(arena, .{ .tasks = names.items });
         }
-        for (level.items, 0..) |name, j| {
-            tasks[j] = try allocator.dupe(u8, name);
-            tasks_duped += 1;
-        }
-        plan_levels[i] = DryRunLevel{ .tasks = tasks };
-        levels_built += 1;
     }
-    assert(levels_built == levels.levels.items.len); // Every planned level was populated once.
+    return .{ .levels = levels.items };
+}
 
-    return DryRunPlan{
-        .levels = plan_levels,
-        .allocator = allocator,
-    };
+/// The tasks of a level in the order in which they start.
+fn sortLevel(
+    arena: std.mem.Allocator,
+    config: *const loader.Config,
+    names: []const []const u8,
+) error{ OutOfMemory, TaskNotFound }![]const *const types.Task {
+    const tasks = try arena.alloc(*const types.Task, names.len);
+    for (tasks, names) |*task, name| {
+        task.* = config.tasks.getPtr(name) orelse return error.TaskNotFound;
+    }
+    std.mem.sort(*const types.Task, tasks, {}, struct {
+        fn lessThan(_: void, a: *const types.Task, b: *const types.Task) bool {
+            if (a.priority != b.priority) return a.priority > b.priority;
+            return std.mem.lessThan(u8, a.name, b.name);
+        }
+    }.lessThan);
+    return tasks;
 }
 
 pub const TaskResult = struct {
     task_name: []const u8,
-    success: bool,
-    exit_code: u8,
-    duration_ms: u64,
-    /// True if the task was skipped due to a false condition expression.
+    success: bool = false,
+    exit_code: u8 = 0,
+    duration_ms: u64 = 0,
+    /// Whether the task did not run: there was nothing to do, or, without `success`, a task that it
+    /// needs has failed.
     skipped: bool = false,
     /// Number of retry attempts (0 if succeeded on first try).
     retry_count: u32 = 0,
@@ -414,7 +398,7 @@ const OutputMode = enum { stream, buffer, discard };
 /// Context passed to each worker thread.
 const WorkerCtx = struct {
     allocator: std.mem.Allocator,
-    task_name: []const u8, // owned slice, freed by worker after use
+    task_name: []const u8,
     cmd: []const u8,
     /// The folder that the task names. It counts from `project_root`, as all its paths do.
     cwd: ?[]const u8,
@@ -440,8 +424,7 @@ const WorkerCtx = struct {
     results_mutex: *std.Io.Mutex,
     /// Semaphore used to limit concurrency; released when worker finishes.
     semaphore: *std.Io.Semaphore,
-    /// Optional per-task semaphore (from max_concurrent). null = unlimited.
-    /// The semaphore is owned by the `task_semaphores` map in `run()`, not by worker.
+    /// The same for the variants of a task with a matrix. Null if any number of them may run.
     task_semaphore: ?*std.Io.Semaphore,
     /// Set to true if any task fails; checked before launching new tasks.
     failed: *std.atomic.Value(bool),
@@ -758,8 +741,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     defer {
         if (ctx.task_semaphore) |ts| ts.post(io);
         ctx.semaphore.post(io);
-        ctx.allocator.free(ctx.task_name);
-        ctx.allocator.free(ctx.task_deps);
     }
 
     const task_allocator = ctx.allocator;
@@ -1199,13 +1180,8 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         return;
     };
 
-    // Mark this task as executed for dependency propagation (v1.74.0)
-    // This ensures dependent tasks with up-to-date outputs will still run.
-    // Must dupe: ctx.task_name is freed by this worker's defer on return, but
-    // executed_tasks outlives the worker (read by later-dispatched workers).
-    if (ctx.allocator.dupe(u8, ctx.task_name)) |name_dupe| {
-        ctx.executed_tasks.put(name_dupe, {}) catch ctx.allocator.free(name_dupe);
-    } else |_| {}
+    // What needs this task has something to do too, even if its own files are newer.
+    ctx.executed_tasks.put(ctx.task_name, {}) catch {};
 
     // Only propagate failure to global flag if allow_failure is not set
     if (!proc_result.success and !ctx.allow_failure) {
@@ -1429,11 +1405,9 @@ fn findSlot(
 
 /// Records that the task has changed something, so that the tasks after it run too.
 fn recordExecuted(io: std.Io, ctx: *const WorkerCtx) void {
-    // The list lives longer than the name of this worker.
-    const name = ctx.allocator.dupe(u8, ctx.task_name) catch return;
     ctx.results_mutex.lockUncancelable(io);
     defer ctx.results_mutex.unlock(io);
-    ctx.executed_tasks.put(name, {}) catch ctx.allocator.free(name);
+    ctx.executed_tasks.put(ctx.task_name, {}) catch {};
 }
 
 /// Records that there was nothing to do.
@@ -1464,346 +1438,328 @@ fn recordFailure(io: std.Io, ctx: *const WorkerCtx, exit_code: u8) void {
     }) catch ctx.allocator.free(name);
 }
 
-/// Run tasks with their dependencies respected, executing independent tasks in parallel.
-/// Tasks within the same execution level have no inter-dependencies and are run concurrently
-/// up to `sched_config.max_jobs` threads. Levels are executed sequentially.
+/// Runs the tasks called `names` and all that they need, those that need nothing of each other at the
+/// same time.
 pub fn run(
     io: std.Io,
     allocator: std.mem.Allocator,
     config: *const loader.Config,
-    task_names: []const []const u8,
-    sched_config: SchedulerConfig,
+    names: []const []const u8,
+    options: SchedulerConfig,
 ) SchedulerError!ScheduleResult {
-    stdx.maybe(task_names.len == 0); // Running with no explicit targets is legitimate.
-    var results = std.ArrayList(TaskResult).empty;
-    assert(results.items.len == 0); // A freshly created results list starts empty.
-    errdefer {
-        for (results.items) |r| {
-            allocator.free(r.task_name);
-        }
-        results.deinit(allocator);
-    }
-
-    var graph = try task_graph.graphOf(io, allocator, config, task_names, sched_config.only_mode);
-    defer graph.deinit();
-
-    // Get execution levels (each level can run in parallel)
-    var levels = topo_sort.getExecutionLevels(allocator, &graph) catch {
-        return error.CycleDetected;
-    };
-    defer levels.deinit(allocator);
-
-    const concurrency = resolveMaxJobs(sched_config.max_jobs);
-    assert(concurrency > 0); // Semaphore permits must be positive or every task deadlocks.
-
-    var results_mutex = std.Io.Mutex.init;
-    var failed = std.atomic.Value(bool).init(false);
-    var semaphore = std.Io.Semaphore{ .permits = concurrency };
-
-    // Per-task semaphores for max_concurrent limits.
-    // Keys are task name slices (pointing into config.tasks keys — not owned).
-    // Values are heap-allocated semaphores.
-    var task_semaphores = std.StringHashMap(*std.Io.Semaphore).init(allocator);
-    defer {
-        var ts_it = task_semaphores.iterator();
-        while (ts_it.next()) |entry| {
-            allocator.destroy(entry.value_ptr.*);
-        }
-        task_semaphores.deinit();
-    }
-
-    // Concurrency group semaphores (v1.62.0).
-    // Keys are group names (pointing into config.concurrency_groups keys — not owned).
-    // Values are heap-allocated semaphores.
-    var group_semaphores = std.StringHashMap(*std.Io.Semaphore).init(allocator);
-    defer {
-        var gs_it = group_semaphores.iterator();
-        while (gs_it.next()) |entry| {
-            allocator.destroy(entry.value_ptr.*);
-        }
-        group_semaphores.deinit();
-    }
-
-    // Tracks tasks that actually executed (not skipped due to up-to-date or cache).
-    // Used for dependency propagation: if a dependency ran, dependent tasks must run too.
-    var executed_tasks = std.StringHashMap(void).init(allocator);
-    defer {
-        var et_it = executed_tasks.keyIterator();
-        while (et_it.next()) |k| allocator.free(k.*);
-        executed_tasks.deinit();
-    }
-
-    // Initialize retry budget tracker from workflow config (v1.34.0)
-    var retry_budget_tracker: ?RetryBudgetTracker = null;
-    if (sched_config.retry_budget) |budget| {
-        retry_budget_tracker = RetryBudgetTracker.init(budget);
-    }
-
-    // Execute level by level (sequentially between levels, parallel within a level)
-    for (levels.levels.items) |level| {
-        // Stop processing further levels if a previous level had a failure
-        if (failed.load(.acquire)) break;
-
-        // Collect threads for this level so we can join them all.
-        // Pre-reserve capacity to ensure append() cannot fail after a thread is spawned
-        // (which would leave a live thread whose join is skipped on OOM unwind).
-        var threads = std.ArrayList(std.Thread).empty;
-        defer threads.deinit(allocator);
-        try threads.ensureTotalCapacity(allocator, level.items.len);
-
-        // Sort tasks within this level by priority descending (v1.105.0).
-        // Higher priority tasks are spawned first — with --jobs 1 this creates strict order.
-        const sorted_level = try allocator.dupe([]const u8, level.items);
-        defer allocator.free(sorted_level);
-        std.mem.sort([]const u8, sorted_level, config, struct {
-            fn lessThan(cfg: *const types.Config, a: []const u8, b: []const u8) bool {
-                const pa = if (cfg.tasks.get(a)) |t| t.priority else 0;
-                const pb = if (cfg.tasks.get(b)) |t| t.priority else 0;
-                return pa > pb; // descending: higher priority first
-            }
-        }.lessThan);
-
-        for (sorted_level) |task_name| {
-            // Stop spawning new tasks if failure detected
-            if (failed.load(.acquire)) break;
-
-            const task = config.tasks.get(task_name) orelse return error.TaskNotFound;
-
-            // Dry-run: record a synthetic skipped result without executing.
-            if (sched_config.dry_run) {
-                const owned_name = try allocator.dupe(u8, task_name);
-                results_mutex.lockUncancelable(io);
-                results.append(allocator, .{
-                    .task_name = owned_name,
-                    .success = true,
-                    .exit_code = 0,
-                    .duration_ms = 0,
-                    .skipped = true,
-                }) catch {
-                    allocator.free(owned_name);
-                };
-                results_mutex.unlock(io);
-                continue;
-            }
-
-            // Skip task if it's in the explicit skip list (v1.83.0).
-            if (sched_config.skip_tasks.len > 0) {
-                var should_explicit_skip = false;
-                for (sched_config.skip_tasks) |skip_name| {
-                    if (std.mem.eql(u8, skip_name, task_name)) {
-                        should_explicit_skip = true;
-                        break;
-                    }
-                }
-                if (should_explicit_skip) {
-                    const owned_name = try allocator.dupe(u8, task_name);
-                    results_mutex.lockUncancelable(io);
-                    results.append(allocator, .{
-                        .task_name = owned_name,
-                        .success = true,
-                        .exit_code = 0,
-                        .duration_ms = 0,
-                        .skipped = true,
-                    }) catch {
-                        allocator.free(owned_name);
-                    };
-                    results_mutex.unlock(io);
-                    continue;
-                }
-            }
-
-            // Evaluate condition expression — skip task if condition is false.
-            if (task.condition) |cond| {
-                const task_env_for_cond: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
-                const should_run = evalTaskCondition(io, allocator, cond, task_env_for_cond, sched_config.ran_before, &results, &results_mutex) catch true;
-                if (!should_run) {
-                    const owned_name = try allocator.dupe(u8, task_name);
-                    results_mutex.lockUncancelable(io);
-                    results.append(allocator, .{
-                        .task_name = owned_name,
-                        .success = true,
-                        .exit_code = 0,
-                        .duration_ms = 0,
-                        .skipped = true,
-                    }) catch {
-                        allocator.free(owned_name);
-                    };
-                    results_mutex.unlock(io);
-                    continue;
-                }
-            }
-
-            // Evaluate skip_if expression — skip task if expression is true.
-            if (task.skip_if) |skip_cond| {
-                const task_env_for_cond: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
-                const should_skip = evalTaskCondition(io, allocator, skip_cond, task_env_for_cond, sched_config.ran_before, &results, &results_mutex) catch false;
-                if (should_skip) {
-                    const owned_name = try allocator.dupe(u8, task_name);
-                    results_mutex.lockUncancelable(io);
-                    results.append(allocator, .{
-                        .task_name = owned_name,
-                        .success = true,
-                        .exit_code = 0,
-                        .duration_ms = 0,
-                        .skipped = true,
-                    }) catch {
-                        allocator.free(owned_name);
-                    };
-                    results_mutex.unlock(io);
-                    continue;
-                }
-            }
-
-            // Determine which concurrency semaphore to use (v1.62.0).
-            // If task has concurrency_group, use that group's semaphore; otherwise use global.
-            var concurrency_sem: *std.Io.Semaphore = &semaphore;
-            if (task.concurrency_group) |group_name| {
-                if (config.concurrency_groups.get(group_name)) |group| {
-                    // Get or create semaphore for this group
-                    if (group_semaphores.get(group_name)) |existing| {
-                        concurrency_sem = existing;
-                    } else {
-                        // max_workers = 0 means "unlimited" (falls back to the
-                        // global worker count), same as leaving it unset —
-                        // a literal 0-permit semaphore would deadlock forever.
-                        const permits = if (group.max_workers) |mw| (if (mw == 0) concurrency else mw) else concurrency;
-                        const new_sem = try allocator.create(std.Io.Semaphore);
-                        errdefer allocator.destroy(new_sem);
-                        new_sem.* = std.Io.Semaphore{ .permits = permits };
-                        try group_semaphores.put(group_name, new_sem);
-                        concurrency_sem = new_sem;
-                    }
-                }
-                // If group doesn't exist in config, fall back to global semaphore (defensive)
-            }
-
-            // Acquire the concurrency slot first to avoid hold-and-wait deadlock.
-            // The task semaphore is acquired after, so a blocked task_sem never holds
-            // a concurrency slot while waiting.
-            concurrency_sem.waitUncancelable(io);
-
-            // If failure was detected while we were waiting, release and stop
-            if (failed.load(.acquire)) {
-                concurrency_sem.post(io);
-                break;
-            }
-
-            // Get or create per-task semaphore for max_concurrent (acquired after global slot).
-            var task_sem_ptr: ?*std.Io.Semaphore = null;
-            if (task.max_concurrent > 0) {
-                if (task_semaphores.get(task_name)) |existing| {
-                    task_sem_ptr = existing;
-                } else {
-                    const new_sem = try allocator.create(std.Io.Semaphore);
-                    errdefer allocator.destroy(new_sem);
-                    new_sem.* = std.Io.Semaphore{ .permits = task.max_concurrent };
-                    try task_semaphores.put(task_name, new_sem);
-                    task_sem_ptr = new_sem;
-                }
-                task_sem_ptr.?.waitUncancelable(io);
-            }
-
-            // If failure was detected after acquiring semaphores, release and stop
-            if (failed.load(.acquire)) {
-                if (task_sem_ptr) |ts| ts.post(io);
-                semaphore.post(io);
-                break;
-            }
-
-            // Dupe task_name so the worker owns it (freed in workerFn defer)
-            const owned_task_name = try allocator.dupe(u8, task_name);
-
-            const task_env_slice: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
-
-            // The worker frees the list, because it outlives this pass of the loop.
-            const owned_task_deps = blk: {
-                var arena: std.heap.ArenaAllocator = .init(allocator);
-                defer arena.deinit();
-                const deps = try task_graph.dependencies(io, arena.allocator(), config, &task);
-                break :blk try allocator.dupe([]const u8, deps);
-            };
-
-            const ctx = WorkerCtx{
-                .allocator = allocator,
-                .task_name = owned_task_name,
-                .cmd = task.cmd,
-                .cwd = task.cwd,
-                .project_root = sched_config.project_root,
-                .env = task_env_slice,
-                .extra_env = sched_config.extra_env,
-                .inherit_stdio = sched_config.inherit_stdio,
-                .timeout_ms = task.timeout_ms orelse sched_config.default_timeout_ms,
-                .allow_failure = task.allow_failure,
-                .retry_max = task.retry_max,
-                .retry_delay_ms = task.retry_delay_ms,
-                .retry_backoff = task.retry_backoff,
-                .retry_backoff_multiplier = task.retry_backoff_multiplier,
-                .retry_jitter = task.retry_jitter,
-                .max_backoff_ms = task.max_backoff_ms,
-                .retry_on_codes = task.retry_on_codes,
-                .retry_on_patterns = task.retry_on_patterns,
-                .results = &results,
-                .results_mutex = &results_mutex,
-                .semaphore = concurrency_sem,
-                .task_semaphore = task_sem_ptr,
-                .failed = &failed,
-                .cache = task.cache and config.cache.enabled,
-                .config = config,
-                .use_color = sched_config.use_color,
-                .output_if = task.output_if,
-                .task_hooks = task.hooks,
-                .retry_budget = if (retry_budget_tracker) |*rb| rb else null,
-                .output_file = task.output_file,
-                .output_mode = std.meta.stringToEnum(OutputMode, task.output_mode orelse ""),
-                .filter_options = sched_config.filter_options,
-                .silent = sched_config.silent_override or task.silent,
-                .sources = task.sources,
-                .generates = task.generates,
-                .force_run = sched_config.force_run,
-                .task_deps = owned_task_deps,
-                .executed_tasks = &executed_tasks,
-                .env_file = task.env_file orelse &[_][]const u8{},
-                .env_explicit_count = task.env_explicit_count,
-                .notify = sched_config.notify_override or task.notify,
-                .notify_on = task.notify_on,
-                .notify_title = task.notify_title,
-                .required_env = task.required_env orelse &[_][]const u8{},
-                .secrets = task.secrets orelse &[_][]const u8{},
-                .runtime_params = sched_config.runtime_params,
-                .config_vars = if (config.vars.count() > 0) &config.vars else null,
-                .share_output = task.share_output,
-                .task_outputs = sched_config.task_outputs,
-                .redact_names = task.redact,
-                .output_on_failure = sched_config.output_on_failure,
-                .ran_before = sched_config.ran_before,
-            };
-
-            const thread = std.Thread.spawn(.{}, workerFn, .{ io, ctx }) catch {
-                // If spawn fails, release the semaphore slots we reserved and the name
-                if (task_sem_ptr) |ts| ts.post(io);
-                concurrency_sem.post(io);
-                allocator.free(owned_task_name);
-                allocator.free(owned_task_deps);
-                failed.store(true, .release);
-                break;
-            };
-            threads.appendAssumeCapacity(thread);
-        }
-
-        // Join all threads spawned for this level
-        for (threads.items) |thread| {
-            thread.join();
-        }
-    }
-
-    const total_success = !failed.load(.acquire);
-    assert(results.items.len <= graph.nodeCount()); // Each task runs once at most.
-
-    return ScheduleResult{
-        .results = results,
-        .total_success = total_success,
-    };
+    return runSteps(io, allocator, config, &.{.{ .names = names }}, options);
 }
+
+/// Runs the tasks of each step and all that they need, one step after the other. What a step has done
+/// is done for the ones after it too.
+pub fn runSteps(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    config: *const loader.Config,
+    steps: []const Step,
+    options: SchedulerConfig,
+) SchedulerError!ScheduleResult {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const jobs = resolveMaxJobs(options.max_jobs);
+    assert(jobs > 0); // Without a slot no task ever starts.
+    var all: Run = .{
+        .io = io,
+        .gpa = gpa,
+        .arena = arena.allocator(),
+        .config = config,
+        .options = &options,
+        .turns = .init(arena.allocator(), steps),
+        .jobs = jobs,
+        .slots = .{ .permits = jobs },
+        .retry_budget = if (options.retry_budget) |budget| .init(budget) else null,
+        .executed = .init(gpa),
+    };
+    defer all.executed.deinit();
+    var result: ScheduleResult = .{ .results = .empty, .total_success = false };
+    all.results = &result.results;
+    errdefer result.deinit(gpa);
+    for (0..steps.len) |step| {
+        if (all.mustStop()) break;
+        try all.runStep(step);
+    }
+    result.total_success = !all.has_failed.load(.acquire);
+    return result;
+}
+
+/// Which tasks of a run have had their turn.
+const Turns = struct {
+    steps: []const Step,
+    ended: std.StringHashMap(End),
+
+    const End = struct {
+        step: usize,
+        /// Whether what needs it may run.
+        is_ok: bool,
+    };
+
+    fn init(arena: std.mem.Allocator, steps: []const Step) Turns {
+        return .{ .steps = steps, .ended = .init(arena) };
+    }
+
+    /// Whether `name` needs no turn in `step`. It gets another one if a parameter has a new value.
+    fn isOver(turns: *const Turns, name: []const u8, step: usize) bool {
+        const end = turns.ended.get(name) orelse return false;
+        return !turns.steps[end.step].contradicts(turns.steps[step]);
+    }
+
+    /// Whether `name` needs something that has failed or did not run.
+    fn isBlocked(turns: *const Turns, graph: *const DAG, name: []const u8) bool {
+        for (graph.graph.getNeighbors(name) orelse &.{}) |edge| {
+            const end = turns.ended.get(edge.target) orelse continue;
+            if (!end.is_ok) return true;
+        }
+        return false;
+    }
+};
+
+/// What the tasks of a run share.
+const Run = struct {
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    /// For the thread that starts the tasks.
+    arena: std.mem.Allocator,
+    config: *const loader.Config,
+    options: *const SchedulerConfig,
+    turns: Turns,
+
+    results: *std.ArrayList(TaskResult) = undefined,
+    /// For `results`, `executed` and `options.task_outputs`.
+    mutex: std.Io.Mutex = .init,
+    has_failed: std.atomic.Value(bool) = .init(false),
+    /// The tasks that had something to do. What needs one of them has something to do too.
+    executed: std.StringHashMap(void),
+    retry_budget: ?RetryBudgetTracker,
+
+    /// How many tasks may run at once.
+    jobs: u32,
+    slots: std.Io.Semaphore,
+    /// The slots of a concurrency group, and those of the variants of a task with a matrix.
+    slots_of_group: std.StringHashMapUnmanaged(*std.Io.Semaphore) = .empty,
+    slots_of_task: std.StringHashMapUnmanaged(*std.Io.Semaphore) = .empty,
+
+    fn mustStop(self: *const Run) bool {
+        return self.has_failed.load(.acquire) and !self.options.keep_going;
+    }
+
+    fn runStep(self: *Run, step: usize) SchedulerError!void {
+        const names = self.turns.steps[step].names;
+        const is_alone = self.options.only_mode;
+        var graph = try task_graph.graphOf(self.io, self.gpa, self.config, names, is_alone);
+        defer graph.deinit();
+        const levels = topo_sort.getExecutionLevels(self.arena, &graph) catch
+            return error.CycleDetected;
+        for (levels.levels.items) |level| {
+            if (self.mustStop()) return;
+            try self.runLevel(step, &graph, level.items);
+        }
+    }
+
+    /// Runs tasks that do not need each other.
+    fn runLevel(
+        self: *Run,
+        step: usize,
+        graph: *const DAG,
+        level: []const []const u8,
+    ) SchedulerError!void {
+        const tasks = try sortLevel(self.arena, self.config, level);
+        const first_result = self.results.items.len;
+        const threads = try self.arena.alloc(std.Thread, tasks.len);
+        var started: usize = 0;
+        {
+            defer for (threads[0..started]) |thread| thread.join();
+            for (tasks) |task| {
+                if (self.mustStop()) break;
+                if (self.turns.isOver(task.name, step)) continue;
+                const is_blocked = self.turns.isBlocked(graph, task.name);
+                // It is not, until its result says so.
+                try self.turns.ended.put(task.name, .{ .step = step, .is_ok = false });
+                if (is_blocked) {
+                    const result: TaskResult =
+                        .{ .task_name = task.name, .skipped = true, .exit_code = 1 };
+                    try self.note(result);
+                } else if (try self.start(step, task)) |thread| {
+                    threads[started] = thread;
+                    started += 1;
+                }
+            }
+        }
+        for (self.results.items[first_result..]) |result| {
+            const end = self.turns.ended.getPtr(result.task_name).?;
+            const task = self.config.tasks.getPtr(result.task_name).?;
+            end.is_ok = result.success or (task.allow_failure and !result.skipped);
+        }
+    }
+
+    /// Starts `task` once there is a slot for it. Null if there is nothing to wait for.
+    fn start(self: *Run, step: usize, task: *const types.Task) SchedulerError!?std.Thread {
+        if (try self.isLeftOut(task)) {
+            try self.note(.{ .task_name = task.name, .success = true, .skipped = true });
+            return null;
+        }
+        const slots = try self.slotsOf(task);
+        const own_slots = try self.slotsOfVariants(task);
+        const ctx = try self.contextOf(step, task, slots, own_slots);
+        slots.waitUncancelable(self.io);
+        if (own_slots) |own| own.waitUncancelable(self.io);
+        // Another one may have failed meanwhile.
+        const thread = if (self.mustStop())
+            null
+        else
+            std.Thread.spawn(.{}, workerFn, .{ self.io, ctx }) catch |err| failed: {
+                std.debug.print("✗ [{s}]: no thread for it: {t}\n", .{ task.name, err });
+                recordFailure(self.io, &ctx, 1);
+                break :failed null;
+            };
+        if (thread == null) {
+            slots.post(self.io);
+            if (own_slots) |own| own.post(self.io);
+        }
+        return thread;
+    }
+
+    fn note(self: *Run, result: TaskResult) error{OutOfMemory}!void {
+        var owned = result;
+        owned.task_name = try self.gpa.dupe(u8, result.task_name);
+        errdefer self.gpa.free(owned.task_name);
+        self.mutex.lockUncancelable(self.io);
+        defer self.mutex.unlock(self.io);
+        try self.results.append(self.gpa, owned);
+    }
+
+    /// Whether `task` is not to run, by an option or by a condition of its own.
+    fn isLeftOut(self: *Run, task: *const types.Task) error{OutOfMemory}!bool {
+        for (self.options.skip_tasks) |name| if (std.mem.eql(u8, name, task.name)) return true;
+        if (task.condition) |condition| {
+            if (!(try self.isTrue(condition, task) orelse true)) return true;
+        }
+        const condition = task.skip_if orelse return false;
+        return try self.isTrue(condition, task) orelse false;
+    }
+
+    /// Null if nobody can say.
+    fn isTrue(
+        self: *Run,
+        condition: []const u8,
+        task: *const types.Task,
+    ) error{OutOfMemory}!?bool {
+        return evalTaskCondition(
+            self.io,
+            self.gpa,
+            condition,
+            task.env,
+            self.options.ran_before,
+            self.results,
+            &self.mutex,
+        ) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            error.InvalidExpression => null,
+        };
+    }
+
+    /// Those of its concurrency group, or else those that all tasks share.
+    fn slotsOf(self: *Run, task: *const types.Task) error{OutOfMemory}!*std.Io.Semaphore {
+        const name = task.concurrency_group orelse return &self.slots;
+        const group = self.config.concurrency_groups.get(name) orelse return &self.slots;
+        const number = group.max_workers orelse 0;
+        const permits = if (number == 0) self.jobs else number;
+        return self.slotsIn(&self.slots_of_group, name, permits);
+    }
+
+    fn slotsOfVariants(
+        self: *Run,
+        task: *const types.Task,
+    ) error{OutOfMemory}!?*std.Io.Semaphore {
+        const name = task.variant_of orelse return null;
+        if (task.max_concurrent == 0) return null;
+        return try self.slotsIn(&self.slots_of_task, name, task.max_concurrent);
+    }
+
+    fn slotsIn(
+        self: *Run,
+        map: *std.StringHashMapUnmanaged(*std.Io.Semaphore),
+        name: []const u8,
+        permits: usize,
+    ) error{OutOfMemory}!*std.Io.Semaphore {
+        const entry = try map.getOrPut(self.arena, name);
+        if (!entry.found_existing) {
+            entry.value_ptr.* = try self.arena.create(std.Io.Semaphore);
+            entry.value_ptr.*.* = .{ .permits = permits };
+        }
+        return entry.value_ptr.*;
+    }
+
+    fn contextOf(
+        self: *Run,
+        step: usize,
+        task: *const types.Task,
+        slots: *std.Io.Semaphore,
+        own_slots: ?*std.Io.Semaphore,
+    ) error{OutOfMemory}!WorkerCtx {
+        const options = self.options;
+        return .{
+            .allocator = self.gpa,
+            .config = self.config,
+            .results = self.results,
+            .results_mutex = &self.mutex,
+            .failed = &self.has_failed,
+            .executed_tasks = &self.executed,
+            .retry_budget = if (self.retry_budget) |*budget| budget else null,
+            .semaphore = slots,
+            .task_semaphore = own_slots,
+            .task_deps = try task_graph.dependencies(self.io, self.arena, self.config, task),
+            .runtime_params = self.turns.steps[step].params,
+            .config_vars = if (self.config.vars.count() > 0) &self.config.vars else null,
+
+            .project_root = options.project_root,
+            .extra_env = options.extra_env,
+            .inherit_stdio = options.inherit_stdio,
+            .use_color = options.use_color,
+            .filter_options = options.filter_options,
+            .force_run = options.force_run,
+            .task_outputs = options.task_outputs,
+            .output_on_failure = options.output_on_failure,
+            .ran_before = options.ran_before,
+            .timeout_ms = task.timeout_ms orelse options.default_timeout_ms,
+            .silent = options.silent_override or task.silent,
+            .notify = options.notify_override or task.notify,
+
+            .task_name = task.name,
+            .cmd = task.cmd,
+            .cwd = task.cwd,
+            .env = if (task.env.len > 0) task.env else null,
+            .env_file = task.env_file orelse &.{},
+            .env_explicit_count = task.env_explicit_count,
+            .required_env = task.required_env orelse &.{},
+            .secrets = task.secrets orelse &.{},
+            .redact_names = task.redact,
+            .allow_failure = task.allow_failure,
+            .retry_max = task.retry_max,
+            .retry_delay_ms = task.retry_delay_ms,
+            .retry_backoff = task.retry_backoff,
+            .retry_backoff_multiplier = task.retry_backoff_multiplier,
+            .retry_jitter = task.retry_jitter,
+            .max_backoff_ms = task.max_backoff_ms,
+            .retry_on_codes = task.retry_on_codes,
+            .retry_on_patterns = task.retry_on_patterns,
+            .cache = task.cache and self.config.cache.enabled,
+            .sources = task.sources,
+            .generates = task.generates,
+            .output_if = task.output_if,
+            .output_file = task.output_file,
+            .output_mode = std.meta.stringToEnum(OutputMode, task.output_mode orelse ""),
+            .share_output = task.share_output,
+            .task_hooks = task.hooks,
+            .notify_on = task.notify_on,
+            .notify_title = task.notify_title,
+        };
+    }
+};
 
 // ---------------------------------------------------------------------------
 // Tests
@@ -2134,134 +2090,36 @@ test "run: task with no condition always runs" {
     try std.testing.expect(!result.results.items[0].skipped);
 }
 
-test "planDryRun: single task returns one level" {
+test "planDryRun: what a step has done is over for the next one" {
+    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var config: loader.Config = .init(gpa);
+    defer config.deinit();
+    for ([_]types.Task{
+        .{ .name = "base", .cmd = "true" },
+        .{ .name = "mid", .cmd = "true", .deps = &.{"base"} },
+        .{ .name = "top", .cmd = "true", .deps = &.{"mid"} },
+        .{ .name = "early", .cmd = "true", .deps = &.{"base"}, .priority = 1 },
+        .{ .name = "x", .cmd = "true", .deps = &.{"y"} },
+        .{ .name = "y", .cmd = "true", .deps = &.{"x"} },
+    }) |task| try config.putTask(task);
+
     const io = std.testing.io;
-    const allocator = std.testing.allocator;
+    const steps = [_]Step{ .{ .names = &.{ "mid", "early" } }, .{ .names = &.{ "top", "base" } } };
+    const plan = try planDryRun(io, arena, &config, &steps, false);
+    const expected = [_]DryRunLevel{
+        .{ .tasks = &.{"base"} }, .{ .tasks = &.{ "early", "mid" } }, .{ .tasks = &.{"top"} },
+    };
+    try std.testing.expectEqualDeep(@as([]const DryRunLevel, &expected), plan.levels);
 
-    var config = loader.Config.init(allocator);
-    defer config.deinit();
-    try config.addTask("build", "zig build", null, null, &[_][]const u8{});
+    const alone = try planDryRun(io, arena, &config, &.{.{ .names = &.{"top"} }}, true);
+    const only = [_]DryRunLevel{.{ .tasks = &.{"top"} }};
+    try std.testing.expectEqualDeep(@as([]const DryRunLevel, &only), alone.levels);
 
-    const task_names = [_][]const u8{"build"};
-    var plan = try planDryRun(io, allocator, &config, &task_names, false);
-    defer plan.deinit();
-
-    try std.testing.expectEqual(@as(usize, 1), plan.levels.len);
-    try std.testing.expectEqual(@as(usize, 1), plan.levels[0].tasks.len);
-    try std.testing.expectEqualStrings("build", plan.levels[0].tasks[0]);
-}
-
-test "planDryRun: dependency chain produces ordered levels" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var config = loader.Config.init(allocator);
-    defer config.deinit();
-    try config.addTask("base", "true", null, null, &[_][]const u8{});
-    try config.addTask("mid", "true", null, null, &[_][]const u8{"base"});
-    try config.addTask("top", "true", null, null, &[_][]const u8{"mid"});
-
-    const task_names = [_][]const u8{"top"};
-    var plan = try planDryRun(io, allocator, &config, &task_names, false);
-    defer plan.deinit();
-
-    // 3 levels: base → mid → top
-    try std.testing.expectEqual(@as(usize, 3), plan.levels.len);
-    try std.testing.expectEqual(@as(usize, 1), plan.levels[0].tasks.len);
-    try std.testing.expectEqualStrings("base", plan.levels[0].tasks[0]);
-    try std.testing.expectEqualStrings("mid", plan.levels[1].tasks[0]);
-    try std.testing.expectEqualStrings("top", plan.levels[2].tasks[0]);
-}
-
-test "planDryRun: parallel tasks appear in same level" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var config = loader.Config.init(allocator);
-    defer config.deinit();
-    // Two independent tasks — should appear at level 0
-    try config.addTask("a", "true", null, null, &[_][]const u8{});
-    try config.addTask("b", "true", null, null, &[_][]const u8{});
-
-    const task_names = [_][]const u8{ "a", "b" };
-    var plan = try planDryRun(io, allocator, &config, &task_names, false);
-    defer plan.deinit();
-
-    try std.testing.expectEqual(@as(usize, 1), plan.levels.len);
-    try std.testing.expectEqual(@as(usize, 2), plan.levels[0].tasks.len);
-}
-
-test "planDryRun: cycle returns error" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var config = loader.Config.init(allocator);
-    defer config.deinit();
-    try config.addTask("x", "true", null, null, &[_][]const u8{"y"});
-    try config.addTask("y", "true", null, null, &[_][]const u8{"x"});
-
-    const task_names = [_][]const u8{"x"};
-    const result = planDryRun(io, allocator, &config, &task_names, false);
-    try std.testing.expectError(error.CycleDetected, result);
-}
-
-test "run: dry_run flag skips execution and marks tasks skipped" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var config = loader.Config.init(allocator);
-    defer config.deinit();
-    // This task would fail if actually run
-    try config.addTask("fail-if-run", "exit 1", null, null, &[_][]const u8{});
-
-    const task_names = [_][]const u8{"fail-if-run"};
-    var result = try run(io, allocator, &config, &task_names, .{
-        .max_jobs = 1,
-        .inherit_stdio = false,
-        .dry_run = true,
-    });
-    defer result.deinit(allocator);
-
-    // Dry-run: task was skipped, pipeline succeeds
-    try std.testing.expect(result.total_success);
-    try std.testing.expectEqual(@as(usize, 1), result.results.items.len);
-    try std.testing.expect(result.results.items[0].skipped);
-    try std.testing.expect(result.results.items[0].success);
-    try std.testing.expectEqualStrings("fail-if-run", result.results.items[0].task_name);
-}
-
-test "run: dry_run with dependency chain skips all tasks" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var config = loader.Config.init(allocator);
-    defer config.deinit();
-    try config.addTask("dep", "exit 1", null, null, &[_][]const u8{});
-    try config.addTask("main", "exit 1", null, null, &[_][]const u8{"dep"});
-
-    const task_names = [_][]const u8{"main"};
-    var result = try run(io, allocator, &config, &task_names, .{
-        .max_jobs = 1,
-        .inherit_stdio = false,
-        .dry_run = true,
-    });
-    defer result.deinit(allocator);
-
-    try std.testing.expect(result.total_success);
-    try std.testing.expectEqual(@as(usize, 2), result.results.items.len);
-    for (result.results.items) |r| {
-        try std.testing.expect(r.skipped);
-        try std.testing.expect(r.success);
-    }
-}
-
-test "max_concurrent: field parsed and defaults to 0" {
-    const allocator = std.testing.allocator;
-    var config = loader.Config.init(allocator);
-    defer config.deinit();
-    try config.addTask("build", "true", null, null, &[_][]const u8{});
-    const task = config.tasks.get("build").?;
-    try std.testing.expectEqual(@as(u32, 0), task.max_concurrent);
+    const circle = planDryRun(io, arena, &config, &.{.{ .names = &.{"x"} }}, false);
+    try std.testing.expectError(error.CycleDetected, circle);
 }
 
 // v1.30.0 — Retry Budget Tests

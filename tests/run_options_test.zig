@@ -83,7 +83,7 @@ test "run: a value that no parameter takes runs nothing" {
     const text = "run: 'build' takes no value 'lint'\n\n  Hint: to run both: zr run build,lint";
     try expectRefused(&.{ "build", "lint" }, text);
     try expectRefused(&.{ "add", "1", "m", "x" }, "run: 'add' takes no value 'x'");
-    try expectRefused(&.{ "lint,build", "x" }, "run: 'lint' takes no value 'x'");
+    try expectRefused(&.{ "lint,build", "x" }, "run: with 2 tasks, 'x' needs the name of a para");
 }
 
 test "run: values for the parameters" {
@@ -123,11 +123,6 @@ test "run: a name with a space" {
 
 test "run: what is after -- belongs to the task" {
     try expectRun(&.{ "lint", "--", "--dryrun", "x" }, .{ .runs = "lint\n" });
-}
-
-test "run: a report of several tasks" {
-    const text = "run: --junit works with one task, not with 2";
-    try expectRefused(&.{ "lint,build", "--junit", "out.xml" }, text);
 }
 
 test "run: a preview of --retry-failed leaves the tasks to retry" {

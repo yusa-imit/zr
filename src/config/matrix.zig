@@ -32,6 +32,7 @@ pub fn variants(
             var variant = try owned.copyWith(arena, task, combination);
             variant.name = name;
             variant.aliases = &.{};
+            variant.variant_of = task.name;
             try tasks.append(arena, variant);
         }
         if (!combination.advance()) break;

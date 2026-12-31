@@ -5,14 +5,18 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const color = @import("../output/color.zig");
 const loader = @import("../config/loader.zig");
-const fs_util = @import("../util/fs_util.zig");
+const types = @import("../config/types.zig");
+const glob = @import("../util/glob.zig");
+const levenshtein = @import("../util/levenshtein.zig");
 const history = @import("../history/store.zig");
 const common = @import("common.zig");
 const explain = @import("explain.zig");
+const last_failures = @import("last_failures.zig");
 const run_cmd = @import("run.zig");
 const run_options = @import("run_options.zig");
 const RunOptions = run_options.RunOptions;
-const task_selector = @import("task_selector.zig");
+const run_tasks = @import("run_tasks.zig");
+const Group = run_tasks.Group;
 
 const Names = []const []const u8;
 
@@ -32,31 +36,63 @@ pub fn run(
     if (!try run_options.read(arena, args, &options, ew)) return 1;
     if (options.help) return printHelp(io, gpa, &options, w, ew);
 
+    const use_color = options.use_color;
     const target = options.target orelse if (options.hasFilter()) "*" else "";
-    if (options.retry_failed) return retryFailed(io, gpa, arena, target, &options, w, ew);
-    const names = try run_options.split(arena, target);
+    const names = if (options.retry_failed)
+        try last_failures.read(io, arena, options.config_path)
+    else
+        try run_options.split(arena, target);
+    if (options.retry_failed and target.len > 0) {
+        const text = "run: --retry-failed takes the tasks of the last run, not '{s}'\n";
+        try color.printError(ew, use_color, text, .{target});
+        return 1;
+    }
     if (names.len == 0) {
+        if (options.retry_failed) {
+            try color.printInfo(w, use_color, "No previous failures to retry.\n", .{});
+            return 0;
+        }
         const plain = "zr run <task-name>, where zr list shows the names";
         const hint = if (options.explain) "zr run <task-name> --explain" else plain;
         const text = "run: missing task name\n\n  Hint: {s}\n";
-        try color.printError(ew, options.use_color, text, .{hint});
+        try color.printError(ew, use_color, text, .{hint});
         return 1;
     }
-    const is_selection = options.hasFilter() or hasPattern(names);
-    const chosen = if (is_selection)
-        try select(io, gpa, arena, names, &options, ew) orelse return 1
-    else
-        names;
+
+    const path = options.config_path;
+    const loaded = try common.loadConfig(io, gpa, path, options.profile, ew, use_color);
+    var config = loaded orelse return 1;
+    defer config.deinit();
+    const groups = try choose(arena, &config, names, &options, ew) orelse return 1;
     if (options.explain) {
-        const path = options.config_path;
-        const as_json = options.as_json;
-        return explain.cmdExplain(io, gpa, chosen, path, as_json, w, ew, options.use_color);
+        const chosen = try namesOf(arena, groups);
+        return explain.cmdExplain(io, gpa, chosen, path, options.as_json, w, ew, use_color);
     }
-    if (is_selection) {
-        return runEach(io, gpa, "Selected {d} task(s):\n", chosen, &options, w, ew);
+    if (!options.as_json) {
+        const chosen = try namesOf(arena, groups);
+        if (options.retry_failed) {
+            try printNames("Retrying {d} failed task(s):\n", chosen, use_color, w);
+        } else if (options.hasFilter() or hasPattern(names)) {
+            try printNames("Selected {d} task(s):\n", chosen, use_color, w);
+        } else if (groups.len > 1) {
+            try printNames("Running {d} task(s):\n", chosen, use_color, w);
+        }
     }
-    if (chosen.len == 1) return run_cmd.cmdRun(io, gpa, chosen[0], &options, true, w, ew);
-    return runEach(io, gpa, "Running {d} task(s):\n", chosen, &options, w, ew);
+    return run_tasks.run(io, gpa, &config, groups, &options, w, ew);
+}
+
+/// Runs the task that is called `name`, which is one of `config`.
+pub fn runTask(
+    io: Io,
+    gpa: Allocator,
+    config: *loader.Config,
+    name: []const u8,
+    options: *const RunOptions,
+    w: *Io.Writer,
+    ew: *Io.Writer,
+) !u8 {
+    const group: Group = .{ .word = name, .names = &.{name} };
+    return run_tasks.run(io, gpa, config, &.{group}, options, w, ew);
 }
 
 /// `zr !!` runs the last task of the history again, and `zr !-3` the one before the last two, with
@@ -111,10 +147,9 @@ pub fn runAgain(
     return run(io, gpa, all, settings, w, ew);
 }
 
-/// `build.*` alone is no pattern: it stands for a group, and all of a group runs at once.
+/// Whether what runs is not plain from `names`. All know what is in a group.
 fn hasPattern(names: Names) bool {
-    if (names.len == 1 and std.mem.endsWith(u8, names[0], ".*")) return false;
-    for (names) |name| if (isPattern(name)) return true;
+    for (names) |name| if (isPattern(name) and !isGroup(name)) return true;
     return false;
 }
 
@@ -122,35 +157,59 @@ fn isPattern(name: []const u8) bool {
     return std.mem.findAny(u8, name, "*?") != null;
 }
 
-/// The tasks that one of `names` means and that all filters let through. If there are none, says so
-/// and returns null.
-fn select(
-    io: Io,
-    gpa: Allocator,
+fn isGroup(name: []const u8) bool {
+    return std.mem.endsWith(u8, name, ".*") and !isPattern(name[0 .. name.len - 2]);
+}
+
+fn namesOf(arena: Allocator, groups: []const Group) error{OutOfMemory}!Names {
+    var names: std.ArrayList([]const u8) = .empty;
+    for (groups) |group| try names.appendSlice(arena, group.names);
+    return names.items;
+}
+
+/// The tasks that one of `words` means and that all filters let through, each of them once. Those
+/// of `build.*` start together, and all others one after the other. If a word means nothing or if
+/// there are none, says so and returns null.
+fn choose(
     arena: Allocator,
-    names: Names,
+    config: *const loader.Config,
+    words: Names,
     options: *const RunOptions,
     ew: *Io.Writer,
-) !?Names {
-    const path = options.config_path;
-    const loaded = try common.loadConfig(io, gpa, path, options.profile, ew, options.use_color);
-    var config = loaded orelse return null;
-    defer config.deinit();
-
-    var selected: std.StringArrayHashMapUnmanaged(void) = .empty;
-    for (names) |name| {
-        const found = try task_selector.selectTasks(arena, config.tasks, .{
-            .pattern = if (isPattern(name)) name else try fullName(arena, &config, name),
-            .include_tags = options.tags.items,
-            .exclude_tags = options.tags_excluded.items,
-            .dir_filter = options.folder,
-        });
-        for (found.task_names) |task| try selected.put(arena, task, {});
+) !?[]const Group {
+    var chosen: std.StringArrayHashMapUnmanaged(void) = .empty;
+    var groups: std.ArrayList(Group) = .empty;
+    for (words) |word| {
+        const found = if (isPattern(word))
+            try findAll(arena, config, word)
+        else
+            &.{try findOne(arena, config, word, options, ew) orelse return null};
+        var names: std.ArrayList([]const u8) = .empty;
+        for (found) |name| {
+            if (!isWanted(config.tasks.getPtr(name).?, options)) continue;
+            if (!(try chosen.getOrPut(arena, name)).found_existing) try names.append(arena, name);
+        }
+        if (names.items.len == 0) continue;
+        if (!isGroup(word)) {
+            for (names.items) |name| {
+                const one = try arena.dupe([]const u8, &.{name});
+                try groups.append(arena, .{ .word = name, .names = one });
+            }
+            continue;
+        }
+        const is_whole = names.items.len == found.len;
+        const list = if (is_whole) word else try std.mem.join(arena, ",", names.items);
+        try groups.append(arena, .{ .word = list, .names = names.items });
     }
-    if (selected.count() > 0) return selected.keys();
+    if (groups.items.len > 0) return groups.items;
 
-    const what = try std.mem.join(arena, ",", names);
-    try color.printError(ew, options.use_color, "run: No tasks match {s}", .{what});
+    if (words.len == 1 and isGroup(words[0]) and !options.hasFilter()) {
+        const text = "run: No tasks found in group '{s}'";
+        try color.printError(ew, options.use_color, text, .{words[0][0 .. words[0].len - 2]});
+    } else {
+        const what = try std.mem.join(arena, ",", words);
+        try color.printError(ew, options.use_color, "run: No tasks match {s}", .{what});
+    }
     for (options.tags.items) |tag| try ew.print(" --tag={s}", .{tag});
     for (options.tags_excluded.items) |tag| try ew.print(" --exclude-tag={s}", .{tag});
     if (options.folder) |folder| try ew.print(" --dir={s}", .{folder});
@@ -158,92 +217,86 @@ fn select(
     return null;
 }
 
-/// The name of the task that `name` stands for: an alias, or how only one task starts.
-fn fullName(
+/// The names that fit `pattern`, sorted.
+fn findAll(
     arena: Allocator,
     config: *const loader.Config,
-    name: []const u8,
-) error{OutOfMemory}![]const u8 {
-    const match = try run_cmd.findTasksByPrefix(arena, name, &config.tasks);
-    if (match.exact) |exact| return exact;
-    return if (match.prefix_matches.len == 1) match.prefix_matches[0] else name;
-}
-
-/// Runs the tasks that have failed in the last run.
-fn retryFailed(
-    io: Io,
-    gpa: Allocator,
-    arena: Allocator,
-    target: []const u8,
-    options: *const RunOptions,
-    w: *Io.Writer,
-    ew: *Io.Writer,
-) !u8 {
-    if (target.len > 0) {
-        const text = "run: --retry-failed takes the tasks of the last run, not '{s}'\n";
-        try color.printError(ew, options.use_color, text, .{target});
-        return 1;
-    }
-    const folder = std.fs.path.dirname(options.config_path) orelse ".";
-    const path = try std.fs.path.join(arena, &.{ folder, ".zr", "last-failures.txt" });
-    const limit = 1 << 20;
-    const text = fs_util.readFileAlloc(io, .cwd(), arena, path, limit) catch |err| switch (err) {
-        error.FileNotFound => "",
-        else => |e| return e,
-    };
+    pattern: []const u8,
+) error{OutOfMemory}!Names {
     var names: std.ArrayList([]const u8) = .empty;
-    var lines = std.mem.tokenizeAny(u8, text, "\r\n");
-    while (lines.next()) |name| try names.append(arena, name);
-    if (names.items.len == 0) {
-        try color.printInfo(w, options.use_color, "No previous failures to retry.\n", .{});
-        return 0;
+    var tasks = config.tasks.keyIterator();
+    while (tasks.next()) |name| {
+        const fits = if (isGroup(pattern))
+            std.mem.startsWith(u8, name.*, pattern[0 .. pattern.len - 1])
+        else
+            glob.match(pattern, name.*);
+        if (fits) try names.append(arena, name.*);
     }
-    const title = "Retrying {d} failed task(s):\n";
-    if (names.items.len > 1) return runEach(io, gpa, title, names.items, options, w, ew);
-    try printNames(title, names.items, options, w);
-    return run_cmd.cmdRun(io, gpa, names.items[0], options, true, w, ew);
+    std.mem.sort([]const u8, names.items, {}, isBefore);
+    return names.items;
 }
 
-fn printNames(
-    comptime title: []const u8,
-    names: Names,
+fn isBefore(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.lessThan(u8, a, b);
+}
+
+/// Whether the filters let `task` through.
+fn isWanted(task: *const types.Task, options: *const RunOptions) bool {
+    for (options.tags.items) |tag| if (!hasTag(task, tag)) return false;
+    for (options.tags_excluded.items) |tag| if (hasTag(task, tag)) return false;
+    const folder = std.mem.trimEnd(u8, options.folder orelse return true, "/");
+    const place = task.cwd orelse "";
+    if (!std.mem.startsWith(u8, place, folder)) return false;
+    return place.len == folder.len or folder.len == 0 or place[folder.len] == '/';
+}
+
+fn hasTag(task: *const types.Task, tag: []const u8) bool {
+    for (task.tags) |own| if (std.mem.eql(u8, own, tag)) return true;
+    return false;
+}
+
+/// The name of the task that `word` stands for: its name, an alias, or how only one task starts. If
+/// there is none, says so and returns null.
+fn findOne(
+    arena: Allocator,
+    config: *const loader.Config,
+    word: []const u8,
     options: *const RunOptions,
-    w: *Io.Writer,
-) !void {
-    try color.printBold(w, options.use_color, title, .{names.len});
+    ew: *Io.Writer,
+) !?[]const u8 {
+    const match = try run_cmd.findTasksByPrefix(arena, word, &config.tasks);
+    if (match.exact) |name| return name;
+    const names = match.prefix_matches;
+    if (names.len == 1) {
+        const text = "Resolved '{s}' → '{s}'\n";
+        try color.printDim(ew, options.use_color, text, .{ word, names[0] });
+        return names[0];
+    }
+    if (names.len > 1) {
+        std.mem.sort([]const u8, names, {}, isBefore);
+        const text = "run: Ambiguous task prefix '{s}'\n\n  Matching tasks:\n";
+        try color.printError(ew, options.use_color, text, .{word});
+        for (names) |name| try ew.print("    {s}\n", .{name});
+        try ew.writeAll("\n  Hint: Use a more specific prefix or full task name\n");
+        return null;
+    }
+    try color.printError(ew, options.use_color, "run: Task '{s}' not found\n", .{word});
+    const all = try findAll(arena, config, "**");
+    const like = try levenshtein.findClosestMatches(arena, word, all, 3, 3);
+    if (like.len == 0) {
+        try ew.writeAll("\n  Hint: Run 'zr list' to see available tasks\n");
+        return null;
+    }
+    try ew.writeAll("\n  Did you mean?\n");
+    for (like) |name| try ew.print("    {s}\n", .{name.name});
+    try ew.writeByte('\n');
+    return null;
+}
+
+fn printNames(comptime title: []const u8, names: Names, use_color: bool, w: *Io.Writer) !void {
+    try color.printBold(w, use_color, title, .{names.len});
     for (names) |name| try w.print("  - {s}\n", .{name});
     try w.writeByte('\n');
-}
-
-/// Runs one task after the other, and writes down which have failed.
-fn runEach(
-    io: Io,
-    gpa: Allocator,
-    comptime title: []const u8,
-    names: Names,
-    options: *const RunOptions,
-    w: *Io.Writer,
-    ew: *Io.Writer,
-) !u8 {
-    if (options.junit != null and names.len > 1) {
-        const text = "run: --junit works with one task, not with {d}\n";
-        try color.printError(ew, options.use_color, text, .{names.len});
-        return 1;
-    }
-    if (names.len > 1 or options.is_dry) try printNames(title, names, options, w);
-    const path = options.config_path;
-    if (!options.is_dry) run_cmd.clearLastFailures(io, gpa, path);
-    var code: u8 = 0;
-    for (names) |name| {
-        if (try run_cmd.cmdRun(io, gpa, name, options, false, w, ew) == 0) continue;
-        code = 1;
-        if (!options.is_dry) run_cmd.appendLastFailureName(io, gpa, path, name);
-        if (!options.fail_fast) continue;
-        const text = "run: Task '{s}' failed — stopping (--fail-fast)\n";
-        try color.printError(ew, options.use_color, text, .{name});
-        break;
-    }
-    return code;
 }
 
 fn printHelp(
@@ -294,7 +347,9 @@ pub const HELP =
     \\Runs a task and all that it depends on, side by side where it can.
     \\
     \\Instead of one task it can be several with commas between them, `build,lint`, or a pattern,
-    \\`test-*`. Parameters are `name=value`, or values in the order in which the task has them.
+    \\`test-*`. They run one after the other, and what they share runs once. All tasks of a group,
+    \\`db.*`, start together. Parameters are `name=value`, or values in the order in which the task
+    \\has them.
     \\
     \\Which tasks:
     \\  --tag=<tag>             Those with this tag. With several, those that have all of them
