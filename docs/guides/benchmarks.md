@@ -12,7 +12,6 @@ zr is designed for **near-instant startup** and **minimal resource usage** while
 | **Parallel Execution** | 4x speedup (4 cores) | Native worker pool vs Make's jobserver |
 | **Config Parsing** | <10ms for 100 tasks | Instant validation without execution |
 
-**Key Insight**: zr achieves Make-level performance (C, minimal) while delivering 10x more features (workflows, caching, MCP/LSP, TUI, etc.) in a small Zig binary.
 
 ---
 
@@ -133,7 +132,6 @@ pmap -x $(pgrep zr)
 - Dependency graphs
 - Parallel execution
 - Caching system
-- TUI/LSP/MCP servers
 - Multi-language toolchain management
 
 ---

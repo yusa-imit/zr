@@ -193,8 +193,6 @@ dir = "./packages/frontend"
 - [Configuration Reference](configuration.md) — full TOML schema (includes expressions guide)
 - [Commands Reference](commands.md) — all CLI commands
 - [Performance Benchmarks](benchmarks.md) — performance comparison vs Make, Just, Task
-- [MCP Integration](mcp-integration.md) — AI agent integration
-- [LSP Setup](lsp-setup.md) — editor integration
 - [Migration Guide](migration.md) — migrate from Make, Just, or Task
 - [Adding a Language](adding-language.md) — extend toolchain support
 

@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+zr becomes a task runner and nothing else, see `docs/adr/0001-zr-runs-tasks.md`. The tag `v1.114.0`
+has all that is gone.
+
+### Removed
+- `zr mcp serve` and `zr lsp`. The MCP server gave its answers in the wrong form, mixed them with the
+  output of the task and stopped after its first error, and nobody used the LSP server.
+
 ### Added
 - **Assertion baseline, `src/cache/store.zig`** (plan 001 item 3, partial): pre/post
   assertions on every public `CacheStore` function via `src/stdx.zig`'s `assert`/`maybe`

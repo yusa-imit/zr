@@ -19,8 +19,6 @@ Welcome to the **zr** documentation! This guide will help you get started with z
 - **[Command Reference](guides/command-reference.md)** — Quick reference for all subcommands
 
 ### Advanced Topics
-- **[LSP Setup](guides/lsp-setup.md)** — Configure editor integration (VS Code, Neovim, etc.)
-- **[MCP Integration](guides/mcp-integration.md)** — Use zr with AI agents via Model Context Protocol
 - **[TUI Performance](guides/tui-performance.md)** — Optimize terminal UI for large task graphs
 - **[Adding Languages](guides/adding-language.md)** — Extend zr with new language toolchains
 - **[Plugin Development](../PLUGIN_DEV_GUIDE.md)** — Write native or WASM plugins
@@ -64,7 +62,6 @@ Welcome to the **zr** documentation! This guide will help you get started with z
 - **Task runner** (like make, just, task, npm scripts)
 - **Toolchain manager** (like nvm, pyenv, asdf)
 - **Monorepo tool** (like Nx, Turborepo)
-- **AI integration** (MCP server for agents, LSP for editors)
 
 ### Key Features
 - **No runtime dependencies** — Single ~1.2MB binary
@@ -72,8 +69,6 @@ Welcome to the **zr** documentation! This guide will help you get started with z
 - **Language-agnostic** — Works with any language or build system
 - **Smart caching** — Content-based caching with S3/GCS/HTTP backends
 - **Parallel execution** — Intelligent task scheduling with dependency graphs
-- **Editor integration** — LSP server for autocomplete, hover, goto-definition
-- **AI-friendly** — MCP server for seamless AI agent integration
 
 ---
 

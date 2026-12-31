@@ -44,8 +44,6 @@ Complete reference for all `zr` CLI commands.
   - [monitor](#monitor) — Resource dashboard
   - [interactive-run](#interactive-run) — Run with controls
 - [Integration Commands](#integration-commands)
-  - [mcp serve](#mcp-serve) — MCP server for AI agents
-  - [lsp](#lsp) — LSP server for editors
 - [Utility Commands](#utility-commands)
   - [show](#show) — Show task details
   - [which](#which) — Show task location
@@ -1059,71 +1057,6 @@ zr irun test
 
 ## Integration Commands
 
-### mcp serve
-
-Start MCP (Model Context Protocol) server for AI agent integration.
-
-**Syntax**:
-```bash
-zr mcp serve [options]
-```
-
-**Examples**:
-```bash
-# Start MCP server
-zr mcp serve
-
-# Custom port
-zr mcp serve --port 8080
-
-# Enable debug logging
-zr mcp serve --verbose
-```
-
-**Usage with Claude Code**:
-```json
-{
-  "mcpServers": {
-    "zr": {
-      "command": "zr",
-      "args": ["mcp", "serve"]
-    }
-  }
-}
-```
-
-**See also**: [MCP integration guide](mcp-integration.md)
-
----
-
-### lsp
-
-Start LSP (Language Server Protocol) server for editor integration.
-
-**Syntax**:
-```bash
-zr lsp [options]
-```
-
-**Examples**:
-```bash
-# Start LSP server (stdio)
-zr lsp
-
-# Start with debug logging
-zr lsp --verbose
-```
-
-**Features**:
-- Autocomplete for task names, fields
-- Hover documentation
-- Go-to-definition for task references
-- Diagnostics for syntax errors
-
-**See also**: [LSP setup guide](lsp-setup.md)
-
----
-
 ## Utility Commands
 
 ### show
@@ -1380,7 +1313,6 @@ deploy → test, build
 - Docker
 ```
 
-**See also**: [mcp serve](#mcp-serve)
 
 ---
 

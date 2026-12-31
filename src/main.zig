@@ -87,8 +87,6 @@ const failures_cmd = @import("cli/failures.zig");
 const status_cmd = @import("cli/status.zig");
 const template_cmd = @import("cli/template.zig");
 const ci_cmd = @import("cli/ci.zig");
-const mcp_server = @import("mcp/server.zig");
-const lsp_server = @import("lsp/server.zig");
 const estimate_cmd = @import("cli/estimate.zig");
 const show_cmd = @import("cli/show.zig");
 const schedule_cmd = @import("cli/schedule.zig");
@@ -129,6 +127,7 @@ const codeowners_types = @import("codeowners/types.zig");
 const codeowners_generator = @import("codeowners/generator.zig");
 const aliases = @import("config/aliases.zig");
 const levenshtein = @import("util/levenshtein.zig");
+const removed = @import("cli/removed.zig");
 const checker = @import("upgrade/checker.zig");
 
 /// Without a separate signal stack a stack overflow ends the process at once. With one, the
@@ -267,14 +266,9 @@ comptime {
     _ = estimate_cmd;
     _ = show_cmd;
     _ = @import("util/levenshtein.zig");
-    _ = @import("lsp/position.zig");
-    _ = @import("lsp/document.zig");
-    _ = @import("lsp/diagnostics.zig");
-    _ = @import("lsp/handlers.zig");
-    _ = @import("lsp/server.zig");
-    _ = @import("lsp/message_reader.zig");
     _ = config_editor;
     _ = abbreviations;
+    _ = removed;
 }
 
 pub fn main(process_init: std.process.Init) !void {
@@ -341,6 +335,8 @@ fn printUnknownCommandError(
         try hint_writer.print("Command name contains a space — check if 'zr' is a shell\n", .{});
         try hint_writer.print("function using \"$*\" (joins args) instead of \"$@\".\n", .{});
         try hint_writer.print("Run: type zr   to inspect, or restart your shell session.", .{});
+    } else if (removed.isOne(unknown_cmd)) {
+        try hint_writer.writeAll(removed.hint);
     } else if (suggestions.len > 0) {
         try hint_writer.print("Did you mean one of these?\n", .{});
         for (suggestions) |suggestion| {
@@ -990,8 +986,8 @@ fn run(
         "analytics",  "context",    "conformance", "bench",
         "doctor",     "cd",         "shell-hook", "setup",      "env",        "export",
         "affected",   "clean",      "upgrade",    "alias",
-        "estimate",   "show",       "schedule",   "secrets",    "mcp",
-        "explain",    "lsp",        "add",        "edit",       "failures",
+        "estimate",   "show",       "schedule",   "secrets",
+        "explain",    "add",        "edit",       "failures",
         "template",   "which",      "ci",         "deps",       "artifacts",
         "tags",       "status",     "help",       "man",
     };
@@ -2356,82 +2352,6 @@ fn run(
         // Secret management: zr secrets list|check (v1.98.0)
         const secrets_args = if (effective_args.len >= 2) effective_args[1..] else &[_][]const u8{};
         return try secrets_cmd.secretsCommand(io, allocator, secrets_args, effective_w, ew, config_path, effective_color);
-    } else if (std.mem.eql(u8, cmd, "mcp")) {
-        // MCP server: zr mcp serve
-        if (effective_args.len < 3) {
-            try color.printError(ew, effective_color, "mcp: missing subcommand\n\n  Hint: zr mcp serve\n", .{});
-            return 1;
-        }
-        const subcmd = effective_args[2];
-        if (std.mem.eql(u8, subcmd, "--help") or std.mem.eql(u8, subcmd, "-h")) {
-            try color.printInfo(effective_w, effective_color,
-                "Usage: zr mcp <SUBCOMMAND>\n\n" ++
-                "MCP (Model Context Protocol) server for AI agent integration.\n\n" ++
-                "SUBCOMMANDS:\n" ++
-                "  serve                 Start MCP server (stdio transport for Claude/Cursor)\n\n" ++
-                "GLOBAL OPTIONS:\n" ++
-                "  -h, --help            Show this help\n\n" ++
-                "EXAMPLES:\n" ++
-                "  zr mcp serve                    # Start MCP server on stdio\n",
-                .{},
-            );
-            return 0;
-        }
-        if (std.mem.eql(u8, subcmd, "serve")) {
-            // Check for --help flag
-            const mcp_args = if (effective_args.len >= 4) effective_args[3..] else &[_][]const u8{};
-            for (mcp_args) |arg| {
-                if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                    try color.printBold(effective_w, effective_color, "Usage: zr mcp serve [OPTIONS]\n\n", .{});
-                    try effective_w.print("Start MCP (Model Context Protocol) server for AI integration.\n\n", .{});
-                    try color.printBold(effective_w, effective_color, "DESCRIPTION:\n", .{});
-                    try effective_w.print("  The MCP server enables AI assistants like Claude Code and Cursor to\n", .{});
-                    try effective_w.print("  interact with your project by exposing zr commands as MCP tools.\n\n", .{});
-                    try color.printBold(effective_w, effective_color, "OPTIONS:\n", .{});
-                    try effective_w.print("  --help, -h          Show this help message\n\n", .{});
-                    try color.printBold(effective_w, effective_color, "EXAMPLES:\n", .{});
-                    try effective_w.print("  # Start MCP server (typically called by AI editor)\n", .{});
-                    try effective_w.print("  zr mcp serve\n\n", .{});
-                    try color.printBold(effective_w, effective_color, "INTEGRATION:\n", .{});
-                    try effective_w.print("  Add to Claude Code config:\n", .{});
-                    try effective_w.print("  {{\"mcpServers\": {{\"zr\": {{\"command\": \"zr\", \"args\": [\"mcp\", \"serve\"]}}}}}}\n\n", .{});
-                    try effective_w.print("  See docs/guides/mcp-integration.md for detailed setup instructions.\n", .{});
-                    return 0;
-                }
-            }
-            return mcp_server.serve(io, allocator);
-        } else {
-            try color.printError(ew, effective_color, "mcp: unknown subcommand '{s}'\n\n  Hint: zr mcp serve\n", .{subcmd});
-            return 1;
-        }
-    } else if (std.mem.eql(u8, cmd, "lsp")) {
-        // LSP server: zr lsp
-        // Check for --help flag
-        const lsp_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        for (lsp_args) |arg| {
-            if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                try color.printBold(effective_w, effective_color, "Usage: zr lsp [OPTIONS]\n\n", .{});
-                try effective_w.print("Start LSP (Language Server Protocol) server for editor integration.\n\n", .{});
-                try color.printBold(effective_w, effective_color, "DESCRIPTION:\n", .{});
-                try effective_w.print("  The LSP server provides rich editing features for zr.toml files:\n", .{});
-                try effective_w.print("  - Syntax highlighting and validation\n", .{});
-                try effective_w.print("  - Auto-completion for task names, fields, and dependencies\n", .{});
-                try effective_w.print("  - Hover documentation for configuration options\n", .{});
-                try effective_w.print("  - Go-to-definition for task dependencies\n", .{});
-                try effective_w.print("  - Real-time diagnostics for configuration errors\n\n", .{});
-                try color.printBold(effective_w, effective_color, "OPTIONS:\n", .{});
-                try effective_w.print("  --help, -h          Show this help message\n\n", .{});
-                try color.printBold(effective_w, effective_color, "EXAMPLES:\n", .{});
-                try effective_w.print("  # Start LSP server (typically called by editor)\n", .{});
-                try effective_w.print("  zr lsp\n\n", .{});
-                try color.printBold(effective_w, effective_color, "EDITOR INTEGRATION:\n", .{});
-                try effective_w.print("  VS Code: Install the zr extension from marketplace\n", .{});
-                try effective_w.print("  Neovim:  Configure nvim-lspconfig with cmd = {{\"zr\", \"lsp\"}}\n\n", .{});
-                try effective_w.print("  See docs/guides/lsp-setup.md for detailed setup instructions.\n", .{});
-                return 0;
-            }
-        }
-        return lsp_server.serve(io, allocator);
     } else if (std.mem.eql(u8, cmd, "conformance")) {
         const conformance_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return conformance_cmd.cmdConformance(io, allocator, conformance_args, effective_w, ew, effective_color);
@@ -2689,16 +2609,6 @@ fn run(
     } else if (std.mem.eql(u8, cmd, "schedule")) {
         const schedule_args = if (effective_args.len > 2) effective_args[2..] else &[_][]const u8{};
         return schedule_cmd.cmdSchedule(io, allocator, schedule_args, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "mcp")) {
-        const mcp_sub = if (effective_args.len >= 3) effective_args[2] else "";
-        if (std.mem.eql(u8, mcp_sub, "serve")) {
-            return mcp_server.serve(io, allocator);
-        } else {
-            try color.printError(ew, effective_color, "mcp: unknown subcommand '{s}'\n\n  Hint: zr mcp serve\n", .{mcp_sub});
-            return 1;
-        }
-    } else if (std.mem.eql(u8, cmd, "lsp")) {
-        return lsp_server.serve(io, allocator);
     } else if (std.mem.eql(u8, cmd, "add")) {
         const add_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return add_cmd.cmdAdd(io, allocator, add_args, config_path, effective_w, ew, effective_color);
@@ -3048,8 +2958,6 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  failures [list|clear]  View or clear captured task failure reports\n", .{});
     try w.print("  schedule <subcommand>  Schedule tasks to run at specific times (add|list|remove|show)\n", .{});
     try w.print("  monitor <workflow>     Execute workflow with real-time resource monitoring dashboard\n", .{});
-    try w.print("  mcp serve              Start MCP server for Claude Code/Cursor integration\n", .{});
-    try w.print("  lsp                    Start LSP server for VS Code/Neovim integration\n", .{});
     try w.print("  <alias>                Run a user-defined alias (e.g., 'zr dev' if 'dev' is defined)\n\n", .{});
     try color.printBold(w, use_color, "Options:\n", .{});
     try w.print("  --help, -h            Show this help message\n", .{});
