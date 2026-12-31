@@ -4,6 +4,7 @@ const std = @import("std");
 const cache = @import("cache.zig");
 const expr = @import("../config/expr.zig");
 const notification = @import("notification.zig");
+const owned = @import("../config/owned.zig");
 const placeholders = @import("../config/placeholders.zig");
 const process = @import("process.zig");
 const retry_strategy = @import("retry_strategy.zig");
@@ -12,6 +13,7 @@ const task_output = @import("task_output.zig");
 const types = @import("../config/types.zig");
 const uptodate = @import("uptodate.zig");
 const Options = @import("scheduler.zig").SchedulerConfig;
+const Output = @import("scheduler.zig").Output;
 const TaskContext = @import("task_context.zig");
 const TaskOutput = task_output.TaskOutput;
 
@@ -97,13 +99,13 @@ pub const Shared = struct {
         result: TaskResult,
         is_news: bool,
     ) error{OutOfMemory}!void {
-        var owned = result;
-        owned.task_name = try shared.gpa.dupe(u8, task.name);
-        errdefer shared.gpa.free(owned.task_name);
+        var own = result;
+        own.task_name = try shared.gpa.dupe(u8, task.name);
+        errdefer shared.gpa.free(own.task_name);
         shared.mutex.lockUncancelable(shared.io);
         defer shared.mutex.unlock(shared.io);
         if (is_news) try shared.news.put(task.name, {});
-        try shared.results.append(shared.gpa, owned);
+        try shared.results.append(shared.gpa, own);
     }
 
     /// Whether `condition` holds. Beside `facts` it sees what ran before this run and the tasks
@@ -225,18 +227,21 @@ fn addOutputs(self: *Worker) error{OutOfMemory}!void {
     outputs.* = .init(arena);
     var run_env: std.ArrayList(Pair) = .empty;
     try run_env.appendSlice(arena, self.context.run_env);
+    var secrets: std.ArrayList([]const u8) = .empty;
     // Another task may add its own meanwhile.
     shared.mutex.lockUncancelable(shared.io);
     defer shared.mutex.unlock(shared.io);
     var each = all.iterator();
     while (each.next()) |output| {
-        const text = try arena.dupe(u8, output.value_ptr.*);
+        const text = try arena.dupe(u8, output.value_ptr.text);
+        try secrets.appendSlice(arena, try owned.copy(arena, output.value_ptr.secrets));
         try outputs.put(try arena.dupe(u8, output.key_ptr.*), text);
         const name = try TaskContext.outputVariable(arena, output.key_ptr.*);
         try run_env.append(arena, .{ name, text });
     }
     self.context.values.outputs = outputs;
     self.context.run_env = run_env.items;
+    self.context.secrets_before = secrets.items;
 }
 
 /// Hands what the task has printed to the tasks after it.
@@ -246,8 +251,13 @@ fn shareOutput(self: *Worker, output: *TaskOutput) error{OutOfMemory}!void {
     const gpa = shared.gpa;
     const all = try output.text(.out);
     defer gpa.free(all);
-    const text = try gpa.dupe(u8, std.mem.trimEnd(u8, all, " \t\r\n"));
-    errdefer gpa.free(text);
+    const text = std.mem.trimEnd(u8, all, " \t\r\n");
+    var secrets: std.ArrayList([]const u8) = .empty;
+    for (self.secrets) |secret| {
+        if (std.mem.find(u8, text, secret) != null) try secrets.append(self.arena, secret);
+    }
+    const kept = try owned.copy(gpa, Output{ .text = text, .secrets = secrets.items });
+    errdefer owned.free(gpa, kept);
     const name = try gpa.dupe(u8, self.context.task.name);
     errdefer gpa.free(name);
     shared.mutex.lockUncancelable(shared.io);
@@ -255,9 +265,9 @@ fn shareOutput(self: *Worker, output: *TaskOutput) error{OutOfMemory}!void {
     try outputs.ensureUnusedCapacity(1);
     if (outputs.fetchRemove(name)) |old| {
         gpa.free(old.key);
-        gpa.free(old.value);
+        owned.free(gpa, old.value);
     }
-    outputs.putAssumeCapacity(name, text);
+    outputs.putAssumeCapacity(name, kept);
 }
 
 /// Finds out the variables of the task, and if `is_last`, whether those that it needs are there.
@@ -377,12 +387,9 @@ fn outputOptions(self: *Worker) error{OutOfMemory}!?task_output.Options {
 
 fn open(self: *Worker, options: *const task_output.Options) Error!TaskOutput {
     const shared = self.shared;
-    return TaskOutput.init(shared.io, shared.gpa, options.*) catch |err| switch (err) {
-        error.OutOfMemory => |e| return e,
-        else => {
-            self.tell("✗ [{s}]: {s}: {t}", .{ options.file orelse "output", err });
-            return error.Refused;
-        },
+    return TaskOutput.init(shared.io, shared.gpa, options.*) catch |err| {
+        self.tell("✗ [{s}]: {s}: {t}", .{ options.file orelse "output", err });
+        return error.Refused;
     };
 }
 

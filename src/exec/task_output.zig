@@ -4,8 +4,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const LineFilter = @import("../output/filter.zig").LineFilter;
-const FilterOptions = @import("../output/filter.zig").FilterOptions;
+const filter = @import("../output/filter.zig");
 
 /// Of what is kept, the start goes once there is more than this.
 const kept_size_max = 10 * 1024 * 1024;
@@ -16,7 +15,7 @@ pub const Options = struct {
     /// Whether all of them go to stderr.
     keeps_stdout_clean: bool = false,
     /// For the lines that are shown.
-    filter: FilterOptions = .{},
+    filter: filter.Options = .{},
     use_color: bool = false,
     /// Where all lines go too.
     file: ?[]const u8 = null,
@@ -32,7 +31,8 @@ pub const TaskOutput = struct {
     options: Options,
     /// The two streams of a task are read by a thread each.
     mutex: Io.Mutex = .init,
-    filter: ?LineFilter = null,
+    /// Null if all lines are shown as they are.
+    filters: ?std.EnumArray(Stream, filter.Filter) = null,
     file: ?Io.File = null,
     /// Lines, each with the letter of its stream in front.
     kept: std.ArrayList(u8) = .empty,
@@ -46,24 +46,21 @@ pub const TaskOutput = struct {
 
     /// `options` has to live as long as the result.
     pub fn init(io: Io, gpa: Allocator, options: Options) !TaskOutput {
-        var filter: ?LineFilter = null;
-        if (options.filter.isEnabled()) {
-            filter = try .init(gpa, options.filter, options.use_color);
-        }
-        errdefer if (filter) |*one| one.deinit();
+        const one: filter.Filter =
+            .{ .gpa = gpa, .options = options.filter, .use_color = options.use_color };
         const file = if (options.file) |path| try Io.Dir.cwd().createFile(io, path, .{}) else null;
         return .{
             .io = io,
             .gpa = gpa,
             .options = options,
-            .filter = filter,
+            .filters = if (options.filter.isEnabled()) .initFill(one) else null,
             .file = file,
             .shown = .init(gpa),
         };
     }
 
     pub fn deinit(self: *TaskOutput) void {
-        if (self.filter) |*filter| filter.deinit();
+        if (self.filters) |*filters| for (&filters.values) |*one| one.deinit();
         if (self.file) |file| file.close(self.io);
         self.kept.deinit(self.gpa);
         self.line.deinit(self.gpa);
@@ -100,11 +97,11 @@ pub const TaskOutput = struct {
     fn show(self: *TaskOutput, line: []const u8, stream: Stream) !void {
         const is_out = stream == .out and !self.options.keeps_stdout_clean;
         const file: Io.File = if (is_out) .stdout() else .stderr();
-        const filter = if (self.filter) |*filter| filter else {
+        const filters = if (self.filters) |*filters| filters else {
             return file.writeStreamingAll(self.io, line);
         };
         self.shown.clearRetainingCapacity();
-        _ = try filter.filterLine(line[0 .. line.len - 1], &self.shown.writer);
+        try filters.getPtr(stream).write(line[0 .. line.len - 1], &self.shown.writer);
         try file.writeStreamingAll(self.io, self.shown.written());
     }
 

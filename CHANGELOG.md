@@ -106,9 +106,15 @@ has all that is gone.
 - `--verbose` prints no line `[verbose mode]`.
 - `zr show` and the JSON of `zr graph` have `env` as it stands in `zr.toml`, with `${NAME}` in it, and without
   what is only in `.env`. `zr env --task NAME` shows the values.
+- `--show-outputs` has the tasks in the order of their names.
 - A name that no variable can have, such as an empty one or `A=B`, is an error in `env`.
 
 ### Fixed
+- **`--show-outputs` showed values that `secrets` hides**, and so did a task that prints what another one with
+  `share_output` has printed. They are `***` there too.
+- `--grep=` without a text showed no line at all. It asks for nothing now, as `--grep-v=` does.
+- With `--context`, lines around one that `--grep` asks for could go to stderr although the task had printed
+  them on stdout.
 - **`zr show` and `zr graph --format=json` showed values that `secrets` hides**, if another variable has them
   in its value, as in `URL = "https://me:${TOKEN}@example.com"`.
 - `zr run --env NAME=VALUE` had no effect on the variables whose values name this one, unless the task had an

@@ -1,362 +1,128 @@
+//! Which lines of what a task prints are shown, and what is marked in them.
+
 const std = @import("std");
-const color = @import("color.zig");
+const Allocator = std.mem.Allocator;
+const Writer = std.Io.Writer;
 
-/// Filter options for task output streams
-pub const FilterOptions = struct {
-    /// Pattern to match (shows only matching lines) - substring or pipe-separated alternatives
-    grep_pattern: ?[]const u8 = null,
-    /// Pattern for inverted match (hides matching lines)
-    grep_v_pattern: ?[]const u8 = null,
-    /// Pattern to highlight in output (shows all lines with matches highlighted)
-    highlight_pattern: ?[]const u8 = null,
-    /// Number of context lines before/after matches (like grep -C)
-    context_lines: u32 = 0,
+/// Each of the texts can be several, with a `|` between them. An empty one asks for nothing.
+pub const Options = struct {
+    /// Only lines with this are shown.
+    grep: []const u8 = "",
+    /// Lines with this are not shown.
+    grep_v: []const u8 = "",
+    /// This is marked in the lines that are shown.
+    highlight: []const u8 = "",
+    /// How many lines before and after one with `grep` are shown too.
+    context: u32 = 0,
 
-    /// Check if any filtering is enabled
-    pub fn isEnabled(self: FilterOptions) bool {
-        return self.grep_pattern != null or
-            self.grep_v_pattern != null or
-            self.highlight_pattern != null;
+    pub fn isEnabled(self: Options) bool {
+        return self.grep.len > 0 or self.grep_v.len > 0 or self.highlight.len > 0;
     }
 };
 
-/// Streaming line filter for task output
-pub const LineFilter = struct {
-    allocator: std.mem.Allocator,
-    options: FilterOptions,
+/// For the lines of one stream.
+pub const Filter = struct {
+    gpa: Allocator,
+    options: Options,
     use_color: bool,
+    /// The last lines that are not shown, unless the next one has what `grep` asks for.
+    before: std.ArrayList([]const u8) = .empty,
+    /// How many lines are still shown because of the one before them.
+    after: u32 = 0,
 
-    // Parsed alternatives for pipe-separated patterns (error|warning)
-    grep_alternatives: ?[][]const u8 = null,
-    grep_v_alternatives: ?[][]const u8 = null,
-    highlight_alternatives: ?[][]const u8 = null,
-
-    // Context buffer for -C option
-    context_buffer: std.ArrayListUnmanaged([]const u8) = .empty,
-    lines_since_match: u32 = std.math.maxInt(u32),
-
-    pub fn init(allocator: std.mem.Allocator, options: FilterOptions, use_color: bool) !LineFilter {
-        var self = LineFilter{
-            .allocator = allocator,
-            .options = options,
-            .use_color = use_color,
-        };
-
-        // Parse pipe-separated patterns into alternatives
-        if (options.grep_pattern) |pattern| {
-            self.grep_alternatives = try parseAlternatives(allocator, pattern);
-        }
-        if (options.grep_v_pattern) |pattern| {
-            self.grep_v_alternatives = try parseAlternatives(allocator, pattern);
-        }
-        if (options.highlight_pattern) |pattern| {
-            self.highlight_alternatives = try parseAlternatives(allocator, pattern);
-        }
-
-        return self;
+    pub fn deinit(self: *Filter) void {
+        for (self.before.items) |line| self.gpa.free(line);
+        self.before.deinit(self.gpa);
     }
 
-    pub fn deinit(self: *LineFilter) void {
-        if (self.grep_alternatives) |alts| {
-            for (alts) |alt| self.allocator.free(alt);
-            self.allocator.free(alts);
+    /// Writes `line` if it is shown, with those before it that are shown because of it.
+    pub fn write(self: *Filter, line: []const u8, w: *Writer) !void {
+        const options = &self.options;
+        if (find(options.grep_v, line, 0) != null) return;
+        if (options.grep.len > 0 and find(options.grep, line, 0) == null) {
+            if (self.after == 0) return self.keep(line);
+            self.after -= 1;
+        } else {
+            for (self.before.items) |other| {
+                try self.writeLine(other, w);
+                self.gpa.free(other);
+            }
+            self.before.clearRetainingCapacity();
+            self.after = options.context;
         }
-        if (self.grep_v_alternatives) |alts| {
-            for (alts) |alt| self.allocator.free(alt);
-            self.allocator.free(alts);
-        }
-        if (self.highlight_alternatives) |alts| {
-            for (alts) |alt| self.allocator.free(alt);
-            self.allocator.free(alts);
-        }
-
-        for (self.context_buffer.items) |line| {
-            self.allocator.free(line);
-        }
-        self.context_buffer.deinit(self.allocator);
+        try self.writeLine(line, w);
     }
 
-    /// Filter a single line and write result to writer if it should be shown
-    /// Returns true if line was written, false if filtered out
-    pub fn filterLine(self: *LineFilter, line: []const u8, writer: anytype) !bool {
-        // --grep-v: hide lines matching pattern (inverted match)
-        if (self.grep_v_alternatives) |alternatives| {
-            for (alternatives) |alt| {
-                if (std.mem.indexOf(u8, line, alt) != null) {
-                    return false; // Skip this line
-                }
-            }
+    fn keep(self: *Filter, line: []const u8) error{OutOfMemory}!void {
+        if (self.options.context == 0) return;
+        try self.before.ensureTotalCapacity(self.gpa, self.options.context);
+        const own = try self.gpa.dupe(u8, line);
+        if (self.before.items.len == self.options.context) {
+            self.gpa.free(self.before.orderedRemove(0));
         }
-
-        // --grep: show only lines matching pattern
-        if (self.grep_alternatives) |alternatives| {
-            var matches = false;
-            for (alternatives) |alt| {
-                if (std.mem.indexOf(u8, line, alt) != null) {
-                    matches = true;
-                    break;
-                }
-            }
-
-            if (matches) {
-                // Flush context buffer (lines before this match)
-                try self.flushContextBuffer(writer);
-
-                // Write the matching line (with highlighting if --highlight also set)
-                try self.writeLine(line, writer);
-
-                self.lines_since_match = 0;
-                return true;
-            } else {
-                // No match - buffer for context if needed
-                if (self.options.context_lines > 0) {
-                    if (self.lines_since_match < self.options.context_lines) {
-                        // This is within N lines after a match - write immediately
-                        try self.writeLine(line, writer);
-                        self.lines_since_match += 1;
-                        return true;
-                    } else {
-                        // Buffer for potential context before next match
-                        try self.addToContextBuffer(line);
-                    }
-                }
-                return false;
-            }
-        }
-
-        // No grep filter - just highlight if requested
-        try self.writeLine(line, writer);
-        return true;
+        self.before.appendAssumeCapacity(own);
     }
 
-    /// Add line to context buffer (FIFO, max size = context_lines)
-    fn addToContextBuffer(self: *LineFilter, line: []const u8) !void {
-        const owned_line = try self.allocator.dupe(u8, line);
-        try self.context_buffer.append(self.allocator, owned_line);
-
-        // Keep buffer size <= context_lines
-        if (self.context_buffer.items.len > self.options.context_lines) {
-            const removed = self.context_buffer.orderedRemove(0);
-            self.allocator.free(removed);
+    fn writeLine(self: *const Filter, line: []const u8, w: *Writer) Writer.Error!void {
+        var end: usize = 0;
+        while (self.use_color) {
+            const place = find(self.options.highlight, line, end) orelse break;
+            try w.print("{s}\x1b[1;33m{s}\x1b[0m", .{
+                line[end..place.start], line[place.start..place.end],
+            });
+            end = place.end;
         }
-    }
-
-    /// Flush context buffer to writer
-    fn flushContextBuffer(self: *LineFilter, writer: anytype) !void {
-        for (self.context_buffer.items) |line| {
-            try self.writeLine(line, writer);
-        }
-        // Clear buffer after flushing
-        for (self.context_buffer.items) |line| {
-            self.allocator.free(line);
-        }
-        self.context_buffer.clearRetainingCapacity();
-    }
-
-    /// Write line to writer with optional highlighting
-    fn writeLine(self: *LineFilter, line: []const u8, writer: anytype) !void {
-        // If --highlight is set and line contains pattern, inject ANSI colors
-        if (self.highlight_alternatives) |alternatives| {
-            if (try self.highlightMatches(line, alternatives, writer)) {
-                try writer.writeAll("\n");
-                return;
-            }
-        }
-
-        // No highlighting - write raw line
-        try writer.writeAll(line);
-        try writer.writeAll("\n");
-    }
-
-    /// Highlight matches in line with ANSI color codes
-    /// Returns true if any matches were found, false otherwise
-    fn highlightMatches(self: *LineFilter, line: []const u8, alternatives: [][]const u8, writer: anytype) !bool {
-        if (!self.use_color) {
-            // No color support - write raw line
-            return false;
-        }
-
-        // Find all occurrences of any alternative and highlight them
-        var matches = std.ArrayList(Match).empty;
-        defer matches.deinit(self.allocator);
-
-        for (alternatives) |alt| {
-            var start: usize = 0;
-            while (std.mem.indexOfPos(u8, line, start, alt)) |pos| {
-                try matches.append(self.allocator, .{ .start = pos, .end = pos + alt.len });
-                start = pos + alt.len;
-            }
-        }
-
-        if (matches.items.len == 0) {
-            return false;
-        }
-
-        // Sort matches by start position
-        std.sort.pdq(Match, matches.items, {}, matchLessThan);
-
-        // Write line with highlighted matches
-        var last_end: usize = 0;
-        for (matches.items) |match| {
-            // Skip overlapping matches
-            if (match.start < last_end) continue;
-
-            // Write text before match
-            if (match.start > last_end) {
-                try writer.writeAll(line[last_end..match.start]);
-            }
-
-            // Write match with highlighting (bold yellow)
-            try writer.writeAll("\x1b[1;33m");
-            try writer.writeAll(line[match.start..match.end]);
-            try writer.writeAll("\x1b[0m");
-
-            last_end = match.end;
-        }
-
-        // Write remaining text after last match
-        if (last_end < line.len) {
-            try writer.writeAll(line[last_end..]);
-        }
-
-        return true;
+        try w.print("{s}\n", .{line[end..]});
     }
 };
 
-const Match = struct {
-    start: usize,
-    end: usize,
-};
+const Place = struct { start: usize, end: usize };
 
-fn matchLessThan(_: void, a: Match, b: Match) bool {
-    return a.start < b.start;
-}
-
-/// Parse pipe-separated alternatives (e.g., "error|warning|fatal")
-fn parseAlternatives(allocator: std.mem.Allocator, pattern: []const u8) ![][]const u8 {
-    var list = std.ArrayList([]const u8).empty;
-    errdefer {
-        for (list.items) |item| allocator.free(item);
-        list.deinit(allocator);
-    }
-
-    var it = std.mem.splitScalar(u8, pattern, '|');
-    while (it.next()) |alt| {
-        if (alt.len > 0) {
-            const owned = try allocator.dupe(u8, alt);
-            try list.append(allocator, owned);
+/// The first place from `from` on where one of `texts` stands in `line`, and the longest one there.
+fn find(texts: []const u8, line: []const u8, from: usize) ?Place {
+    var first: ?Place = null;
+    var each = std.mem.tokenizeScalar(u8, texts, '|');
+    while (each.next()) |text| {
+        const start = std.mem.findPos(u8, line, from, text) orelse continue;
+        const place: Place = .{ .start = start, .end = start + text.len };
+        if (first) |other| {
+            if (other.start < start or (other.start == start and other.end >= place.end)) continue;
         }
+        first = place;
     }
-
-    return list.toOwnedSlice(allocator);
+    return first;
 }
 
-test "FilterOptions.isEnabled" {
-    const testing = std.testing;
-
-    // No filters
-    const no_filter = FilterOptions{};
-    try testing.expect(!no_filter.isEnabled());
-
-    // With grep
-    const with_grep = FilterOptions{ .grep_pattern = "error" };
-    try testing.expect(with_grep.isEnabled());
-
-    // With grep-v
-    const with_grep_v = FilterOptions{ .grep_v_pattern = "debug" };
-    try testing.expect(with_grep_v.isEnabled());
-
-    // With highlight
-    const with_highlight = FilterOptions{ .highlight_pattern = "TODO" };
-    try testing.expect(with_highlight.isEnabled());
-}
-
-test "LineFilter basic grep" {
-    const testing = std.testing;
-    const allocator = testing.allocator;
-
-    var filter = try LineFilter.init(allocator, .{
-        .grep_pattern = "error",
-    }, false);
-    defer filter.deinit();
-
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    defer buf.deinit();
-
-    // Matching line
-    try testing.expect(try filter.filterLine("fatal error occurred", &buf.writer));
-    try testing.expectEqualStrings("fatal error occurred\n", buf.written());
-
-    // Non-matching line
-    buf.clearRetainingCapacity();
-    try testing.expect(!try filter.filterLine("everything is fine", &buf.writer));
-    try testing.expectEqualStrings("", buf.written());
-}
-
-test "LineFilter inverted grep" {
-    const testing = std.testing;
-    const allocator = testing.allocator;
-
-    var filter = try LineFilter.init(allocator, .{
-        .grep_v_pattern = "debug",
-    }, false);
-    defer filter.deinit();
-
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    defer buf.deinit();
-
-    // Non-matching line (should be shown)
-    try testing.expect(try filter.filterLine("error occurred", &buf.writer));
-    try testing.expectEqualStrings("error occurred\n", buf.written());
-
-    // Matching line (should be hidden)
-    buf.clearRetainingCapacity();
-    try testing.expect(!try filter.filterLine("debug: verbose output", &buf.writer));
-    try testing.expectEqualStrings("", buf.written());
-}
-
-test "LineFilter pipe-separated alternatives" {
-    const testing = std.testing;
-    const allocator = testing.allocator;
-
-    var filter = try LineFilter.init(allocator, .{
-        .grep_pattern = "error|warning|fatal",
-    }, false);
-    defer filter.deinit();
-
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    defer buf.deinit();
-
-    // Match "error"
-    try testing.expect(try filter.filterLine("fatal error occurred", &buf.writer));
-    try testing.expectEqualStrings("fatal error occurred\n", buf.written());
-
-    // Match "warning"
-    buf.clearRetainingCapacity();
-    try testing.expect(try filter.filterLine("warning: deprecated", &buf.writer));
-    try testing.expectEqualStrings("warning: deprecated\n", buf.written());
-
-    // No match
-    buf.clearRetainingCapacity();
-    try testing.expect(!try filter.filterLine("info: all good", &buf.writer));
-    try testing.expectEqualStrings("", buf.written());
-}
-
-test "LineFilter highlighting" {
-    const testing = std.testing;
-    const allocator = testing.allocator;
-
-    var filter = try LineFilter.init(allocator, .{
-        .highlight_pattern = "TODO",
-    }, true);
-    defer filter.deinit();
-
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    defer buf.deinit();
-
-    // Line with TODO
-    try testing.expect(try filter.filterLine("// TODO: fix this", &buf.writer));
-    // Should contain ANSI codes and original text
-    try testing.expect(std.mem.indexOf(u8, buf.written(), "TODO") != null);
-    try testing.expect(std.mem.indexOf(u8, buf.written(), "\x1b[1;33m") != null);
+test "Filter" {
+    const lines = "one\ntwo bad\nthree\nfour\nfive\nsix worse\nseven bad, worst\n";
+    const mark = "\x1b[1;33m";
+    const Case = struct { Options, []const u8 };
+    for ([_]Case{
+        .{ .{}, lines },
+        .{ .{ .grep = "bad" }, "two bad\nseven bad, worst\n" },
+        .{ .{ .grep = "x|bad||wors" }, "two bad\nsix worse\nseven bad, worst\n" },
+        .{ .{ .grep_v = "bad|o" }, "three\nfive\n" },
+        .{ .{ .grep = "bad", .grep_v = "two" }, "seven bad, worst\n" },
+        .{ .{ .grep = "four", .context = 1 }, "three\nfour\nfive\n" },
+        .{ .{ .grep = "bad", .context = 1 }, "one\ntwo bad\nthree\nsix worse\nseven bad, worst\n" },
+        .{ .{ .grep = "bad", .context = 9 }, lines },
+        .{ .{ .grep = "four", .grep_v = "five", .context = 1 }, "three\nfour\nsix worse\n" },
+        .{
+            .{ .grep = "seven", .highlight = "wors|worst|ad, w|e" },
+            "s" ++ mark ++ "e\x1b[0mv" ++ mark ++ "e\x1b[0mn b" ++ mark ++ "ad, w\x1b[0morst\n",
+        },
+        .{
+            .{ .grep = "seven", .highlight = "wors|worst" },
+            "seven bad, " ++ mark ++ "worst\x1b[0m\n",
+        },
+    }) |case| {
+        var w: Writer.Allocating = .init(std.testing.allocator);
+        defer w.deinit();
+        var filter: Filter =
+            .{ .gpa = std.testing.allocator, .options = case[0], .use_color = true };
+        defer filter.deinit();
+        var each = std.mem.tokenizeScalar(u8, lines, '\n');
+        while (each.next()) |line| try filter.write(line, &w.writer);
+        try std.testing.expectEqualStrings(case[1], w.written());
+    }
 }

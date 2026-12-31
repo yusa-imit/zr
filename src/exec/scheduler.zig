@@ -3,11 +3,12 @@ const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
 const loader = @import("../config/loader.zig");
 const task_graph = @import("../graph/task_graph.zig");
+const owned = @import("../config/owned.zig");
 const topo_sort = @import("../graph/topo_sort.zig");
 const DAG = @import("../graph/dag.zig").DAG;
 const expr = @import("../config/expr.zig");
 const types = @import("../config/types.zig");
-const filter_mod = @import("../output/filter.zig");
+const filter = @import("../output/filter.zig");
 const task_env = @import("../config/task_env.zig");
 const TaskContext = @import("task_context.zig");
 const Worker = @import("worker.zig");
@@ -41,7 +42,7 @@ pub const SchedulerConfig = struct {
     retry_budget: ?u32 = null,
     /// Optional output filtering (grep, grep-v, highlight, context lines).
     /// Applied to task output streams in real-time.
-    filter_options: filter_mod.FilterOptions = .{},
+    filter_options: filter.Options = .{},
     /// Optional global silent mode override.
     /// When true, all tasks suppress output unless they fail (overrides task-level silent setting).
     silent_override: bool = false,
@@ -56,10 +57,8 @@ pub const SchedulerConfig = struct {
     /// If true, run ONLY the explicitly requested tasks without executing their dependencies (v1.85.0).
     /// Useful for iterating on a specific task when dependencies are already satisfied.
     only_mode: bool = false,
-    /// Shared map storing captured task stdout outputs (v1.87.0).
-    /// Key = task name, Value = trimmed stdout string (owned by map).
-    /// Protected by results_mutex. Tasks with share_output=true populate this.
-    task_outputs: ?*std.StringHashMap([]const u8) = null,
+    /// Where the tasks with `share_output` leave what they print for the others.
+    task_outputs: ?*Outputs = null,
     /// Default timeout in ms for tasks with no explicit `timeout` field (v1.93.0).
     /// Sourced from [settings] default_timeout. null = no default timeout.
     default_timeout_ms: ?u64 = null,
@@ -76,15 +75,21 @@ pub const SchedulerConfig = struct {
     keep_going: bool = false,
 };
 
-/// What the tasks with `share_output` have printed, by their names. Both are of the allocator that
-/// `runSteps` gets, and of the map.
-pub const Outputs = std.StringHashMap([]const u8);
+/// What a task with `share_output` has printed on stdout.
+pub const Output = struct {
+    text: []const u8,
+    /// Parts of `text` that nobody may see.
+    secrets: []const []const u8,
+};
+
+/// By the names of the tasks. Both are of the allocator that `runSteps` gets, and of the map.
+pub const Outputs = std.StringHashMap(Output);
 
 pub fn freeOutputs(outputs: *Outputs) void {
     var each = outputs.iterator();
     while (each.next()) |output| {
         outputs.allocator.free(output.key_ptr.*);
-        outputs.allocator.free(output.value_ptr.*);
+        owned.free(outputs.allocator, output.value_ptr.*);
     }
     outputs.deinit();
 }
