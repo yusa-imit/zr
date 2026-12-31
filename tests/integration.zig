@@ -46,6 +46,7 @@ comptime {
     _ = @import("list_sort_test.zig");
     _ = @import("misc_test.zig");
     _ = @import("mixin_test.zig");
+    _ = @import("closed_output_test.zig");
     _ = @import("notification_test.zig");
     _ = @import("show_output_test.zig");
     _ = @import("output_filtering_test.zig");

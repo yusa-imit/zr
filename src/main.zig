@@ -163,19 +163,40 @@ pub fn main(process_init: std.process.Init) !void {
 
     const use_color = color.isTty(io, stdout);
     const result = run(io, allocator, args, &out_writer.interface, &err_writer.interface, use_color);
-
-    // Always flush both writers before exiting
-    out_writer.interface.flush() catch {};
-    err_writer.interface.flush() catch {};
-
-    // Manual cleanup to ensure it happens even on std.process.exit()
+    out_writer.interface.flush() catch {
+        // The reason is in `out_writer`.
+    };
+    const code = codeOf(result, out_writer.err, &err_writer.interface, use_color);
+    err_writer.interface.flush() catch {
+        // Nobody is left to tell.
+    };
     _ = gpa.deinit();
+    if (code != 0) std.process.exit(code);
+}
 
-    if (result) |exit_code| {
-        if (exit_code != 0) std.process.exit(exit_code);
-    } else |err| {
-        return err;
-    }
+/// What a shell shows for a program that a closed pipe has ended. This is not always how zr ends
+/// then: a task that failed is more important.
+const EXIT_CODE_OF_CLOSED_PIPE = 141;
+
+/// The exit code of zr. Says so if it could not do its work, or if its output is lost.
+fn codeOf(
+    result: anyerror!u8,
+    lost: ?std.Io.File.Writer.Error,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) u8 {
+    const code = result catch 0;
+    if (code != 0) return code;
+    const printed = if (lost) |err| switch (err) {
+        error.BrokenPipe => return EXIT_CODE_OF_CLOSED_PIPE,
+        else => color.printError(ew, use_color, "zr: can't write the output: {t}\n", .{err}),
+    } else if (result) |_| {
+        return 0;
+    } else |err| color.printError(ew, use_color, "zr: {t}\n", .{err});
+    printed catch {
+        // Nobody is left to tell.
+    };
+    return 1;
 }
 
 /// Print unknown command error with suggestions using error code system.
