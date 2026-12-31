@@ -112,6 +112,8 @@ has all that is gone.
 - `zr help TASK`, `zr run TASK --help` and `zr man TASK` tell the same about a task. They have the type and
   the default value of each parameter now, the questions that the task asks, its other names, and all tasks
   that run before it.
+- `--dry-run` shows what a run does and not only the state of the files: `→ app` for a task that runs, and
+  `- app (up to date)` for one that does not, with the reason. `zr explain` says it too.
 - What is wrong with an alias is said as other mistakes in the file are: `zr.toml: tasks.b.aliases: …`.
 - `--fail-fast` names the tasks that it has left out, and `--retry-failed` runs them too. It leaves out
   those with `allow_failure`.
@@ -503,6 +505,10 @@ has all that is gone.
 - `zr help`, `zr man` and `zr run TASK --help` found no task by its alias or by the start of its name, and did
   not say which name was meant. They left out `deps_serial`, `deps_optional` and `deps_if`, and had the
   `outputs` in another order each time.
+- `--dry-run` and `zr list --status` said that a task is up to date when one that it needs was going to run,
+  so that it ran too. They did not look at `--force`, `condition`, `skip_if` and the cache, and the estimated
+  time had tasks in it that don't run.
+- `zr list --json --status` ignored `--status`. The tasks have `is_done` then.
 
 ## [1.114.0] - 2026-09-05
 

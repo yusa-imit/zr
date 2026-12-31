@@ -536,7 +536,7 @@ test "the hooks of a run" {
         },
         .{ .args = &.{ "run", "good", "-n" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → good  [~Nms (avg), N-Nms range]
+        \\  Level 0  → good  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\

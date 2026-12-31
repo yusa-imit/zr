@@ -753,8 +753,8 @@ test "after a failure" {
         \\  - b
         \\
         \\Dry run — execution plan:
-        \\  Level 0  [?] → a-bad
-        \\  Level 1  [?] → b
+        \\  Level 0  → a-bad
+        \\  Level 1  → b
         \\
         \\No tasks were executed.
         \\
@@ -875,9 +875,9 @@ test "the last failures again" {
         \\  - c
         \\
         \\Dry run — execution plan:
-        \\  Level 0  [?] → b
-        \\  Level 1  [?] → a
-        \\  Level 2  [?] → c
+        \\  Level 0  → b
+        \\  Level 1  → a
+        \\  Level 2  → c
         \\
         \\No tasks were executed.
         \\
@@ -931,9 +931,9 @@ test "what did not get its turn" {
         \\  - c
         \\
         \\Dry run — execution plan:
-        \\  Level 0  [?] → bad
-        \\  Level 1  [?] → b
-        \\  Level 2  [?] → c  [~Nms (avg), N-Nms range]
+        \\  Level 0  → bad
+        \\  Level 1  → b
+        \\  Level 2  → c  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\

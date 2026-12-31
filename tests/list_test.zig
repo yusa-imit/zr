@@ -100,7 +100,7 @@ const HISTORY =
 const WORKFLOWS =
     \\
     \\Workflows:
-    \\  → nightly              (1 stages)
+    \\  → nightly              (1 stage)
     \\  → release              All of it (2 stages)
     \\
 ;
@@ -191,7 +191,7 @@ test "which tasks, and in which order" {
         const args, const tasks = case;
         try expectList(&folder, args, tasks, "");
     }
-    try expectList(&folder, &.{"night"}, "", "\nWorkflows:\n  → nightly              (1 stages)\n");
+    try expectList(&folder, &.{"night"}, "", "\nWorkflows:\n  → nightly              (1 stage)\n");
 }
 
 fn expectList(folder: *Folder, args: Texts, tasks: Text, workflows: Text) !void {
@@ -262,14 +262,14 @@ test "as JSON" {
     ++
         \\"estimate":{"avg_ms":2000,"min_ms":1000,"max_ms":3000,
     ++
-        \\"p50_ms":2000,"p90_ms":2800,"p99_ms":2980}}
+        \\"p50_ms":2000,"p90_ms":2800,"p99_ms":2980},"is_done":null}
     ;
     const shared =
         \\{"name":"shared","cmd":"echo shared","description":"From elsewhere","internal":false,
     ++
         \\"silent":false,"priority":0,"source_file":"more/shared.toml","aliases":[],"tags":[],
     ++
-        \\"deps_count":0,"estimate":null}
+        \\"deps_count":0,"estimate":null,"is_done":null}
     ;
     const workflows =
         \\{"name":"nightly","description":null,"stages":1},

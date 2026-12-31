@@ -678,14 +678,14 @@ test "a dry run" {
         \\
         \\→ Stage: check
         \\  Level 0  [parallel]
-        \\    [?] → lint
-        \\    [?] → test
+        \\    → lint
+        \\    → test
         \\    $ echo test
         \\    $ echo lint
         \\
         \\→ Stage: pack
         \\  only if: stages['check'].success
-        \\  Level 0  [?] → pack
+        \\  Level 0  → pack
         \\    $ echo pack
     ;
     const stdout = "Dry run — workflow: w\n  All of it\n" ++

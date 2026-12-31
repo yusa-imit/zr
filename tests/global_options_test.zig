@@ -154,7 +154,7 @@ test "zr without a command" {
         },
         .{ .args = &.{ "--config", "one.toml", "--dry-run" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → only  [~Nms (avg), N-Nms range]
+        \\  Level 0  → only  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\
@@ -299,7 +299,7 @@ test "where the options can stand" {
         },
         .{ .args = &.{ "run", "say", "-n", "--", "--quiet" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → say  [~Nms (avg), N-Nms range]
+        \\  Level 0  → say  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\
@@ -322,7 +322,7 @@ test "where the options can stand" {
         },
         .{ .args = &.{ "--config", "other.toml", "run say -n" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → say  [~Nms (avg), N-Nms range]
+        \\  Level 0  → say  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\
@@ -501,7 +501,7 @@ test "an option that means nothing to a command" {
         },
         .{ .args = &.{ "run", "build", "--dry-run" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → build
+        \\  Level 0  → build
         \\
         \\No tasks were executed.
         \\
@@ -743,7 +743,7 @@ test "--profile counts for every command" {
         \\  [m] → more                  [~Nms (avg), N-Nms range]
         \\
         \\Workflows:
-        \\  → flow                 (1 stages)
+        \\  → flow                 (1 stage)
         \\
         },
         .{ .args = &.{ "-p", "live", "status" }, .stdout =
@@ -900,8 +900,8 @@ test "--verbose shows the commands" {
         },
         .{ .args = &.{ "-v", "--dry-run", "run", "build" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → setup
-        \\  Level 1  [?] → build  [~Nms (avg), N-Nms range]
+        \\  Level 0  → setup
+        \\  Level 1  → build  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\

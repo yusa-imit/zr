@@ -212,7 +212,7 @@ test "where a variable comes from" {
             \\  T_SECOND=92 (env)
             \\  T_SHELL=/x:shell (env)
             \\Dry run — execution plan:
-            \\  Level 0  [?] → plain  [~Nms (avg), N-Nms range]
+            \\  Level 0  → plain  [~Nms (avg), N-Nms range]
             \\
             \\Estimated total time: → Nms
             \\
@@ -779,8 +779,8 @@ test "a value for this run" {
             .env = &.{},
             .stdout =
             \\Dry run — execution plan:
-            \\  Level 0  [?] → show  [~Nms (avg), N-Nms range]
-            \\  Level 1  [?] → ask  [~Nms (avg), N-Nms range]
+            \\  Level 0  → show  [~Nms (avg), N-Nms range]
+            \\  Level 1  → ask  [~Nms (avg), N-Nms range]
             \\
             \\Estimated total time: → Nms
             \\
@@ -1064,7 +1064,7 @@ test "variables that a task needs" {
         },
         .{ .args = &.{ "run", "deploy", "-n" }, .env = &.{}, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → deploy  [~Nms (avg), N-Nms range]
+        \\  Level 0  → deploy  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\

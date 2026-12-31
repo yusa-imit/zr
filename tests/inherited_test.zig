@@ -517,7 +517,7 @@ test "other files" {
         \\  [tw] → two
         \\
         \\Workflows:
-        \\  → release              Of ci (1 stages)
+        \\  → release              Of ci (1 stage)
         \\
         },
         .{ .args = &.{ "validate", "--show-includes" }, .stdout =

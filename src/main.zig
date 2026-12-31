@@ -318,6 +318,7 @@ test {
     _ = @import("config/task_env.zig");
     _ = @import("config/types.zig");
     _ = @import("exec/cache.zig");
+    _ = @import("exec/plan.zig");
     _ = @import("exec/process.zig");
     _ = @import("exec/scheduler.zig");
     _ = @import("exec/task_output.zig");

@@ -355,8 +355,8 @@ test "a plan has the times of the runs before" {
     try folder.expectAll(&.{
         .{ .args = &.{ "run", "new", "--dry-run" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → build  [~6.0s (avg), 5.0-7.0s range]
-        \\  Level 1  [?] → new
+        \\  Level 0  → build  [~6.0s (avg), 5.0-7.0s range]
+        \\  Level 1  → new
         \\
         \\Estimated total time: → 6.0s
         \\
@@ -365,7 +365,7 @@ test "a plan has the times of the runs before" {
         },
         .{ .args = &.{ "--dry-run", "--verbose", "run", "build" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → build  [~6.0s (avg), 5.0-7.0s range]
+        \\  Level 0  → build  [~6.0s (avg), 5.0-7.0s range]
         \\
         \\Estimated total time: → 6.0s
         \\

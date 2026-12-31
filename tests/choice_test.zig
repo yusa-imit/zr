@@ -584,8 +584,8 @@ test "tags and folders" {
         \\  - b
         \\
         \\Dry run — execution plan:
-        \\  Level 0  [?] → a  [~Nms (avg), N-Nms range]
-        \\  Level 1  [?] → b  [~Nms (avg), N-Nms range]
+        \\  Level 0  → a  [~Nms (avg), N-Nms range]
+        \\  Level 1  → b  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\
@@ -724,9 +724,9 @@ test "without some of them" {
         },
         .{ .args = &.{ "run", "c", "--skip=a", "-n" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [-] a  (left out)
-        \\  Level 1  [?] → b
-        \\  Level 2  [?] → c  [~Nms (avg), N-Nms range]
+        \\  Level 0  - a (left out)
+        \\  Level 1  → b
+        \\  Level 2  → c  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\
@@ -735,9 +735,9 @@ test "without some of them" {
         },
         .{ .args = &.{ "run", "c", "--skip=a,b,c", "-n" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [-] a  (left out)
-        \\  Level 1  [-] b  (left out)
-        \\  Level 2  [-] c  (left out)
+        \\  Level 0  - a (left out)
+        \\  Level 1  - b (left out)
+        \\  Level 2  - c (left out)
         \\
         \\No tasks were executed.
         \\
@@ -782,7 +782,7 @@ test "without some of them" {
         .{ .args = &.{ "run", "c", "--only", "-n" }, .stdout =
         \\(--only mode: dependencies skipped)
         \\Dry run — execution plan:
-        \\  Level 0  [?] → c  [~Nms (avg), N-Nms range]
+        \\  Level 0  → c  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\
@@ -825,7 +825,7 @@ test "tags for a run" {
         },
         .{ .args = &.{ "run", "build", "--add-tag=ci", "-n" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → build  [~Nms (avg), N-Nms range]
+        \\  Level 0  → build  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\
@@ -1210,9 +1210,9 @@ test "the tasks of a group" {
         },
         .{ .args = &.{ "run", "up.*", "-n" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → up.one
-        \\  Level 1  [?] → up.two
-        \\  Level 2  [?] → up.two.three
+        \\  Level 0  → up.one
+        \\  Level 1  → up.two
+        \\  Level 2  → up.two.three
         \\
         \\No tasks were executed.
         \\

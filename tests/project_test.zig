@@ -291,7 +291,7 @@ test "columns with names that are not in Latin letters" {
         \\  → 빌린
         \\
         \\Workflows:
-        \\  → 배포                 All (1 stages)
+        \\  → 배포                 All (1 stage)
         \\
         },
         .{ .args = &.{ "run", "비" }, .code = 1, .stderr =

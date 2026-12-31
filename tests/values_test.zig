@@ -249,7 +249,7 @@ test "what a task asks for" {
     try expectAll(settings, &.{
         .{ .args = &.{ "run", "tag", "--dry-run" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → tag
+        \\  Level 0  → tag
         \\
         \\No tasks were executed.
         \\
@@ -260,7 +260,7 @@ test "what a task asks for" {
         },
         .{ .args = &.{ "run", "tag", "--input", "version=2.0", "--dry-run" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → tag
+        \\  Level 0  → tag
         \\
         \\No tasks were executed.
         \\
@@ -271,7 +271,7 @@ test "what a task asks for" {
         },
         .{ .args = &.{ "run", "login", "--dry-run" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → login
+        \\  Level 0  → login
         \\
         \\No tasks were executed.
         \\
@@ -510,8 +510,8 @@ test "a task that needs a yes" {
         },
         .{ .args = &.{ "run", "deploy", "--dry-run" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → build
-        \\  Level 1  [?] → deploy
+        \\  Level 0  → build
+        \\  Level 1  → deploy
         \\
         \\No tasks were executed.
         \\

@@ -10,7 +10,6 @@ const process = @import("process.zig");
 const task_env = @import("../config/task_env.zig");
 const task_output = @import("task_output.zig");
 const types = @import("../config/types.zig");
-const uptodate = @import("uptodate.zig");
 const Options = @import("scheduler.zig").SchedulerConfig;
 const Output = @import("scheduler.zig").Output;
 const TaskContext = @import("task_context.zig");
@@ -125,35 +124,25 @@ pub const Shared = struct {
         try shared.results.append(shared.gpa, own);
     }
 
-    /// Whether `condition` holds. Beside `facts` it sees what ran before this run and the tasks
-    /// that this run has finished.
-    pub fn isTrue(
-        shared: *Shared,
-        condition: []const u8,
-        facts: expr.Facts,
-    ) error{OutOfMemory}!bool {
-        var state: expr.RuntimeState = .init(shared.gpa);
-        defer state.deinit();
+    /// What ran before this run, and the tasks that this run has finished.
+    pub fn stateNow(shared: *Shared, arena: Allocator) error{OutOfMemory}!expr.RuntimeState {
+        var state: expr.RuntimeState = .init(arena);
         if (shared.options.ran_before) |before| {
             var stages = before.stages.iterator();
             while (stages.next()) |stage| try state.stages.put(stage.key_ptr.*, stage.value_ptr.*);
             var tasks = before.tasks.iterator();
             while (tasks.next()) |task| try state.tasks.put(task.key_ptr.*, task.value_ptr.*);
         }
-        {
-            // The names stay where they are while the list grows, so the state can point at them.
-            shared.mutex.lockUncancelable(shared.io);
-            defer shared.mutex.unlock(shared.io);
-            for (shared.results.items) |result| {
-                try state.tasks.put(result.task_name, .{
-                    .success = result.success,
-                    .duration_ms = result.duration_ms,
-                });
-            }
+        // The names stay where they are while the list grows, so the state can point at them.
+        shared.mutex.lockUncancelable(shared.io);
+        defer shared.mutex.unlock(shared.io);
+        for (shared.results.items) |result| {
+            try state.tasks.put(result.task_name, .{
+                .success = result.success,
+                .duration_ms = result.duration_ms,
+            });
         }
-        var all = facts;
-        all.state = &state;
-        return expr.holds(shared.io, shared.gpa, condition, &all);
+        return state;
     }
 };
 
@@ -182,7 +171,7 @@ fn work(self: *Worker) Error!void {
     // A hook may have written an `env_file`.
     try self.readVariables(true);
     const has_news = self.hasNews();
-    if (!has_news and self.isUpToDate(try self.context.folder(self.arena))) {
+    if (!has_news and self.isUpToDate()) {
         const result: TaskResult =
             .{ .task_name = task.name, .success = true, .skipped = .up_to_date };
         return self.finish(result, false);
@@ -198,7 +187,7 @@ fn work(self: *Worker) Error!void {
     var output: ?TaskOutput = if (options) |*one| try self.open(one) else null;
     defer if (output) |*one| one.deinit();
     const out = if (output) |*one| one else null;
-    const slot = if (self.hasCache()) try self.findSlot() else null;
+    const slot = if (self.context.hasCache()) try self.findSlot() else null;
     if (!self.shared.options.force_run) if (slot) |*place| {
         if (try place.restore(out.?)) |hit| {
             if (task.share_output) try self.shareOutput(out.?);
@@ -335,17 +324,9 @@ fn hasNews(self: *Worker) bool {
     return false;
 }
 
-fn hasCache(self: *const Worker) bool {
-    return self.context.task.cache and self.context.config.cache.enabled;
-}
-
-/// Whether what the task makes is newer than what it is made from. The cache looks at the contents.
-fn isUpToDate(self: *Worker, folder: []const u8) bool {
-    const task = self.context.task;
-    if (self.shared.options.force_run or task.generates.len == 0) return false;
-    if (self.hasCache() and task.sources.len > 0) return false;
-    const io = self.shared.io;
-    return uptodate.isUpToDate(io, self.arena, task.sources, task.generates, folder) catch false;
+fn isUpToDate(self: *Worker) bool {
+    if (self.shared.options.force_run or self.context.looksIntoCache()) return false;
+    return self.context.isUpToDate(self.shared.io, self.arena);
 }
 
 /// Where the result of the task is kept. Says why if it is not.
@@ -369,7 +350,10 @@ fn findSlot(self: *Worker) error{OutOfMemory}!?cache.Slot {
 fn isVisible(self: *Worker) error{OutOfMemory}!bool {
     if (!self.shared.options.inherit_stdio) return false;
     const condition = self.context.task.output_if orelse return true;
-    return self.shared.isTrue(condition, self.context.facts(self.env));
+    var facts = self.context.facts(self.env);
+    const state = try self.shared.stateNow(self.arena);
+    facts.state = &state;
+    return expr.holds(self.shared.io, self.arena, condition, &facts);
 }
 
 fn isQuiet(self: *const Worker) bool {
@@ -385,7 +369,7 @@ fn outputOptions(self: *Worker) error{OutOfMemory}!?task_output.Options {
     const options = self.shared.options;
     const is_quiet = self.isQuiet();
     const is_visible = try self.isVisible();
-    const keeps = task.share_output or self.hasCache() or is_quiet or
+    const keeps = task.share_output or self.context.hasCache() or is_quiet or
         task.retry.needsOutput();
     const has_filter = options.filter_options.isEnabled();
     const is_gone = task.output_mode == .discard or task.output_file != null;
@@ -465,7 +449,8 @@ fn runProcess(
         .output_callback = if (output != null) TaskOutput.callback else null,
         .output_ctx = output,
     }) catch |err| {
-        if (std.Io.Dir.cwd().access(io, folder, .{})) |_| {
+        if (std.Io.Dir.cwd().openDir(io, folder, .{})) |place| {
+            place.close(io);
             self.tell("✗ [{s}]: the command can't start: {t}", .{err});
         } else |reason| {
             self.tell("✗ [{s}]: the folder {s} can't be used: {t}", .{ folder, reason });
