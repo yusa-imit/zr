@@ -140,6 +140,9 @@ has all that is gone.
   waited for it as if there were no `timeout`. All of it ends now (on Windows only the shell, as before).
 - A hook with `point = "timeout"` never ran. After a timeout the exit code of the task is 124 and not 1,
   `retry` with `on_codes` can name it, and zr says that it has stopped the task.
+- A task whose `output_if` is false hung for ever once it had printed 64 KiB, because nobody read them. If
+  zr reads the output of a task or hides it, the task has an empty input now and not a closed one, so
+  `cat` and the like no longer fail.
 - In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
 - `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.
 - `zr list --show-cache` did not find the results of a task with `secrets`, `{{name}}` or `$NAME` in it.

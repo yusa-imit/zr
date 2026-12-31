@@ -160,6 +160,35 @@ test "task output: output_if = false hides it" {
     }
 }
 
+test "task output: a task may print a lot that nobody reads" {
+    const settings =
+        \\[tasks.t]
+        \\cmd = "seq 100000; echo end > end.txt"
+        \\timeout = "5s"
+        \\output_if = "false"
+    ;
+    var project: Project = try .init(settings);
+    defer project.deinit();
+    var result = try project.run(&.{"t"});
+    defer result.deinit();
+    try std.testing.expectEqual(0, result.exit_code);
+    try project.tmp.dir.access(io, "end.txt", .{});
+}
+
+test "task output: nothing to read for a task whose output zr reads" {
+    for ([_][]const u8{ "output_if = \"false\"", "output_mode = \"buffer\"" }) |kind| {
+        const settings = try settingsOf(kind, "cat > input.txt; echo $? > code.txt");
+        defer gpa.free(settings);
+        var project: Project = try .init(settings);
+        defer project.deinit();
+        var result = try project.run(&.{"t"});
+        defer result.deinit();
+        const code = try project.tmp.dir.readFileAlloc(io, "code.txt", gpa, .limited(100));
+        defer gpa.free(code);
+        try std.testing.expectEqualStrings("0\n", code);
+    }
+}
+
 test "task output: a silent task that fails shows both streams" {
     const settings = "[tasks.t]\ncmd = \"echo to-out; echo to-err >&2; exit 1\"\nsilent = true\n";
     var project: Project = try .init(settings);
