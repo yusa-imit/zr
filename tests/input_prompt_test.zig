@@ -484,7 +484,7 @@ test "18016: --non-interactive with type=secret and --input succeeds" {
 
     const config_toml =
         \\[tasks.deploy]
-        \\cmd = "echo deploying with {{TOKEN}}"
+        \\cmd = "echo {{TOKEN}} > used.txt; echo deploying with {{TOKEN}}"
         \\input_prompt = [{name="TOKEN", prompt="Enter deployment token:", default="mysecrettoken", type="secret"}]
     ;
 
@@ -499,8 +499,11 @@ test "18016: --non-interactive with type=secret and --input succeeds" {
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should contain the --input value, not the default
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "provided-secret") != null);
+    // The task got the --input value, not the default, and nobody sees it.
+    const used = try tmp.dir.readFileAlloc(io, "used.txt", allocator, .limited(100));
+    defer allocator.free(used);
+    try std.testing.expectEqualStrings("provided-secret\n", used);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "deploying with ***") != null);
 }
 
 test "18017: zr explain shows redact field for task" {

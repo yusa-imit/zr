@@ -97,6 +97,12 @@ has all that is gone.
 - `zr clean --history` deleted the history of a project in the home folder, and not the one of the project
   that it ran in. The preview named one of the two folders of the cache and not `.zr/history`. zr names
   each file and folder that it deletes now, and the preview names the same ones.
+- The answer to a question with `type = "secret"` was printed as it is, and written into `.zr_history`. It is
+  hidden as a value of `secrets` is now, and not written. `zr history clear` deletes what an older zr has
+  written there.
+- `zr !!` and `zr !-2` never found a task, because they looked for the history in the home folder. They run
+  a task with the values that it had, and take the options of `zr run`. A run with a tab, a line feed or
+  more than 2 KB in its values was not in the history or broke its line.
 - `zr repo run` never ended if a task printed more than 64 KB, showed nothing of what the tasks print, and
   ran only the command of the task itself: no `deps`, hooks, `cwd`, parameters or `--jobs`. It runs a task
   as `zr run` does now, in one repository after the other. A repository that does not have the task is

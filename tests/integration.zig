@@ -78,6 +78,7 @@ comptime {
     _ = @import("required_env_test.zig");
     _ = @import("removed_test.zig");
     _ = @import("run_test.zig");
+    _ = @import("run_again_test.zig");
     _ = @import("run_only_test.zig");
     _ = @import("run_options_test.zig");
     _ = @import("skip_test.zig");
