@@ -29,10 +29,6 @@ deps = ["build"]
 description = "Fuzz TOML parser (Ctrl+C to stop)"
 cmd = "zig build fuzz-toml"
 
-[tasks.fuzz-expr]
-description = "Fuzz expression engine (Ctrl+C to stop)"
-cmd = "zig build fuzz-expr"
-
 # ─── Cleanup Tasks ───
 
 [tasks.clean]

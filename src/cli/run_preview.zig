@@ -19,7 +19,8 @@ pub fn print(
     options: *const RunOptions,
     w: *Io.Writer,
 ) !void {
-    const plan = try scheduler.planDryRun(io, arena, config, answers.steps, options.only);
+    const root = std.fs.path.dirname(options.config_path) orelse ".";
+    const plan = try scheduler.planDryRun(io, arena, config, answers.steps, options.only, root);
     if (options.only) {
         const text = "(--only mode: dependencies skipped)\n";
         try color.printDim(w, options.use_color, text, .{});

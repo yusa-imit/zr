@@ -5,7 +5,6 @@ const sailor = @import("sailor");
 const loader = @import("config/loader.zig");
 const parser = @import("config/parser.zig");
 const expr = @import("config/expr.zig");
-const expr_diagnostics = @import("config/expr_diagnostics.zig");
 const matrix = @import("config/matrix.zig");
 const dag_mod = @import("graph/dag.zig");
 const topo_sort = @import("graph/topo_sort.zig");
@@ -73,7 +72,6 @@ pub const std_options: std.Options = .{ .signal_stack_size = null };
 
 // Public exports for fuzz tests and external tools
 // Use different names to avoid shadowing internal const declarations
-pub const config_expr = expr;
 pub const config_parser = parser;
 
 // Ensure tests in all imported modules are included in test binary
@@ -89,7 +87,6 @@ comptime {
     _ = @import("config/file.zig");
     _ = @import("config/file_values.zig");
     _ = expr;
-    _ = expr_diagnostics;
     _ = matrix;
     _ = @import("config/owned.zig");
     _ = @import("config/placeholders.zig");

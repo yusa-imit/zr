@@ -3,6 +3,7 @@
 const std = @import("std");
 const cache = @import("cache.zig");
 const environ = @import("../util/environ.zig");
+const expr = @import("../config/expr.zig");
 const placeholders = @import("../config/placeholders.zig");
 const task_env = @import("../config/task_env.zig");
 const task_graph = @import("../graph/task_graph.zig");
@@ -65,6 +66,16 @@ pub fn path(
 ) error{OutOfMemory}![]const u8 {
     if (std.fs.path.isAbsolute(given)) return given;
     return std.fs.path.join(arena, &.{ self.root, given });
+}
+
+/// What the conditions of the task can ask for, if it has the variables `env`.
+pub fn facts(self: *const TaskContext, env: []const Pair) expr.Facts {
+    return .{
+        .env = env,
+        .values = self.values,
+        .tags = self.task.tags,
+        .root = self.root,
+    };
 }
 
 /// The variable in which the tasks after `task` find what it has printed.
@@ -153,8 +164,8 @@ pub fn cacheRequest(
             try pairs.append(arena, .{ name, try valueInShell(arena, name) orelse continue });
         }
     }
-    const direct = try task_graph.dependencies(io, arena, self.config, task);
-    const tasks = try task_graph.withDependencies(io, arena, self.config, direct);
+    const direct = try task_graph.dependencies(io, arena, self.config, task, self.facts(&.{}));
+    const tasks = try task_graph.withDependencies(io, arena, self.config, direct, self.facts(&.{}));
     const before = try arena.alloc(cache.Files, tasks.len);
     for (before, tasks) |*files, one| {
         files.* = .{ .folder = try self.folderOf(arena, one), .patterns = one.generates };

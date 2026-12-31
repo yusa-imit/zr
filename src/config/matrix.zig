@@ -219,7 +219,7 @@ test variants {
     const tasks = try variants(arena_state.allocator(), .{
         .name = "pack",
         .cmd = "pack ${matrix.os}",
-        .skip_if = "platform.os == '${matrix.os}'",
+        .skip_if = "platform == '${matrix.os}'",
         .secrets = &.{"TOKEN"},
         .aliases = &.{"p"},
         .output_file = "pack-${matrix.os}.log",
@@ -234,7 +234,7 @@ test variants {
     const macos = tasks[1];
     try std.testing.expectEqualStrings(names[1], macos.name);
     try std.testing.expectEqualStrings("pack macos", macos.cmd);
-    try std.testing.expectEqualStrings("platform.os == 'macos'", macos.skip_if.?);
+    try std.testing.expectEqualStrings("platform == 'macos'", macos.skip_if.?);
     try std.testing.expectEqualStrings("pack-macos.log", macos.output_file.?);
     try std.testing.expectEqualStrings("TOKEN", macos.secrets.?[0]);
     // Only one task has the other name.

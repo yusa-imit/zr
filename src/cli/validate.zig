@@ -5,7 +5,6 @@ const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
 const levenshtein = @import("../util/levenshtein.zig");
-const expr = @import("../config/expr.zig");
 const Args = @import("options.zig").Args;
 const Syntax = @import("options.zig").Syntax;
 
@@ -303,59 +302,6 @@ pub fn cmdValidate(
         }
     }
 
-    // Validate expression syntax for conditions
-    {
-        var expr_iter = config.tasks.iterator();
-        while (expr_iter.next()) |entry| {
-            const task_name = entry.key_ptr.*;
-            const task = entry.value_ptr;
-
-            if (task.condition) |condition| {
-                // Try to parse the expression to check syntax
-                var diag_ctx = expr.DiagContext.init(allocator);
-                defer diag_ctx.deinit();
-
-                expr.checkExpressionSyntax(io, allocator, condition, &diag_ctx) catch |err| {
-                    try color.printError(
-                        err_writer,
-                        use_color,
-                        "✗ Task '{s}': invalid expression syntax in 'condition'\n",
-                        .{task_name},
-                    );
-                    try err_writer.print("  Expression: {s}\n", .{condition});
-                    try err_writer.print("  Error: {s}\n", .{@errorName(err)});
-                    try diag_ctx.formatStackTrace(err_writer);
-                    try err_writer.writeAll("\n");
-                    error_count += 1;
-                    continue;
-                };
-            }
-
-            // Validate conditional dependencies
-            for (task.deps_if) |dep_if| {
-                var diag_ctx = expr.DiagContext.init(allocator);
-                defer diag_ctx.deinit();
-
-                expr.checkExpressionSyntax(io, allocator, dep_if.condition, &diag_ctx) catch |err| {
-                    try color.printError(
-                        err_writer,
-                        use_color,
-                        "✗ Task '{s}': invalid expression syntax in 'deps_if' condition\n",
-                        .{task_name},
-                    );
-                    try err_writer.print("  Expression: {s}\n", .{dep_if.condition});
-                    try err_writer.print("  Error: {s}\n", .{@errorName(err)});
-                    try diag_ctx.formatStackTrace(err_writer);
-                    try err_writer.writeAll("\n");
-                    error_count += 1;
-                    continue;
-                };
-            }
-        }
-    }
-
-    error_count += try reportStageConditions(io, allocator, &config, err_writer, use_color);
-
     // Performance warnings: check for excessive task count
     const task_count = config.tasks.count();
     if (task_count > 100) {
@@ -552,40 +498,6 @@ fn reportMissing(
     }
     try err_writer.writeAll("?\n\n");
     return 1;
-}
-
-/// Prints each condition of a workflow's stage that cannot be read, and returns how many there are.
-/// At run time such a condition holds, so the stage would always run.
-fn reportStageConditions(
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    config: *const loader.Config,
-    err_writer: *std.Io.Writer,
-    use_color: bool,
-) !u32 {
-    var count: u32 = 0;
-    var workflows = config.workflows.valueIterator();
-    while (workflows.next()) |workflow| {
-        for (workflow.stages) |stage| {
-            const condition = stage.condition orelse continue;
-            var diag = expr.DiagContext.init(gpa);
-            defer diag.deinit();
-            expr.checkExpressionSyntax(io, gpa, condition, &diag) catch |err| {
-                try color.printError(
-                    err_writer,
-                    use_color,
-                    "✗ Workflow '{s}', stage '{s}': invalid expression syntax in 'condition'\n",
-                    .{ workflow.name, stage.name },
-                );
-                try err_writer.print("  Expression: {s}\n", .{condition});
-                try err_writer.print("  Error: {s}\n", .{@errorName(err)});
-                try diag.formatStackTrace(err_writer);
-                try err_writer.writeAll("\n");
-                count += 1;
-            };
-        }
-    }
-    return count;
 }
 
 /// Calculate the maximum dependency chain depth for a task.

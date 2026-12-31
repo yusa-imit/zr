@@ -575,26 +575,36 @@ env = { DEBUG = "1" }
 
 ## Expressions
 
-For `condition`, `skip_if`, `output_if` and `deps_if`.
+For `condition`, `skip_if`, `output_if`, `confirm_if` and `deps_if`, and for the `condition` of a stage.
 
 | Expression | True if |
 |---|---|
 | `env.NAME` | the variable is set and not empty |
-| `env.NAME == 'text'`, `env.NAME != 'text'` | it is that, or is not |
-| `params.NAME`, `params.NAME == 'text'` | the same for a parameter, in `deps_if` |
-| `has_tag('ci')` | the task has this tag, in `deps_if` |
-| `platform.is_linux`, `platform.is_macos`, `platform.is_windows` | zr runs on this system |
-| `arch.is_x86_64`, `arch.is_aarch64` | the machine is of this kind |
-| `file.exists('path')` | there is such a file |
-| `file.changed('src/')` | git sees a change there that is not committed |
-| `file.newer('a', 'b')` | the first one is newer |
-| `git.branch == 'main'`, `git.branch != 'release/*'` | the branch has this name. `*` stands for anything |
+| `params.NAME` | the parameter has a value that is neither empty nor `false` |
+| `{{NAME}}` | the same for a parameter, an answer to a question or a variable of `[vars]` |
+| `platform == 'linux'`, `arch == 'x86_64'` | zr runs on this system. The others are `'darwin'` and `'windows'`, and `'aarch64'` |
+| `platform.is_linux`, `platform.is_macos`, `platform.is_windows` | the same |
+| `arch.is_x86_64`, `arch.is_aarch64` | the same |
+| `has_tag('ci')` | the task has this tag |
+| `file.exists('path')` | there is such a file or folder |
+| `file.changed('src/')` | git sees a change there that is not committed, or a new file |
+| `file.newer('a', 'b')` | the first one is newer. For a folder, its newest file counts |
+| `git.branch == 'main'`, `git.branch != 'release/*'` | the branch has this name, or not. `*` stands for anything |
 | `git.tag == 'v*'` | the commit has such a tag |
 | `git.dirty` | something is not committed |
 | `semver.gte('1.4.0', '1.2.0')` | the first version is the same or newer |
 | `shell('command -v docker')` | the command ends with 0 |
 | `stages['check'].success` | this stage of the workflow went well |
+| `tasks['test'].success` | this task went well |
 | `tasks['test'].duration < 60` | this task took less than so many seconds |
+| `true`, `false` | always, never |
 
-`!`, `&&` and `||` put them together, and `&&` comes first. Parentheses are only possible right after `!`.
-`zr validate` says if an expression is wrong. In a run, a wrong one counts as true.
+`==` and `!=` compare one of these with a text in quotes, with a word such as `3000`, or with another
+`env.NAME`, `params.NAME` or `{{NAME}}`. A duration also takes `<`, `<=`, `>` and `>=`. A text in
+quotes can have `{{NAME}}` in it, and `${matrix.NAME}` where there is a matrix.
+
+`!`, `&&` and `||` put expressions together, and `&&` comes before `||`. Parentheses change that:
+`(env.CI || params.full) && !git.dirty`.
+
+Paths count from the folder of `zr.toml`, and commands run there. A wrong expression is an error as any
+other mistake in the file: `tasks.build.condition: there is no "platfrom", and a text needs quotes`.

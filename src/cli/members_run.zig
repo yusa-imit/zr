@@ -126,7 +126,7 @@ fn runOne(
 
     if (options.is_dry) {
         try color.printBold(w, options.use_color, "\n── {s} (dry-run) ──\n", .{member.name});
-        try printPlan(io, gpa, &config, options.task, w);
+        try printPlan(io, gpa, &config, member.folder, options.task, w);
         return true;
     }
     if (!options.as_json) {
@@ -156,13 +156,14 @@ fn printPlan(
     io: Io,
     gpa: Allocator,
     config: *const loader.Config,
+    folder: []const u8,
     task: []const u8,
     w: *Io.Writer,
 ) !void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const step: scheduler.Step = .{ .names = &.{task} };
-    const plan = try scheduler.planDryRun(io, arena.allocator(), config, &.{step}, false);
+    const plan = try scheduler.planDryRun(io, arena.allocator(), config, &.{step}, false, folder);
     for (plan.levels, 0..) |level, number| {
         try w.print("  Level {d}: ", .{number});
         for (level.tasks, 0..) |name, index| {

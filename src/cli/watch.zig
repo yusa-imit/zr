@@ -175,7 +175,7 @@ const Watch = struct {
         const excluded = try fromProject(arena, here, own, settings.exclude_patterns);
         try left_out.appendSlice(arena, excluded);
         // What the tasks make is no reason to run them again.
-        const tasks = try task_graph.withDependencies(self.io, arena, config, &.{name});
+        const tasks = try task_graph.withDependencies(self.io, arena, config, &.{name}, null);
         for (tasks) |task| {
             const made = try fromProject(arena, here, task.cwd, task.generates);
             try left_out.appendSlice(arena, made);
