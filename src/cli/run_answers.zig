@@ -112,6 +112,7 @@ pub fn optionsForHooks(
         .max_jobs = if (options.max_jobs != 0) options.max_jobs else settings.jobs orelse 0,
         .keeps_stdout_clean = options.as_json,
         .use_color = options.use_color,
+        .shows_commands = options.is_verbose,
         .default_timeout_ms = if (settings.default_timeout) |count| count * 1000 else null,
         .project_root = common.folderOf(options.config_path),
     };

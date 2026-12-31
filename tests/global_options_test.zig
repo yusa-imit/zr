@@ -60,7 +60,7 @@ const overview = version ++
     \\  --force                     Run tasks that are up to date too
     \\  --no-color                  Print no colors
     \\  -q, --quiet                 Print only errors
-    \\  -v, --verbose               Print more
+    \\  -v, --verbose               Show more, such as each command that runs
     \\  -s, --silent                Show only the output of failures
     \\  -f, --format <text|json>    Print text or JSON
     \\  -j, --jobs <n>              Run at most n tasks at once
@@ -253,6 +253,8 @@ test "where the options can stand" {
             \\[tasks.build]
             \\cmd = "false"
             \\
+            \\[profiles.live]
+            \\
         },
         .{
             "other.toml",
@@ -276,6 +278,17 @@ test "where the options can stand" {
         .{ .args = &.{ "run", "say", "--config", "other.toml" }, .stdout =
         \\another: 
         \\✓ say (Nms)
+        \\
+        },
+        .{ .args = &.{ "run", "say", "-j2", "-plive", "-ftext" }, .stdout =
+        \\said: 
+        \\✓ say (Nms)
+        \\
+        },
+        .{ .args = &.{ "-flist", "run", "say" }, .code = 1, .stderr =
+        \\✗ --format: unknown format 'list'
+        \\
+        \\  Hint: text or json
         \\
         },
         // After `--` they are for the task.
@@ -360,6 +373,12 @@ test "a wrong value, or none" {
         \\  Hint: zr --jobs <n> <command>
         \\
         },
+        .{
+            .args = &.{ "run", "build", "-j0" },
+            .code = 1,
+            .stderr = "✗ --jobs: it needs a number of 1 or more, not '0'\n",
+        },
+        .{ .args = &.{ "run", "build", "-qn" } },
         .{ .args = &.{ "run", "build", "-j" }, .code = 1, .stderr =
         \\✗ --jobs: missing value
         \\
@@ -788,5 +807,119 @@ test "no zr.toml" {
         .{ .args = &.{ "cd", "a" }, .code = 1, .stderr = no_config },
         .{ .args = &.{"w/all"}, .code = 1, .stderr = no_config },
         .{ .args = &.{"-q"} },
+    });
+}
+
+// They are on stderr, where what the task prints can be told from them.
+test "--verbose shows the commands" {
+    var folder: Folder = try .init(&.{
+        .{
+            "zr.toml",
+            \\[tasks.setup]
+            \\cmd = "echo setup"
+            \\
+            \\[tasks.build]
+            \\cmd = "echo {{key}} $KEY && exit $CODE"
+            \\deps = ["setup"]
+            \\env = { KEY = "geheim", CODE = "3" }
+            \\secrets = ["KEY"]
+            \\retry = { max = 1 }
+            \\hooks = [{ cmd = "echo started", point = "before" }]
+            \\
+            \\[tasks.lines]
+            \\cmd = """
+            \\echo one
+            \\echo two
+            \\"""
+            \\
+            \\[tasks.kept]
+            \\cmd = "true"
+            \\generates = ["made"]
+            \\
+            \\[vars]
+            \\key = "geheim"
+            \\
+            \\[workflows.all]
+            \\stages = [{ name = "one", tasks = ["setup"] }]
+            \\
+        },
+        .{ "made", "" },
+    });
+    defer folder.deinit();
+    try folder.expectAll(&.{
+        .{
+            .args = &.{ "run", "build", "-v" },
+            .code = 1,
+            .stdout =
+            \\setup
+            \\started
+            \\*** ***
+            \\*** ***
+            \\✓ setup (Nms)
+            \\2 tasks  v 1 passed  x 1 failed  (Nms)
+            \\
+            ,
+            .stderr =
+            \\[setup] $ echo setup
+            \\[build] $ echo started
+            \\[build] $ echo *** $KEY && exit $CODE
+            \\[build] $ echo *** $KEY && exit $CODE
+            \\✗ build (exit: 3)
+            \\
+            ,
+        },
+        .{
+            .args = &.{ "-v", "run", "lines" },
+            .stdout =
+            \\one
+            \\two
+            \\✓ lines (Nms)
+            \\
+            ,
+            .stderr =
+            \\[lines] $ echo one
+            \\echo two
+            \\
+            ,
+        },
+        .{ .args = &.{ "-v", "run", "kept" }, .stdout = "- kept (up to date)\n" },
+        .{
+            .args = &.{ "-v", "workflow", "all" },
+            .stdout =
+            \\Workflow: all
+            \\
+            \\→ Stage: one
+            \\setup
+            \\  ✓ setup (Nms)
+            \\  Stage 'one' done (Nms)
+            \\
+            \\✓ Workflow 'all' completed (Nms)
+            \\
+            ,
+            .stderr = "[setup] $ echo setup\n",
+        },
+        .{ .args = &.{ "-v", "--dry-run", "run", "build" }, .stdout =
+        \\Dry run — execution plan:
+        \\  Level 0  [?] → setup
+        \\  Level 1  [?] → build  [~Nms (avg), N-Nms range]
+        \\
+        \\Estimated total time: → Nms
+        \\
+        \\No tasks were executed.
+        \\
+        \\Secrets required:
+        \\  build: KEY
+        \\
+        },
+        .{
+            .args = &.{ "run", "setup", "-v", "--format", "json" },
+            .stdout = "{\"success\":true,\"elapsed_ms\":N,\"tasks\":[{\"name\":\"setup\"," ++
+                "\"success\":true,\"exit_code\":0,\"duration_ms\":N,\"skipped\":false}]}\n",
+            .stderr =
+            \\[setup] $ echo setup
+            \\setup
+            \\
+            ,
+        },
     });
 }

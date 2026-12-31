@@ -33,6 +33,8 @@ pub const SchedulerConfig = struct {
     keeps_stdout_clean: bool = false,
     /// Whether to use color in output.
     use_color: bool = false,
+    /// Whether to show each command before it runs, on stderr.
+    shows_commands: bool = false,
     /// Optional workflow-level retry budget (v1.34.0).
     /// If set, limits the total number of retries across all tasks in the workflow.
     /// This is typically extracted from workflow.retry_budget when executing workflow stages.

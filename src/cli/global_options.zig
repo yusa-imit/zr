@@ -3,6 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
+const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const commands = @import("commands.zig");
 const options = @import("options.zig");
@@ -26,7 +27,7 @@ pub const Given = struct {
 /// Reads the arguments of zr, without its own name. If one is wrong, says so and returns null. All
 /// in the result lives as long as `arena` and `args`.
 pub fn read(arena: Allocator, args: Texts, use_color: bool, ew: *Io.Writer) !?Given {
-    const place = findCommand(args);
+    const place = try findCommand(arena, args);
     if (place < args.len and std.mem.findScalar(u8, args[place], ' ') != null) {
         // A shell function with "$*" in place of "$@" makes one word of all.
         var parts = std.mem.tokenizeAny(u8, args[place], " \t");
@@ -48,26 +49,26 @@ pub fn read(arena: Allocator, args: Texts, use_color: bool, ew: *Io.Writer) !?Gi
             try words.appendSlice(arena, args[index..]);
             break;
         }
-        const option = Option.of(word) orelse {
-            try words.append(arena, word);
-            continue;
-        };
-        const name = @tagName(option.name);
-        if (index > place and has(syntax, name)) {
+        const found = try Option.allIn(arena, word);
+        const is_own = index > place and for (found) |option| {
+            if (has(syntax, @tagName(option.name))) break true;
+        } else false;
+        if (found.len == 0 or is_own) {
             try words.append(arena, word);
             continue;
         }
-        var value = option.value orelse "";
-        if (option.needsMore()) {
-            index += 1;
-            if (index == args.len) {
-                const text = "--{s}: missing value\n\n  Hint: zr --{s} {s} <command>\n";
-                try color.printError(ew, use_color, text, .{ name, name, options.valueOf(name) });
-                return null;
+        for (found) |option| {
+            var value = option.value orelse "";
+            if (option.needsMore()) {
+                index += 1;
+                if (index == args.len) {
+                    try explainGap(option.name, use_color, ew);
+                    return null;
+                }
+                value = args[index];
             }
-            value = args[index];
+            if (!try set(&given, option.name, value, ew)) return null;
         }
-        if (!try set(&given, option.name, value, ew)) return null;
     }
     given.words = words.items;
     return given;
@@ -75,11 +76,12 @@ pub fn read(arena: Allocator, args: Texts, use_color: bool, ew: *Io.Writer) !?Gi
 
 /// Where the command stands, which is the first word that is no option of all commands and no value
 /// of one.
-fn findCommand(args: Texts) usize {
+fn findCommand(arena: Allocator, args: Texts) error{OutOfMemory}!usize {
     var index: usize = 0;
     while (index < args.len) : (index += 1) {
-        const option = Option.of(args[index]) orelse return index;
-        if (option.needsMore()) index += 1;
+        const found = try Option.allIn(arena, args[index]);
+        if (found.len == 0) return index;
+        if (found[found.len - 1].needsMore()) index += 1;
     }
     return args.len;
 }
@@ -128,20 +130,38 @@ const Option = struct {
     is_switch: bool,
     value: ?Text = null,
 
-    /// Null if `word` is no option of all commands.
-    fn of(word: Text) ?Option {
-        const rest = std.mem.cutPrefix(u8, word, "--") orelse "";
-        const name, const value: ?Text = std.mem.cutScalar(u8, rest, '=') orelse .{ rest, null };
-        for (options.global_flags) |flag| {
-            const is_short = word.len == 2 and word[0] == '-' and flag.short == word[1];
-            if (!is_short and !std.mem.eql(u8, name, flag.name)) continue;
-            const is_switch = flag.type == .bool;
+    /// The options of all commands that `word` stands for. That can be several, as in `-qn`, and
+    /// the last of these can have its value right behind it, as in `-j4`. If a part of `word` is
+    /// something else, there are none.
+    fn allIn(arena: Allocator, word: Text) error{OutOfMemory}![]const Option {
+        var found: std.ArrayList(Option) = .empty;
+        if (std.mem.cutPrefix(u8, word, "--")) |long| {
+            const cut = std.mem.cutScalar(u8, long, '=');
+            const name, const value: ?Text = cut orelse .{ long, null };
+            const flag = for (&options.global_flags) |*flag| {
+                if (std.mem.eql(u8, name, flag.name)) break flag;
+            } else return &.{};
             // A switch has no value.
-            if (is_switch and value != null) return null;
-            const known = std.meta.stringToEnum(Name, flag.name).?;
-            return .{ .name = known, .is_switch = is_switch, .value = value };
+            if (flag.type == .bool and value != null) return &.{};
+            try found.append(arena, .of(flag, value));
+            return found.items;
         }
-        return null;
+        if (!std.mem.startsWith(u8, word, "-")) return &.{};
+        for (word[1..], 2..) |letter, end| {
+            const flag = for (&options.global_flags) |*flag| {
+                if (flag.short == letter) break flag;
+            } else return &.{};
+            const rest = word[end..];
+            const has_value = flag.type != .bool and rest.len > 0;
+            try found.append(arena, .of(flag, if (has_value) rest else null));
+            if (has_value) break;
+        }
+        return found.items;
+    }
+
+    fn of(flag: *const sailor.arg.FlagDef, value: ?Text) Option {
+        const name = std.meta.stringToEnum(Name, flag.name).?;
+        return .{ .name = name, .is_switch = flag.type == .bool, .value = value };
     }
 
     /// Whether the next word is its value.
@@ -149,6 +169,12 @@ const Option = struct {
         return !option.is_switch and option.value == null;
     }
 };
+
+fn explainGap(option: Name, use_color: bool, ew: *Io.Writer) !void {
+    const name = @tagName(option);
+    const text = "--{s}: missing value\n\n  Hint: zr --{s} {s} <command>\n";
+    try color.printError(ew, use_color, text, .{ name, name, options.valueOf(name) });
+}
 
 /// Puts an option into `given`. If its value is wrong, says so and returns false.
 fn set(given: *Given, name: Name, value: Text, ew: *Io.Writer) !bool {

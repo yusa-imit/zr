@@ -48,6 +48,10 @@ has all that is gone.
 - `--yes`, `--non-interactive` and `--input NAME=VALUE` for `zr workflow`, `zr workspace run`, `zr affected`
   and `zr repo run`, as `zr run` has them. `--yes` also counts for the `approval` of a stage. All but
   `zr workflow` take `--param NAME=VALUE` too.
+- `--verbose` shows each command on stderr before it runs, with the `secrets` of the task hidden. That holds
+  for hooks and each further try too. It did nothing in a run before.
+- The value of an option with a single letter can stand right behind it, as in `-j4`, and several such
+  options can share a dash, as in `-nv`.
 
 ### Changed
 - `zr init --dry-run` prints the new file and nothing else on stdout. What there is to say about it goes to
@@ -102,6 +106,8 @@ has all that is gone.
 - `--verbose` prints no line `[verbose mode]`.
 
 ### Fixed
+- `zr run build -nv` ran the task, because options that share a dash were no options for zr and went
+  without a word.
 - **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they
   wrote their line. Every version from 1.97.0 to 1.114.0 does. They keep what stands there now.
 - **`zr workflow`, `zr workspace run`, `zr affected` and `zr repo run` ran a task with `confirm` without
