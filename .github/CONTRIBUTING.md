@@ -43,7 +43,6 @@ zr/
 │   ├── config/       # TOML parsing & validation
 │   ├── exec/         # Task execution engine
 │   ├── graph/        # DAG & topological sort
-│   ├── plugin/       # Plugin system
 │   └── main.zig      # Entry point
 ├── tests/            # Integration tests (42 test modules)
 ├── examples/         # Example projects (11 examples)

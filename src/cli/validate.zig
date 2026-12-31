@@ -505,34 +505,6 @@ pub fn cmdValidate(
         }
     }
 
-    // Validate plugin configurations (if any)
-    for (config.plugins) |plugin| {
-        // Check required fields
-        if (plugin.source.len == 0) {
-            try color.printError(err_writer, use_color,
-                "✗ Plugin '{s}': missing 'source' field\n  Hint: Add 'source = \"git:https://...\"' or 'source = \"./path/to/plugin\"'\n\n",
-                .{plugin.name},
-            );
-            error_count += 1;
-        }
-
-        // Validate source format
-        if (plugin.source.len > 0) {
-            const has_protocol = std.mem.indexOf(u8, plugin.source, "://") != null or
-                std.mem.startsWith(u8, plugin.source, "./") or
-                std.mem.startsWith(u8, plugin.source, "/") or
-                std.mem.startsWith(u8, plugin.source, "builtin:");
-
-            if (!has_protocol) {
-                if (use_color) try err_writer.writeAll(color.Code.bright_yellow);
-                try err_writer.print("⚠ Plugin '{s}': source '{s}' should start with protocol or path\n", .{ plugin.name, plugin.source });
-                if (use_color) try err_writer.writeAll(color.Code.reset);
-                try color.printDim(err_writer, use_color, "  Hint: Use 'builtin:<name>', 'git:https://...', 'http://...', or './path'\n\n", .{});
-                warning_count += 1;
-            }
-        }
-    }
-
     // Print summary
     try w.writeAll("\n");
 
@@ -701,10 +673,6 @@ fn printSchema(w: *std.Io.Writer, use_color: bool) !void {
         \\[resources]                          # Optional (global limits)
         \\max_total_memory = "4GB"
         \\max_cpu_percent = 80
-        \\
-        \\[plugins.<name>]                     # Optional
-        \\source = "git:https://..."           # Plugin source
-        \\version = "1.0.0"
         \\
     );
 

@@ -21,8 +21,6 @@ Welcome to the **zr** documentation! This guide will help you get started with z
 ### Advanced Topics
 - **[TUI Performance](guides/tui-performance.md)** — Optimize terminal UI for large task graphs
 - **[Adding Languages](guides/adding-language.md)** — Extend zr with new language toolchains
-- **[Plugin Development](../PLUGIN_DEV_GUIDE.md)** — Write native or WASM plugins
-- **[Plugin Guide](../PLUGIN_GUIDE.md)** — Use community plugins
 
 ### Reference
 - **[Error Codes](guides/error-codes.md)** — Complete error code reference
@@ -86,7 +84,7 @@ Comprehensive guides on `zr.toml` syntax, task definitions, workspace setup, and
 Reference for all CLI commands (`run`, `list`, `init`, `workspace`, etc.) with usage examples and options.
 
 ### 4. Advanced Topics
-Deep dives into editor integration, performance optimization, plugin development, and extending zr.
+Deep dives into performance and extending zr.
 
 ### 5. Reference
 Technical reference materials including error codes, benchmarks, API docs, and troubleshooting.

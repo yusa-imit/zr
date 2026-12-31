@@ -375,29 +375,6 @@ test "106: malformed workflow section header reports error" {
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Malformed") != null);
 }
 
-test "107: malformed plugin section header reports error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const malformed_toml =
-        \\[plugins.custom
-        \\path = "/path/to/plugin.so"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, malformed_toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Malformed") != null);
-}
-
 test "108: malformed profile section header reports error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

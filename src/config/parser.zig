@@ -14,8 +14,6 @@ const Profile = types.Profile;
 const ProfileTaskOverride = types.ProfileTaskOverride;
 const MatrixDim = types.MatrixDim;
 const Workspace = types.Workspace;
-const PluginConfig = types.PluginConfig;
-const PluginSourceKind = types.PluginSourceKind;
 const parseDurationMs = types.parseDurationMs;
 const parseMemoryBytes = types.parseMemoryBytes;
 const addTaskImpl = types.addTaskImpl;
@@ -1533,22 +1531,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
     }
     var ws_shared_task_name: ?[]const u8 = null; // Current shared task being parsed
 
-    // Plugin parsing state
-    // current_plugin_name: non-owning slice into content (plugin key under [plugins.*])
-    var current_plugin_name: ?[]const u8 = null;
-    // plugin_source: non-owning slice into content
-    var plugin_source: ?[]const u8 = null;
-    var plugin_kind: PluginSourceKind = .local;
-    // Accumulated config pairs for the current plugin (non-owning slices into content)
-    var plugin_cfg_pairs = std.ArrayList([2][]const u8).empty;
-    defer plugin_cfg_pairs.deinit(allocator);
-    // Collected PluginConfig list (owned) — transferred to config.plugins at end
-    var plugin_list = std.ArrayList(PluginConfig).empty;
-    defer {
-        for (plugin_list.items) |*pc| pc.deinit(allocator);
-        plugin_list.deinit(allocator);
-    }
-
     // Concurrency group parsing state (v1.62.0) — [concurrency_groups.X]
     var current_concurrency_group: ?[]const u8 = null;
     var cgroup_max_workers: ?u32 = null;
@@ -2889,109 +2871,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
             current_rule_pattern = null;
             current_rule_message = null;
             current_rule_fixable = false;
-        } else if (std.mem.startsWith(u8, trimmed, "[plugins.") and !std.mem.startsWith(u8, trimmed, "[[")) {
-            in_workspace = false;
-            in_tools = false;
-            in_constraint = false;
-            in_vars = false;
-            in_settings = false;
-            // Flush pending task (if any)
-            if (current_task) |task_name| {
-                // Allow tasks without cmd if they have dependencies (dependency-only tasks)
-                // Group configs (no cmd, no deps, has env/cwd/timeout) are stored separately
-                if (!try tryAddGroupConfig(&config, allocator, task_name, task_cmd, task_cwd, task_env.items, task_timeout_ms, task_deps.items.len, task_deps_serial.items.len, task_matrix_raw)) {
-                    const cmd = task_cmd orelse "";
-                    if (task_matrix_raw) |mraw| {
-                        try addMatrixTask(&config, allocator, task_name, cmd, task_cwd, task_desc, task_deps.items, task_deps_serial.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, mraw);
-                    } else {
-                        try addTaskImpl(&config, allocator, task_name, cmd, task_cwd, task_desc, task_desc_short, task_desc_long, task_examples.items, task_outputs_keys.items, task_outputs_values.items, task_see_also.items, task_deps.items, task_deps_serial.items, task_deps_if.items, task_deps_optional.items, task_env.items, task_timeout_ms, task_allow_failure, task_retry_max, task_retry_delay_ms, task_retry_backoff, task_condition, task_skip_if, task_output_if, task_max_concurrent, task_cache, task_max_cpu, task_max_memory, task_toolchain.items, task_tags.items, task_cpu_affinity.items, task_requires.items, task_numa_node, task_watch_debounce_ms, task_watch_patterns.items, task_watch_exclude_patterns.items, task_watch_mode, task_hooks.items, task_template, task_params.items, task_output_file, task_output_mode, task_remote, task_remote_cwd, task_remote_env.items, task_mixins.items, task_aliases.items, task_silent, task_sources.items, task_generates.items, task_task_params.items, task_env_file.items, task_artifacts.items, task_artifact_retention, task_compress_artifacts, task_notify, task_notify_on, task_notify_title, task_required_env.items, task_secrets.items, task_share_output, task_input_prompts.items, task_redact.items, task_confirm, task_confirm_if, task_internal, task_priority, task_retry_backoff_multiplier, task_retry_jitter, task_max_backoff_ms, task_retry_on_codes.items, task_retry_on_patterns.items, task_concurrency_group);
-                    }
-                }
-                task_deps.clearRetainingCapacity();
-                task_deps_serial.clearRetainingCapacity();
-                task_deps_if.clearRetainingCapacity();
-                task_deps_optional.clearRetainingCapacity();
-                task_env.clearRetainingCapacity();
-                task_toolchain.clearRetainingCapacity();
-                task_tags.clearRetainingCapacity();
-                task_sources.clearRetainingCapacity();
-                task_generates.clearRetainingCapacity();
-                task_requires.clearRetainingCapacity();
-                for (task_task_params.items) |*p| p.deinit(allocator);
-                task_task_params.clearRetainingCapacity();
-                task_cmd = null;
-                task_cwd = null;
-                task_desc = null;
-                task_timeout_ms = null;
-                task_allow_failure = false;
-                task_retry_max = 0;
-                task_retry_delay_ms = 0;
-                task_retry_backoff = false;
-                task_retry_backoff_multiplier = null;
-                task_retry_jitter = false;
-                task_max_backoff_ms = null;
-                task_retry_on_codes.clearRetainingCapacity();
-                task_retry_on_patterns.clearRetainingCapacity();
-                task_condition = null;
-                task_skip_if = null;
-                task_output_if = null;
-                task_max_concurrent = 0;
-                task_cache = false;
-                task_max_cpu = null;
-                task_max_memory = null;
-                task_matrix_raw = null;
-                task_output_file = null;
-                task_output_mode = null;
-                task_remote = null;
-                task_remote_cwd = null;
-                task_remote_env.clearRetainingCapacity();
-                task_notify = false;
-                task_notify_on = null;
-                task_notify_title = null;
-                task_share_output = false;
-                task_required_env.clearRetainingCapacity();
-                task_secrets.clearRetainingCapacity();
-                current_task = null;
-            }
-            // Flush pending plugin (if any)
-            if (current_plugin_name) |pn| {
-                // Missing 'source' is kept as an empty string (rather than being
-                // dropped) so `zr validate` can flag it as a config error.
-                const src = plugin_source orelse "";
-                {
-                    const pc_pairs = try allocator.alloc([2][]const u8, plugin_cfg_pairs.items.len);
-                    var pc_duped: usize = 0;
-                    errdefer {
-                        for (pc_pairs[0..pc_duped]) |pair| {
-                            allocator.free(pair[0]);
-                            allocator.free(pair[1]);
-                        }
-                        allocator.free(pc_pairs);
-                    }
-                    for (plugin_cfg_pairs.items, 0..) |pair, i| {
-                        pc_pairs[i][0] = try allocator.dupe(u8, pair[0]);
-                        errdefer allocator.free(pc_pairs[i][0]);
-                        pc_pairs[i][1] = try allocator.dupe(u8, pair[1]);
-                        pc_duped += 1;
-                    }
-                    const pc = PluginConfig{
-                        .name = try allocator.dupe(u8, pn),
-                        .kind = plugin_kind,
-                        .source = try allocator.dupe(u8, src),
-                        .config = pc_pairs,
-                    };
-                    try plugin_list.append(allocator, pc);
-                }
-                plugin_cfg_pairs.clearRetainingCapacity();
-                current_plugin_name = null;
-                plugin_source = null;
-                plugin_kind = .local;
-            }
-            // Parse new plugin name: "[plugins.X]" → X
-            current_plugin_name = validateSectionHeader(trimmed, "[plugins.") catch |err| {
-                if (err == error.MalformedSectionHeader) return err;
-                return err;
-            };
         } else if (std.mem.startsWith(u8, trimmed, "[concurrency_groups.") and !std.mem.startsWith(u8, trimmed, "[[")) {
             // Section: [concurrency_groups.X] — v1.62.0 concurrency group definition
             in_workspace = false;
@@ -3364,35 +3243,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                 profile_description = null;
                 in_profile_vars = false;
                 current_profile = null;
-            }
-            // Flush pending plugin (if any)
-            if (current_plugin_name) |pn| {
-                // Missing 'source' is kept as an empty string (rather than being
-                // dropped) so `zr validate` can flag it as a config error.
-                const src = plugin_source orelse "";
-                {
-                    const pc_pairs = try allocator.alloc([2][]const u8, plugin_cfg_pairs.items.len);
-                    var pc_duped: usize = 0;
-                    errdefer {
-                        for (pc_pairs[0..pc_duped]) |pair| {
-                            allocator.free(pair[0]);
-                            allocator.free(pair[1]);
-                        }
-                        allocator.free(pc_pairs);
-                    }
-                    for (plugin_cfg_pairs.items, 0..) |pair, i| {
-                        pc_pairs[i][0] = try allocator.dupe(u8, pair[0]);
-                        errdefer allocator.free(pc_pairs[i][0]);
-                        pc_pairs[i][1] = try allocator.dupe(u8, pair[1]);
-                        pc_duped += 1;
-                    }
-                    const pc = PluginConfig{ .name = try allocator.dupe(u8, pn), .kind = plugin_kind, .source = try allocator.dupe(u8, src), .config = pc_pairs };
-                    try plugin_list.append(allocator, pc);
-                }
-                plugin_cfg_pairs.clearRetainingCapacity();
-                current_plugin_name = null;
-                plugin_source = null;
-                plugin_kind = .local;
             }
             // Peek the task name to detect re-opening the same task's [tasks.X]
             // header after a subsection like [tasks.X.description] or
@@ -3840,7 +3690,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
             }
 
             // Top-level include = [...] key (v1.99.0) — feeds same machinery as [imports]
-            if (std.mem.eql(u8, key, "include") and current_task == null and current_profile == null and current_workflow == null and !in_workspace and !in_metadata and !in_imports and !in_settings and !in_vars and !in_constraint and !in_cache and !in_cache_remote and !in_versioning and !in_conformance and !in_tools and !in_task_env and !in_task_watch and !in_task_matrix and !in_task_hooks and !in_task_retry and !in_task_description and !in_task_outputs and !in_profile_vars and current_plugin_name == null) {
+            if (std.mem.eql(u8, key, "include") and current_task == null and current_profile == null and current_workflow == null and !in_workspace and !in_metadata and !in_imports and !in_settings and !in_vars and !in_constraint and !in_cache and !in_cache_remote and !in_versioning and !in_conformance and !in_tools and !in_task_env and !in_task_watch and !in_task_matrix and !in_task_hooks and !in_task_retry and !in_task_description and !in_task_outputs and !in_profile_vars) {
                 if (std.mem.startsWith(u8, value, "[") and std.mem.endsWith(u8, value, "]")) {
                     const items_str = value[1 .. value.len - 1];
                     var items_it = std.mem.splitScalar(u8, items_str, ',');
@@ -3849,7 +3699,7 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                         if (f.len > 0) try import_files.append(allocator, f);
                     }
                 }
-            } else if (std.mem.eql(u8, key, "load_dotenv") and current_task == null and current_profile == null and current_workflow == null and !in_workspace and !in_metadata and !in_imports and !in_settings and !in_vars and !in_constraint and !in_cache and !in_cache_remote and !in_versioning and !in_conformance and !in_tools and !in_task_env and !in_task_watch and !in_task_matrix and !in_task_hooks and !in_task_retry and !in_task_description and !in_task_outputs and !in_profile_vars and current_plugin_name == null) {
+            } else if (std.mem.eql(u8, key, "load_dotenv") and current_task == null and current_profile == null and current_workflow == null and !in_workspace and !in_metadata and !in_imports and !in_settings and !in_vars and !in_constraint and !in_cache and !in_cache_remote and !in_versioning and !in_conformance and !in_tools and !in_task_env and !in_task_watch and !in_task_matrix and !in_task_hooks and !in_task_retry and !in_task_description and !in_task_outputs and !in_profile_vars) {
                 config.load_dotenv = std.mem.eql(u8, std.mem.trim(u8, value, " \t\""), "true");
             } else if (in_profile_vars) {
                 // Inside [profiles.X.vars] — parse key = "value" pairs into profile vars (v1.86.0)
@@ -4100,47 +3950,13 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
                 } else if (std.mem.eql(u8, key, "message")) {
                     constraint_message = value;
                 }
-            } else if (current_concurrency_group != null and current_task == null and current_workflow == null and current_profile == null and current_plugin_name == null and !in_workspace) {
+            } else if (current_concurrency_group != null and current_task == null and current_workflow == null and current_profile == null and !in_workspace) {
                 // Inside [concurrency_groups.X] — parse max_workers (v1.62.0)
                 if (std.mem.eql(u8, key, "max_workers")) {
                     cgroup_max_workers = std.fmt.parseInt(u32, value, 10) catch |err| {
                         std.debug.print("✗ [Config]: Invalid max_workers value: {s}\n", .{value});
                         return err;
                     };
-                }
-            } else if (current_plugin_name != null and current_task == null and current_workflow == null and current_profile == null and !in_workspace) {
-                // Inside [plugins.X] — parse source and config fields
-                if (std.mem.eql(u8, key, "source")) {
-                    // Detect source kind from prefix: "builtin:", "registry:", "git:", else local
-                    if (std.mem.startsWith(u8, value, "builtin:")) {
-                        plugin_kind = .builtin;
-                        plugin_source = value["builtin:".len..];
-                    } else if (std.mem.startsWith(u8, value, "registry:")) {
-                        plugin_kind = .registry;
-                        plugin_source = value["registry:".len..];
-                    } else if (std.mem.startsWith(u8, value, "git:")) {
-                        plugin_kind = .git;
-                        plugin_source = value["git:".len..];
-                    } else if (std.mem.startsWith(u8, value, "local:")) {
-                        plugin_kind = .local;
-                        plugin_source = value["local:".len..];
-                    } else {
-                        plugin_kind = .local;
-                        plugin_source = value;
-                    }
-                } else if (std.mem.eql(u8, key, "config")) {
-                    // Inline table: config = { key = "val", ... }
-                    const inner = std.mem.trim(u8, value, " \t");
-                    if (std.mem.startsWith(u8, inner, "{") and std.mem.endsWith(u8, inner, "}")) {
-                        const pairs_str = inner[1 .. inner.len - 1];
-                        var pairs_it = std.mem.splitScalar(u8, pairs_str, ',');
-                        while (pairs_it.next()) |pair_str| {
-                            const eq2 = std.mem.indexOf(u8, pair_str, "=") orelse continue;
-                            const cfg_key = std.mem.trim(u8, pair_str[0..eq2], " \t\"");
-                            const cfg_val = std.mem.trim(u8, pair_str[eq2 + 1 ..], " \t\"");
-                            if (cfg_key.len > 0) try plugin_cfg_pairs.append(allocator, .{ cfg_key, cfg_val });
-                        }
-                    }
                 }
             } else if (ws_shared_task_name != null) {
                 // Inside [workspace.shared_tasks.NAME] — parse task fields (v1.114.0)
@@ -6081,46 +5897,6 @@ pub fn parseToml(io: std.Io, allocator: std.mem.Allocator, content: []const u8) 
         };
     }
 
-    // Flush final pending plugin (if any)
-    if (current_plugin_name) |pn| {
-        // Missing 'source' is kept as an empty string (rather than being
-        // dropped) so `zr validate` can flag it as a config error.
-        const src = plugin_source orelse "";
-        {
-            const pc_pairs = try allocator.alloc([2][]const u8, plugin_cfg_pairs.items.len);
-            var pc_duped: usize = 0;
-            errdefer {
-                for (pc_pairs[0..pc_duped]) |pair| {
-                    allocator.free(pair[0]);
-                    allocator.free(pair[1]);
-                }
-                allocator.free(pc_pairs);
-            }
-            for (plugin_cfg_pairs.items, 0..) |pair, i| {
-                pc_pairs[i][0] = try allocator.dupe(u8, pair[0]);
-                errdefer allocator.free(pc_pairs[i][0]);
-                pc_pairs[i][1] = try allocator.dupe(u8, pair[1]);
-                pc_duped += 1;
-            }
-            const pc = PluginConfig{
-                .name = try allocator.dupe(u8, pn),
-                .kind = plugin_kind,
-                .source = try allocator.dupe(u8, src),
-                .config = pc_pairs,
-            };
-            try plugin_list.append(allocator, pc);
-        }
-    }
-
-    // Transfer owned plugin list to config
-    if (plugin_list.items.len > 0) {
-        const owned = try allocator.alloc(PluginConfig, plugin_list.items.len);
-        @memcpy(owned, plugin_list.items);
-        // Clear plugin_list so defer doesn't double-free
-        plugin_list.clearRetainingCapacity();
-        config.plugins = owned;
-    }
-
     // Flush final pending concurrency group (v1.62.0)
     if (current_concurrency_group) |cgn| {
         const cg = types.ConcurrencyGroup{
@@ -7128,161 +6904,6 @@ test "cache defaults to false" {
     defer config.deinit();
     const task = config.tasks.get("build").?;
     try std.testing.expect(!task.cache);
-}
-
-test "parse local plugin from toml" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[tasks.build]
-        \\cmd = "make"
-        \\
-        \\[plugins.myplugin]
-        \\source = "local:./plugins/myplugin"
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
-    const p = config.plugins[0];
-    try std.testing.expectEqualStrings("myplugin", p.name);
-    try std.testing.expectEqual(PluginSourceKind.local, p.kind);
-    try std.testing.expectEqualStrings("./plugins/myplugin", p.source);
-    try std.testing.expectEqual(@as(usize, 0), p.config.len);
-}
-
-test "parse registry plugin from toml" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[plugins.docker]
-        \\source = "registry:zr/docker@1.2.0"
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
-    const p = config.plugins[0];
-    try std.testing.expectEqualStrings("docker", p.name);
-    try std.testing.expectEqual(PluginSourceKind.registry, p.kind);
-    try std.testing.expectEqualStrings("zr/docker@1.2.0", p.source);
-}
-
-test "parse git plugin from toml" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[plugins.custom]
-        \\source = "git:https://github.com/user/plugin"
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
-    const p = config.plugins[0];
-    try std.testing.expectEqualStrings("custom", p.name);
-    try std.testing.expectEqual(PluginSourceKind.git, p.kind);
-    try std.testing.expectEqualStrings("https://github.com/user/plugin", p.source);
-}
-
-test "parse plugin with config inline table" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[plugins.notify]
-        \\source = "local:./plugins/notify"
-        \\config = { webhook_url = "https://hooks.example.com/abc", channel = "#alerts" }
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
-    const p = config.plugins[0];
-    try std.testing.expectEqual(@as(usize, 2), p.config.len);
-    // Order not guaranteed, find by key
-    var found_webhook = false;
-    for (p.config) |pair| {
-        if (std.mem.eql(u8, pair[0], "webhook_url")) {
-            try std.testing.expectEqualStrings("https://hooks.example.com/abc", pair[1]);
-            found_webhook = true;
-        }
-    }
-    try std.testing.expect(found_webhook);
-}
-
-test "multiple plugins parsed correctly" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[plugins.docker]
-        \\source = "registry:zr/docker@1.0.0"
-        \\
-        \\[plugins.notify]
-        \\source = "local:./notify"
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expectEqual(@as(usize, 2), config.plugins.len);
-}
-
-test "no plugins section gives empty plugins slice" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[tasks.build]
-        \\cmd = "make"
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expectEqual(@as(usize, 0), config.plugins.len);
-}
-
-test "plugin without source is kept with empty source for validate to flag" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[plugins.broken]
-        \\config = { key = "value" }
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    // Source is required, but the plugin entry is preserved (with an empty
-    // source) rather than silently dropped, so `zr validate` can report it.
-    try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
-    try std.testing.expectEqualStrings("", config.plugins[0].source);
-}
-
-test "parse builtin plugin from toml" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[plugins.env]
-        \\source = "builtin:env"
-        \\config = { env_file = ".env" }
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
-    const p = config.plugins[0];
-    try std.testing.expectEqualStrings("env", p.name);
-    try std.testing.expectEqual(PluginSourceKind.builtin, p.kind);
-    try std.testing.expectEqualStrings("env", p.source);
-    try std.testing.expectEqual(@as(usize, 1), p.config.len);
-    try std.testing.expectEqualStrings("env_file", p.config[0][0]);
-    try std.testing.expectEqualStrings(".env", p.config[0][1]);
-}
-
-test "parse builtin notify plugin from toml" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    const toml_content =
-        \\[plugins.notify]
-        \\source = "builtin:notify"
-        \\config = { webhook_url = "https://hooks.slack.com/abc", on_failure_only = "true" }
-    ;
-    var config = try parseToml(io, allocator, toml_content);
-    defer config.deinit();
-    try std.testing.expectEqual(@as(usize, 1), config.plugins.len);
-    const p = config.plugins[0];
-    try std.testing.expectEqual(PluginSourceKind.builtin, p.kind);
-    try std.testing.expectEqualStrings("notify", p.source);
-    try std.testing.expectEqual(@as(usize, 2), p.config.len);
 }
 
 test "parse cache config with local only" {

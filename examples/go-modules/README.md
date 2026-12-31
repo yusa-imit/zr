@@ -320,7 +320,6 @@ stages = [
 1. **Customize tasks**: Add project-specific build steps
 2. **Add benchmarks**: Use `go test -bench` for performance testing
 3. **Set up CI/CD**: Use zr workflows in GitHub Actions
-4. **Explore plugins**: Integrate with Docker, databases, cloud services
 
 ---
 

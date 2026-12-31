@@ -38,14 +38,6 @@ zr uses standardized error codes to help you quickly identify and resolve issues
 | E201 | Invalid stage | Workflow stage configuration is malformed | Review workflow stages syntax |
 | E202 | Matrix error | Workflow matrix configuration is invalid or produces no combinations | Check matrix dimensions and exclusion rules |
 
-### Plugin Errors (E300-E399)
-
-| Code | Error | Common Causes | Solution |
-|------|-------|---------------|----------|
-| E300 | Plugin not found | Plugin name doesn't exist in registry | Search with `zr plugin search`, check spelling |
-| E301 | Plugin load failed | Plugin binary is corrupted or incompatible | Reinstall plugin with `zr plugin install` |
-| E302 | Invalid plugin config | Plugin configuration is malformed | Check plugin documentation for required fields |
-
 ### Toolchain Errors (E400-E499)
 
 | Code | Error | Common Causes | Solution |

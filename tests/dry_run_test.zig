@@ -401,8 +401,6 @@ test "dry-run: a command without a preview refuses and changes nothing" {
     const commands = [_][]const []const u8{
         &.{ "version", "--bump", "minor", "--dry-run" },
         &.{ "alias", "add", "x", "run build", "--dry-run" },
-        &.{ "plugin", "remove", "demo", "--dry-run" },
-        &.{ "plugin", "create", "scaffold", "--dry-run" },
         &.{ "ci", "generate", "github", "--dry-run" },
         &.{ "deps", "lock", "--dry-run" },
         &.{ "schedule", "add", "build", "* * * * *", "--dry-run" },

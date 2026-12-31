@@ -1,9 +1,6 @@
 const std = @import("std");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
-const plugin_loader = @import("../plugin/loader.zig");
-pub const PluginConfig = plugin_loader.PluginConfig;
-pub const PluginSourceKind = plugin_loader.SourceKind;
 const toolchain_types = @import("../toolchain/types.zig");
 pub const ToolchainConfig = toolchain_types.ToolchainConfig;
 pub const ToolSpec = toolchain_types.ToolSpec;
@@ -416,8 +413,6 @@ pub const Config = struct {
     vars: std.StringHashMap([]const u8) = undefined,
     /// Workspace config from [workspace] section, or null if not present.
     workspace: ?Workspace = null,
-    /// Plugin configs from [plugins.NAME] sections (owned).
-    plugins: []PluginConfig = &.{},
     /// Global resource limits from [global.resources] section.
     global_resources: GlobalResourceConfig = .{},
     /// Concurrency groups from [concurrency_groups.NAME] sections (v1.62.0).
@@ -455,7 +450,6 @@ pub const Config = struct {
             .concurrency_groups = std.StringHashMap(ConcurrencyGroup).init(allocator),
             .group_configs = std.StringHashMap(GroupConfig).init(allocator),
             .workspace = null,
-            .plugins = &.{},
             .toolchains = ToolchainConfig.init(allocator),
             .conformance = ConformanceConfig.init(allocator),
             .allocator = allocator,
@@ -510,11 +504,6 @@ pub const Config = struct {
         }
         self.group_configs.deinit();
         if (self.workspace) |*ws| ws.deinit(self.allocator);
-        for (self.plugins) |*p| {
-            var pc = p.*;
-            pc.deinit(self.allocator);
-        }
-        if (self.plugins.len > 0) self.allocator.free(self.plugins);
         self.toolchains.deinit(self.allocator);
         for (self.constraints) |*c| {
             c.deinit(self.allocator);

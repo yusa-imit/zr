@@ -778,7 +778,6 @@ After successful migration:
    - Expression engine for conditional execution
    - Resource limits and monitoring
    - Interactive TUI mode
-   - Plugin system
 
 3. **Optimize your setup**:
    - Enable caching for slow tasks
