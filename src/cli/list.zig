@@ -2,7 +2,6 @@ const std = @import("std");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
-const cycle_detect = @import("../graph/cycle_detect.zig");
 const topo_sort = @import("../graph/topo_sort.zig");
 const cache_store = @import("../cache/store.zig");
 const exec_cache_store = @import("../exec/cache_store.zig");
@@ -1133,17 +1132,7 @@ pub fn cmdGraph(
     var dag = try common.buildDag(io, allocator, &config);
     defer dag.deinit();
 
-    // Check for cycles first
-    var cycle_result = try cycle_detect.detectCycle(allocator, &dag);
-    defer cycle_result.deinit(allocator);
-
-    if (cycle_result.has_cycle) {
-        try color.printError(err_writer, use_color,
-            "graph: Cycle detected in dependency graph\n\n  Hint: Check your deps fields for circular references\n",
-            .{},
-        );
-        return 1;
-    }
+    if (try common.findCircle(allocator, &config, &dag, "graph", err_writer, use_color)) return 1;
 
     // ASCII tree visualization mode
     if (ascii_mode and !json_output) {

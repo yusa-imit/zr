@@ -9,7 +9,6 @@ const expr_diagnostics = @import("config/expr_diagnostics.zig");
 const matrix = @import("config/matrix.zig");
 const dag_mod = @import("graph/dag.zig");
 const topo_sort = @import("graph/topo_sort.zig");
-const cycle_detect = @import("graph/cycle_detect.zig");
 const graph_ascii = @import("graph/ascii.zig");
 const scheduler = @import("exec/scheduler.zig");
 const process = @import("exec/process.zig");
@@ -95,7 +94,7 @@ comptime {
     _ = @import("config/owned.zig");
     _ = dag_mod;
     _ = topo_sort;
-    _ = cycle_detect;
+    _ = @import("graph/task_graph.zig");
     _ = graph_ascii;
     _ = scheduler;
     _ = process;

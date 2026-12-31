@@ -285,14 +285,7 @@ pub fn cmdRun(
         // Dry-run support
         if (dry_run) {
             var plan = scheduler.planDryRun(io, allocator, &config, group_task_names.items, only_mode) catch |err| {
-                switch (err) {
-                    error.TaskNotFound => try color.printError(err_writer, use_color,
-                        "run: A dependency task was not found in config\n", .{}),
-                    error.CycleDetected => try color.printError(err_writer, use_color,
-                        "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
-                    else => try color.printError(err_writer, use_color,
-                        "run: Scheduler error: {s}\n", .{@errorName(err)}),
-                }
+                try common.explainFailure(io, allocator, &config, group_task_names.items, err, "run", err_writer, use_color);
                 return 1;
             };
             defer plan.deinit();
@@ -327,14 +320,7 @@ pub fn cmdRun(
             .default_timeout_ms = settings_default_timeout_ms,
             .project_root = project_root,
         }) catch |err| {
-            switch (err) {
-                error.TaskNotFound => try color.printError(err_writer, use_color,
-                    "run: A dependency task was not found in config\n", .{}),
-                error.CycleDetected => try color.printError(err_writer, use_color,
-                    "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
-                else => try color.printError(err_writer, use_color,
-                    "run: Scheduler error: {s}\n", .{@errorName(err)}),
-            }
+            try common.explainFailure(io, allocator, &config, group_task_names.items, err, "run", err_writer, use_color);
             return 1;
         };
         defer sched_result_g.deinit(allocator);
@@ -791,14 +777,7 @@ pub fn cmdRun(
     // Dry-run: show the execution plan without running tasks.
     if (dry_run) {
         var plan = scheduler.planDryRun(io, allocator, &config, &task_names, only_mode) catch |err| {
-            switch (err) {
-                error.TaskNotFound => try color.printError(err_writer, use_color,
-                    "run: A dependency task was not found in config\n", .{}),
-                error.CycleDetected => try color.printError(err_writer, use_color,
-                    "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n", .{}),
-                else => try color.printError(err_writer, use_color,
-                    "run: Scheduler error: {s}\n", .{@errorName(err)}),
-            }
+            try common.explainFailure(io, allocator, &config, &task_names, err, "run", err_writer, use_color);
             return 1;
         };
         defer plan.deinit();
@@ -1077,22 +1056,7 @@ pub fn cmdRun(
         .project_root = project_root,
         .output_on_failure = output_on_failure,
     }) catch |err| {
-        switch (err) {
-            error.TaskNotFound => {
-                try color.printError(err_writer, use_color,
-                    "run: A dependency task was not found in config\n", .{});
-            },
-            error.CycleDetected => {
-                try color.printError(err_writer, use_color,
-                    "run: Cycle detected in task dependencies\n\n  Hint: Check your deps fields for circular references\n",
-                    .{},
-                );
-            },
-            else => {
-                try color.printError(err_writer, use_color,
-                    "run: Scheduler error: {s}\n", .{@errorName(err)});
-            },
-        }
+        try common.explainFailure(io, allocator, &config, &task_names, err, "run", err_writer, use_color);
         return 1;
     };
     defer sched_result.deinit(allocator);
@@ -1459,12 +1423,7 @@ pub fn cmdWatch(
             .default_timeout_ms = watch_default_timeout_ms,
             .project_root = std.fs.path.dirname(config_path),
         }) catch |err| {
-            switch (err) {
-                error.CycleDetected => try color.printError(err_writer, use_color,
-                    "watch: Cycle detected in task dependencies\n", .{}),
-                else => try color.printError(err_writer, use_color,
-                    "watch: Scheduler error: {s}\n", .{@errorName(err)}),
-            }
+            try common.explainFailure(io, allocator, &config, &task_names, err, "watch", err_writer, use_color);
             continue;
         };
         defer sched_result.deinit(allocator);
@@ -1709,14 +1668,9 @@ pub fn cmdWorkflow(
                     continue;
                 }
                 var plan = scheduler.planDryRun(io, allocator, &config, stage.tasks, false) catch |err| {
-                    switch (err) {
-                        error.TaskNotFound => try color.printError(err_writer, use_color,
-                            "workflow: A task in stage '{s}' was not found\n", .{stage.name}),
-                        error.CycleDetected => try color.printError(err_writer, use_color,
-                            "workflow: Cycle detected in stage '{s}'\n", .{stage.name}),
-                        else => try color.printError(err_writer, use_color,
-                            "workflow: Error in stage '{s}': {s}\n", .{ stage.name, @errorName(err) }),
-                    }
+                    const where = try std.fmt.allocPrint(allocator, "workflow: stage '{s}'", .{stage.name});
+                    defer allocator.free(where);
+                    try common.explainFailure(io, allocator, &config, stage.tasks, err, where, err_writer, use_color);
                     return 1;
                 };
                 defer plan.deinit();
@@ -1835,21 +1789,9 @@ pub fn cmdWorkflow(
                 .runtime_params = &stage_runtime_params,
                 .ran_before = &ran_before,
             }) catch |err| {
-            switch (err) {
-                error.TaskNotFound => {
-                    try color.printError(err_writer, use_color,
-                        "workflow: A task in stage '{s}' was not found\n", .{stage.name});
-                },
-                error.CycleDetected => {
-                    try color.printError(err_writer, use_color,
-                        "workflow: Cycle detected in stage '{s}' dependencies\n", .{stage.name});
-                },
-                else => {
-                    try color.printError(err_writer, use_color,
-                        "workflow: Scheduler error in stage '{s}': {s}\n",
-                        .{ stage.name, @errorName(err) });
-                },
-            }
+            const where = try std.fmt.allocPrint(allocator, "workflow: stage '{s}'", .{stage.name});
+            defer allocator.free(where);
+            try common.explainFailure(io, allocator, &config, stage.tasks, err, where, err_writer, use_color);
             if (stage.fail_fast) return 1;
             any_failed = true;
             continue;

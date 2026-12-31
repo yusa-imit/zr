@@ -123,7 +123,7 @@ test "deps_serial: a circle is an error" {
     var result = try runHere(".", &.{ "run", "a" });
     defer result.deinit();
     try std.testing.expectEqual(1, result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Cycle") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "a → b → a") != null);
 }
 
 test "deps_serial: nothing runs after one that failed" {

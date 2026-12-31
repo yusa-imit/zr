@@ -4,7 +4,6 @@ const std = @import("std");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
-const graph = @import("../graph/dag.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const expr = @import("../config/expr.zig");
 
@@ -86,7 +85,8 @@ pub fn cmdValidate(
 
         // Check that task has cmd or deps
         const has_cmd = task.cmd.len > 0;
-        const has_deps = task.deps.len > 0;
+        const has_deps = task.deps.len > 0 or task.deps_serial.len > 0 or
+            task.deps_if.len > 0 or task.deps_optional.len > 0;
 
         if (!has_cmd and !has_deps) {
             try color.printError(err_writer, use_color,
@@ -108,47 +108,14 @@ pub fn cmdValidate(
             }
         }
 
-        // Validate dependency references
-        for (task.deps) |dep_name| {
-            if (config.tasks.get(dep_name) == null) {
-                // Missing dependency - suggest similar task names
-                var all_task_names_list = std.ArrayList([]const u8).empty;
-                defer all_task_names_list.deinit(allocator);
-
-                var dep_names_iter = config.tasks.iterator();
-                while (dep_names_iter.next()) |dep_entry| {
-                    try all_task_names_list.append(allocator, dep_entry.key_ptr.*);
-                }
-
-                const suggestions = try levenshtein.findClosestMatches(
-                    allocator,
-                    dep_name,
-                    all_task_names_list.items,
-                    3, // max edit distance
-                    3, // max suggestions
-                );
-                defer allocator.free(suggestions);
-
-                try color.printError(err_writer, use_color,
-                    "✗ Task '{s}': dependency '{s}' not found\n",
-                    .{ task_name, dep_name },
-                );
-
-                if (suggestions.len > 0) {
-                    try err_writer.writeAll("  Did you mean: ");
-                    for (suggestions, 0..) |sug, i| {
-                        if (i > 0) try err_writer.writeAll(", ");
-                        if (use_color) try err_writer.writeAll(color.Code.cyan);
-                        try err_writer.writeAll(sug.name);
-                        if (use_color) try err_writer.writeAll(color.Code.reset);
-                    }
-                    try err_writer.writeAll("?\n\n");
-                } else {
-                    try color.printDim(err_writer, use_color, "  Hint: Check task name spelling or add the missing task\n\n", .{});
-                }
-
-                error_count += 1;
-            }
+        for (task.deps) |name| {
+            error_count += try reportMissing(allocator, &config, task_name, name, err_writer, use_color);
+        }
+        for (task.deps_serial) |name| {
+            error_count += try reportMissing(allocator, &config, task_name, name, err_writer, use_color);
+        }
+        for (task.deps_if) |dep| {
+            error_count += try reportMissing(allocator, &config, task_name, dep.task, err_writer, use_color);
         }
 
         // Strict mode: note missing descriptions. This is a style nit, not a
@@ -238,67 +205,11 @@ pub fn cmdValidate(
         }
     }
 
-    // Check for circular dependencies using DAG
-    var all_task_names = std.ArrayList([]const u8).empty;
-    defer all_task_names.deinit(allocator);
-
-    var all_tasks_iter = config.tasks.iterator();
-    while (all_tasks_iter.next()) |entry| {
-        try all_task_names.append(allocator, entry.key_ptr.*);
-    }
-
-    // Build DAG to detect cycles
-    var dag = graph.DAG.init(allocator);
+    var dag = try common.buildDag(io, allocator, &config);
     defer dag.deinit();
-
-    for (all_task_names.items) |task_name| {
-        const task = config.tasks.get(task_name).?;
-        for (task.deps) |dep_name| {
-            dag.addEdge(task_name, dep_name) catch |err| {
-                if (err == error.CycleDetected) {
-                    try color.printError(err_writer, use_color,
-                        "✗ Circular dependency detected involving task '{s}'\n  Hint: Review your task dependencies to break the cycle\n\n",
-                        .{task_name},
-                    );
-                    error_count += 1;
-                } else {
-                    return err;
-                }
-            };
-        }
-
-        // Add conditional dependencies for cycle detection
-        for (task.deps_if) |dep_if| {
-            // For validation, always add the edge (cycle detection doesn't depend on condition value)
-            dag.addEdge(task_name, dep_if.task) catch |err| {
-                if (err == error.CycleDetected) {
-                    try color.printError(err_writer, use_color,
-                        "✗ Circular dependency detected involving task '{s}' (conditional)\n  Hint: Review your task dependencies to break the cycle\n\n",
-                        .{task_name},
-                    );
-                    error_count += 1;
-                } else {
-                    return err;
-                }
-            };
-        }
-
-        // Add optional dependencies for cycle detection (only if they exist)
-        for (task.deps_optional) |dep_name| {
-            if (config.tasks.contains(dep_name)) {
-                dag.addEdge(task_name, dep_name) catch |err| {
-                    if (err == error.CycleDetected) {
-                        try color.printError(err_writer, use_color,
-                            "✗ Circular dependency detected involving task '{s}' (optional)\n  Hint: Review your task dependencies to break the cycle\n\n",
-                            .{task_name},
-                        );
-                        error_count += 1;
-                    } else {
-                        return err;
-                    }
-                };
-            }
-        }
+    if (try common.findCircle(allocator, &config, &dag, "✗ Tasks", err_writer, use_color)) {
+        try err_writer.writeAll("\n");
+        error_count += 1;
     }
 
     // Strict mode: check for unused tasks (tasks that are never dependencies)
@@ -309,8 +220,8 @@ pub fn cmdValidate(
         // Mark all tasks referenced in dependencies
         var dep_iter = config.tasks.iterator();
         while (dep_iter.next()) |entry| {
-            for (entry.value_ptr.deps) |dep_name| {
-                try referenced_tasks.put(dep_name, {});
+            for ([_][]const []const u8{ entry.value_ptr.deps, entry.value_ptr.deps_serial }) |names| {
+                for (names) |dep_name| try referenced_tasks.put(dep_name, {});
             }
             // Also mark conditional dependencies
             for (entry.value_ptr.deps_if) |dep_if| {
@@ -556,6 +467,47 @@ pub fn cmdValidate(
         try color.printDim(w, use_color, "  Hint: Fix the errors above and run 'zr validate' again\n", .{});
         return 1;
     }
+}
+
+/// Reports that `task_name` needs the task `name`, if there is none, and returns 1 then.
+fn reportMissing(
+    gpa: std.mem.Allocator,
+    config: *const loader.Config,
+    task_name: []const u8,
+    name: []const u8,
+    err_writer: *std.Io.Writer,
+    use_color: bool,
+) !u32 {
+    if (config.tasks.contains(name)) return 0;
+    try color.printError(
+        err_writer,
+        use_color,
+        "✗ Task '{s}': dependency '{s}' not found\n",
+        .{ task_name, name },
+    );
+    var names: std.ArrayList([]const u8) = .empty;
+    defer names.deinit(gpa);
+    var tasks = config.tasks.keyIterator();
+    while (tasks.next()) |known| try names.append(gpa, known.*);
+    const distance_max = 3;
+    const count_max = 3;
+    const similar =
+        try levenshtein.findClosestMatches(gpa, name, names.items, distance_max, count_max);
+    defer gpa.free(similar);
+    if (similar.len == 0) {
+        const hint = "  Hint: Check task name spelling or add the missing task\n\n";
+        try color.printDim(err_writer, use_color, hint, .{});
+        return 1;
+    }
+    try err_writer.writeAll("  Did you mean: ");
+    for (similar, 0..) |suggestion, index| {
+        if (index > 0) try err_writer.writeAll(", ");
+        if (use_color) try err_writer.writeAll(color.Code.cyan);
+        try err_writer.writeAll(suggestion.name);
+        if (use_color) try err_writer.writeAll(color.Code.reset);
+    }
+    try err_writer.writeAll("?\n\n");
+    return 1;
 }
 
 /// Prints each condition of a workflow's stage that cannot be read, and returns how many there are.
@@ -1005,7 +957,7 @@ test "cmdValidate: deps_if with valid task passes" {
     try std.testing.expectEqual(@as(u8, 0), result);
 }
 
-test "cmdValidate: deps_if with missing task passes (no validation)" {
+test "cmdValidate: deps_if with missing task fails, whatever its condition" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
@@ -1015,7 +967,7 @@ test "cmdValidate: deps_if with missing task passes (no validation)" {
     const toml =
         \\[tasks.build]
         \\cmd = "echo build"
-        \\deps_if = [{ task = "missing_task", condition = "platform.is_linux" }]
+        \\deps_if = [{ task = "missing_task", condition = "false" }]
     ;
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
 
@@ -1032,8 +984,9 @@ test "cmdValidate: deps_if with missing task passes (no validation)" {
 
     const result = try cmdValidate(io, allocator, config_path, .{}, &out_w, &err_w, false);
 
-    // deps_if are not validated for existence (by design), so this should pass
-    try std.testing.expectEqual(@as(u8, 0), result);
+    // `zr run` fails where the condition holds, so it is an error everywhere. A dependency that
+    // may be missing stands in deps_optional.
+    try std.testing.expectEqual(@as(u8, 1), result);
 }
 
 test "cmdValidate: deps_if with multiple conditions passes" {
