@@ -11,8 +11,10 @@ const loader = @import("../config/loader.zig");
 const run_answers = @import("run_answers.zig");
 const run_preview = @import("run_preview.zig");
 const scheduler = @import("../exec/scheduler.zig");
+const stdx = @import("../stdx.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
 const Report = @import("run_report.zig");
+const task_output = @import("../exec/task_output.zig");
 const TaskContext = @import("../exec/task_context.zig");
 
 const Allocator = std.mem.Allocator;
@@ -206,10 +208,11 @@ const Run = struct {
         };
         if (options.show_outputs and outputs.count() > 0) {
             try color.printDim(self.w, options.use_color, "\nCaptured outputs:\n", .{});
-            var each = outputs.iterator();
-            while (each.next()) |output| {
-                try color.printDim(self.w, options.use_color, "  {s}: ", .{output.key_ptr.*});
-                try self.w.print("{s}\n", .{output.value_ptr.*});
+            for (try stdx.sortedKeys(self.arena, outputs.*)) |name| {
+                try color.printDim(self.w, options.use_color, "  {s}: ", .{name});
+                const output = outputs.get(name).?;
+                const text = try task_output.hidden(self.arena, output.text, output.secrets);
+                try self.w.print("{s}\n", .{text});
             }
         }
         if (options.junit) |path| {

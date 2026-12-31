@@ -15,10 +15,10 @@ These options can stand before the command or after it. A value can have a blank
 | `--dry-run`, `-n` | Show what would run |
 | `--force` | Run tasks that are up to date too |
 | `--format=<text\|json>`, `-f` | Print text or JSON |
-| `--grep=<regex>` | Show only lines with this |
-| `--grep-v=<regex>` | Show only lines without this |
+| `--grep=<text>` | Show only lines with this |
+| `--grep-v=<text>` | Show only lines without this |
 | `--help`, `-h` | Show the help |
-| `--highlight=<regex>` | Mark this in the output |
+| `--highlight=<text>` | Mark this in the output |
 | `--jobs=<n>`, `-j` | Run at most n tasks at once |
 | `--no-color` | Print no colors |
 | `--profile=<name>`, `-p` | Use the settings of a profile |
@@ -27,6 +27,8 @@ These options can stand before the command or after it. A value can have a blank
 | `--show-outputs` | Show the outputs that tasks share |
 | `--silent`, `-s` | Show only the output of failures |
 | `--verbose`, `-v` | Show more, such as each command that runs |
+
+The text of `--grep`, `--grep-v` and `--highlight` can be several, as in `--grep='error|warning'`.
 
 The variable `ZR_PROFILE` stands for `--profile`. A command that cannot show what it would do refuses
 `--dry-run`, and one that prints no JSON refuses `--format=json`. With it, only the JSON is on stdout, and

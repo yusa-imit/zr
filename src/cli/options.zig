@@ -46,9 +46,9 @@ pub const global_flags = [_]sailor.arg.FlagDef{
 /// What stands for the value of one of these in a help.
 pub fn valueOf(name: []const u8) []const u8 {
     const values = [_][2][]const u8{
-        .{ "profile", "<name>" },    .{ "format", "<text|json>" }, .{ "config", "<path>" },
-        .{ "affected", "<ref>" },    .{ "grep", "<regex>" },       .{ "grep-v", "<regex>" },
-        .{ "highlight", "<regex>" },
+        .{ "profile", "<name>" },   .{ "format", "<text|json>" }, .{ "config", "<path>" },
+        .{ "affected", "<ref>" },   .{ "grep", "<text>" },        .{ "grep-v", "<text>" },
+        .{ "highlight", "<text>" },
     };
     for (values) |value| if (std.mem.eql(u8, value[0], name)) return value[1];
     return "<n>";

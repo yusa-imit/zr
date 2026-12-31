@@ -25,6 +25,8 @@ root: []const u8,
 values: placeholders.Values,
 /// The variables of this run, such as `--env`, the matrix of a workflow and `ZR_OUTPUT_NAME`.
 run_env: []const Pair = &.{},
+/// What tasks before this one have hidden, if this one can have it from their output.
+secrets_before: Names = &.{},
 
 /// For a task that nobody has given parameters: with their defaults.
 pub fn withDefaults(
@@ -108,13 +110,14 @@ pub fn variables(
 }
 
 /// The texts to hide: the values that `secrets` and `redact` name, in the task and in the shell,
-/// and the answers to the secret questions of all tasks.
+/// what tasks before this one have hidden, and the answers to the secret questions of all tasks.
 pub fn secrets(
     self: *const TaskContext,
     arena: Allocator,
     env: *const task_env.Variables,
 ) error{OutOfMemory}![]const []const u8 {
     var values: std.ArrayList([]const u8) = .empty;
+    try values.appendSlice(arena, self.secrets_before);
     for ([_]Names{ self.task.secrets orelse &.{}, self.task.redact }) |names| {
         for (names) |name| {
             if (env.get(name)) |variable| try values.append(arena, variable.value);

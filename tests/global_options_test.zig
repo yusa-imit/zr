@@ -68,9 +68,9 @@ const overview = version ++
     \\  --affected <ref>            Only members changed since this commit
     \\  --show-env                  Show the variables of each task
     \\  --show-outputs              Show the outputs that tasks share
-    \\  --grep <regex>              Show only lines with this
-    \\  --grep-v <regex>            Show only lines without this
-    \\  --highlight <regex>         Mark this in the output
+    \\  --grep <text>               Show only lines with this
+    \\  --grep-v <text>             Show only lines without this
+    \\  --highlight <text>          Mark this in the output
     \\  -C, --context <n>           Show n lines around these
     \\  -h, --help                  Show this help, or the one of a command
     \\  --version                   Show the version of zr
@@ -428,19 +428,19 @@ test "a wrong value, or none" {
         .{ .args = &.{ "list", "--grep" }, .code = 1, .stderr =
         \\✗ --grep: missing value
         \\
-        \\  Hint: zr --grep <regex> <command>
+        \\  Hint: zr --grep <text> <command>
         \\
         },
         .{ .args = &.{ "list", "--grep-v" }, .code = 1, .stderr =
         \\✗ --grep-v: missing value
         \\
-        \\  Hint: zr --grep-v <regex> <command>
+        \\  Hint: zr --grep-v <text> <command>
         \\
         },
         .{ .args = &.{ "list", "--highlight" }, .code = 1, .stderr =
         \\✗ --highlight: missing value
         \\
-        \\  Hint: zr --highlight <regex> <command>
+        \\  Hint: zr --highlight <text> <command>
         \\
         },
         .{ .args = &.{ "list", "--quiet=yes" }, .code = 1, .stderr =

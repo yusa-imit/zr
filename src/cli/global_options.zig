@@ -208,9 +208,9 @@ fn set(given: *Given, name: Name, value: Text, ew: *Io.Writer) !bool {
         .affected => settings.affected = value,
         .@"show-env" => settings.show_env = true,
         .@"show-outputs" => settings.show_outputs = true,
-        .grep => settings.filter.grep_pattern = value,
-        .@"grep-v" => settings.filter.grep_v_pattern = value,
-        .highlight => settings.filter.highlight_pattern = value,
+        .grep => settings.filter.grep = value,
+        .@"grep-v" => settings.filter.grep_v = value,
+        .highlight => settings.filter.highlight = value,
         .context => {
             const count = std.fmt.parseInt(u8, value, 10) catch 255;
             if (count > context_max) {
@@ -218,7 +218,7 @@ fn set(given: *Given, name: Name, value: Text, ew: *Io.Writer) !bool {
                 try color.printError(ew, use_color, text, .{ context_max, value });
                 return false;
             }
-            settings.filter.context_lines = count;
+            settings.filter.context = count;
         },
     }
     return true;

@@ -4,7 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
-const FilterOptions = @import("../output/filter.zig").FilterOptions;
+const filter = @import("../output/filter.zig");
 const options = @import("options.zig");
 const project = @import("project.zig");
 const shell_words = @import("../util/shell_words.zig");
@@ -27,7 +27,7 @@ pub const RunOptions = struct {
     force: bool = false,
     as_json: bool = false,
     use_color: bool,
-    filter: FilterOptions = .{},
+    filter: filter.Options = .{},
     silent: bool = false,
     show_env: bool = false,
     show_outputs: bool = false,
