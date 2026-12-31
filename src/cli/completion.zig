@@ -384,9 +384,9 @@ pub fn installCompletion(
     defer allocator.free(home);
 
     if (std.mem.eql(u8, shell, "bash")) {
-        return try installBashCompletion(io, allocator, home, w, err_writer, use_color);
+        return try installLine(io, allocator, home, "bash", ".bashrc", w);
     } else if (std.mem.eql(u8, shell, "zsh")) {
-        return try installZshCompletion(io, allocator, home, w, err_writer, use_color);
+        return try installLine(io, allocator, home, "zsh", ".zshrc", w);
     } else if (std.mem.eql(u8, shell, "fish")) {
         return try installFishCompletion(io, allocator, home, w, err_writer, use_color);
     } else if (shell.len == 0) {
@@ -398,105 +398,32 @@ pub fn installCompletion(
     }
 }
 
-fn installBashCompletion(
+/// Adds the line that loads the script to a file in the home folder, unless it is there already.
+fn installLine(
     io: std.Io,
     allocator: std.mem.Allocator,
     home: []const u8,
+    comptime shell: []const u8,
+    comptime file_name: []const u8,
     w: *std.Io.Writer,
-    err_writer: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
-    _ = err_writer;
-    _ = use_color;
-
-    const bashrc_path = try std.fmt.allocPrint(allocator, "{s}/.bashrc", .{home});
-    defer allocator.free(bashrc_path);
-
-    const eval_line = "eval \"$(zr completion bash)\"";
-
-    // Try to read existing content
-    var existing_content: ?[]u8 = null;
-    if (std.Io.Dir.openFileAbsolute(io, bashrc_path, .{})) |file| {
-        defer file.close(io);
-        existing_content = fs_util.readToEndAlloc(io, file, allocator, 64 * 1024) catch null;
-    } else |_| {}
-
-    // Check if already installed
-    if (existing_content) |content| {
-        defer allocator.free(content);
-        if (std.mem.indexOf(u8, content, eval_line) != null) {
-            try w.print("Already installed bash completion to ~/.bashrc\n", .{});
-            return 0;
-        }
-    }
-
-    // Append to bashrc
-    const file = try std.Io.Dir.createFileAbsolute(io, bashrc_path, .{});
+    var home_dir = try std.Io.Dir.cwd().openDir(io, home, .{});
+    defer home_dir.close(io);
+    // It belongs to the user, so what stands in it has to stay.
+    const file = try home_dir.createFile(io, file_name, .{ .read = true, .truncate = false });
     defer file.close(io);
+    const content = try fs_util.readToEndAlloc(io, file, allocator, std.math.maxInt(u32));
+    defer allocator.free(content);
 
-    // Seek to end
-    try fs_util.seekToEnd(io, file);
-
-    // Write newline if file has content
-    if (existing_content) |_| {
-        try file.writeStreamingAll(io, "\n");
+    const line = "eval \"$(zr completion " ++ shell ++ ")\"";
+    if (std.mem.find(u8, content, line) != null) {
+        try w.print("Already installed {s} completion to ~/{s}\n", .{ shell, file_name });
+        return 0;
     }
-
-    try file.writeStreamingAll(io, eval_line);
-    try file.writeStreamingAll(io, "\n");
-
-    try w.print("Installed bash completion to ~/.bashrc\n", .{});
-    return 0;
-}
-
-fn installZshCompletion(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    home: []const u8,
-    w: *std.Io.Writer,
-    err_writer: *std.Io.Writer,
-    use_color: bool,
-) !u8 {
-    _ = err_writer;
-    _ = use_color;
-
-    const zshrc_path = try std.fmt.allocPrint(allocator, "{s}/.zshrc", .{home});
-    defer allocator.free(zshrc_path);
-
-    const eval_line = "eval \"$(zr completion zsh)\"";
-
-    // Try to read existing content
-    var existing_content: ?[]u8 = null;
-    if (std.Io.Dir.openFileAbsolute(io, zshrc_path, .{})) |file| {
-        defer file.close(io);
-        existing_content = fs_util.readToEndAlloc(io, file, allocator, 64 * 1024) catch null;
-    } else |_| {}
-
-    // Check if already installed
-    if (existing_content) |content| {
-        defer allocator.free(content);
-        if (std.mem.indexOf(u8, content, eval_line) != null) {
-            try w.print("Already installed zsh completion to ~/.zshrc\n", .{});
-            return 0;
-        }
-    }
-
-    // Append to zshrc
-    const file = try std.Io.Dir.createFileAbsolute(io, zshrc_path, .{});
-    defer file.close(io);
-
-    // Seek to end
-    try fs_util.seekToEnd(io, file);
-
-    // Write newline if file has content
-    if (existing_content) |_| {
-        try file.writeStreamingAll(io, "\n");
-    }
-
-    try file.writeStreamingAll(io, eval_line);
-    try file.writeStreamingAll(io, "\n");
-
-    try w.print("Installed zsh completion to ~/.zshrc\n", .{});
+    // Reading has moved the position to the end.
+    const is_in_line = content.len > 0 and !std.mem.endsWith(u8, content, "\n");
+    try file.writeStreamingAll(io, if (is_in_line) "\n" ++ line ++ "\n" else line ++ "\n");
+    try w.print("Installed {s} completion to ~/{s}\n", .{ shell, file_name });
     return 0;
 }
 
