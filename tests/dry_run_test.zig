@@ -365,7 +365,6 @@ test "dry-run: reaches the command behind an alias or an abbreviation" {
         try addHomeData(&sandbox);
         try sandbox.write("home/.zrconfig", "[alias]\nshort = \"run build\"\n");
         try sandbox.write("home/.zr/aliases.toml",
-            \\[aliases]
             \\b = "run build"
             \\args = "run build -- --fast"
             \\wipe = "clean --all"

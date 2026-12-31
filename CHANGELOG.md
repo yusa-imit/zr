@@ -103,6 +103,10 @@ has all that is gone.
 - `zr !!` and `zr !-2` never found a task, because they looked for the history in the home folder. They run
   a task with the values that it had, and take the options of `zr run`. A run with a tab, a line feed or
   more than 2 KB in its values was not in the history or broke its line.
+- An alias that leads back to itself ended zr with a crash. zr names the circle now. An alias can hold
+  several commands with `&&` between them, as the help said, and words in quotes. The files of the aliases
+  are read by sigil too, so a mistake is named with its line. `zr alias add` refuses a name that zr has
+  itself, and a command without quotes, of which it kept only the first word.
 - `zr repo run` never ended if a task printed more than 64 KB, showed nothing of what the tasks print, and
   ran only the command of the task itself: no `deps`, hooks, `cwd`, parameters or `--jobs`. It runs a task
   as `zr run` does now, in one repository after the other. A repository that does not have the task is

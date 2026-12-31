@@ -1,509 +1,206 @@
+//! Short names for commands: from `zr alias add` and from the table `alias` of `~/.zrconfig`.
+
 const std = @import("std");
 const io = std.testing.io;
+const gpa = std.testing.allocator;
 const helpers = @import("helpers.zig");
-const runZr = helpers.runZr;
-const writeTmpConfig = helpers.writeTmpConfig;
-const HELLO_TOML = helpers.HELLO_TOML;
 
-test "29: alias list shows aliases" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+const SETTINGS =
+    \\[tasks.build]
+    \\cmd = "printf 'build|' >> runs.txt"
+    \\
+    \\[tasks.test]
+    \\cmd = "printf 'test|' >> runs.txt"
+    \\deps = ["build"]
+    \\
+    \\[tasks.bad]
+    \\cmd = "exit 3"
+    \\
+    \\[tasks.say]
+    \\cmd = "printf '%s|' \"$TEXT\" >> runs.txt"
+    \\env = { TEXT = "{{text}}" }
+    \\params = [{ name = "text" }]
+    \\
+;
 
-    const alias_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, alias_toml);
-    defer allocator.free(config);
+/// A project, and a home of its own.
+const Sandbox = struct {
+    tmp: std.testing.TmpDir,
 
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "alias", "list" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "65: alias add and list workflow" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Alias commands will use ~/.zr/aliases.toml, but for the test
-    // we just verify they don't crash and exit cleanly
-    var add_result = try runZr(allocator, &.{ "alias", "add", "test-alias", "list" }, tmp_path);
-    defer add_result.deinit();
-    try std.testing.expect(add_result.exit_code == 0);
-
-    // List should show the alias
-    var list_result = try runZr(allocator, &.{ "alias", "list" }, tmp_path);
-    defer list_result.deinit();
-    try std.testing.expect(list_result.exit_code == 0);
-}
-
-test "66: alias show specific alias" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Add alias first
-    var add_result = try runZr(allocator, &.{ "alias", "add", "show-test", "list --tree" }, tmp_path);
-    defer add_result.deinit();
-
-    // Show specific alias
-    var show_result = try runZr(allocator, &.{ "alias", "show", "show-test" }, tmp_path);
-    defer show_result.deinit();
-    try std.testing.expect(show_result.exit_code == 0);
-}
-
-test "67: alias remove existing alias" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Add alias
-    var add_result = try runZr(allocator, &.{ "alias", "add", "remove-me", "list" }, tmp_path);
-    defer add_result.deinit();
-
-    // Remove alias
-    var remove_result = try runZr(allocator, &.{ "alias", "remove", "remove-me" }, tmp_path);
-    defer remove_result.deinit();
-    try std.testing.expect(remove_result.exit_code == 0);
-}
-
-test "77: alias with invalid name characters" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Try to add alias with invalid characters
-    var result = try runZr(allocator, &.{ "alias", "add", "invalid@name", "list" }, tmp_path);
-    defer result.deinit();
-    // Should fail validation
-    try std.testing.expect(result.exit_code == 1);
-}
-
-test "109: alias add with empty name fails" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "alias", "add", "", "run test" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "empty") != null or std.mem.indexOf(u8, result.stderr, "cannot be empty") != null);
-}
-
-test "135: alias expansion with flags and arguments" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create alias
-    {
-        var add_result = try runZr(allocator, &.{ "alias", "add", "quick-build", "run hello --dry-run" }, tmp_path);
-        defer add_result.deinit();
-        try std.testing.expectEqual(@as(u8, 0), add_result.exit_code);
+    fn init(config: ?[]const u8, added: ?[]const u8) !Sandbox {
+        const tmp = std.testing.tmpDir(.{});
+        try tmp.dir.createDirPath(io, "home");
+        try tmp.dir.createDirPath(io, "project");
+        try tmp.dir.writeFile(io, .{ .sub_path = "project/zr.toml", .data = SETTINGS });
+        if (config) |text| {
+            try tmp.dir.writeFile(io, .{ .sub_path = "home/.zrconfig", .data = text });
+        }
+        if (added) |text| {
+            try tmp.dir.createDirPath(io, "home/.zr");
+            try tmp.dir.writeFile(io, .{ .sub_path = "home/.zr/aliases.toml", .data = text });
+        }
+        return .{ .tmp = tmp };
     }
 
-    // Use alias
-    var result = try runZr(allocator, &.{ "--config", config, "quick-build" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "159: alias remove with nonexistent alias fails gracefully" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const simple_toml = HELLO_TOML;
-    const config = try writeTmpConfig(allocator, tmp.dir, simple_toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "alias", "remove", "nonexistent-alias" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail gracefully
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-}
-
-test "177: alias add creates a new command alias" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "alias", "add", "greet", "run", "hello" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "178: alias show displays details of a specific alias" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // First add an alias
-    {
-        var add_result = try runZr(allocator, &.{ "--config", config, "alias", "add", "greet", "run", "hello" }, tmp_path);
-        defer add_result.deinit();
+    fn deinit(self: *Sandbox) void {
+        self.tmp.cleanup();
     }
 
-    // Then show it
-    var result = try runZr(allocator, &.{ "--config", config, "alias", "show", "greet" }, tmp_path);
-    defer result.deinit();
+    fn zr(self: *Sandbox, args: []const []const u8) !helpers.ZrResult {
+        const home = try self.tmp.dir.realPathFileAlloc(io, "home", gpa);
+        defer gpa.free(home);
+        const project = try self.tmp.dir.realPathFileAlloc(io, "project", gpa);
+        defer gpa.free(project);
+        var env = try std.testing.environ.createMap(gpa);
+        defer env.deinit();
+        try env.put("HOME", home);
+        try env.put("USERPROFILE", home);
+        return helpers.runZrEnv(gpa, args, project, &env);
+    }
 
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(result.stdout.len > 0);
+    fn has(self: *Sandbox, path: []const u8) bool {
+        var home = self.tmp.dir.openDir(io, "home", .{}) catch return false;
+        defer home.close(io);
+        return if (home.access(io, path, .{})) true else |_| false;
+    }
+
+    /// Runs zr and checks its exit code, which tasks ran, and what it says.
+    fn expect(
+        self: *Sandbox,
+        args: []const []const u8,
+        code: u8,
+        runs: []const u8,
+        text: []const u8,
+    ) !void {
+        var result = try self.zr(args);
+        defer result.deinit();
+        errdefer std.debug.print("{s}|{s}\n", .{ result.stdout, result.stderr });
+        const path = "project/runs.txt";
+        const found = self.tmp.dir.readFileAlloc(io, path, gpa, .limited(1 << 16)) catch "";
+        defer gpa.free(found);
+        try std.testing.expectEqualStrings(runs, found);
+        try std.testing.expectEqual(code, result.exit_code);
+        const is_said = std.mem.find(u8, result.stdout, text) != null or
+            std.mem.find(u8, result.stderr, text) != null;
+        try std.testing.expect(is_said);
+        self.tmp.dir.deleteFile(io, path) catch {};
+    }
+};
+
+test "alias: add, list, show, change and remove" {
+    var sandbox: Sandbox = try .init(null, null);
+    defer sandbox.deinit();
+    try sandbox.expect(&.{ "alias", "list" }, 0, "", "No aliases defined");
+    try sandbox.expect(&.{ "alias", "add", "b", "run build" }, 0, "", "b -> run build");
+    try sandbox.expect(&.{"b"}, 0, "build|", "");
+    try sandbox.expect(&.{ "alias", "set", "b", "run test --only" }, 0, "", "Updated");
+    try sandbox.expect(&.{ "alias", "add", "a_1-x", "list" }, 0, "", "");
+    const all = "  a_1-x -> list\n  b -> run test --only\n";
+    try sandbox.expect(&.{ "alias", "list" }, 0, "", all);
+    try sandbox.expect(&.{ "alias", "ls" }, 0, "", all);
+    for ([_][]const u8{ "show", "get" }) |command| {
+        try sandbox.expect(&.{ "alias", command, "b" }, 0, "", "b -> run test --only\n");
+        try sandbox.expect(&.{ "alias", command, "c" }, 1, "", "'c'");
+    }
+    for ([_][]const u8{ "remove", "rm", "delete" }) |command| {
+        try sandbox.expect(&.{ "alias", "add", "c", "list" }, 0, "", "");
+        try sandbox.expect(&.{ "alias", command, "c" }, 0, "", "");
+        try sandbox.expect(&.{ "alias", command, "c" }, 1, "", "'c'");
+        try sandbox.expect(&.{"c"}, 1, "", "Unknown command: c");
+    }
+    try sandbox.expect(&.{"b"}, 0, "test|", "");
 }
 
-test "245: alias with chained expansion supports nested aliases" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+test "alias: what add refuses" {
+    var sandbox: Sandbox = try .init(null, null);
+    defer sandbox.deinit();
+    const add = [_][]const u8{ "alias", "add" };
+    const cases = [_]struct { []const []const u8, []const u8 }{
+        .{ &(add ++ .{ "", "list" }), "name" },
+        .{ &(add ++ .{ "a@b", "list" }), "name" },
+        .{ &(add ++ .{ "a", "" }), "command" },
+        .{ &(add ++ .{"a"}), "zr alias add <name> <command>" },
+        // Nobody would ever get to it.
+        .{ &(add ++ .{ "run", "list" }), "'run' is a command of zr" },
+        // The shell has taken it apart, and zr does not know what belongs together.
+        .{ &(add ++ .{ "a", "run", "build" }), "in quotes" },
+        .{ &(add ++ .{ "a", "run 'build" }), "quote" },
+        .{ &.{ "alias", "ad", "a", "list" }, "'ad'" },
+    };
+    for (cases) |case| try sandbox.expect(case[0], 1, "", case[1]);
+    try std.testing.expect(!sandbox.has(".zr"));
+}
 
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const alias_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
+test "alias: the words of a command, and those after the alias" {
+    var sandbox: Sandbox = try .init(
+        \\[alias]
+        \\s = "run say 'two  words'"
+        \\n = "run say"
+        \\o = "run build --"
         \\
-        \\[tasks.test]
-        \\cmd = "echo testing"
+    , null);
+    defer sandbox.deinit();
+    try sandbox.expect(&.{"s"}, 0, "two  words|", "");
+    try sandbox.expect(&.{ "n", "a b" }, 0, "a b|", "");
+    try sandbox.expect(&.{ "n", "x", "--dry-run" }, 0, "", "Dry run");
+    try sandbox.expect(&.{ "--dry-run", "o" }, 0, "", "Dry run");
+}
+
+test "alias: several commands" {
+    var sandbox: Sandbox = try .init(null, null);
+    defer sandbox.deinit();
+    const both = "run build && run say x&&y && run test --only";
+    try sandbox.expect(&.{ "alias", "add", "all", both }, 0, "", "");
+    try sandbox.expect(&.{"all"}, 0, "build|x&&y|test|", "");
+    // As in a shell, what comes after belongs to the last one. A preview is for all.
+    try sandbox.expect(&.{ "alias", "add", "two", "run build && run say" }, 0, "", "");
+    try sandbox.expect(&.{ "two", "z" }, 0, "build|z|", "");
+    try sandbox.expect(&.{ "two", "z", "--dry-run" }, 0, "", "Dry run");
+    // The first failure is the end.
+    try sandbox.expect(&.{ "alias", "add", "stop", "run bad && run build" }, 0, "", "");
+    try sandbox.expect(&.{"stop"}, 1, "", "");
+}
+
+test "alias: one that leads back to itself" {
+    const config = "[alias]\na = \"b\"\nself = \"self --only\"\n";
+    var sandbox: Sandbox = try .init(config, "b = \"c\"\nc = \"a x\"\n");
+    defer sandbox.deinit();
+    try sandbox.expect(&.{"a"}, 1, "", "a → b → c → a");
+    try sandbox.expect(&.{"self"}, 1, "", "self → self");
+    // To stand twice in a command is no circle.
+    try sandbox.expect(&.{ "alias", "add", "b", "run build" }, 0, "", "");
+    try sandbox.expect(&.{ "alias", "add", "twice", "b && b" }, 0, "", "");
+    try sandbox.expect(&.{"twice"}, 0, "build|build|", "");
+}
+
+test "alias: ~/.zrconfig comes first, and a command of zr before both" {
+    var sandbox: Sandbox = try .init(
+        \\# Other tables are none of our business.
+        \\[prompt]
+        \\color = true
+        \\[alias]
+        \\x = "run build" # first
+        \\list = "run bad"
         \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, alias_toml);
-
-    // Add alias via CLI
-    var add_result = try runZr(allocator, &.{ "alias", "add", "quick-ci", "ci" }, tmp_path);
-    defer add_result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), add_result.exit_code);
-
-    // Show alias to verify
-    var show_result = try runZr(allocator, &.{ "alias", "show", "quick-ci" }, tmp_path);
-    defer show_result.deinit();
-    try std.testing.expect(show_result.exit_code <= 1); // May not support nested aliases yet
+    , "x = \"run test\"\nshow = \"run bad\"\n");
+    defer sandbox.deinit();
+    try sandbox.expect(&.{"x"}, 0, "build|", "");
+    try sandbox.expect(&.{"list"}, 0, "", "test");
+    try sandbox.expect(&.{ "alias", "list" }, 0, "", "x -> run build");
 }
 
-test "266: alias show for nonexistent alias returns error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const simple_toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, simple_toml);
-
-    // Aliases are stored globally in ~/.zr/aliases.toml — nonexistent alias returns error
-    var result = try runZr(allocator, &.{ "alias", "show", "definitely_nonexistent_alias_xyz" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "not") != null or
-        std.mem.indexOf(u8, result.stderr, "found") != null or
-        std.mem.indexOf(u8, result.stderr, "Alias") != null);
-}
-
-test "279: alias add → show → list → remove workflow" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const simple_toml =
-        \\[tasks.test]
-        \\cmd = "echo running-test"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, simple_toml);
-
-    // Add alias (CLI command alias, not task alias)
-    var add_result = try runZr(allocator, &.{ "alias", "add", "t", "run test" }, tmp_path);
-    defer add_result.deinit();
-    try std.testing.expect(add_result.exit_code == 0);
-
-    // Show alias
-    var show_result = try runZr(allocator, &.{ "alias", "show", "t" }, tmp_path);
-    defer show_result.deinit();
-    try std.testing.expect(show_result.exit_code == 0);
-    const show_output = if (show_result.stdout.len > 0) show_result.stdout else show_result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, show_output, "run test") != null or std.mem.indexOf(u8, show_output, "t") != null);
-
-    // List aliases
-    var list_result = try runZr(allocator, &.{ "alias", "list" }, tmp_path);
-    defer list_result.deinit();
-    try std.testing.expect(list_result.exit_code == 0);
-    const list_output = if (list_result.stdout.len > 0) list_result.stdout else list_result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, list_output, "t") != null);
-
-    // Remove alias
-    var remove_result = try runZr(allocator, &.{ "alias", "remove", "t" }, tmp_path);
-    defer remove_result.deinit();
-    try std.testing.expect(remove_result.exit_code == 0);
-
-    // Verify alias is gone
-    var verify_result = try runZr(allocator, &.{ "alias", "show", "t" }, tmp_path);
-    defer verify_result.deinit();
-    try std.testing.expect(verify_result.exit_code == 1);
-}
-
-test "375: alias ls command lists all aliases (shorthand for list)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    // Add an alias first
-    var add_result = try runZr(allocator, &.{ "alias", "add", "test-alias", "run hello" }, tmp_path);
-    defer add_result.deinit();
-
-    // Test 'ls' alias for 'list'
-    var result = try runZr(allocator, &.{ "alias", "ls" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "test-alias") != null);
-}
-
-test "376: alias get command shows specific alias (shorthand for show)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    // Add an alias first
-    var add_result = try runZr(allocator, &.{ "alias", "add", "dev", "run build && run test" }, tmp_path);
-    defer add_result.deinit();
-
-    // Test 'get' alias for 'show'
-    var result = try runZr(allocator, &.{ "alias", "get", "dev" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "dev") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "run build && run test") != null);
-}
-
-test "377: alias set command creates alias (shorthand for add)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    // Test 'set' alias for 'add'
-    var result = try runZr(allocator, &.{ "alias", "set", "prod", "run build --profile=production" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify alias was created
-    var list_result = try runZr(allocator, &.{ "alias", "list" }, tmp_path);
-    defer list_result.deinit();
-    const output = if (list_result.stdout.len > 0) list_result.stdout else list_result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "prod") != null);
-}
-
-test "378: alias rm command removes alias (shorthand for remove)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    // Add an alias first
-    var add_result = try runZr(allocator, &.{ "alias", "add", "temp", "run hello" }, tmp_path);
-    defer add_result.deinit();
-
-    // Test 'rm' alias for 'remove'
-    var result = try runZr(allocator, &.{ "alias", "rm", "temp" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify alias was removed
-    var list_result = try runZr(allocator, &.{ "alias", "list" }, tmp_path);
-    defer list_result.deinit();
-    const output = if (list_result.stdout.len > 0) list_result.stdout else list_result.stderr;
-    // "temp" should not appear in the alias list after removal
-    try std.testing.expect(std.mem.indexOf(u8, output, "temp") == null);
-}
-
-test "379: alias delete command removes alias (alternative shorthand for remove)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    // Add an alias first
-    var add_result = try runZr(allocator, &.{ "alias", "add", "temp2", "run hello" }, tmp_path);
-    defer add_result.deinit();
-
-    // Test 'delete' alias for 'remove'
-    var result = try runZr(allocator, &.{ "alias", "delete", "temp2" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify alias was removed
-    var list_result = try runZr(allocator, &.{ "alias", "list" }, tmp_path);
-    defer list_result.deinit();
-    const output = if (list_result.stdout.len > 0) list_result.stdout else list_result.stderr;
-    // "temp2" should not appear in the alias list after removal
-    try std.testing.expect(std.mem.indexOf(u8, output, "temp2") == null);
-}
-
-test "461: alias with circular reference detection prevents infinite loops" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const alias_toml =
-        \\[tasks.hello]
-        \\cmd = "echo hi"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, alias_toml);
-
-    // Alias pointing to itself — alias add succeeds (no circular detection at add-time)
-    var result = try runZr(allocator, &.{ "alias", "add", "loop", "loop" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Confirms alias was created (name and command both appear in success message)
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "loop") != null);
-}
-
-test "561: alias list shows all defined aliases with their commands" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "alias", "list" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should show both aliases
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "b") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "build") != null);
-}
-
-test "608: alias with circular reference handles gracefully without infinite loop" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml = HELLO_TOML;
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Create circular alias reference: a -> b -> a
-    var add_a = try runZr(allocator, &.{ "--config", config, "alias", "add", "a", "b" }, tmp_path);
-    defer add_a.deinit();
-    var add_b = try runZr(allocator, &.{ "--config", config, "alias", "add", "b", "a" }, tmp_path);
-    defer add_b.deinit();
-
-    // Try to use the circular alias (should fail gracefully)
-    var result = try runZr(allocator, &.{ "--config", config, "a" }, tmp_path);
-    defer result.deinit();
-    // Should detect circular reference or fail without hanging
-    try std.testing.expect(result.exit_code != 0);
+test "alias: a file with a mistake is named with the line" {
+    const cases = [_]struct { ?[]const u8, ?[]const u8, []const u8 }{
+        .{ "[alias]\nx = run\n", null, ".zrconfig:2:" },
+        .{ "[alias]\nx = 3\n", null, ".zrconfig:2:" },
+        .{ null, "y = \"run \"build\"\"\n", "aliases.toml:1:" },
+    };
+    for (cases) |case| {
+        var sandbox: Sandbox = try .init(case[0], case[1]);
+        defer sandbox.deinit();
+        try sandbox.expect(&.{"x"}, 1, "", case[2]);
+        try sandbox.expect(&.{ "alias", "add", "z", "list" }, 1, "", case[2]);
+        // The commands of zr do not need the file.
+        try sandbox.expect(&.{ "run", "build" }, 0, "build|", "");
+    }
 }

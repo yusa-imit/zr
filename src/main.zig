@@ -43,7 +43,6 @@ const repo_cmd = @import("cli/repo.zig");
 const which_cmd = @import("cli/which.zig");
 const cd_cmd = @import("cli/cd.zig");
 const shell_hook_cmd = @import("cli/shell_hook.zig");
-const abbreviations = @import("cli/abbreviations.zig");
 const env_cmd = @import("cli/env.zig");
 const export_cmd = @import("cli/export.zig");
 const explain_cmd = @import("cli/explain.zig");
@@ -143,7 +142,6 @@ comptime {
     _ = alias_cmd;
     _ = show_cmd;
     _ = @import("util/levenshtein.zig");
-    _ = abbreviations;
     _ = removed;
 }
 
@@ -324,7 +322,7 @@ fn isCommandValue(
     const eql = std.mem.eql;
     if (eql(u8, command, "graph") and eql(u8, flag, "--affected")) return true;
     if (eql(u8, command, "doctor") and eql(u8, flag, "--config")) return is_after_command;
-    if (!eql(u8, flag, "--format")) return false;
+    if (!eql(u8, flag, "--format") or !is_after_command) return false;
     // Some commands have more formats than all others, such as csv.
     if (eql(u8, command, "graph")) return true;
     return !eql(u8, value, "text") and !eql(u8, value, "json");
@@ -380,21 +378,73 @@ fn returnCommandFlags(
     return support;
 }
 
-/// Returns `args` with the element at `index` replaced by `words`. The arguments around it stay
-/// where they are, so a flag given with an alias reaches the command behind the alias. The caller
-/// owns the slice, not its elements.
-fn replaceArg(
-    allocator: std.mem.Allocator,
-    args: []const []const u8,
-    index: usize,
-    words: []const []const u8,
-    dry_run: bool,
-) ![]const []const u8 {
-    std.debug.assert(index < args.len);
-    // Repeated in front, because `words` can hold a `--` that would hand the flag to the task.
-    const front: []const []const u8 = if (dry_run) &.{"--dry-run"} else &.{};
-    const parts = [_][]const []const u8{ args[0..index], front, words, args[index + 1 ..] };
-    return std.mem.concat(allocator, []const u8, &parts);
+/// Where the name of a command stands that zr does not have.
+const Place = struct { args: []const []const u8, index: usize, is_dry: bool };
+
+/// The aliases that have led to a command, the last one first.
+const Trail = struct { name: []const u8, before: ?*const Trail };
+
+/// Runs what the alias at `place` stands for. The words in front of it, all of them options, go to
+/// each of its commands, and those after it to the last one.
+fn runAlias(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    place: Place,
+    before: ?*const Trail,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) anyerror!u8 {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const name = place.args[place.index];
+    // It has said itself what is wrong.
+    const all = aliases.load(io, arena) catch return 1;
+    const text = all.get(name) orelse {
+        try printUnknownCommandError(gpa, name, &options.commands, ew, use_color);
+        return 1;
+    };
+    const trail: Trail = .{ .name = name, .before = before };
+    if (isCircle(&trail)) {
+        try color.printError(ew, use_color, "alias: a circle: ", .{});
+        try printTrail(&trail, ew);
+        try ew.writeAll("\n");
+        return 1;
+    }
+    const commands = aliases.split(arena, text) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        error.EmptyCommand, error.UnclosedQuote => {
+            try color.printError(ew, use_color, "alias: can't read '{s}': {s}\n", .{ name, text });
+            return 1;
+        },
+    };
+    for (commands, 1..) |words, number| {
+        // Repeated in front, because `words` can hold a `--` that would hand it to the task.
+        const dry: []const []const u8 = if (place.is_dry) &.{"--dry-run"} else &.{};
+        const after = if (number == commands.len) place.args[place.index + 1 ..] else &.{};
+        const parts = [_][]const []const u8{ place.args[0..place.index], dry, words, after };
+        const args = try std.mem.concat(arena, []const u8, &parts);
+        const code = try runAfter(io, gpa, args, &trail, w, ew, use_color);
+        if (code != 0) return code;
+    }
+    return 0;
+}
+
+fn isCircle(trail: *const Trail) bool {
+    var before = trail.before;
+    while (before) |one| : (before = one.before) {
+        if (std.mem.eql(u8, one.name, trail.name)) return true;
+    }
+    return false;
+}
+
+fn printTrail(trail: *const Trail, w: *std.Io.Writer) std.Io.Writer.Error!void {
+    if (trail.before) |before| {
+        try printTrail(before, w);
+        try w.writeAll(" → ");
+    }
+    try w.writeAll(trail.name);
 }
 
 /// Whether the command that `args` name works with a zr.toml. `init` makes one, and the commands
@@ -420,12 +470,24 @@ fn globalFlagHint(long_name: []const u8) []const u8 {
     return "missing flag value";
 }
 
-/// Inner run function that returns an exit code.
-/// Returns 0 for success, non-zero for failure.
+/// Returns the exit code.
 fn run(
     io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+    use_color: bool,
+) !u8 {
+    return runAfter(io, allocator, args, null, w, ew, use_color);
+}
+
+/// Runs the command that `args` name. `trail` are the aliases that have led to it.
+fn runAfter(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    trail: ?*const Trail,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
     use_color: bool,
@@ -516,9 +578,11 @@ fn run(
         defer words.deinit(allocator);
         var tok = std.mem.tokenizeAny(u8, top_level_cmd, " \t");
         while (tok.next()) |word| try words.append(allocator, word);
-        const split = try replaceArg(allocator, args, top_level_cmd_idx, words.items, false);
+        const before = args[0..top_level_cmd_idx];
+        const after = args[top_level_cmd_idx + 1 ..];
+        const split = try std.mem.concat(allocator, []const u8, &.{ before, words.items, after });
         defer allocator.free(split);
-        return try run(io, allocator, split, w, ew, use_color);
+        return try runAfter(io, allocator, split, trail, w, ew, use_color);
     }
 
     {
@@ -722,99 +786,12 @@ fn run(
         return run_command.runAgain(io, allocator, cmd, more, run_settings, effective_w, ew);
     }
 
-    // Alias expansion: if cmd is not a known built-in, check if it's an alias
-    const known_commands = [_][]const u8{
-        "run",        "watch",      "workflow",   "list",
-        "graph",      "history",    "init",       "validate",
-        "completion", "workspace",  "cache",
-        "repo",       "version",
-        "cd",         "shell-hook", "env",        "export",
-        "affected",   "clean",      "upgrade",    "alias",
-        "show",
-        "explain",    "which",
-        "tags",       "status",     "help",       "man",
-    };
-    var is_builtin = false;
-    for (known_commands) |known| {
-        if (std.mem.eql(u8, cmd, known)) {
-            is_builtin = true;
-            break;
-        }
-    }
-
-    if (!is_builtin) {
-        // First, try abbreviations from ~/.zrconfig
-        const abbrev_config_path = abbreviations.getConfigPath(allocator) catch null;
-        if (abbrev_config_path) |path| {
-            defer allocator.free(path);
-            var abbrev_map = abbreviations.parseAbbreviationConfig(io, allocator, path) catch |err| blk: {
-                if (err != error.FileNotFound) {
-                    try color.printError(ew, effective_color, "Failed to load abbreviations: {}\n", .{err});
-                }
-                break :blk null;
-            };
-            if (abbrev_map) |*map| {
-                defer {
-                    var it = map.iterator();
-                    while (it.next()) |entry| {
-                        allocator.free(entry.key_ptr.*);
-                        allocator.free(entry.value_ptr.*);
-                    }
-                    map.deinit();
-                }
-
-                var maybe_expanded = try abbreviations.expandAbbreviation(allocator, map, cmd);
-                if (maybe_expanded) |*expanded| {
-                    defer {
-                        for (expanded.items) |item| allocator.free(item);
-                        expanded.deinit(allocator);
-                    }
-
-                    // Recursively call run with the abbreviation expanded in place
-                    const words = expanded.items;
-                    const new_args =
-                        try replaceArg(allocator, args, top_level_cmd_idx, words, dry_run);
-                    defer allocator.free(new_args);
-                    return try run(io, allocator, new_args, w, ew, use_color);
-                }
-            }
-        }
-
-        // Try to load aliases and expand
-        var alias_config = aliases.AliasConfig.load(io, allocator) catch |err| {
-            // If alias loading fails, just continue with unknown command error
-            if (err != error.FileNotFound) {
-                try color.printError(ew, effective_color, "Failed to load aliases: {}\n", .{err});
-            }
-            try printUnknownCommandError(allocator, cmd, &known_commands, ew, effective_color);
-            return 1;
-        };
-        defer alias_config.deinit();
-
-        if (alias_config.get(cmd)) |alias_command| {
-            // Expand the alias: split alias_command by spaces
-            // Example: alias_command = "run build && run test"
-            // We need to tokenize this properly, handling quoted strings
-            var words: std.ArrayListUnmanaged([]const u8) = .empty;
-            defer words.deinit(allocator);
-
-            // Simple tokenization (split by spaces, no quote handling for MVP)
-            // This is sufficient for most alias use cases
-            var tokens = std.mem.tokenizeScalar(u8, alias_command, ' ');
-            while (tokens.next()) |token| {
-                try words.append(allocator, token);
-            }
-
-            // Recursively call run with the alias expanded in place
-            const new_args =
-                try replaceArg(allocator, args, top_level_cmd_idx, words.items, dry_run);
-            defer allocator.free(new_args);
-            return try run(io, allocator, new_args, w, ew, use_color);
-        } else {
-            // Not a builtin and not an alias
-            try printUnknownCommandError(allocator, cmd, &known_commands, ew, effective_color);
-            return 1;
-        }
+    const is_command = for (options.commands) |name| {
+        if (std.mem.eql(u8, cmd, name)) break true;
+    } else false;
+    if (!is_command) {
+        const place: Place = .{ .args = args, .index = top_level_cmd_idx, .is_dry = dry_run };
+        return runAlias(io, allocator, place, trail, w, ew, use_color);
     }
 
     if (dry_run and dry_run_support == .none) {
@@ -1289,7 +1266,7 @@ fn run(
             .use_color = effective_color,
         }, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "version")) {
-        if (effective_args.len > 2 and !isHelp(effective_args[2])) {
+        if (effective_args.len > 2 and !options.isHelp(effective_args[2])) {
             const text = "version: '{s}': it only shows the version of zr since 2.0.0\n\n" ++
                 "  Hint: zr 1.114.0 is the last version that can raise the one of a package\n";
             try color.printError(ew, effective_color, text, .{effective_args[2]});
@@ -1499,10 +1476,6 @@ fn run(
 
     // This should never be reached due to alias expansion logic above
     unreachable;
-}
-
-fn isHelp(arg: []const u8) bool {
-    return std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h");
 }
 
 fn printVersion(w: *std.Io.Writer, use_color: bool) !void {

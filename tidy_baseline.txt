@@ -14,14 +14,9 @@
 
 build.zig:build:197
 build.zig:line-length:2
-src/cli/abbreviations.zig:ban-list:1
-src/cli/abbreviations.zig:doc-header:1
-src/cli/abbreviations.zig:line-length:1
 src/cli/affected.zig:cmdAffected:210
 src/cli/affected.zig:doc-header:1
 src/cli/affected.zig:line-length:16
-src/cli/alias.zig:doc-header:1
-src/cli/alias.zig:line-length:11
 src/cli/cd.zig:cmdCd:135
 src/cli/cd.zig:doc-header:1
 src/cli/cd.zig:line-length:11
@@ -106,9 +101,6 @@ src/cli/workspace.zig:cmdWorkspaceList:90
 src/cli/workspace.zig:cmdWorkspaceRun:158
 src/cli/workspace.zig:doc-header:1
 src/cli/workspace.zig:line-length:21
-src/config/aliases.zig:ban-list:2
-src/config/aliases.zig:doc-header:1
-src/config/aliases.zig:line-length:3
 src/config/dotenv.zig:doc-header:1
 src/config/dotenv.zig:line-length:1
 src/config/env_loader.zig:ban-list:1
@@ -200,10 +192,9 @@ src/lang/rust.zig:line-length:1
 src/lang/zig.zig:ban-list:2
 src/lang/zig.zig:doc-header:1
 src/lang/zig.zig:line-length:1
-src/main.zig:ban-list:5
 src/main.zig:doc-header:1
-src/main.zig:line-length:114
-src/main.zig:run:1078
+src/main.zig:line-length:112
+src/main.zig:runAfter:994
 src/migrate/justfile.zig:doc-header:1
 src/migrate/justfile.zig:line-length:6
 src/migrate/justfile.zig:parseToZrToml:95
@@ -267,9 +258,7 @@ tests/39000_summary_test.zig:line-length:15
 tests/40000_env_file_test.zig:line-length:12
 tests/41000_status_test.zig:line-length:11
 tests/42000_task_args_test.zig:line-length:13
-tests/abbreviations_test.zig:ban-list:4
 tests/affected_test.zig:line-length:25
-tests/alias_test.zig:line-length:11
 tests/completion_test.zig:line-length:2
 tests/concurrency_groups_test.zig:line-length:5
 tests/conditional_deps_dryrun_test.zig:line-length:16

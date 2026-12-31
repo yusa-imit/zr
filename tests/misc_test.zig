@@ -96,7 +96,7 @@ test "103: --format flag with invalid value fails" {
     var result = try runZr(allocator, &.{ "--format", "invalid", "--config", config, "list" }, tmp_path);
     defer result.deinit();
     try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "format") != null or std.mem.indexOf(u8, result.stderr, "invalid") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "unknown format 'invalid'") != null);
 }
 
 test "132: profile overrides with environment variables and dry-run" {

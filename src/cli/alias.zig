@@ -1,223 +1,167 @@
+//! `zr alias`: lists the short names for commands, and changes those in `~/.zr/aliases.toml`.
+
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const AliasConfig = @import("../config/aliases.zig").AliasConfig;
+const Io = std.Io;
+const aliases = @import("../config/aliases.zig");
+const Aliases = aliases.Aliases;
 const color = @import("../output/color.zig");
+const options = @import("options.zig");
+
+const HELP =
+    \\Usage: zr alias <subcommand>
+    \\
+    \\Subcommands:
+    \\  list, ls                     List all aliases
+    \\  show, get <name>             Show one
+    \\  add, set <name> <command>    Make one or change it
+    \\  remove, rm <name>            Remove one
+    \\
+    \\Put the command in quotes. With `&&` it can be several, and `zr` in front of them is not
+    \\needed. What stands after an alias goes to the last command.
+    \\
+    \\Aliases can also stand in the table `alias` of ~/.zrconfig. They come first.
+    \\
+    \\Examples:
+    \\  zr alias add dev "run build && run test --only"
+    \\  zr alias add prod "run build --profile=production"
+    \\  zr dev
+    \\
+;
+
+const Subcommand = enum { list, ls, show, get, add, set, remove, rm, delete };
 
 pub fn cmdAlias(
-    io: std.Io,
-    allocator: Allocator,
+    io: Io,
+    gpa: Allocator,
     args: []const []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
+    w: *Io.Writer,
+    ew: *Io.Writer,
     use_color: bool,
 ) !u8 {
-    if (args.len == 0) {
-        try printHelp(w, use_color);
+    if (args.len == 0 or options.isHelp(args[0])) {
+        try w.writeAll(HELP);
         return 0;
     }
-
-    const subcmd = args[0];
-
-    if (std.mem.eql(u8, subcmd, "list") or std.mem.eql(u8, subcmd, "ls")) {
-        return try cmdAliasList(io, allocator, w, ew, use_color);
-    } else if (std.mem.eql(u8, subcmd, "add") or std.mem.eql(u8, subcmd, "set")) {
-        if (args.len < 3) {
-            try color.printError(ew, use_color, "✗ [alias]: Missing arguments\n\n  Hint: zr alias add <name> <command>\n", .{});
-            return 1;
-        }
-        return try cmdAliasAdd(io, allocator, args[1], args[2], w, ew, use_color);
-    } else if (std.mem.eql(u8, subcmd, "remove") or std.mem.eql(u8, subcmd, "rm") or std.mem.eql(u8, subcmd, "delete")) {
-        if (args.len < 2) {
-            try color.printError(ew, use_color, "✗ [alias]: Missing alias name\n\n  Hint: zr alias remove <name>\n", .{});
-            return 1;
-        }
-        return try cmdAliasRemove(io, allocator, args[1], w, ew, use_color);
-    } else if (std.mem.eql(u8, subcmd, "show") or std.mem.eql(u8, subcmd, "get")) {
-        if (args.len < 2) {
-            try color.printError(ew, use_color, "✗ [alias]: Missing alias name\n\n  Hint: zr alias show <name>\n", .{});
-            return 1;
-        }
-        return try cmdAliasShow(io, allocator, args[1], w, ew, use_color);
-    } else if (std.mem.eql(u8, subcmd, "--help") or std.mem.eql(u8, subcmd, "-h")) {
-        try printHelp(w, use_color);
-        return 0;
-    } else {
-        try color.printError(ew, use_color, "Unknown subcommand. Use 'zr alias --help' for usage.\n", .{});
+    const subcommand = std.meta.stringToEnum(Subcommand, args[0]) orelse {
+        const text = "alias: unknown subcommand '{s}'\n\n  Hint: zr alias --help\n";
+        try color.printError(ew, use_color, text, .{args[0]});
+        return 1;
+    };
+    const usage, const count: usize = switch (subcommand) {
+        .list, .ls => .{ "", 1 },
+        .show, .get, .remove, .rm, .delete => .{ " <name>", 2 },
+        .add, .set => .{ " <name> <command>, with the command in quotes", 3 },
+    };
+    if (args.len != count) {
+        const text = "alias: wrong number of words\n\n  Hint: zr alias {s}{s}\n";
+        try color.printError(ew, use_color, text, .{ args[0], usage });
         return 1;
     }
+
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    // It has said itself what is wrong.
+    var all = aliases.load(io, arena) catch return 1;
+    const context: Context = .{ .io = io, .w = w, .ew = ew, .use_color = use_color };
+    return switch (subcommand) {
+        .list, .ls => list(arena, context, &all),
+        .show, .get => show(context, &all, args[1]),
+        .add, .set => add(arena, context, &all, args[1], args[2]),
+        .remove, .rm, .delete => remove(arena, context, &all, args[1]),
+    };
 }
 
-fn cmdAliasList(
-    io: std.Io,
-    allocator: Allocator,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
+const Context = struct {
+    io: Io,
+    w: *Io.Writer,
+    ew: *Io.Writer,
     use_color: bool,
-) !u8 {
-    _ = ew;
-    var config = try AliasConfig.load(io, allocator);
-    defer config.deinit();
 
-    if (config.aliases.count() == 0) {
-        try color.printWarning(w, use_color, "No aliases defined. Use 'zr alias add <name> <command>' to create one.\n", .{});
+    fn fail(self: *const Context, comptime text: []const u8, args: anytype) !u8 {
+        try color.printError(self.ew, self.use_color, "alias: " ++ text ++ "\n", args);
+        return 1;
+    }
+};
+
+fn list(arena: Allocator, context: Context, all: *const Aliases) !u8 {
+    var names: std.array_hash_map.String(void) = .empty;
+    for ([_][]const []const u8{ all.written.keys(), all.added.keys() }) |some| {
+        for (some) |name| try names.put(arena, name, {});
+    }
+    const w = context.w;
+    if (names.count() == 0) {
+        const text = "No aliases defined. Use 'zr alias add <name> <command>' to create one.\n";
+        try color.printWarning(w, context.use_color, text, .{});
         return 0;
     }
-
-    try color.printSuccess(w, use_color, "Defined aliases:\n", .{});
-
-    // Sort aliases by name for consistent output
-    var names = std.ArrayList([]const u8).empty;
-    defer names.deinit(allocator);
-    var it = config.aliases.keyIterator();
-    while (it.next()) |name| {
-        try names.append(allocator, name.*);
-    }
-    std.mem.sort([]const u8, names.items, {}, struct {
+    std.mem.sort([]const u8, names.keys(), {}, struct {
         fn lessThan(_: void, a: []const u8, b: []const u8) bool {
             return std.mem.lessThan(u8, a, b);
         }
     }.lessThan);
-
-    for (names.items) |name| {
-        const cmd = config.aliases.get(name).?;
-        if (use_color) {
-            try w.print("  \x1b[36m{s}\x1b[0m -> {s}\n", .{ name, cmd });
-        } else {
-            try w.print("  {s} -> {s}\n", .{ name, cmd });
-        }
+    try color.printSuccess(w, context.use_color, "Defined aliases:\n", .{});
+    for (names.keys()) |name| {
+        try w.writeAll("  ");
+        try print(context, name, all.get(name).?);
     }
-
     return 0;
 }
 
-fn cmdAliasAdd(io: std.Io, allocator: Allocator, name: []const u8, command: []const u8, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
-    // Validate name is not empty
-    if (name.len == 0) {
-        try color.printError(ew, use_color, "Alias name cannot be empty\n", .{});
-        return 1;
-    }
+fn print(context: Context, name: []const u8, command: []const u8) !void {
+    try color.printBold(context.w, context.use_color, "{s}", .{name});
+    try context.w.print(" -> {s}\n", .{command});
+}
 
-    // Validate name (no spaces, special chars)
-    for (name) |c| {
-        if (!std.ascii.isAlphanumeric(c) and c != '-' and c != '_') {
-            try color.printError(ew, use_color, "Alias name must contain only alphanumeric characters, hyphens, and underscores\n", .{});
-            return 1;
-        }
-    }
-
-    // Validate command is not empty
-    if (command.len == 0) {
-        try color.printError(ew, use_color, "Alias command cannot be empty\n", .{});
-        return 1;
-    }
-
-    var config = try AliasConfig.load(io, allocator);
-    defer config.deinit();
-
-    const existed = config.get(name) != null;
-    try config.set(name, command);
-    try config.save(io);
-
-    if (existed) {
-        try color.printSuccess(w, use_color, "Updated alias '{s}' -> '{s}'\n", .{ name, command });
-    } else {
-        try color.printSuccess(w, use_color, "Created alias '{s}' -> '{s}'\n", .{ name, command });
-    }
-
+fn show(context: Context, all: *const Aliases, name: []const u8) !u8 {
+    const command = all.get(name) orelse return context.fail("'{s}' not found", .{name});
+    try print(context, name, command);
     return 0;
 }
 
-fn cmdAliasRemove(io: std.Io, allocator: Allocator, name: []const u8, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
-    var config = try AliasConfig.load(io, allocator);
-    defer config.deinit();
-
-    if (config.remove(name)) {
-        try config.save(io);
-        try color.printSuccess(w, use_color, "Removed alias '{s}'\n", .{name});
-        return 0;
-    } else {
-        try color.printError(ew, use_color, "Alias '{s}' not found\n", .{name});
-        return 1;
+fn add(
+    arena: Allocator,
+    context: Context,
+    all: *Aliases,
+    name: []const u8,
+    command: []const u8,
+) !u8 {
+    const is_plain = for (name) |byte| {
+        if (!std.ascii.isAlphanumeric(byte) and byte != '-' and byte != '_') break false;
+    } else name.len > 0 and name[0] != '-';
+    if (!is_plain) {
+        return context.fail("a name has only letters, digits, - and _, not '{s}'", .{name});
     }
+    for (options.commands) |own| if (std.mem.eql(u8, own, name)) {
+        return context.fail("'{s}' is a command of zr", .{name});
+    };
+    if (all.written.contains(name)) return failWritten(context, name);
+    _ = aliases.split(arena, command) catch |err| return switch (err) {
+        error.OutOfMemory => |e| e,
+        error.UnclosedQuote => context.fail("a quote has no end: {s}", .{command}),
+        error.EmptyCommand => context.fail("there is no command in '{s}'", .{command}),
+    };
+
+    const entry = try all.added.getOrPut(arena, name);
+    entry.value_ptr.* = command;
+    try aliases.save(context.io, arena, &all.added);
+    const verb = if (entry.found_existing) "Updated" else "Created";
+    try color.printSuccess(context.w, context.use_color, "{s} alias ", .{verb});
+    try print(context, name, command);
+    return 0;
 }
 
-fn cmdAliasShow(io: std.Io, allocator: Allocator, name: []const u8, w: *std.Io.Writer, ew: *std.Io.Writer, use_color: bool) !u8 {
-    var config = try AliasConfig.load(io, allocator);
-    defer config.deinit();
-
-    if (config.get(name)) |cmd| {
-        if (use_color) {
-            try w.print("\x1b[36m{s}\x1b[0m -> {s}\n", .{ name, cmd });
-        } else {
-            try w.print("{s} -> {s}\n", .{ name, cmd });
-        }
-        return 0;
-    } else {
-        try color.printError(ew, use_color, "Alias '{s}' not found\n", .{name});
-        return 1;
+fn remove(arena: Allocator, context: Context, all: *Aliases, name: []const u8) !u8 {
+    if (!all.added.orderedRemove(name)) {
+        if (all.written.contains(name)) return failWritten(context, name);
+        return context.fail("'{s}' not found", .{name});
     }
+    try aliases.save(context.io, arena, &all.added);
+    try color.printSuccess(context.w, context.use_color, "Removed alias '{s}'\n", .{name});
+    return 0;
 }
 
-fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
-    try color.printBold(w, use_color, "Usage:\n", .{});
-    try w.print("  zr alias <subcommand> [arguments]\n\n", .{});
-    try color.printBold(w, use_color, "Subcommands:\n", .{});
-    try w.print("  list, ls                List all defined aliases\n", .{});
-    try w.print("  add, set <name> <cmd>   Create or update an alias\n", .{});
-    try w.print("  remove, rm <name>       Remove an alias\n", .{});
-    try w.print("  show, get <name>        Show a specific alias\n", .{});
-    try w.print("  --help, -h              Show this help message\n\n", .{});
-    try color.printBold(w, use_color, "Examples:\n", .{});
-    try w.print("  zr alias add dev \"run build && run test\"\n", .{});
-    try w.print("  zr alias add prod \"run build --profile=production\"\n", .{});
-    try w.print("  zr alias list\n", .{});
-    try w.print("  zr alias show dev\n", .{});
-    try w.print("  zr alias remove dev\n", .{});
-}
-
-// Tests
-test "cmdAlias help" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var out_buf: [4096]u8 = undefined;
-    var err_buf: [1024]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const args = [_][]const u8{"--help"};
-    const exit_code = try cmdAlias(io, allocator, &args, &out_w.interface, &err_w.interface, false);
-    try std.testing.expect(exit_code == 0);
-}
-
-test "cmdAlias invalid subcommand" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var out_buf: [4096]u8 = undefined;
-    var err_buf: [1024]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const args = [_][]const u8{"invalid"};
-    const exit_code = try cmdAlias(io, allocator, &args, &out_w.interface, &err_w.interface, false);
-    try std.testing.expect(exit_code == 1);
-}
-
-test "cmdAliasAdd validation" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-    var out_buf: [4096]u8 = undefined;
-    var err_buf: [1024]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    // Invalid name with spaces
-    const args_invalid = [_][]const u8{ "add", "my alias", "run test" };
-    const exit_code = try cmdAlias(io, allocator, &args_invalid, &out_w.interface, &err_w.interface, false);
-    try std.testing.expect(exit_code == 1);
+fn failWritten(context: Context, name: []const u8) !u8 {
+    return context.fail("'{s}' stands in ~/.zrconfig. Change it there", .{name});
 }
