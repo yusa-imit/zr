@@ -293,17 +293,21 @@ pub const Config = struct {
         try @field(self, field).putNoClobber(own.name, own);
     }
 
+    /// The name in `params` of its template that `task` has no value for, or null.
+    pub fn findGap(self: *const Config, task: *const Task) error{TemplateNotFound}!?[]const u8 {
+        const found = self.templates.get(task.template orelse return null) orelse
+            return error.TemplateNotFound;
+        for (found.params) |name| if (!hasKey(task.params, name)) return name;
+        return null;
+    }
+
     /// `task`, with what its template has and it has not. What is new in it is in `arena`.
     pub fn withTemplate(
         self: *const Config,
         arena: std.mem.Allocator,
         task: Task,
-    ) error{ OutOfMemory, TemplateNotFound, MissingTemplateParameter }!Task {
-        const found = self.templates.get(task.template orelse return task) orelse
-            return error.TemplateNotFound;
-        for (found.params) |name| {
-            if (!hasKey(task.params, name)) return error.MissingTemplateParameter;
-        }
+    ) error{OutOfMemory}!Task {
+        const found = self.templates.get(task.template orelse return task).?;
         const template = try owned.copyWith(arena, found, Parameters{ .values = task.params });
         var result = task;
         if (task.cmd.len == 0) result.cmd = template.cmd;
@@ -1208,14 +1212,4 @@ test "withTemplate: what the task says itself counts" {
     try testing.expectEqualDeep(&env, task.env);
     try testing.expectEqual(5, task.retry_max);
     try testing.expectEqualSlices(u8, &.{75}, task.retry_on_codes);
-}
-
-test "withTemplate: errors" {
-    const arena = testing.failing_allocator; // Nothing is made.
-    const template: TaskTemplate = .{ .name = "say", .cmd = "echo ${text}", .params = &.{"text"} };
-    const other: Task = .{ .name = "a", .template = "other" };
-    try testing.expectError(error.TemplateNotFound, expectTemplate(arena, template, other));
-    const without: Task = .{ .name = "a", .template = "say" };
-    const missing = error.MissingTemplateParameter;
-    try testing.expectError(missing, expectTemplate(arena, template, without));
 }

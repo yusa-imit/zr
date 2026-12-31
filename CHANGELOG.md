@@ -119,6 +119,10 @@ has all that is gone.
 - **`zr status` said `No run history` as long as no task had ever failed.**
 - `zr list` showed half a letter as the short form of a name such as `빌드`. Behind such a name the next column
   was not in line, also in `zr tags`, `zr history` and what `zr run` prints about several tasks.
+- A task in an included file did not count over the same one in a file that this one includes, if another
+  file had included that before.
+- An error about a file that includes itself names all files on the way, and one about a template the
+  parameter that has no value.
 - `zr --affected=REF graph` and `zr --affected=REF repo run` ignored the option, which counted only behind
   the command.
 - `zr show` showed the default of a question with `secret = true`. With a profile, a variable was there up to

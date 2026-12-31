@@ -32,6 +32,12 @@ pub const Workspace = struct {
         if (self.config) |*config| config.deinit();
     }
 
+    /// What its zr.toml says about it, if it has one.
+    pub fn settings(self: *const Workspace) ?*const loader.Workspace {
+        const config = if (self.config) |*config| config else return null;
+        return if (config.workspace) |*own| own else null;
+    }
+
     /// The members, each after those that it needs, and otherwise in the order of their names.
     pub fn members(self: *const Workspace, io: Io, arena: Allocator) ![]const Member {
         const all = try arena.alloc(Member, self.folders.len);

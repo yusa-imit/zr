@@ -116,7 +116,7 @@ const Reader = struct {
     gpa: std.mem.Allocator,
     /// For the sources and the paths.
     arena: std.mem.Allocator,
-    /// Each file once, before those that it includes. The one that counts more is first.
+    /// Each file once, and before all that it includes. The one that counts more is first.
     sources: std.ArrayList(*parser.Source) = .empty,
     /// The absolute paths of `sources`.
     places: std.StringHashMapUnmanaged(void) = .empty,
@@ -126,7 +126,15 @@ const Reader = struct {
     is_quiet: bool = false,
 
     /// A file that is being read, and the one that includes it.
-    const Step = struct { place: []const u8, name: ?[]const u8, by: ?*const Step };
+    const Step = struct {
+        place: []const u8,
+        name: ?[]const u8,
+        by: ?*const Step,
+
+        fn shown(step: *const Step) []const u8 {
+            return step.name orelse std.fs.path.basename(step.place);
+        }
+    };
 
     fn deinit(self: *Reader) void {
         for (self.sources.items) |source| source.deinit();
@@ -143,7 +151,9 @@ const Reader = struct {
     ) !void {
         var step = by;
         while (step) |at| : (step = at.by) {
-            if (std.mem.eql(u8, at.place, place)) return error.CircularImport;
+            if (!std.mem.eql(u8, at.place, place)) continue;
+            if (!self.is_quiet) try logCircle(self.arena, at, by.?);
+            return error.CircularImport;
         }
         // Two files may include the same one.
         if (self.places.contains(place)) return;
@@ -153,17 +163,33 @@ const Reader = struct {
         defer file.close(self.io);
         const text = try fs_util.readToEndAlloc(self.io, file, self.arena, file_size_max);
         const source = try self.arena.create(parser.Source);
-        try self.sources.ensureUnusedCapacity(self.arena, 1);
         var problem: parser.Diagnostics = undefined;
         source.init(self.gpa, text, &problem) catch |err|
             return if (self.is_quiet) err else logged(err, path, &problem);
+        errdefer source.deinit();
         source.name = name;
-        self.sources.appendAssumeCapacity(source);
 
+        // Those that it includes come after it, and the first of them before the others. The last
+        // one is read first, so that this is so for each file, also if several include the same.
         const here: Step = .{ .place = place, .name = name, .by = by };
-        for ([_][]const []const u8{ source.file.include, source.file.imports.files }) |includes| {
-            for (includes) |include| try self.readIncluded(path, include, &here);
+        for ([_][]const []const u8{ source.file.imports.files, source.file.include }) |includes| {
+            var rest = includes;
+            while (rest.len > 0) : (rest.len -= 1) {
+                try self.readIncluded(path, rest[rest.len - 1], &here);
+            }
         }
+        try self.sources.insert(self.arena, 0, source);
+    }
+
+    /// Says that `first` includes itself. `last` is the file that does it, maybe `first` as well.
+    fn logCircle(arena: std.mem.Allocator, first: *const Step, last: *const Step) !void {
+        var text = first.shown();
+        var step = last;
+        while (step != first) : (step = step.by.?) {
+            text = try std.mem.concat(arena, u8, &.{ step.shown(), " → ", text });
+        }
+        const name = first.shown();
+        std.log.err("{s}: the file includes itself: {s} → {s}", .{ name, name, text });
     }
 
     /// Reads a file that the one at `path` includes. An `include` begins at the folder of `path`.
@@ -173,7 +199,7 @@ const Reader = struct {
         include: []const u8,
         by: *const Step,
     ) anyerror!void {
-        const folder = std.fs.path.dirname(path) orelse ".";
+        const folder = std.fs.path.dirname(path) orelse "";
         const is_absolute = std.fs.path.isAbsolute(include);
         const parts = [_][]const u8{ folder, include };
         const target = try std.fs.path.join(self.arena, if (is_absolute) parts[1..] else &parts);
@@ -226,42 +252,15 @@ const Reader = struct {
     }
 };
 
-/// Merge workspace shared tasks into a member config (v1.114.0).
-/// Shared tasks are inherited unless the member defines a task with the same name (override).
-/// Call this after loading both workspace root and member configs.
-/// Deep-copies all shared tasks and adds them to member config.
-/// Uses task_copy.name as the HashMap key (no separate dupe needed).
-pub fn inheritWorkspaceSharedTasks(
-    allocator: std.mem.Allocator,
-    member_config: *Config,
-    workspace_config: *const Config,
-) !void {
-    // If workspace has no shared tasks, nothing to inherit
-    if (workspace_config.workspace == null) return;
-    const workspace = workspace_config.workspace.?;
-
-    // Iterate over workspace shared tasks
-    var shared_it = workspace.shared_tasks.iterator();
-    while (shared_it.next()) |entry| {
-        const task_name = entry.key_ptr.*;
-        const shared_task = entry.value_ptr.*;
-
-        // Skip if member already defines this task (member overrides workspace)
-        if (member_config.tasks.contains(task_name)) {
-            continue;
-        }
-
-        // Deep copy the shared task into member's task map
-        // The copy has all fields including name, so we reuse task_copy.name as HashMap key
-        var task_copy = try owned.copy(allocator, shared_task);
-        errdefer task_copy.deinit(allocator);
-
-        // Mark as inherited for display in `zr list`
-        task_copy.inherited = true;
-
-        // Use task_copy.name as the HashMap key (same allocation as task.name)
-        // This avoids double-duping the task name and prevents leaks
-        try member_config.tasks.put(task_copy.name, task_copy);
+/// Gives a member the tasks that its workspace shares. `load` has done so if the member is in a
+/// folder below it, and not beside it.
+pub fn takeSharedTasks(member: *Config, workspace: *const types.Workspace) !void {
+    var shared = workspace.shared_tasks.valueIterator();
+    while (shared.next()) |task| {
+        if (member.tasks.contains(task.name)) continue;
+        var own = task.*;
+        own.inherited = true;
+        try member.putTask(own);
     }
 }
 

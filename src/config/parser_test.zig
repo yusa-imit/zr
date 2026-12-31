@@ -1629,7 +1629,7 @@ test "what a task wants and the file does not have is an error that names both" 
         \\[tasks.a]
         \\template = "say"
     , 0, 0,
-        \\tasks.a: a parameter of the template "say" has no value
+        \\tasks.a: the parameter "word" of the template "say" has no value
     );
     try expectProblem(
         \\[tasks]

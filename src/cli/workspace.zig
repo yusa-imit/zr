@@ -164,7 +164,7 @@ fn runTask(
     return members_run.run(io, gpa, .{
         .task = task,
         .members = folders,
-        .workspace = if (workspace.config) |*config| config else null,
+        .workspace = workspace.settings(),
         .settings = settings.*,
     }, w, ew);
 }
