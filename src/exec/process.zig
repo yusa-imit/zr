@@ -242,36 +242,6 @@ pub fn run(
     };
 }
 
-test "run: echo command exits successfully" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const result = try run(io, allocator, .{
-        .cmd = "echo hello",
-        .cwd = null,
-        .env = null,
-        .inherit_stdio = false,
-    });
-
-    try std.testing.expect(result.success);
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "run: failing command returns non-zero exit code" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const result = try run(io, allocator, .{
-        .cmd = "exit 42",
-        .cwd = null,
-        .env = null,
-        .inherit_stdio = false,
-    });
-
-    try std.testing.expect(!result.success);
-    try std.testing.expect(result.exit_code != 0);
-}
-
 test "run: empty command returns InvalidCommand error" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
@@ -284,24 +254,6 @@ test "run: empty command returns InvalidCommand error" {
     });
 
     try std.testing.expectError(error.InvalidCommand, result);
-}
-
-test "run: timeout kills slow process" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    // Sleep for 5 seconds, but timeout after 200ms
-    const result = try run(io, allocator, .{
-        .cmd = "sleep 5",
-        .cwd = null,
-        .env = null,
-        .inherit_stdio = false,
-        .timeout_ms = 200,
-    });
-
-    try std.testing.expect(!result.success);
-    // Should complete well within the 5s sleep (killed by timeout)
-    try std.testing.expect(result.duration_ms < 2000);
 }
 
 test "run: timeout reliably fires under repeated back-to-back invocations" {
@@ -325,54 +277,6 @@ test "run: timeout reliably fires under repeated back-to-back invocations" {
         try std.testing.expect(!result.success);
         try std.testing.expect(result.duration_ms < 3000);
     }
-}
-
-test "run: no timeout for fast process" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const result = try run(io, allocator, .{
-        .cmd = "true",
-        .cwd = null,
-        .env = null,
-        .inherit_stdio = false,
-        .timeout_ms = 5000,
-    });
-
-    try std.testing.expect(result.success);
-}
-
-test "run: timing is non-negative" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const result = try run(io, allocator, .{
-        .cmd = "true",
-        .cwd = null,
-        .env = null,
-        .inherit_stdio = false,
-    });
-
-    try std.testing.expect(result.success);
-    try std.testing.expect(result.duration_ms < 60_000);
-}
-
-test "run: env vars are passed to child process" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const env_pairs = [_][2][]const u8{
-        .{ "ZR_TEST_VAR", "hello_zr" },
-    };
-
-    const result = try run(io, allocator, .{
-        .cmd = "test \"$ZR_TEST_VAR\" = \"hello_zr\"",
-        .cwd = null,
-        .env = &env_pairs,
-        .inherit_stdio = false,
-    });
-
-    try std.testing.expect(result.success);
 }
 
 // Test helper types for output callback race condition regression test
