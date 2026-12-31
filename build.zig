@@ -10,9 +10,7 @@ const std = @import("std");
 // Test targets:
 //   zig build test                      # Run unit tests (1252 tests in src/)
 //   zig build integration-test          # Run integration tests (black-box CLI tests)
-//   zig build test-perf-streaming       # Run performance tests (output streaming)
-//   zig build test-tui-bench            # Run TUI performance benchmarks (regression detection)
-//   zig build test-all                  # Run all tests (unit + integration + perf + tui bench)
+//   zig build test-all                  # Run all tests (unit + integration)
 //
 // Fuzz targets (run indefinitely until Ctrl+C):
 //   zig build fuzz-toml                 # TOML parser fuzzer
@@ -229,30 +227,9 @@ pub fn build(b: *std.Build) void {
     const fuzz_expr_step = b.step("fuzz-expr", "Run expression engine fuzz test (runs until Ctrl+C)");
     fuzz_expr_step.dependOn(&run_fuzz_expr.step);
 
-    // --- Performance Tests ---
-    // Output streaming performance test (verifies <50MB memory for 1GB+ output)
-    const perf_streaming_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/perf_output_streaming.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = if (target.result.os.tag != .windows) true else null,
-        }),
-    });
-    perf_streaming_tests.root_module.addImport("zr", zr_module);
-    perf_streaming_tests.root_module.addImport("zuda", zuda_dep.module("zuda"));
-
-    const run_perf_streaming = std.Build.Step.Run.create(b, "run perf streaming tests");
-    run_perf_streaming.addArtifactArg(perf_streaming_tests);
-    run_perf_streaming.has_side_effects = true;
-
-    const perf_streaming_step = b.step("test-perf-streaming", "Run output streaming performance tests (1GB+ files)");
-    perf_streaming_step.dependOn(&run_perf_streaming.step);
-
     // --- Test All ---
     // Composite test target that runs all test categories
-    const test_all_step = b.step("test-all", "Run all tests (unit + integration + performance)");
+    const test_all_step = b.step("test-all", "Run all tests (unit + integration)");
     test_all_step.dependOn(&run_exe_tests.step); // unit tests
     test_all_step.dependOn(&run_int_tests.step); // integration tests
-    test_all_step.dependOn(&run_perf_streaming.step); // performance tests
 }

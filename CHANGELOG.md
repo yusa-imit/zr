@@ -101,6 +101,15 @@ has all that is gone.
 - `zr repo status` called a folder clean that is no repository, and `--format json` printed text.
 - After `zr workspace sync` in one project, `zr workspace run` and `list` took the repositories of that
   project in all others.
+- The values of `secrets` and `redact` were printed if the task has `cache`, `share_output`, `silent` or
+  `output_mode`, or with `--grep` and `--output-on-failure`. They are hidden everywhere, also in the file
+  of `output_file` and in the cache. A value with several lines was never hidden, and `redact` did not look
+  at the variables of the shell.
+- What a task with `cache`, `share_output`, `secrets` or `redact` prints came only at its end, only the last
+  1 MB of it, and for the last three without its standard error. It comes line by line now.
+- `on_patterns` of `retry` never found anything, so the task was not run again. What `share_output` hands
+  on is what the last try printed, and all of it, also with `--grep`.
+- A task whose `output_file` can't be written fails and says so.
 - `zr --affected REF workspace run` ended with an error if there was a member to run. `zr affected
   --exclude-self` named nobody. New files that git does not know yet count as a change, and
   `--include-dependencies` takes what the dependencies need too.

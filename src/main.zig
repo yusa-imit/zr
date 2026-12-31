@@ -13,7 +13,7 @@ const graph_ascii = @import("graph/ascii.zig");
 const scheduler = @import("exec/scheduler.zig");
 const process = @import("exec/process.zig");
 const notification = @import("exec/notification.zig");
-const output_capture = @import("exec/output_capture.zig");
+const task_output = @import("exec/task_output.zig");
 const retry_strategy = @import("exec/retry_strategy.zig");
 const color = @import("output/color.zig");
 const progress = @import("output/progress.zig");
@@ -76,7 +76,6 @@ pub const std_options: std.Options = .{ .signal_stack_size = null };
 // Use different names to avoid shadowing internal const declarations
 pub const config_expr = expr;
 pub const config_parser = parser;
-pub const exec_output_capture = output_capture;
 
 // Ensure tests in all imported modules are included in test binary
 comptime {
@@ -99,7 +98,7 @@ comptime {
     _ = graph_ascii;
     _ = scheduler;
     _ = process;
-    _ = output_capture;
+    _ = task_output;
     _ = color;
     _ = progress;
     _ = history;

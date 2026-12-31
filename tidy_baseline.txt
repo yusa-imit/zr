@@ -12,8 +12,8 @@
 # is debt inherited by plan 001 (zero prior `zig build test`-time linting in this realm),
 # not new debt from this change: `zig build tidy` fails on any *new* violation from here on.
 
-build.zig:build:218
-build.zig:line-length:3
+build.zig:build:197
+build.zig:line-length:2
 src/cache/store.zig:doc-header:1
 src/cache/store.zig:line-length:8
 src/cli/abbreviations.zig:ban-list:1
@@ -152,8 +152,6 @@ src/exec/hooks.zig:execute:86
 src/exec/hooks.zig:line-length:4
 src/exec/matrix.zig:doc-header:1
 src/exec/notification.zig:line-length:4
-src/exec/output_capture.zig:doc-header:1
-src/exec/output_capture.zig:line-length:2
 src/exec/process.zig:ban-list:8
 src/exec/process.zig:doc-header:1
 src/exec/retry_strategy.zig:doc-header:1
@@ -161,10 +159,10 @@ src/exec/retry_strategy.zig:line-length:4
 src/exec/scheduler.zig:ban-list:37
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:interpolateParams:83
-src/exec/scheduler.zig:line-length:62
+src/exec/scheduler.zig:line-length:45
 src/exec/scheduler.zig:loadAndMergeEnvFiles:168
 src/exec/scheduler.zig:run:367
-src/exec/scheduler.zig:workerFn:807
+src/exec/scheduler.zig:workerFn:560
 src/graph/ascii.zig:doc-header:1
 src/graph/ascii.zig:line-length:1
 src/graph/ascii.zig:renderGraph:74
