@@ -822,8 +822,7 @@ fn runAfter(
         try printVersion(effective_w, effective_color);
         return 0;
     } else if (eql(u8, cmd, "cd")) {
-        const dir = std.Io.Dir.cwd();
-        return cd_cmd.cmdCd(io, allocator, dir, words, effective_w, ew, effective_color);
+        return cd_cmd.run(io, allocator, words, config_path, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "shell-hook")) {
         return shell_hook_cmd.cmdShellHook(allocator, words, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "env")) {
