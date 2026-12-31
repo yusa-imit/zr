@@ -66,7 +66,7 @@ test "5001: multiple concurrency groups with independent limits" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    var result = try runZr(allocator, &.{ "--config", config, "run", "gpu_task", "network_task" }, tmp_path);
+    var result = try runZr(allocator, &.{ "--config", config, "run", "gpu_task,network_task" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
@@ -96,7 +96,7 @@ test "5002: mixed tasks with and without concurrency groups" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    var result = try runZr(allocator, &.{ "--config", config, "run", "gpu_task", "regular_task" }, tmp_path);
+    var result = try runZr(allocator, &.{ "--config", config, "run", "gpu_task,regular_task" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
@@ -229,7 +229,7 @@ test "5006: concurrency groups have independent worker pools" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    var result = try runZr(allocator, &.{ "--config", config, "run", "a1", "a2", "b1", "b2" }, tmp_path);
+    var result = try runZr(allocator, &.{ "--config", config, "run", "a1,a2,b1,b2" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Both groups can run concurrently even though each is limited to 1
@@ -330,7 +330,7 @@ test "5009: concurrency groups independent of --jobs global limit" {
     defer allocator.free(tmp_path);
 
     // --jobs 4 should not affect gpu group limit (still 1)
-    var result = try runZr(allocator, &.{ "--config", config, "--jobs", "4", "run", "gpu_task", "regular_task" }, tmp_path);
+    var result = try runZr(allocator, &.{ "--config", config, "--jobs", "4", "run", "gpu_task,regular_task" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
@@ -506,7 +506,7 @@ test "5015: concurrency group serializes long and short tasks" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    var result = try runZr(allocator, &.{ "--config", config, "run", "long", "short" }, tmp_path);
+    var result = try runZr(allocator, &.{ "--config", config, "run", "long,short" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }

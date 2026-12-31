@@ -667,7 +667,7 @@ test "194: run with --jobs flag and multiple tasks" {
     );
 
     // Run with --jobs flag (global flag before command)
-    var result = try runZr(allocator, &.{ "--jobs", "2", "run", "a", "b", "c" }, tmp_path);
+    var result = try runZr(allocator, &.{ "--jobs", "2", "run", "a,b,c" }, tmp_path);
     defer result.deinit();
 
     // Should succeed
@@ -1741,7 +1741,7 @@ test "382: run with --jobs and --quiet flags combined" {
     );
 
     // Test combined flags
-    var result = try runZr(allocator, &.{ "run", "task1", "task2", "--jobs", "2", "--quiet" }, tmp_path);
+    var result = try runZr(allocator, &.{ "run", "task1,task2", "--jobs", "2", "--quiet" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
@@ -2642,7 +2642,7 @@ test "576: run with --jobs higher than available CPUs caps at system limit" {
     defer allocator.free(config);
 
     // Try to use 9999 jobs - should cap at CPU count
-    var result = try runZr(allocator, &.{ "--config", config, "run", "task1", "task2", "task3", "--jobs=9999" }, tmp_path);
+    var result = try runZr(allocator, &.{ "--config", config, "run", "task1,task2,task3", "--jobs=9999" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }

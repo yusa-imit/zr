@@ -19,6 +19,7 @@ const types = @import("../config/types.zig");
 const expr = @import("../config/expr.zig");
 const input_prompt_mod = @import("input_prompt.zig");
 const junit = @import("junit.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 /// Substitute {{...}} placeholders in a confirm_if expression using runtime params.
 /// Returns an allocated string (caller must free).
@@ -208,46 +209,37 @@ fn validateParamType(param: types.TaskParam, value: []const u8) !void {
     }
 }
 
+/// Says that `task` has no parameter for `value`, which may be the name of another task.
+fn refuseValue(
+    config: *const loader.Config,
+    task: []const u8,
+    value: []const u8,
+    use_color: bool,
+    ew: *std.Io.Writer,
+) !void {
+    try color.printError(ew, use_color, "run: '{s}' takes no value '{s}'\n", .{ task, value });
+    if (!config.tasks.contains(value)) return;
+    try ew.print("\n  Hint: to run both: zr run {s},{s}\n", .{ task, value });
+}
+
 pub fn cmdRun(
     io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
-    profile_name: ?[]const u8,
-    dry_run: bool,
-    force_run: bool,
-    max_jobs: u32,
-    config_path: []const u8,
-    json_output: bool,
+    options: *const RunOptions,
+    /// Whether to write down which tasks have failed, for --retry-failed.
+    track_failures: bool,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
-    use_color: bool,
-    filter_options: filter_mod.FilterOptions,
-    silent_override: bool,
-    show_env: bool,
-    runtime_params: std.StringHashMap([]const u8),
-    skip_tasks: []const []const u8,
-    notify_override: bool,
-    only_mode: bool,
-    show_outputs: bool,
-    cli_inputs: std.StringHashMap([]const u8),
-    non_interactive: bool,
-    yes_confirm: bool,
-    cli_env: std.StringHashMap([]const u8),
-    cli_env_files: []const []const u8,
-    runtime_tags: []const []const u8,
-    junit_path: ?[]const u8,
-    output_on_failure: bool,
-    track_failures: bool,
-    show_summary: bool,
 ) !u8 {
-    var config = (try common.loadConfig(io, allocator, config_path, profile_name, err_writer, use_color)) orelse return 1;
+    var config = (try common.loadConfig(io, allocator, options.config_path, options.profile, err_writer, options.use_color)) orelse return 1;
     defer config.deinit();
 
     // Derive project root from config file path so tasks run from the right directory.
-    const project_root: ?[]const u8 = std.fs.path.dirname(config_path);
+    const project_root: ?[]const u8 = std.fs.path.dirname(options.config_path);
 
     // [settings] jobs overrides default (0=auto) when CLI --jobs not explicitly set
-    const effective_max_jobs: u32 = if (max_jobs != 0) max_jobs else (config.settings.jobs orelse 0);
+    const effective_max_jobs: u32 = if (options.max_jobs != 0) options.max_jobs else (config.settings.jobs orelse 0);
     // [settings] default_timeout converted to ms for scheduler (task-level timeout takes precedence)
     const settings_default_timeout_ms: ?u64 = if (config.settings.default_timeout) |s| s * 1000 else null;
 
@@ -269,7 +261,7 @@ pub fn cmdRun(
         }
 
         if (group_task_names.items.len == 0) {
-            try color.printError(err_writer, use_color,
+            try color.printError(err_writer, options.use_color,
                 "run: No tasks found in group '{s}'\n", .{group_prefix});
             try err_writer.print("\n  Hint: Run 'zr list' to see available tasks\n", .{});
             return 1;
@@ -283,17 +275,24 @@ pub fn cmdRun(
         }.lessThan);
 
         // Dry-run support
-        if (dry_run) {
-            var plan = scheduler.planDryRun(io, allocator, &config, group_task_names.items, only_mode) catch |err| {
-                try common.explainFailure(io, allocator, &config, group_task_names.items, err, "run", err_writer, use_color);
+        if (options.is_dry) {
+            var plan = scheduler.planDryRun(io, allocator, &config, group_task_names.items, options.only) catch |err| {
+                try common.explainFailure(io, allocator, &config, group_task_names.items, err, "run", err_writer, options.use_color);
                 return 1;
             };
             defer plan.deinit();
-            try printDryRunPlan(io, allocator, w, use_color, plan, &config);
+            try printDryRunPlan(io, allocator, w, options.use_color, plan, &config);
             return 0;
         }
 
+        if (options.values.items.len > 0) {
+            const value = options.values.items[0];
+            try refuseValue(&config, task_name, value, options.use_color, err_writer);
+            return 1;
+        }
+
         // Run the group
+        var group_params = options.params.promote(allocator);
         const start_ns_g = std.Io.Timestamp.now(io, .real).toNanoseconds();
         var task_outputs_g = std.StringHashMap([]const u8).init(allocator);
         defer {
@@ -308,26 +307,26 @@ pub fn cmdRun(
         try common.showSoFar(w, err_writer);
         var sched_result_g = scheduler.run(io, allocator, &config, group_task_names.items, .{
             .max_jobs = effective_max_jobs,
-            .use_color = use_color,
-            .filter_options = filter_options,
-            .silent_override = silent_override,
-            .force_run = force_run,
-            .runtime_params = &runtime_params,
-            .skip_tasks = skip_tasks,
-            .notify_override = notify_override,
-            .only_mode = only_mode,
+            .use_color = options.use_color,
+            .filter_options = options.filter,
+            .silent_override = options.silent,
+            .force_run = options.force,
+            .runtime_params = &group_params,
+            .skip_tasks = options.skip.items,
+            .notify_override = options.notify,
+            .only_mode = options.only,
             .task_outputs = &task_outputs_g,
             .default_timeout_ms = settings_default_timeout_ms,
             .project_root = project_root,
         }) catch |err| {
-            try common.explainFailure(io, allocator, &config, group_task_names.items, err, "run", err_writer, use_color);
+            try common.explainFailure(io, allocator, &config, group_task_names.items, err, "run", err_writer, options.use_color);
             return 1;
         };
         defer sched_result_g.deinit(allocator);
 
         const elapsed_ms_g: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - start_ns_g, std.time.ns_per_ms));
 
-        if (json_output) {
+        if (options.as_json) {
             try printRunResultJson(w, sched_result_g.results.items, sched_result_g.total_success, elapsed_ms_g);
         } else {
             var passed_g: usize = 0;
@@ -338,27 +337,27 @@ pub fn cmdRun(
                     skipped_g += 1;
                 } else if (task_result.success) {
                     passed_g += 1;
-                    try color.printSuccess(w, use_color, "{s} ", .{task_result.task_name});
-                    try color.printDim(w, use_color, "({d}ms)\n", .{task_result.duration_ms});
+                    try color.printSuccess(w, options.use_color, "{s} ", .{task_result.task_name});
+                    try color.printDim(w, options.use_color, "({d}ms)\n", .{task_result.duration_ms});
                 } else {
                     failed_g += 1;
-                    try color.printError(err_writer, use_color, "{s} ", .{task_result.task_name});
-                    try color.printDim(err_writer, use_color, "(exit: {d})\n", .{task_result.exit_code});
+                    try color.printError(err_writer, options.use_color, "{s} ", .{task_result.task_name});
+                    try color.printDim(err_writer, options.use_color, "(exit: {d})\n", .{task_result.exit_code});
                 }
             }
             if (sched_result_g.results.items.len > 1) {
-                try progress.printSummary(w, use_color, passed_g, failed_g, skipped_g, elapsed_ms_g);
+                try progress.printSummary(w, options.use_color, passed_g, failed_g, skipped_g, elapsed_ms_g);
             }
         }
 
-        if (junit_path) |jpath| {
+        if (options.junit) |jpath| {
             junit.writeJunitXml(io, allocator, jpath, task_name, sched_result_g.results.items, elapsed_ms_g) catch |err| {
-                try color.printError(err_writer, use_color, "run: Failed to write JUnit XML to '{s}': {}\n", .{ jpath, err });
+                try color.printError(err_writer, options.use_color, "run: Failed to write JUnit XML to '{s}': {}\n", .{ jpath, err });
             };
         }
 
-        if (show_summary and !json_output) {
-            try printRunSummaryTable(w, use_color, sched_result_g.results.items, elapsed_ms_g);
+        if (options.summary and !options.as_json) {
+            try printRunSummaryTable(w, options.use_color, sched_result_g.results.items, elapsed_ms_g);
         }
 
         return if (sched_result_g.total_success) 0 else 1;
@@ -394,7 +393,7 @@ pub fn cmdRun(
             );
             defer allocator.free(suggestions);
 
-            try color.printError(err_writer, use_color,
+            try color.printError(err_writer, options.use_color,
                 "run: Task '{s}' not found\n",
                 .{task_name},
             );
@@ -414,10 +413,10 @@ pub fn cmdRun(
         } else if (match_result.prefix_matches.len == 1) {
             // Unique prefix match - use it
             resolved_task_name = match_result.prefix_matches[0];
-            try color.printDim(err_writer, use_color, "Resolved '{s}' → '{s}'\n", .{ task_name, resolved_task_name });
+            try color.printDim(err_writer, options.use_color, "Resolved '{s}' → '{s}'\n", .{ task_name, resolved_task_name });
         } else {
             // Ambiguous prefix - show all matches
-            try color.printError(err_writer, use_color,
+            try color.printError(err_writer, options.use_color,
                 "run: Ambiguous task prefix '{s}'\n",
                 .{task_name},
             );
@@ -444,59 +443,43 @@ pub fn cmdRun(
     }
 
     const task = config.tasks.get(resolved_task_name) orelse {
-        try color.printError(err_writer, use_color, "run: Task '{s}' not found\n", .{resolved_task_name});
+        try color.printError(err_writer, options.use_color, "run: Task '{s}' not found\n", .{resolved_task_name});
         return 1;
     };
 
-    // Resolve positional params to named params based on task.task_params order
-    _ = &runtime_params; // params are used below in the loops
-
-    // Map positional args to param names in declaration order
-    var pos_idx: usize = 0;
+    // A value without a name goes to the next parameter that is not named.
+    var values = options.values.items;
     for (task.task_params) |param| {
-        const pos_key = try std.fmt.allocPrint(allocator, "__positional_{d}", .{pos_idx});
-        defer allocator.free(pos_key);
-
-        if (runtime_params.get(pos_key)) |value| {
-            // Positional param provided
-            validateParamType(param, value) catch {
-                try color.printError(err_writer, use_color,
-                    "run: Invalid value for parameter '{s}': expected type '{s}', got '{s}'\n",
-                    .{ param.name, param.type, value },
-                );
-                return 1;
-            };
-            try resolved_params.put(try allocator.dupe(u8, param.name), try allocator.dupe(u8, value));
-            pos_idx += 1;
-        } else if (runtime_params.get(param.name)) |value| {
-            // Named param provided
-            validateParamType(param, value) catch {
-                try color.printError(err_writer, use_color,
-                    "run: Invalid value for parameter '{s}': expected type '{s}', got '{s}'\n",
-                    .{ param.name, param.type, value },
-                );
-                return 1;
-            };
-            try resolved_params.put(try allocator.dupe(u8, param.name), try allocator.dupe(u8, value));
-        } else if (param.default) |default_val| {
-            // Use default value
-            try resolved_params.put(try allocator.dupe(u8, param.name), try allocator.dupe(u8, default_val));
-        } else {
-            // Required param missing
-            try color.printError(err_writer, use_color,
+        const value = options.params.get(param.name) orelse next: {
+            if (values.len > 0) {
+                defer values = values[1..];
+                break :next values[0];
+            }
+            if (param.default) |default| break :next default;
+            try color.printError(err_writer, options.use_color,
                 "run: Required parameter '{s}' not provided\n\n  Hint: {s}\n",
                 .{ param.name, if (param.description) |desc| desc else "Provide value via CLI" },
             );
             return 1;
-        }
+        };
+        validateParamType(param, value) catch {
+            try color.printError(err_writer, options.use_color,
+                "run: Invalid value for parameter '{s}': expected type '{s}', got '{s}'\n",
+                .{ param.name, param.type, value },
+            );
+            return 1;
+        };
+        try resolved_params.put(try allocator.dupe(u8, param.name), try allocator.dupe(u8, value));
+    }
+    if (values.len > 0) {
+        try refuseValue(&config, resolved_task_name, values[0], options.use_color, err_writer);
+        return 1;
     }
 
     // Check for unknown params (accept both task_params and input_prompt names)
-    var params_it = runtime_params.iterator();
+    var params_it = options.params.iterator();
     while (params_it.next()) |entry| {
         const key = entry.key_ptr.*;
-        if (std.mem.startsWith(u8, key, "__positional_")) continue; // skip internal markers
-
         // Check if this param exists in task_params definition
         var found = false;
         for (task.task_params) |param| {
@@ -519,7 +502,7 @@ pub fn cmdRun(
             found = true;
         }
         if (!found) {
-            try color.printError(err_writer, use_color,
+            try color.printError(err_writer, options.use_color,
                 "run: Unknown parameter '{s}' for task '{s}'\n",
                 .{ key, resolved_task_name },
             );
@@ -528,12 +511,11 @@ pub fn cmdRun(
     }
 
     // Copy [vars] overrides from --param into resolved_params so the scheduler sees them.
-    // runtime_params keys that match config.vars keys override the [vars] defaults.
+    // options.params keys that match config.vars keys override the [vars] defaults.
     {
-        var rp_it = runtime_params.iterator();
+        var rp_it = options.params.iterator();
         while (rp_it.next()) |entry| {
             const key = entry.key_ptr.*;
-            if (std.mem.startsWith(u8, key, "__positional_")) continue;
             if (config.vars.contains(key) and !resolved_params.contains(key)) {
                 try resolved_params.put(try allocator.dupe(u8, key), try allocator.dupe(u8, entry.value_ptr.*));
             }
@@ -543,13 +525,13 @@ pub fn cmdRun(
     // v1.88.0: Collect input_prompt values for the task dep graph.
     // Walk deps transitively and merge prompt values into resolved_params before execution.
     // Skip collection in dry-run mode — the plan viewer shows prompt state separately.
-    if (!dry_run) {
+    if (!options.is_dry) {
         var ip_visited = std.StringHashMap(bool).init(allocator);
         defer ip_visited.deinit();
         var ip_stack = std.ArrayList([]const u8).empty;
         defer ip_stack.deinit(allocator);
         try ip_stack.append(allocator, resolved_task_name);
-        const collect_non_interactive = non_interactive;
+        const collect_non_interactive = options.non_interactive;
 
         while (ip_stack.items.len > 0) {
             const tn = ip_stack.pop() orelse break;
@@ -558,16 +540,16 @@ pub fn cmdRun(
 
             for (t.input_prompts) |ip| {
                 // Priority 1: --input flag takes highest precedence
-                if (cli_inputs.get(ip.name)) |val| {
+                if (options.inputs.get(ip.name)) |val| {
                     input_prompt_mod.validateInputValue(ip, val) catch |verr| {
                         switch (verr) {
                             input_prompt_mod.InputError.InvalidInputType => {
-                                try color.printError(err_writer, use_color,
+                                try color.printError(err_writer, options.use_color,
                                     "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n",
                                     .{ ip.name, ip.type, val, ip.name });
                             },
                             input_prompt_mod.InputError.InvalidInputChoice => {
-                                try color.printError(err_writer, use_color,
+                                try color.printError(err_writer, options.use_color,
                                     "✗ Input '{s}': invalid choice '{s}'\n", .{ ip.name, val });
                                 if (ip.choices.len > 0) {
                                     try err_writer.print("  Valid choices:", .{});
@@ -596,12 +578,12 @@ pub fn cmdRun(
                     input_prompt_mod.validateInputValue(ip, existing_val) catch |verr| {
                         switch (verr) {
                             input_prompt_mod.InputError.InvalidInputType => {
-                                try color.printError(err_writer, use_color,
+                                try color.printError(err_writer, options.use_color,
                                     "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n",
                                     .{ ip.name, ip.type, existing_val, ip.name });
                             },
                             input_prompt_mod.InputError.InvalidInputChoice => {
-                                try color.printError(err_writer, use_color,
+                                try color.printError(err_writer, options.use_color,
                                     "✗ Input '{s}': invalid choice '{s}'\n  Hint: Use --input {s}=<choice>\n",
                                     .{ ip.name, existing_val, ip.name });
                             },
@@ -616,7 +598,7 @@ pub fn cmdRun(
                 if (collect_non_interactive) {
                     // v1.89.0: Secret inputs require explicit --input, never auto-use default
                     if (ip.secret) {
-                        try color.printError(err_writer, use_color,
+                        try color.printError(err_writer, options.use_color,
                             "✗ run: secret input '{s}' requires explicit --input flag\n\n" ++
                             "  Hint: Use --input {s}=VALUE (secret inputs never use defaults automatically)\n",
                             .{ ip.name, ip.name });
@@ -628,7 +610,7 @@ pub fn cmdRun(
                             try allocator.dupe(u8, def),
                         );
                     } else {
-                        try color.printError(err_writer, use_color,
+                        try color.printError(err_writer, options.use_color,
                             "✗ run: required input '{s}' not provided\n\n" ++
                             "  Hint: Use --input {s}=VALUE or remove --non-interactive\n",
                             .{ ip.name, ip.name });
@@ -637,7 +619,7 @@ pub fn cmdRun(
                 } else {
                     // Interactive: prompt user via stdin, fall back to default on empty input
                     if (ip.secret) {
-                        try color.printError(err_writer, use_color,
+                        try color.printError(err_writer, options.use_color,
                             "✗ run: secret input '{s}' requires explicit --input flag\n\n" ++
                             "  Hint: Use --input {s}=VALUE (secret inputs never use defaults automatically)\n",
                             .{ ip.name, ip.name });
@@ -652,7 +634,7 @@ pub fn cmdRun(
                     const ip_answer = try common.readAnswer(io, w, &ip_buf);
                     const ip_value = if (ip_answer.len > 0) ip_answer else (ip.default orelse "");
                     if (ip_value.len == 0) {
-                        try color.printError(err_writer, use_color,
+                        try color.printError(err_writer, options.use_color,
                             "✗ run: required input '{s}' not provided\n\n" ++
                             "  Hint: Use --input {s}=VALUE\n",
                             .{ ip.name, ip.name });
@@ -661,12 +643,12 @@ pub fn cmdRun(
                     input_prompt_mod.validateInputValue(ip, ip_value) catch |verr| {
                         switch (verr) {
                             input_prompt_mod.InputError.InvalidInputType => {
-                                try color.printError(err_writer, use_color,
+                                try color.printError(err_writer, options.use_color,
                                     "✗ Input '{s}': expected {s}, got '{s}'\n\n  Hint: Use --input {s}=<value>\n",
                                     .{ ip.name, ip.type, ip_value, ip.name });
                             },
                             input_prompt_mod.InputError.InvalidInputChoice => {
-                                try color.printError(err_writer, use_color,
+                                try color.printError(err_writer, options.use_color,
                                     "✗ Input '{s}': invalid choice '{s}'\n", .{ ip.name, ip_value });
                                 if (ip.choices.len > 0) {
                                     try err_writer.print("  Valid choices:", .{});
@@ -685,7 +667,7 @@ pub fn cmdRun(
                 }
             }
 
-            if (!only_mode) {
+            if (!options.only) {
                 for (t.deps) |dep| try ip_stack.append(allocator, dep);
                 for (t.deps_serial) |dep| try ip_stack.append(allocator, dep);
             }
@@ -696,7 +678,7 @@ pub fn cmdRun(
     // Walk dep graph to build list of tasks to skip due to unanswered confirmations.
     var confirm_skip_list = std.ArrayList([]const u8).empty;
     defer confirm_skip_list.deinit(allocator);
-    if (!yes_confirm) {
+    if (!options.yes) {
         var cfm_visited = std.StringHashMap(bool).init(allocator);
         defer cfm_visited.deinit();
         var cfm_stack = std.ArrayList([]const u8).empty;
@@ -731,7 +713,7 @@ pub fn cmdRun(
                 break :blk false;
             };
             if (needs_confirm) {
-                if (non_interactive or dry_run) {
+                if (options.non_interactive or options.is_dry) {
                     // In non-interactive or dry-run mode, just record for skip (dry-run shows plan later)
                     try confirm_skip_list.append(allocator, tn);
                 } else {
@@ -753,38 +735,38 @@ pub fn cmdRun(
                     }
                 }
             }
-            if (!only_mode) {
+            if (!options.only) {
                 for (ct.deps) |dep| try cfm_stack.append(allocator, dep);
                 for (ct.deps_serial) |dep| try cfm_stack.append(allocator, dep);
             }
         }
     }
 
-    // Merge skip_tasks with confirm_skip_list for effective skip list
+    // Merge options.skip.items with confirm_skip_list for effective skip list
     var effective_skip = std.ArrayList([]const u8).empty;
     defer effective_skip.deinit(allocator);
-    try effective_skip.appendSlice(allocator, skip_tasks);
+    try effective_skip.appendSlice(allocator, options.skip.items);
     try effective_skip.appendSlice(allocator, confirm_skip_list.items);
 
     // Show environment variables if --show-env flag is set
-    if (show_env) {
-        try printTaskEnvironment(io, allocator, w, err_writer, use_color, &config, &task, resolved_task_name, &resolved_params);
-        if (!dry_run) {
+    if (options.show_env) {
+        try printTaskEnvironment(io, allocator, w, err_writer, options.use_color, &config, &task, resolved_task_name, &resolved_params);
+        if (!options.is_dry) {
             try w.print("\n", .{});
         }
     }
 
     // Dry-run: show the execution plan without running tasks.
-    if (dry_run) {
-        var plan = scheduler.planDryRun(io, allocator, &config, &task_names, only_mode) catch |err| {
-            try common.explainFailure(io, allocator, &config, &task_names, err, "run", err_writer, use_color);
+    if (options.is_dry) {
+        var plan = scheduler.planDryRun(io, allocator, &config, &task_names, options.only) catch |err| {
+            try common.explainFailure(io, allocator, &config, &task_names, err, "run", err_writer, options.use_color);
             return 1;
         };
         defer plan.deinit();
-        if (only_mode) {
-            try color.printDim(w, use_color, "(--only mode: dependencies skipped)\n", .{});
+        if (options.only) {
+            try color.printDim(w, options.use_color, "(--only mode: dependencies skipped)\n", .{});
         }
-        try printDryRunPlan(io, allocator, w, use_color, plan, &config);
+        try printDryRunPlan(io, allocator, w, options.use_color, plan, &config);
         // Show input prompts section if any tasks have input_prompt (v1.88.0)
         var has_input_prompts = false;
         var dry_cfg_it = config.tasks.iterator();
@@ -793,7 +775,7 @@ pub fn cmdRun(
         }
         if (has_input_prompts) {
             try w.print("\n", .{});
-            try color.printBold(w, use_color, "Input prompts:\n", .{});
+            try color.printBold(w, options.use_color, "Input prompts:\n", .{});
             var dry_it = config.tasks.iterator();
             while (dry_it.next()) |entry| {
                 for (entry.value_ptr.input_prompts) |ip| {
@@ -821,7 +803,7 @@ pub fn cmdRun(
         }
         if (has_confirm_tasks) {
             try w.print("\n", .{});
-            try color.printBold(w, use_color, "Confirmations required:\n", .{});
+            try color.printBold(w, options.use_color, "Confirmations required:\n", .{});
             var dc_it2 = config.tasks.iterator();
             while (dc_it2.next()) |entry| {
                 const t = entry.value_ptr;
@@ -849,7 +831,7 @@ pub fn cmdRun(
         }
         if (has_secret_tasks) {
             try w.print("\n", .{});
-            try color.printBold(w, use_color, "Secrets required:\n", .{});
+            try color.printBold(w, options.use_color, "Secrets required:\n", .{});
             var s_it2 = config.tasks.iterator();
             while (s_it2.next()) |entry| {
                 const t = entry.value_ptr;
@@ -866,10 +848,10 @@ pub fn cmdRun(
             }
         }
         // v1.102.0: Show CLI environment variables if any provided
-        if (cli_env.count() > 0) {
+        if (options.env.count() > 0) {
             try w.print("\n", .{});
-            try color.printBold(w, use_color, "CLI env overrides:\n", .{});
-            var show_it = cli_env.iterator();
+            try color.printBold(w, options.use_color, "CLI env overrides:\n", .{});
+            var show_it = options.env.iterator();
             while (show_it.next()) |entry| {
                 try w.print("  {s}={s}\n", .{ entry.key_ptr.*, entry.value_ptr.* });
             }
@@ -885,7 +867,7 @@ pub fn cmdRun(
         };
         if (has_lifecycle_hooks) {
             try w.print("\n", .{});
-            try color.printBold(w, use_color, "Run lifecycle hooks:\n", .{});
+            try color.printBold(w, options.use_color, "Run lifecycle hooks:\n", .{});
             if (config.settings.before_all) |tasks| {
                 if (tasks.len > 0) {
                     try w.print("  before_all: ", .{});
@@ -928,10 +910,10 @@ pub fn cmdRun(
             }
         }
         // v1.102.0: Show runtime tags if any provided
-        if (runtime_tags.len > 0) {
+        if (options.tags_added.items.len > 0) {
             try w.print("\n", .{});
-            try color.printBold(w, use_color, "Runtime tags: ", .{});
-            for (runtime_tags, 0..) |tag, i| {
+            try color.printBold(w, options.use_color, "Runtime tags: ", .{});
+            for (options.tags_added.items, 0..) |tag, i| {
                 if (i > 0) try w.print(", ", .{});
                 try w.print("+{s}", .{tag});
             }
@@ -952,7 +934,7 @@ pub fn cmdRun(
         cli_env_list.deinit(allocator);
     }
     // v1.111.0: Load --env-file entries first (lower priority than explicit --env)
-    for (cli_env_files) |file_path| {
+    for (options.env_files.items) |file_path| {
         const full_path = if (std.fs.path.isAbsolute(file_path))
             try allocator.dupe(u8, file_path)
         else
@@ -996,7 +978,7 @@ pub fn cmdRun(
         }
     }
     // Explicit --env flags override --env-file values (added last = highest priority in extra_env)
-    var cli_env_it = cli_env.iterator();
+    var cli_env_it = options.env.iterator();
     while (cli_env_it.next()) |entry| {
         const env_key = try allocator.dupe(u8, entry.key_ptr.*);
         const env_value = try allocator.dupe(u8, entry.value_ptr.*);
@@ -1019,21 +1001,21 @@ pub fn cmdRun(
     before_all_blk: {
         const before_tasks = config.settings.before_all orelse break :before_all_blk;
         if (before_tasks.len == 0) break :before_all_blk;
-        try color.printDim(w, use_color, "⟳ Running before_all hooks...\n", .{});
+        try color.printDim(w, options.use_color, "⟳ Running before_all hooks...\n", .{});
         try common.showSoFar(w, err_writer);
         var before_r = scheduler.run(io, allocator, &config, before_tasks, .{
             .max_jobs = effective_max_jobs,
-            .use_color = use_color,
+            .use_color = options.use_color,
             .default_timeout_ms = settings_default_timeout_ms,
             .project_root = project_root,
         }) catch {
-            try color.printError(err_writer, use_color,
+            try color.printError(err_writer, options.use_color,
                 "run: before_all lifecycle hook failed to start\n", .{});
             return 1;
         };
         defer before_r.deinit(allocator);
         if (!before_r.total_success) {
-            try color.printError(err_writer, use_color,
+            try color.printError(err_writer, options.use_color,
                 "run: before_all lifecycle hook failed — aborting run\n", .{});
             return 1;
         }
@@ -1042,21 +1024,21 @@ pub fn cmdRun(
     try common.showSoFar(w, err_writer);
     var sched_result = scheduler.run(io, allocator, &config, &task_names, .{
         .max_jobs = effective_max_jobs,
-        .use_color = use_color,
-        .filter_options = filter_options,
-        .silent_override = silent_override,
-        .force_run = force_run,
+        .use_color = options.use_color,
+        .filter_options = options.filter,
+        .silent_override = options.silent,
+        .force_run = options.force,
         .runtime_params = &resolved_params,
         .skip_tasks = effective_skip.items,
-        .notify_override = notify_override,
-        .only_mode = only_mode,
+        .notify_override = options.notify,
+        .only_mode = options.only,
         .task_outputs = &task_outputs,
         .default_timeout_ms = settings_default_timeout_ms,
         .extra_env = cli_env_slice,
         .project_root = project_root,
-        .output_on_failure = output_on_failure,
+        .output_on_failure = options.output_on_failure,
     }) catch |err| {
-        try common.explainFailure(io, allocator, &config, &task_names, err, "run", err_writer, use_color);
+        try common.explainFailure(io, allocator, &config, &task_names, err, "run", err_writer, options.use_color);
         return 1;
     };
     defer sched_result.deinit(allocator);
@@ -1064,7 +1046,7 @@ pub fn cmdRun(
     const elapsed_ms: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - start_ns, std.time.ns_per_ms));
 
     // Print results for each task that ran.
-    if (json_output) {
+    if (options.as_json) {
         try printRunResultJson(w, sched_result.results.items, sched_result.total_success, elapsed_ms);
     } else {
         // Failures go to err_writer so they are visible even under --quiet
@@ -1077,21 +1059,21 @@ pub fn cmdRun(
                 skipped += 1;
             } else if (task_result.success) {
                 passed += 1;
-                try color.printSuccess(w, use_color,
+                try color.printSuccess(w, options.use_color,
                     "{s} ", .{task_result.task_name});
-                try color.printDim(w, use_color,
+                try color.printDim(w, options.use_color,
                     "({d}ms)\n", .{task_result.duration_ms});
             } else {
                 failed += 1;
-                try color.printError(err_writer, use_color,
+                try color.printError(err_writer, options.use_color,
                     "{s} ", .{task_result.task_name});
-                try color.printDim(err_writer, use_color,
+                try color.printDim(err_writer, options.use_color,
                     "(exit: {d})\n", .{task_result.exit_code});
             }
         }
         // Print summary line when more than one task ran.
         if (sched_result.results.items.len > 1) {
-            try progress.printSummary(w, use_color, passed, failed, skipped, elapsed_ms);
+            try progress.printSummary(w, options.use_color, passed, failed, skipped, elapsed_ms);
         }
     }
 
@@ -1102,10 +1084,10 @@ pub fn cmdRun(
     }
 
     // Build runtime tags string (comma-separated)
-    const tags_str: ?[]const u8 = if (runtime_tags.len > 0) blk: {
+    const tags_str: ?[]const u8 = if (options.tags_added.items.len > 0) blk: {
         var buf = std.ArrayList(u8).empty;
         defer buf.deinit(allocator);
-        for (runtime_tags, 0..) |tag, i| {
+        for (options.tags_added.items, 0..) |tag, i| {
             if (i > 0) try buf.append(allocator, ',');
             try buf.appendSlice(allocator, tag);
         }
@@ -1122,33 +1104,33 @@ pub fn cmdRun(
     // Suppressed when track_failures=false (multi-task runs handle this externally).
     if (track_failures) {
         if (!sched_result.total_success) {
-            saveLastFailures(io, allocator, config_path, sched_result.results.items);
+            saveLastFailures(io, allocator, options.config_path, sched_result.results.items);
         } else {
-            clearLastFailures(io, allocator, config_path);
+            clearLastFailures(io, allocator, options.config_path);
         }
     }
 
     // Display captured task outputs if --show-outputs requested (v1.87.0)
-    if (show_outputs and task_outputs.count() > 0) {
+    if (options.show_outputs and task_outputs.count() > 0) {
         try w.print("\n", .{});
-        try color.printDim(w, use_color, "Captured outputs:\n", .{});
+        try color.printDim(w, options.use_color, "Captured outputs:\n", .{});
         var out_it = task_outputs.iterator();
         while (out_it.next()) |entry| {
-            try color.printDim(w, use_color, "  {s}: ", .{entry.key_ptr.*});
+            try color.printDim(w, options.use_color, "  {s}: ", .{entry.key_ptr.*});
             try w.print("{s}\n", .{entry.value_ptr.*});
         }
     }
 
     // Write JUnit XML if requested
-    if (junit_path) |jpath| {
+    if (options.junit) |jpath| {
         junit.writeJunitXml(io, allocator, jpath, task_name, sched_result.results.items, elapsed_ms) catch |err| {
-            try color.printError(err_writer, use_color, "run: Failed to write JUnit XML to '{s}': {}\n", .{ jpath, err });
+            try color.printError(err_writer, options.use_color, "run: Failed to write JUnit XML to '{s}': {}\n", .{ jpath, err });
         };
     }
 
     // Print run summary table if --summary requested (v1.109.0)
-    if (show_summary and !json_output) {
-        try printRunSummaryTable(w, use_color, sched_result.results.items, elapsed_ms);
+    if (options.summary and !options.as_json) {
+        try printRunSummaryTable(w, options.use_color, sched_result.results.items, elapsed_ms);
     }
 
     // Run-level lifecycle: on_success / on_error hooks (v2.0.0)
@@ -1156,11 +1138,11 @@ pub fn cmdRun(
         if (!sched_result.total_success) break :on_success_blk;
         const on_s_tasks = config.settings.on_success orelse break :on_success_blk;
         if (on_s_tasks.len == 0) break :on_success_blk;
-        try color.printDim(w, use_color, "⟳ Running on_success hooks...\n", .{});
+        try color.printDim(w, options.use_color, "⟳ Running on_success hooks...\n", .{});
         try common.showSoFar(w, err_writer);
         var on_s = scheduler.run(io, allocator, &config, on_s_tasks, .{
             .max_jobs = effective_max_jobs,
-            .use_color = use_color,
+            .use_color = options.use_color,
             .default_timeout_ms = settings_default_timeout_ms,
             .project_root = project_root,
         }) catch break :on_success_blk;
@@ -1171,11 +1153,11 @@ pub fn cmdRun(
         if (sched_result.total_success) break :on_error_blk;
         const on_e_tasks = config.settings.on_error orelse break :on_error_blk;
         if (on_e_tasks.len == 0) break :on_error_blk;
-        try color.printDim(w, use_color, "⟳ Running on_error hooks...\n", .{});
+        try color.printDim(w, options.use_color, "⟳ Running on_error hooks...\n", .{});
         try common.showSoFar(w, err_writer);
         var on_e = scheduler.run(io, allocator, &config, on_e_tasks, .{
             .max_jobs = effective_max_jobs,
-            .use_color = use_color,
+            .use_color = options.use_color,
             .default_timeout_ms = settings_default_timeout_ms,
             .project_root = project_root,
         }) catch break :on_error_blk;
@@ -1186,11 +1168,11 @@ pub fn cmdRun(
     after_all_blk: {
         const after_tasks = config.settings.after_all orelse break :after_all_blk;
         if (after_tasks.len == 0) break :after_all_blk;
-        try color.printDim(w, use_color, "⟳ Running after_all hooks...\n", .{});
+        try color.printDim(w, options.use_color, "⟳ Running after_all hooks...\n", .{});
         try common.showSoFar(w, err_writer);
         var after_r = scheduler.run(io, allocator, &config, after_tasks, .{
             .max_jobs = effective_max_jobs,
-            .use_color = use_color,
+            .use_color = options.use_color,
             .default_timeout_ms = settings_default_timeout_ms,
             .project_root = project_root,
         }) catch break :after_all_blk;
@@ -2190,7 +2172,6 @@ fn serializeParamsForHistory(allocator: std.mem.Allocator, resolved_params: *con
     defer keys.deinit(allocator);
     var it = resolved_params.iterator();
     while (it.next()) |entry| {
-        if (std.mem.startsWith(u8, entry.key_ptr.*, "__positional_")) continue;
         try keys.append(allocator, entry.key_ptr.*);
     }
     if (keys.items.len == 0) return null;
@@ -2636,41 +2617,19 @@ test "cmdRun: missing config returns error" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    var empty_params = std.StringHashMap([]const u8).init(allocator);
-    defer empty_params.deinit();
-    var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
-    defer empty_cli_env.deinit();
+    const options: RunOptions = .{
+        .config_path = "/tmp/zr_test_nonexistent/zr.toml",
+        .use_color = false,
+        .max_jobs = 1,
+    };
     const result = try cmdRun(
         io,
         allocator,
         "build",
-        null,
-        false,
-        false, // force_run
-        1,
-        "/tmp/zr_test_nonexistent/zr.toml",
-        false,
+        &options,
+        true,
         &out_w.interface,
         &err_w.interface,
-        false,
-        .{}, // filter_options
-        false, // silent_override
-        false, // show_env
-        empty_params,
-        &.{},
-        false, // notify_override
-        false, // only_mode
-        false, // show_outputs
-        std.StringHashMap([]const u8).init(allocator),
-        false, // non_interactive
-        false, // yes_confirm
-        empty_cli_env,
-        &.{}, // cli_env_files
-        &.{}, // runtime_tags
-        null, // junit_path
-        false, // output_on_failure
-        true, // track_failures
-        false, // show_summary
     );
     try std.testing.expectEqual(@as(u8, 1), result);
 }
@@ -2698,41 +2657,19 @@ test "cmdRun: unknown task returns error" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    var empty_params = std.StringHashMap([]const u8).init(allocator);
-    defer empty_params.deinit();
-    var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
-    defer empty_cli_env.deinit();
+    const options: RunOptions = .{
+        .config_path = config_path,
+        .use_color = false,
+        .max_jobs = 1,
+    };
     const result = try cmdRun(
         io,
         allocator,
         "nonexistent",
-        null,
-        false,
-        false, // force_run
-        1,
-        config_path,
-        false,
+        &options,
+        true,
         &out_w.interface,
         &err_w.interface,
-        false,
-        .{}, // filter_options
-        false, // silent_override
-        false, // show_env
-        empty_params,
-        &.{},
-        false, // notify_override
-        false, // only_mode
-        false, // show_outputs
-        std.StringHashMap([]const u8).init(allocator),
-        false, // non_interactive
-        false, // yes_confirm
-        empty_cli_env,
-        &.{}, // cli_env_files
-        &.{}, // runtime_tags
-        null, // junit_path
-        false, // output_on_failure
-        true, // track_failures
-        false, // show_summary
     );
     try std.testing.expectEqual(@as(u8, 1), result);
 }
@@ -2760,41 +2697,20 @@ test "cmdRun: dry run shows plan without executing" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    var empty_params = std.StringHashMap([]const u8).init(allocator);
-    defer empty_params.deinit();
-    var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
-    defer empty_cli_env.deinit();
+    const options: RunOptions = .{
+        .config_path = config_path,
+        .use_color = false,
+        .max_jobs = 1,
+        .is_dry = true,
+    };
     const result = try cmdRun(
         io,
         allocator,
         "hello",
-        null,
+        &options,
         true,
-        false, // force_run
-        1,
-        config_path,
-        false,
         &out_w.interface,
         &err_w.interface,
-        false,
-        .{}, // filter_options
-        false, // silent_override
-        false, // show_env
-        empty_params,
-        &.{},
-        false, // notify_override
-        false, // only_mode
-        false, // show_outputs
-        std.StringHashMap([]const u8).init(allocator),
-        false, // non_interactive
-        false, // yes_confirm
-        empty_cli_env,
-        &.{}, // cli_env_files
-        &.{}, // runtime_tags
-        null, // junit_path
-        false, // output_on_failure
-        true, // track_failures
-        false, // show_summary
     );
     try std.testing.expectEqual(@as(u8, 0), result);
 }
@@ -2822,41 +2738,19 @@ test "cmdRun: successful task returns 0" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    var empty_params = std.StringHashMap([]const u8).init(allocator);
-    defer empty_params.deinit();
-    var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
-    defer empty_cli_env.deinit();
+    const options: RunOptions = .{
+        .config_path = config_path,
+        .use_color = false,
+        .max_jobs = 1,
+    };
     const result = try cmdRun(
         io,
         allocator,
         "hello",
-        null,
-        false,
-        false, // force_run
-        1,
-        config_path,
-        false,
+        &options,
+        true,
         &out_w.interface,
         &err_w.interface,
-        false,
-        .{}, // filter_options
-        false, // silent_override
-        false, // show_env
-        empty_params,
-        &.{},
-        false, // notify_override
-        false, // only_mode
-        false, // show_outputs
-        std.StringHashMap([]const u8).init(allocator),
-        false, // non_interactive
-        false, // yes_confirm
-        empty_cli_env,
-        &.{}, // cli_env_files
-        &.{}, // runtime_tags
-        null, // junit_path
-        false, // output_on_failure
-        true, // track_failures
-        false, // show_summary
     );
     try std.testing.expectEqual(@as(u8, 0), result);
 }
@@ -2884,41 +2778,19 @@ test "cmdRun: failing task returns 1" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    var empty_params = std.StringHashMap([]const u8).init(allocator);
-    defer empty_params.deinit();
-    var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
-    defer empty_cli_env.deinit();
+    const options: RunOptions = .{
+        .config_path = config_path,
+        .use_color = false,
+        .max_jobs = 1,
+    };
     const result = try cmdRun(
         io,
         allocator,
         "fail",
-        null,
-        false,
-        false, // force_run
-        1,
-        config_path,
-        false,
+        &options,
+        true,
         &out_w.interface,
         &err_w.interface,
-        false,
-        .{}, // filter_options
-        false, // silent_override
-        false, // show_env
-        empty_params,
-        &.{},
-        false, // notify_override
-        false, // only_mode
-        false, // show_outputs
-        std.StringHashMap([]const u8).init(allocator),
-        false, // non_interactive
-        false, // yes_confirm
-        empty_cli_env,
-        &.{}, // cli_env_files
-        &.{}, // runtime_tags
-        null, // junit_path
-        false, // output_on_failure
-        true, // track_failures
-        false, // show_summary
     );
     try std.testing.expectEqual(@as(u8, 1), result);
 }

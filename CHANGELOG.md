@@ -88,6 +88,10 @@ has all that is gone.
   the one of the member now, and its `cwd`, `env_file`, `sources` and hooks count from there. The `.env` of
   the member comes first, then the one of the workspace. A member that names its `dependencies` could not use
   the templates and mixins of the workspace.
+- `zr run` ignored an option that it does not know, so `zr run build --dryrun` ran the task. It also ignored
+  a word that no parameter takes, so `zr run lint build` ran only `lint`. Both are an error now, and
+  nothing runs. With `--tag`, `--exclude-tag` or `--dir` it ran all tasks that fit, whatever task was
+  named. Options can stand before the task, and `--retry-failed --dry-run` keeps the list to retry.
 - `zr repo run` never ended if a task printed more than 64 KB, showed nothing of what the tasks print, and
   ran only the command of the task itself: no `deps`, hooks, `cwd`, parameters or `--jobs`. It runs a task
   as `zr run` does now, in one repository after the other. A repository that does not have the task is

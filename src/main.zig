@@ -31,9 +31,11 @@ const completion = @import("cli/completion.zig");
 const init = @import("cli/init.zig");
 const workspace = @import("cli/workspace.zig");
 const run_cmd = @import("cli/run.zig");
+const run_command = @import("cli/run_command.zig");
+const run_options = @import("cli/run_options.zig");
+const options = @import("cli/options.zig");
 const list_cmd = @import("cli/list.zig");
 const help_cmd = @import("cli/help.zig");
-const task_selector = @import("cli/task_selector.zig");
 const validate_cmd = @import("cli/validate.zig");
 const graph_cmd = @import("cli/graph.zig");
 const cache_cmd = @import("cli/cache.zig");
@@ -262,27 +264,7 @@ fn suggestSimilarCommands(
     }
 }
 
-/// Global flag definitions using sailor.arg for compile-time validated, type-safe parsing.
-const global_flags = [_]sailor.arg.FlagDef{
-    .{ .name = "profile", .short = 'p', .type = .string, .help = "Activate a named profile" },
-    .{ .name = "dry-run", .short = 'n', .type = .bool, .help = "Show what would run without executing" },
-    .{ .name = "force", .type = .bool, .help = "Force task execution, ignoring up-to-date checks" },
-    .{ .name = "no-color", .type = .bool, .help = "Disable color output" },
-    .{ .name = "quiet", .short = 'q', .type = .bool, .help = "Suppress non-error output" },
-    .{ .name = "verbose", .short = 'v', .type = .bool, .help = "Verbose output" },
-    .{ .name = "silent", .short = 's', .type = .bool, .help = "Suppress task output unless task fails (overrides task-level silent)" },
-    .{ .name = "format", .short = 'f', .type = .string, .default = "text", .help = "Output format: text or json" },
-    .{ .name = "jobs", .short = 'j', .type = .int, .help = "Max parallel tasks (default: CPU count)" },
-    .{ .name = "config", .type = .string, .help = "Config file path" },
-    .{ .name = "affected", .type = .string, .help = "Run only affected workspace members" },
-    .{ .name = "show-env", .type = .bool, .help = "Display resolved environment variables for the task" },
-    .{ .name = "show-outputs", .type = .bool, .help = "Display captured task outputs (share_output=true) after execution" },
-    .{ .name = "grep", .type = .string, .help = "Filter output lines matching regex pattern" },
-    .{ .name = "grep-v", .type = .string, .help = "Filter output lines NOT matching regex pattern (inverted match)" },
-    .{ .name = "highlight", .type = .string, .help = "Highlight matches in output (shows all lines with pattern highlighted)" },
-    .{ .name = "context", .short = 'C', .type = .int, .help = "Show N lines before/after grep matches (like grep -C)" },
-};
-
+const global_flags = options.global_flags;
 const GlobalFlagParser = sailor.arg.Parser(&global_flags);
 
 const GlobalFlagInfo = struct {
@@ -473,11 +455,9 @@ fn run(
         // Check for 'default' task
         if (config.tasks.get("default")) |_| {
             // Run default task
-            var empty_params = std.StringHashMap([]const u8).init(allocator);
-            defer empty_params.deinit();
-            var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
-            defer empty_cli_env.deinit();
-            return run_cmd.cmdRun(io, allocator, "default", null, false, false, 0, config_path, false, w, ew, use_color, .{}, false, false, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env, &.{}, &.{}, null, false, true, false);
+            const settings: run_options.RunOptions =
+                .{ .config_path = config_path, .use_color = use_color };
+            return run_cmd.cmdRun(io, allocator, "default", &settings, true, w, ew);
         }
 
         // Count tasks
@@ -490,11 +470,10 @@ fn run(
             // Single task → auto-run it
             var task_it = config.tasks.iterator();
             const single_task = task_it.next().?;
-            var empty_params2 = std.StringHashMap([]const u8).init(allocator);
-            defer empty_params2.deinit();
-            var empty_cli_env2 = std.StringHashMap([]const u8).init(allocator);
-            defer empty_cli_env2.deinit();
-            return run_cmd.cmdRun(io, allocator, single_task.key_ptr.*, null, false, false, 0, config_path, false, w, ew, use_color, .{}, false, false, empty_params2, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env2, &.{}, &.{}, null, false, true, false);
+            const settings: run_options.RunOptions =
+                .{ .config_path = config_path, .use_color = use_color };
+            const name = single_task.key_ptr.*;
+            return run_cmd.cmdRun(io, allocator, name, &settings, true, w, ew);
         } else {
             try printHelp(w, use_color);
             return 0;
@@ -723,6 +702,20 @@ fn run(
         return run_cmd.cmdWorkflow(io, allocator, workflow_name, profile_name, dry_run, max_jobs, config_path, false, effective_w, ew, effective_color, filter_options, silent, &.{});
     }
 
+    const run_settings: run_options.RunOptions = .{
+        .config_path = config_path,
+        .profile = profile_name,
+        .max_jobs = max_jobs,
+        .is_dry = dry_run,
+        .force = force_run,
+        .as_json = json_output,
+        .use_color = effective_color,
+        .filter = filter_options,
+        .silent = silent,
+        .show_env = show_env,
+        .show_outputs = show_outputs,
+    };
+
     // History-based shortcuts: !! (last task), !-N (Nth-to-last task)
     // Must also run before the is_builtin/alias gate for the same reason as w/ above.
     if (std.mem.startsWith(u8, cmd, "!")) {
@@ -785,12 +778,7 @@ fn run(
         // Print info message
         try color.printInfo(effective_w, effective_color, "Re-running: {s}\n", .{task_name});
 
-        // Re-run the task (use 'run' command with the task name)
-        var empty_params = std.StringHashMap([]const u8).init(allocator);
-        defer empty_params.deinit();
-        var empty_cli_env4 = std.StringHashMap([]const u8).init(allocator);
-        defer empty_cli_env4.deinit();
-        return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, effective_w, ew, effective_color, filter_options, silent, show_env, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env4, &.{}, &.{}, null, false, true, false);
+        return run_cmd.cmdRun(io, allocator, task_name, &run_settings, true, effective_w, ew);
     }
 
     // Alias expansion: if cmd is not a known built-in, check if it's an alias
@@ -896,661 +884,8 @@ fn run(
     }
 
     if (std.mem.eql(u8, cmd, "run")) {
-        if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(effective_w, effective_color,
-                "Usage: zr run [TASK|PATTERN] [OPTIONS] [PARAMS...]\n\n" ++
-                "Run a task and all its dependencies in topological order.\n\n" ++
-                "ARGUMENTS:\n" ++
-                "  <task>                Task name, glob pattern, or comma-separated list to run multiple\n" ++
-                "  [key=value...]        Named task parameters\n" ++
-                "  [value...]            Positional task parameters (in declaration order)\n\n" ++
-                "TASK OPTIONS:\n" ++
-                "  --tag=TAG             Filter tasks by tag (repeatable, AND logic)\n" ++
-                "  --exclude-tag=TAG     Exclude tasks with tag (repeatable)\n" ++
-                "  --dir=PATH            Filter tasks by working directory prefix\n" ++
-                "  --skip=TASK           Skip specific tasks (repeatable, comma-separated)\n" ++
-                "  --only                Run only this task without its dependencies\n" ++
-                "  --explain             Show execution plan without running\n" ++
-                "  --notify              Enable desktop notifications for all tasks\n" ++
-                "  --fail-fast           Stop on first task failure (default: continue)\n" ++
-                "  --param key=value     Set a named task parameter\n" ++
-                "  --env KEY=VALUE       Inject environment variable (repeatable, overrides task env)\n" ++
-                "  --env-file <path>     Load env vars from a dotenv file (repeatable; --env overrides)\n" ++
-                "  --input KEY=VALUE     Provide answer for input_prompt (repeatable)\n" ++
-                "  --junit <file>        Write JUnit XML test report to file\n" ++
-                "  --retry-failed        Re-run only the tasks that failed in the last run\n" ++
-                "  --output-on-failure   Suppress output for successful tasks; show for failures\n" ++
-                "  --summary             Print a formatted summary table after all tasks complete\n" ++
-                "  -- <args...>          Pass remaining args through to the task as ZR_ARGS (shell-quoted)\n\n" ++
-                "GLOBAL OPTIONS:\n" ++
-                "  --dry-run, -n         Preview what would run without executing\n" ++
-                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                "  --profile, -p NAME    Activate a named profile\n" ++
-                "  --force               Force re-run even if task outputs are up-to-date\n" ++
-                "  --show-env            Show effective environment variables\n" ++
-                "  --show-outputs        Show captured task outputs (share_output=true) after execution\n" ++
-                "  --quiet, -q           Suppress non-error output\n" ++
-                "  --verbose, -v         Verbose output\n" ++
-                "  -h, --help            Show this help\n\n" ++
-                "EXAMPLES:\n" ++
-                "  zr run build                         # Run build task with all its dependencies\n" ++
-                "  zr run test --only                   # Run test without running its dependencies\n" ++
-                "  zr run build --dry-run               # Preview what would run without executing\n" ++
-                "  zr run --tag=backend                 # Run all tasks tagged 'backend'\n" ++
-                "  zr run deploy --skip=test,lint       # Deploy but skip test and lint tasks\n" ++
-                "  zr run build --jobs=4                # Limit parallel execution to 4 jobs\n" ++
-                "  zr run deploy env=production         # Pass 'env=production' as a task parameter\n" ++
-                "  zr run test --env DATABASE=test      # Inject env var (override task config)\n" ++
-                "  zr run deploy --env KEY=val --env SECRET=xyz  # Multiple env vars\n" ++
-                "  zr run deploy --env-file .env.prod   # Load env vars from dotenv file\n" ++
-                "  zr run build,test,lint               # Run three tasks in sequence\n" ++
-                "  zr run build,test --fail-fast        # Stop on first failure\n" ++
-                "  zr run --retry-failed                # Re-run tasks that failed in the last run\n" ++
-                "  zr run build,test,lint --summary     # Run tasks and show summary table at the end\n" ++
-                "  zr run deploy -- --verbose --dry-run # Forward '--verbose --dry-run' to the task as $ZR_ARGS\n",
-                .{},
-            );
-            return 0;
-        }
-        // Check for --explain flag early (before task name is required)
-        var explain_mode = false;
-        for (effective_args[2..]) |arg| {
-            if (std.mem.eql(u8, arg, "--explain")) {
-                explain_mode = true;
-                break;
-            }
-        }
-
-        if (effective_args.len < 3 or (effective_args.len == 3 and explain_mode)) {
-            const hint = if (explain_mode)
-                "zr run <task-name> --explain"
-            else
-                "zr run <task-name>, where zr list shows the names";
-            try color.printError(ew, effective_color, "run: missing task name\n\n  Hint: {s}\n", .{hint});
-            return 1;
-        }
-        // Support `zr run --only <task>` and `zr run --explain <task>` in addition to `zr run <task> --only`
-        // Also support `zr run --tag=<tag>` (tag-filter mode without explicit task name → treat as "*")
-        var only_mode_pre = false;
-        var notify_override_pre = false;
-        var task_name_idx: usize = 2;
-        var filter_only_mode = false; // true when first arg is a flag (tag/dir filter without explicit task)
-
-        // v1.107.0: --retry-failed synthesizes task_name from last-failures.txt
-        var retry_task_name: ?[]const u8 = null;
-        defer if (retry_task_name) |n| allocator.free(n);
-
-        if (std.mem.eql(u8, effective_args[2], "--only")) {
-            if (effective_args.len < 4) {
-                try color.printError(ew, effective_color, "run: --only requires a task name\n\n  Hint: zr run <task-name> --only\n", .{});
-                return 1;
-            }
-            only_mode_pre = true;
-            task_name_idx = 3;
-        } else if (std.mem.eql(u8, effective_args[2], "--notify")) {
-            // Support `zr run --notify <task>` in addition to `zr run <task> --notify`
-            if (effective_args.len < 4) {
-                try color.printError(ew, effective_color, "run: --notify requires a task name\n\n  Hint: zr run <task-name> --notify\n", .{});
-                return 1;
-            }
-            notify_override_pre = true;
-            task_name_idx = 3;
-        } else if (std.mem.eql(u8, effective_args[2], "--explain")) {
-            if (effective_args.len < 4) {
-                try color.printError(ew, effective_color, "run: --explain requires a task name\n\n  Hint: zr run <task-name> --explain\n", .{});
-                return 1;
-            }
-            task_name_idx = 3;
-        } else if (std.mem.eql(u8, effective_args[2], "--retry-failed")) {
-            // Read .zr/last-failures.txt from the project root and build a comma-joined task list.
-            const project_root = std.fs.path.dirname(config_path) orelse ".";
-            const failures_path = try std.fmt.allocPrint(allocator, "{s}/.zr/last-failures.txt", .{project_root});
-            defer allocator.free(failures_path);
-
-            const content = fs_util.readFileAlloc(io, std.Io.Dir.cwd(), allocator, failures_path, 65536) catch |err| {
-                if (err == error.FileNotFound) {
-                    try color.printInfo(effective_w, effective_color, "No previous failures to retry.\n", .{});
-                    return 0;
-                }
-                return err;
-            };
-            defer allocator.free(content);
-
-            var task_list = std.ArrayList([]const u8).empty;
-            defer task_list.deinit(allocator);
-            var line_it = std.mem.splitScalar(u8, content, '\n');
-            while (line_it.next()) |line| {
-                const trimmed = std.mem.trim(u8, line, " \t\r");
-                if (trimmed.len > 0) try task_list.append(allocator, trimmed);
-            }
-
-            if (task_list.items.len == 0) {
-                try color.printInfo(effective_w, effective_color, "No previous failures to retry.\n", .{});
-                return 0;
-            }
-
-            try color.printBold(effective_w, effective_color, "Retrying {d} failed task(s):\n", .{task_list.items.len});
-            for (task_list.items) |name| {
-                try effective_w.print("  - {s}\n", .{name});
-            }
-            try effective_w.print("\n", .{});
-
-            retry_task_name = try std.mem.join(allocator, ",", task_list.items);
-            // task_name_idx stays at 2 but is overridden below; loop starts at i=3
-        } else if (std.mem.startsWith(u8, effective_args[2], "--tag") or
-            std.mem.startsWith(u8, effective_args[2], "--exclude-tag") or
-            std.mem.startsWith(u8, effective_args[2], "--dir="))
-        {
-            // Tag/dir filter-only mode: no explicit task name provided.
-            // `zr run --tag=backend` is equivalent to `zr run "*" --tag=backend`
-            filter_only_mode = true;
-        }
-        const task_name: []const u8 = blk: {
-            if (retry_task_name) |rtn| break :blk rtn;
-            if (filter_only_mode) break :blk @as([]const u8, "*");
-            break :blk effective_args[task_name_idx];
-        };
-
-        // Parse filtering flags (v1.77.0 — Enhanced Task Filtering)
-        var include_tags = std.ArrayList([]const u8).empty;
-        defer {
-            for (include_tags.items) |tag| allocator.free(tag);
-            include_tags.deinit(allocator);
-        }
-        var exclude_tags_list = std.ArrayList([]const u8).empty;
-        defer {
-            for (exclude_tags_list.items) |tag| allocator.free(tag);
-            exclude_tags_list.deinit(allocator);
-        }
-        var run_dir_filter: ?[]const u8 = null;
-        var fail_fast = false;
-        var notify_override = notify_override_pre;
-
-        // Parse --skip flags (v1.83.0)
-        var skip_tasks_list = std.ArrayList([]const u8).empty;
-        defer {
-            for (skip_tasks_list.items) |task| allocator.free(task);
-            skip_tasks_list.deinit(allocator);
-        }
-
-        // Parse --only flag (v1.85.0); initialized from pre-scan if `zr run --only <task>` form
-        var only_mode: bool = only_mode_pre;
-
-        // Parse runtime task parameters (v1.75.0)
-        // Supports 3 syntaxes:
-        //   1. Positional: zr run task Alice London → maps to params in declaration order
-        //   2. Named: zr run task name=Alice city=London
-        //   3. --param flag: zr run task --param name=Alice --param city=London
-        var runtime_params = std.StringHashMap([]const u8).init(allocator);
-        defer {
-            var _rp_it = runtime_params.iterator();
-            while (_rp_it.next()) |entry| {
-                allocator.free(entry.key_ptr.*);
-                allocator.free(entry.value_ptr.*);
-            }
-            runtime_params.deinit();
-        }
-
-        // v1.88.0: input_prompt support
-        var cli_inputs = std.StringHashMap([]const u8).init(allocator);
-        defer {
-            var _ci_it = cli_inputs.iterator();
-            while (_ci_it.next()) |entry| {
-                allocator.free(entry.key_ptr.*);
-                allocator.free(entry.value_ptr.*);
-            }
-            cli_inputs.deinit();
-        }
-        // v1.102.0: CLI environment variables (--env KEY=VALUE)
-        var cli_env = std.StringHashMap([]const u8).init(allocator);
-        defer {
-            var _ce_it = cli_env.iterator();
-            while (_ce_it.next()) |entry| {
-                allocator.free(entry.key_ptr.*);
-                allocator.free(entry.value_ptr.*);
-            }
-            cli_env.deinit();
-        }
-        // v1.111.0: CLI env files (--env-file <path>)
-        var cli_env_files = std.ArrayList([]const u8).empty;
-        defer cli_env_files.deinit(allocator);
-        // v1.102.0: Runtime tags (--add-tag TAG)
-        var runtime_tags = std.ArrayList([]const u8).empty;
-        defer {
-            for (runtime_tags.items) |t| allocator.free(t);
-            runtime_tags.deinit(allocator);
-        }
-        var non_interactive: bool = false;
-        var yes_confirm: bool = false;
-        var junit_path: ?[]const u8 = null;
-        var output_on_failure: bool = false;
-        var show_summary: bool = false;
-
-        var positional_index: usize = 0;
-        var i: usize = if (filter_only_mode) @as(usize, 2) else @as(usize, 3);
-        while (i < effective_args.len) : (i += 1) {
-            const arg = effective_args[i];
-
-            if (std.mem.eql(u8, arg, "--")) {
-                // Task argument passthrough: everything after `--` is shell-quoted
-                // and joined into ZR_ARGS for the task's command to consume.
-                var quoted = std.ArrayList(u8).empty;
-                defer quoted.deinit(allocator);
-                var j = i + 1;
-                while (j < effective_args.len) : (j += 1) {
-                    if (j > i + 1) try quoted.append(allocator, ' ');
-                    try quoted.append(allocator, '\'');
-                    for (effective_args[j]) |c| {
-                        if (c == '\'') {
-                            try quoted.appendSlice(allocator, "'\\''");
-                        } else {
-                            try quoted.append(allocator, c);
-                        }
-                    }
-                    try quoted.append(allocator, '\'');
-                }
-                try cli_env.put(try allocator.dupe(u8, "ZR_ARGS"), try quoted.toOwnedSlice(allocator));
-                break;
-            } else if (std.mem.eql(u8, arg, "--tag")) {
-                // --tag <tagname> syntax (repeatable)
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "run: --tag requires tag name argument\n", .{});
-                    return 1;
-                }
-                try include_tags.append(allocator, try allocator.dupe(u8, effective_args[i]));
-            } else if (std.mem.startsWith(u8, arg, "--tag=")) {
-                // --tag=tagname syntax (repeatable)
-                const tag = arg["--tag=".len..];
-                try include_tags.append(allocator, try allocator.dupe(u8, tag));
-            } else if (std.mem.eql(u8, arg, "--exclude-tag")) {
-                // --exclude-tag <tagname> syntax (repeatable)
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "run: --exclude-tag requires tag name argument\n", .{});
-                    return 1;
-                }
-                try exclude_tags_list.append(allocator, try allocator.dupe(u8, effective_args[i]));
-            } else if (std.mem.startsWith(u8, arg, "--exclude-tag=")) {
-                // --exclude-tag=tagname syntax (repeatable)
-                const tag = arg["--exclude-tag=".len..];
-                try exclude_tags_list.append(allocator, try allocator.dupe(u8, tag));
-            } else if (std.mem.startsWith(u8, arg, "--dir=")) {
-                // --dir=<path> syntax: filter tasks by cwd prefix
-                run_dir_filter = arg["--dir=".len..];
-            } else if (std.mem.eql(u8, arg, "--param")) {
-                // --param key=value syntax
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "run: --param requires key=value argument\n", .{});
-                    return 1;
-                }
-                const kv = effective_args[i];
-                if (std.mem.indexOf(u8, kv, "=")) |eq_pos| {
-                    const key = kv[0..eq_pos];
-                    const value = kv[eq_pos + 1 ..];
-                    try runtime_params.put(try allocator.dupe(u8, key), try allocator.dupe(u8, value));
-                } else {
-                    try color.printError(ew, effective_color, "run: --param argument must be key=value format, got '{s}'\n", .{kv});
-                    return 1;
-                }
-            } else if (std.mem.eql(u8, arg, "--input")) {
-                // v1.88.0: --input key=value syntax (for input_prompt values)
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "run: --input requires key=value argument\n", .{});
-                    return 1;
-                }
-                const kv = effective_args[i];
-                if (std.mem.indexOf(u8, kv, "=")) |eq_pos| {
-                    const key = kv[0..eq_pos];
-                    const value = kv[eq_pos + 1 ..];
-                    try cli_inputs.put(try allocator.dupe(u8, key), try allocator.dupe(u8, value));
-                } else {
-                    try color.printError(ew, effective_color, "run: --input argument must be key=value format, got '{s}'\n", .{kv});
-                    return 1;
-                }
-            } else if (std.mem.eql(u8, arg, "--env")) {
-                // v1.102.0: --env key=value syntax (repeatable, for environment variable injection)
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "run: --env requires key=value argument\n", .{});
-                    return 1;
-                }
-                const kv = effective_args[i];
-                if (std.mem.indexOf(u8, kv, "=")) |eq_pos| {
-                    const key = kv[0..eq_pos];
-                    const value = kv[eq_pos + 1 ..];
-                    try cli_env.put(try allocator.dupe(u8, key), try allocator.dupe(u8, value));
-                } else {
-                    try color.printError(ew, effective_color, "run: --env argument must be key=value format, got '{s}'\n", .{kv});
-                    return 1;
-                }
-            } else if (std.mem.eql(u8, arg, "--env-file")) {
-                // v1.111.0: --env-file <path> syntax (repeatable, loads dotenv file for all tasks)
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "run: --env-file requires a file path argument\n\n  Hint: zr run build --env-file .env.local\n", .{});
-                    return 1;
-                }
-                const path = try project.pathOfArgument(arena.allocator(), effective_args[i]);
-                try cli_env_files.append(allocator, path);
-            } else if (std.mem.startsWith(u8, arg, "--env-file=")) {
-                // v1.111.0: --env-file=<path> syntax
-                const given = arg["--env-file=".len..];
-                const path = try project.pathOfArgument(arena.allocator(), given);
-                try cli_env_files.append(allocator, path);
-            } else if (std.mem.eql(u8, arg, "--add-tag")) {
-                // v1.102.0: --add-tag TAG syntax (repeatable, for runtime tag injection)
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "run: --add-tag requires tag name argument\n", .{});
-                    return 1;
-                }
-                try runtime_tags.append(allocator, try allocator.dupe(u8, effective_args[i]));
-            } else if (std.mem.eql(u8, arg, "--non-interactive")) {
-                // v1.88.0: --non-interactive mode (use defaults instead of prompting)
-                non_interactive = true;
-            } else if (std.mem.eql(u8, arg, "--yes") or std.mem.eql(u8, arg, "--no-confirm")) {
-                // v1.90.0: skip all confirmation prompts, auto-answer yes
-                yes_confirm = true;
-            } else if (std.mem.eql(u8, arg, "--skip")) {
-                // --skip <tasks> syntax (repeatable, comma-separated)
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "run: --skip requires task name argument\n", .{});
-                    return 1;
-                }
-                const skip_arg = effective_args[i];
-                // Split by comma and add each task to skip_tasks_list
-                var it = std.mem.splitSequence(u8, skip_arg, ",");
-                while (it.next()) |task| {
-                    const trimmed = std.mem.trim(u8, task, " \t");
-                    if (trimmed.len > 0) {
-                        try skip_tasks_list.append(allocator, try allocator.dupe(u8, trimmed));
-                    }
-                }
-            } else if (std.mem.startsWith(u8, arg, "--skip=")) {
-                // --skip=<tasks> syntax (repeatable, comma-separated)
-                const skip_arg = arg["--skip=".len..];
-                // Split by comma and add each task to skip_tasks_list
-                var it = std.mem.splitSequence(u8, skip_arg, ",");
-                while (it.next()) |task| {
-                    const trimmed = std.mem.trim(u8, task, " \t");
-                    if (trimmed.len > 0) {
-                        try skip_tasks_list.append(allocator, try allocator.dupe(u8, trimmed));
-                    }
-                }
-            } else if (std.mem.eql(u8, arg, "--fail-fast")) {
-                fail_fast = true;
-            } else if (std.mem.eql(u8, arg, "--notify")) {
-                notify_override = true;
-            } else if (std.mem.eql(u8, arg, "--only")) {
-                only_mode = true;
-            } else if (std.mem.eql(u8, arg, "--explain")) {
-                // --explain flag is handled separately below
-                continue;
-            } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                // `zr run <task> --help` — show the task's description and declared params.
-                var help_config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
-                defer help_config.deinit();
-                const task = help_config.tasks.get(task_name) orelse {
-                    try color.printError(ew, effective_color, "run: Unknown task '{s}'\n", .{task_name});
-                    return 1;
-                };
-                try effective_w.print("Usage: zr run {s} [PARAMS...]\n\n", .{task_name});
-                if (task.description) |desc| {
-                    try effective_w.print("{s}\n\n", .{desc.getShort()});
-                }
-                if (task.task_params.len > 0) {
-                    try color.printBold(effective_w, effective_color, "Params:\n", .{});
-                    for (task.task_params) |param| {
-                        try effective_w.print("  {s}", .{param.name});
-                        if (param.type.len > 0 and !std.mem.eql(u8, param.type, "string")) {
-                            try effective_w.print(" ({s})", .{param.type});
-                        }
-                        if (param.default) |default| {
-                            try effective_w.print(" [default: {s}]", .{default});
-                        } else {
-                            try effective_w.print(" (required)", .{});
-                        }
-                        if (param.description) |pdesc| {
-                            try effective_w.print(" — {s}", .{pdesc});
-                        }
-                        try effective_w.print("\n", .{});
-                    }
-                } else {
-                    try effective_w.print("(no declared params)\n", .{});
-                }
-                return 0;
-            } else if (std.mem.eql(u8, arg, "--junit")) {
-                i += 1;
-                if (i >= effective_args.len) {
-                    try color.printError(ew, effective_color, "run: --junit requires a file path argument\n\n  Hint: zr run build --junit results.xml\n", .{});
-                    return 1;
-                }
-                junit_path = try project.pathOfArgument(arena.allocator(), effective_args[i]);
-            } else if (std.mem.startsWith(u8, arg, "--junit=")) {
-                const path = arg["--junit=".len..];
-                junit_path = try project.pathOfArgument(arena.allocator(), path);
-            } else if (std.mem.eql(u8, arg, "--output-on-failure")) {
-                output_on_failure = true;
-            } else if (std.mem.eql(u8, arg, "--summary")) {
-                show_summary = true;
-            } else if (std.mem.eql(u8, arg, "--json")) {
-                json_output = true;
-            } else if (std.mem.indexOf(u8, arg, "=")) |eq_pos| {
-                // Named key=value syntax
-                const key = arg[0..eq_pos];
-                const value = arg[eq_pos + 1 ..];
-                try runtime_params.put(try allocator.dupe(u8, key), try allocator.dupe(u8, value));
-            } else {
-                // Positional argument — store with special marker for later resolution
-                const pos_key = try std.fmt.allocPrint(allocator, "__positional_{d}", .{positional_index});
-                try runtime_params.put(pos_key, try allocator.dupe(u8, arg));
-                positional_index += 1;
-            }
-        }
-
-        // If --explain mode, dispatch to cmdExplain instead of cmdRun
-        if (explain_mode) {
-            const explain_args = [_][]const u8{task_name};
-            return explain_cmd.cmdExplain(io, allocator, &explain_args, config_path, effective_w, ew, effective_color);
-        }
-
-        // Check if task filtering is requested (glob pattern, tags, or dir)
-        const has_glob_pattern = std.mem.indexOfAny(u8, task_name, "*?") != null;
-        const has_filters = include_tags.items.len > 0 or exclude_tags_list.items.len > 0 or run_dir_filter != null;
-
-        // Group wildcard ("build.*") — route to cmdRun for single-scheduler execution.
-        // Without this, the generic glob path expands it into individual cmdRun calls,
-        // causing shared dependencies (e.g. build.compile) to run once per selected task.
-        if (std.mem.endsWith(u8, task_name, ".*") and !has_filters) {
-            return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, effective_w, ew, effective_color, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
-        }
-
-        // Comma-separated multi-task run: "zr run build,test,lint" (v1.101.0)
-        // Runs each named task in left-to-right order; respects --fail-fast.
-        const has_comma = std.mem.indexOf(u8, task_name, ",") != null;
-        if (has_comma and !has_glob_pattern and !has_filters) {
-            var task_list = std.ArrayList([]const u8).empty;
-            defer task_list.deinit(allocator);
-
-            var split_it = std.mem.splitSequence(u8, task_name, ",");
-            while (split_it.next()) |part| {
-                const trimmed = std.mem.trim(u8, part, " \t");
-                if (trimmed.len > 0) {
-                    try task_list.append(allocator, trimmed);
-                }
-            }
-
-            if (task_list.items.len == 0) {
-                try color.printError(ew, effective_color, "run: No valid task names in comma-separated list\n\n  Hint: zr run build,test,lint\n", .{});
-                return 1;
-            }
-
-            if (task_list.items.len > 1) {
-                try color.printBold(effective_w, effective_color, "Running {d} task(s):\n", .{task_list.items.len});
-                for (task_list.items) |name| {
-                    try effective_w.print("  - {s}\n", .{name});
-                }
-                try effective_w.print("\n", .{});
-            }
-
-            // Multi-task failure tracking: clear once, then append per-failure.
-            run_cmd.clearLastFailures(io, allocator, config_path);
-            var all_success = true;
-            for (task_list.items) |selected_task_name| {
-                const exit_code = try run_cmd.cmdRun(
-                    io,
-                    allocator,
-                    selected_task_name,
-                    profile_name,
-                    dry_run,
-                    force_run,
-                    max_jobs,
-                    config_path,
-                    json_output,
-                    effective_w,
-                    ew,
-                    effective_color,
-                    filter_options,
-                    silent,
-                    show_env,
-                    runtime_params,
-                    skip_tasks_list.items,
-                    notify_override,
-                    only_mode,
-                    show_outputs,
-                    cli_inputs,
-                    non_interactive,
-                    yes_confirm,
-                    cli_env,
-                    cli_env_files.items,
-                    runtime_tags.items,
-                    null,
-                    output_on_failure,
-                    false, // track_failures=false: handled externally for multi-task
-                    show_summary,
-                );
-                if (exit_code != 0) {
-                    all_success = false;
-                    run_cmd.appendLastFailureName(io, allocator, config_path, selected_task_name);
-                    if (fail_fast) {
-                        try color.printError(ew, effective_color, "run: Task '{s}' failed — stopping (--fail-fast)\n", .{selected_task_name});
-                        break;
-                    }
-                }
-            }
-            // All succeeded — ensure failures file is cleared.
-            if (all_success) run_cmd.clearLastFailures(io, allocator, config_path);
-
-            return if (all_success) @as(u8, 0) else @as(u8, 1);
-        }
-
-        if (has_glob_pattern or has_filters) {
-            // Task filtering mode: load config and select matching tasks
-            var config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
-            defer config.deinit();
-
-            const filter = task_selector.TaskFilter{
-                .pattern = if (has_glob_pattern) task_name else null,
-                .include_tags = include_tags.items,
-                .exclude_tags = exclude_tags_list.items,
-                .dir_filter = run_dir_filter,
-            };
-
-            var selection = try task_selector.selectTasks(allocator, config.tasks, filter);
-            defer selection.deinit();
-
-            if (selection.task_names.len == 0) {
-                // No tasks matched the filter
-                try color.printError(ew, effective_color, "run: No tasks match the specified filters\n\n", .{});
-                if (has_glob_pattern) {
-                    try ew.print("  Pattern: {s}\n", .{task_name});
-                }
-                if (include_tags.items.len > 0) {
-                    try ew.print("  Include tags: ", .{});
-                    for (include_tags.items, 0..) |tag, idx| {
-                        if (idx > 0) try ew.print(", ", .{});
-                        try ew.print("{s}", .{tag});
-                    }
-                    try ew.print("\n", .{});
-                }
-                if (exclude_tags_list.items.len > 0) {
-                    try ew.print("  Exclude tags: ", .{});
-                    for (exclude_tags_list.items, 0..) |tag, idx| {
-                        if (idx > 0) try ew.print(", ", .{});
-                        try ew.print("{s}", .{tag});
-                    }
-                    try ew.print("\n", .{});
-                }
-                try ew.print("\n  Hint: Run 'zr list' to see available tasks and their tags\n", .{});
-                return 1;
-            }
-
-            // Show selected tasks if multiple matches or dry-run
-            if (selection.task_names.len > 1 or dry_run) {
-                try color.printBold(effective_w, effective_color, "Selected {d} task(s):\n", .{selection.task_names.len});
-                for (selection.task_names) |name| {
-                    try effective_w.print("  - {s}\n", .{name});
-                }
-                try effective_w.print("\n", .{});
-            }
-
-            // Run each selected task; multi-task failure tracking handled externally.
-            run_cmd.clearLastFailures(io, allocator, config_path);
-            var all_success = true;
-            for (selection.task_names) |selected_task_name| {
-                // Note: runtime_params apply to all selected tasks
-                const exit_code = try run_cmd.cmdRun(
-                    io,
-                    allocator,
-                    selected_task_name,
-                    profile_name,
-                    dry_run,
-                    force_run,
-                    max_jobs,
-                    config_path,
-                    json_output,
-                    effective_w,
-                    ew,
-                    effective_color,
-                    filter_options,
-                    silent,
-                    show_env,
-                    runtime_params,
-                    skip_tasks_list.items,
-                    notify_override,
-                    only_mode,
-                    show_outputs,
-                    cli_inputs,
-                    non_interactive,
-                    yes_confirm,
-                    cli_env,
-                    cli_env_files.items,
-                    runtime_tags.items,
-                    null,
-                    output_on_failure,
-                    false, // track_failures=false: handled externally for multi-task
-                    show_summary,
-                );
-                if (exit_code != 0) {
-                    all_success = false;
-                    run_cmd.appendLastFailureName(io, allocator, config_path, selected_task_name);
-                    if (fail_fast) {
-                        try color.printError(ew, effective_color, "run: Task '{s}' failed — stopping (--fail-fast)\n", .{selected_task_name});
-                        break;
-                    }
-                }
-            }
-            if (all_success) run_cmd.clearLastFailures(io, allocator, config_path);
-
-            return if (all_success) @as(u8, 0) else @as(u8, 1);
-        }
-
-        // No filtering — run single task directly (existing behavior)
-        return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, effective_w, ew, effective_color, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
+        const words = effective_args[2..];
+        return run_command.run(io, allocator, words, run_settings, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "watch")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
             try color.printInfo(effective_w, effective_color,

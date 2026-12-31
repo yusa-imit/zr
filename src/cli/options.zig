@@ -1,7 +1,29 @@
 //! Reads the options of a command and says what is wrong with them.
 
 const std = @import("std");
+const sailor = @import("sailor");
 const color = @import("../output/color.zig");
+
+/// The options that every command has. main.zig reads them before the command gets its own.
+pub const global_flags = [_]sailor.arg.FlagDef{
+    .{ .name = "profile", .short = 'p', .type = .string },
+    .{ .name = "dry-run", .short = 'n', .type = .bool },
+    .{ .name = "force", .type = .bool },
+    .{ .name = "no-color", .type = .bool },
+    .{ .name = "quiet", .short = 'q', .type = .bool },
+    .{ .name = "verbose", .short = 'v', .type = .bool },
+    .{ .name = "silent", .short = 's', .type = .bool },
+    .{ .name = "format", .short = 'f', .type = .string, .default = "text" },
+    .{ .name = "jobs", .short = 'j', .type = .int },
+    .{ .name = "config", .type = .string },
+    .{ .name = "affected", .type = .string },
+    .{ .name = "show-env", .type = .bool },
+    .{ .name = "show-outputs", .type = .bool },
+    .{ .name = "grep", .type = .string },
+    .{ .name = "grep-v", .type = .string },
+    .{ .name = "highlight", .type = .string },
+    .{ .name = "context", .short = 'C', .type = .int },
+};
 
 /// Lets `parser`, one of sailor, read `args`. If something is wrong, says what and returns false.
 pub fn read(
@@ -44,7 +66,7 @@ fn findWrong(
 }
 
 test "read: names what is wrong" {
-    const Parser = @import("sailor").arg.Parser(&.{
+    const Parser = sailor.arg.Parser(&.{
         .{ .name = "tags", .type = .string },
         .{ .name = "jobs", .short = 'j', .type = .int },
     });
