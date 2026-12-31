@@ -75,9 +75,7 @@ tests/37000_retry_failed_test.zig:line-length:12
 tests/38000_output_on_failure_test.zig:line-length:9
 tests/40000_env_file_test.zig:line-length:12
 tests/41000_status_test.zig:line-length:11
-tests/42000_task_args_test.zig:line-length:13
 tests/concurrency_groups_test.zig:line-length:5
-tests/confirm_test.zig:line-length:10
 tests/env_export_test.zig:line-length:17
 tests/env_file_test.zig:line-length:4
 tests/env_test.zig:line-length:5
@@ -89,7 +87,6 @@ tests/fuzz_toml.zig:generateFuzzInput:72
 tests/graph_test.zig:line-length:1
 tests/helpers.zig:line-length:3
 tests/hooks_test.zig:line-length:1
-tests/input_prompt_test.zig:line-length:28
 tests/integration_dotenv.zig:line-length:2
 tests/integration_path.zig:line-length:1
 tests/integration_path_separator.zig:line-length:27
@@ -114,7 +111,6 @@ tests/task_aliases_test.zig:line-length:5
 tests/task_documentation_parser_test.zig:line-length:2
 tests/task_documentation_test.zig:line-length:3
 tests/task_filtering_test.zig:line-length:14
-tests/task_params_test.zig:line-length:19
 tests/upgrade_test.zig:line-length:1
 tests/uptodate_test.zig:line-length:26
 tests/vars_test.zig:line-length:2

@@ -251,7 +251,7 @@ test "several tasks: a group obeys the options of a run" {
     defer project.deinit();
     const group = [_][]const u8{ "run", "up.*" };
     const quiet = group ++ .{ "--non-interactive", "--env=X=x" };
-    try project.expectText(&quiet, 0, "one x me\n5\nend\n", "SHOWN");
+    try project.expectText(&quiet, 0, "one x me\nend\n", "SHOWN");
     const yes = group ++ .{ "--yes", "--input=size=7", "who=you", "--output-on-failure" };
     try project.expectNoText(&yes, 0, "one you\ntwo\n7\nend\n", "SHOWN");
     try project.expectText(&.{"history"}, 0, "", "up.*");

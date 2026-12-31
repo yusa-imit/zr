@@ -92,7 +92,7 @@ test "what the members of a workspace ask" {
         .{ .args = &.{"tag"}, .input = "1.2\n", .stdout =
         \\
         \\── app ──
-        \\Which version?: 
+        \\Which version? 
         \\version 1.2
         \\  ✓ app
         \\

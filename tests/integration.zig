@@ -11,7 +11,6 @@ comptime {
     _ = @import("completion_test.zig");
     _ = @import("concurrency_groups_test.zig");
     _ = @import("conditional_test.zig");
-    _ = @import("confirm_test.zig");
     _ = @import("dry_run_test.zig");
     _ = @import("explain_test.zig");
     _ = @import("env_test.zig");
@@ -30,7 +29,6 @@ comptime {
     _ = @import("json_test.zig");
     _ = @import("hooks_test.zig");
     _ = @import("init_test.zig");
-    _ = @import("input_prompt_test.zig");
     _ = @import("20000_internal_tasks_test.zig");
     _ = @import("integration_imports.zig");
     _ = @import("integration_path.zig");
@@ -65,7 +63,6 @@ comptime {
     _ = @import("38000_output_on_failure_test.zig");
     _ = @import("40000_env_file_test.zig");
     _ = @import("41000_status_test.zig");
-    _ = @import("42000_task_args_test.zig");
     _ = @import("repo_test.zig");
     _ = @import("retry_strategy_test.zig");
     _ = @import("retry_hooks_test.zig");
@@ -91,12 +88,12 @@ comptime {
     _ = @import("silent_mode_test.zig");
     _ = @import("task_filtering_test.zig");
     _ = @import("task_aliases_test.zig");
-    _ = @import("task_params_test.zig");
     _ = @import("task_documentation_test.zig");
     _ = @import("task_documentation_parser_test.zig");
     _ = @import("upgrade_test.zig");
     _ = @import("uptodate_test.zig");
     _ = @import("validate_test.zig");
+    _ = @import("values_test.zig");
     _ = @import("vars_test.zig");
     _ = @import("questions_test.zig");
     _ = @import("several_tasks_test.zig");

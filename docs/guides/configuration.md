@@ -297,7 +297,8 @@ input_prompt = [{ name = "version", prompt = "Which version?", default = "patch"
 ```
 
 `confirm` is `true` or a question of your own, and `confirm_if` asks it only sometimes. `zr run --yes`
-answers yes, and `--non-interactive` leaves the task out.
+answers yes, and `--non-interactive` leaves the task out. Without a yes, the tasks that need this one are
+left out too.
 
 An `input_prompt` has a `name`, and may have `prompt`, `default`, `description`, `choices`, a `type`
 (`"string"`, `"number"`, `"bool"`) and `secret = true`. `--input version=1.2.0` answers it beforehand, and
