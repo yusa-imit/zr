@@ -11,7 +11,7 @@ const platform = @import("../util/platform.zig");
 const owned = @import("../config/owned.zig");
 
 /// Where the file is, below the home of the user.
-const FOLDER = ".zr/synthetic-workspace";
+pub const FOLDER = ".zr/synthetic-workspace";
 const FILE = "metadata.json";
 
 /// Metadata for a synthetic workspace built from multi-repo.
@@ -171,20 +171,6 @@ pub fn loadSyntheticWorkspace(io: std.Io, allocator: std.mem.Allocator) !?Synthe
         .members = copy.members,
         .dependencies = std.StringHashMap([]const []const u8).init(allocator),
     };
-}
-
-/// Whether there is something to clear.
-pub fn hasMetadata(io: std.Io, allocator: std.mem.Allocator) error{OutOfMemory}!bool {
-    const folder = try std.fs.path.join(allocator, &.{ platform.getHome(), FOLDER });
-    defer allocator.free(folder);
-    return if (std.Io.Dir.cwd().access(io, folder, .{})) true else |_| false;
-}
-
-/// Clear synthetic workspace cache.
-pub fn clearSyntheticWorkspace(io: std.Io, allocator: std.mem.Allocator) !void {
-    const folder = try std.fs.path.join(allocator, &.{ platform.getHome(), FOLDER });
-    defer allocator.free(folder);
-    try std.Io.Dir.cwd().deleteTree(io, folder);
 }
 
 /// The folder in which zr works.

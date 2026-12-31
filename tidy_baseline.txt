@@ -25,9 +25,6 @@ src/cli/alias.zig:line-length:11
 src/cli/cd.zig:cmdCd:135
 src/cli/cd.zig:doc-header:1
 src/cli/cd.zig:line-length:11
-src/cli/clean.zig:cmdClean:232
-src/cli/clean.zig:doc-header:1
-src/cli/clean.zig:line-length:13
 src/cli/common.zig:doc-header:1
 src/cli/common.zig:line-length:7
 src/cli/common.zig:loadConfig:87
@@ -273,8 +270,6 @@ tests/42000_task_args_test.zig:line-length:13
 tests/abbreviations_test.zig:ban-list:4
 tests/affected_test.zig:line-length:25
 tests/alias_test.zig:line-length:11
-tests/clean_test.zig:ban-list:2
-tests/clean_test.zig:line-length:3
 tests/completion_test.zig:line-length:2
 tests/concurrency_groups_test.zig:line-length:5
 tests/conditional_deps_dryrun_test.zig:line-length:16
@@ -309,7 +304,7 @@ tests/integration_windows_paths.zig:ban-list:4
 tests/integration_windows_paths.zig:line-length:4
 tests/list_sort_test.zig:line-length:1
 tests/list_test.zig:line-length:17
-tests/misc_test.zig:line-length:12
+tests/misc_test.zig:line-length:8
 tests/mixin_test.zig:line-length:2
 tests/notification_test.zig:line-length:1
 tests/output_capture_test.zig:line-length:14

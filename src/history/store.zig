@@ -181,12 +181,12 @@ fn parseLine(allocator: std.mem.Allocator, line: []const u8) !Record {
     };
 }
 
-/// Return the default history file path in the user's home directory.
-/// Returns an owned slice; caller must free.
-pub fn defaultHistoryPath(allocator: std.mem.Allocator) ![]const u8 {
-    // Use .zr_history in the current working directory for simplicity.
-    // A future version can use $HOME/.zr/history.
-    return allocator.dupe(u8, ".zr_history");
+/// Where the history of a project is, in its folder.
+pub const PATH = ".zr_history";
+
+/// Caller owns the result.
+pub fn defaultHistoryPath(allocator: std.mem.Allocator) error{OutOfMemory}![]const u8 {
+    return allocator.dupe(u8, PATH);
 }
 
 // ---------------------------------------------------------------------------

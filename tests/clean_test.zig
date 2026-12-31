@@ -1,133 +1,180 @@
+//! `zr clean` deletes what zr has written down, and its preview names all of that. Each test has a
+//! home and a project of its own.
+
 const std = @import("std");
 const io = std.testing.io;
+const gpa = std.testing.allocator;
 const helpers = @import("helpers.zig");
 
-test "clean: show help" {
-    var result = try helpers.runZr(std.testing.allocator, &.{ "clean", "--help" }, null);
-    defer result.deinit();
+/// What zr writes, and the option that deletes it. Nothing deletes a file without one.
+const FILES = [_]struct { path: []const u8, option: ?[]const u8, shown: []const u8 }{
+    .{ .path = "project/.zr/cache/t/a-b/output", .option = "--cache", .shown = ".zr/cache" },
+    .{ .path = "home/.zr/cache/1f", .option = "--cache", .shown = "home/.zr/cache" },
+    .{ .path = "project/.zr_history", .option = "--history", .shown = ".zr_history" },
+    .{
+        .path = "project/.zr/last-failures.txt",
+        .option = "--history",
+        .shown = ".zr/last-failures.txt",
+    },
+    .{ .path = "project/.zr/failures/t.json", .option = "--history", .shown = ".zr/failures" },
+    .{
+        .path = "home/.zr/toolchains/node/bin/node",
+        .option = "--toolchains",
+        .shown = "home/.zr/toolchains",
+    },
+    .{
+        .path = "home/.zr/plugins/p/plugin.toml",
+        .option = "--plugins",
+        .shown = "home/.zr/plugins",
+    },
+    .{
+        .path = "home/.zr/synthetic-workspace/metadata.json",
+        .option = "--synthetic",
+        .shown = "home/.zr/synthetic-workspace",
+    },
+    .{ .path = "home/.zr/aliases.toml", .option = null, .shown = "" },
+    .{ .path = "home/.zr_history", .option = null, .shown = "" },
+    .{ .path = "project/out/app", .option = null, .shown = "" },
+};
 
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Usage: zr clean") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--all") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--cache") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--history") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--dry-run") != null);
+const Sandbox = struct {
+    tmp: std.testing.TmpDir,
+
+    fn init(has_files: bool) !Sandbox {
+        var self: Sandbox = .{ .tmp = std.testing.tmpDir(.{}) };
+        try self.tmp.dir.createDirPath(io, "home");
+        try self.tmp.dir.createDirPath(io, "project");
+        // Without one, zr would go to a zr.toml above.
+        try self.tmp.dir.writeFile(io, .{ .sub_path = "project/zr.toml", .data = "" });
+        if (!has_files) return self;
+        for (FILES) |file| {
+            try self.tmp.dir.createDirPath(io, std.fs.path.dirname(file.path).?);
+            try self.tmp.dir.writeFile(io, .{ .sub_path = file.path, .data = "x" });
+        }
+        return self;
+    }
+
+    fn deinit(self: *Sandbox) void {
+        self.tmp.cleanup();
+    }
+
+    fn zr(self: *Sandbox, args: []const []const u8) !helpers.ZrResult {
+        const home = try self.tmp.dir.realPathFileAlloc(io, "home", gpa);
+        defer gpa.free(home);
+        const project = try self.tmp.dir.realPathFileAlloc(io, "project", gpa);
+        defer gpa.free(project);
+        var env = try std.testing.environ.createMap(gpa);
+        defer env.deinit();
+        try env.put("HOME", home);
+        try env.put("USERPROFILE", home);
+        return helpers.runZrEnv(gpa, args, project, &env);
+    }
+
+    fn has(self: *Sandbox, path: []const u8) bool {
+        return if (self.tmp.dir.access(io, path, .{})) true else |_| false;
+    }
+};
+
+/// Whether `args` say to delete the files that `option` stands for.
+fn isMeant(args: []const []const u8, option: ?[]const u8) bool {
+    const name = option orelse return false;
+    for (args) |arg| {
+        if (std.mem.eql(u8, arg, "--all") or std.mem.eql(u8, arg, name)) return true;
+    }
+    return false;
 }
 
-test "clean: dry-run runs successfully" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
-    defer std.testing.allocator.free(tmp_path);
-
-    // Create a minimal zr.toml
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = helpers.HELLO_TOML });
-
-    var result = try helpers.runZr(std.testing.allocator, &.{ "clean", "--all", "--dry-run" }, tmp_path);
-    defer result.deinit();
-
-    // Dry-run should succeed and show cleaning messages
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Cleaning") != null);
-}
-
-test "clean: --cache cleans cache directory" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
-    defer std.testing.allocator.free(tmp_path);
-
-    // Create a minimal zr.toml
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = helpers.HELLO_TOML });
-
-    // Create cache directory with dummy data
-    try tmp.dir.createDirPath(io, ".zr/cache");
-    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/cache/dummy.txt", .data = "test" });
-
-    var result = try helpers.runZr(std.testing.allocator, &.{ "clean", "--cache" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify cache was actually cleaned
-    _ = tmp.dir.statFile(io, ".zr/cache/dummy.txt", .{}) catch |err| {
-        if (err == error.FileNotFound) return; // Expected
-        return err;
+/// Checks that `stdout` has one line with `verb` for each place that `args` mean, and no other.
+fn expectLines(stdout: []const u8, verb: []const u8, args: []const []const u8) !void {
+    var count: usize = 0;
+    for (FILES) |file| if (isMeant(args, file.option)) {
+        count += 1;
+        const text = try std.fmt.allocPrint(gpa, "{s} (1B)\n", .{file.shown});
+        defer gpa.free(text);
+        try std.testing.expect(std.mem.find(u8, stdout, text) != null);
     };
-    try std.testing.expect(false); // File still exists — clean did not work
+    try std.testing.expectEqual(count, std.mem.count(u8, stdout, verb));
 }
 
-test "clean: --history cleans history" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
-    defer std.testing.allocator.free(tmp_path);
-
-    // Create a minimal zr.toml
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = helpers.HELLO_TOML });
-
-    // Create history directory
-    try tmp.dir.createDirPath(io, ".zr/history");
-    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/history/dummy.log", .data = "test" });
-
-    var result = try helpers.runZr(std.testing.allocator, &.{ "clean", "--history" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // Verify history was actually cleaned
-    _ = tmp.dir.statFile(io, ".zr/history/dummy.log", .{}) catch |err| {
-        if (err == error.FileNotFound) return; // Expected
-        return err;
+test "clean: the preview names all that the command deletes, and it deletes nothing else" {
+    const variants = [_][]const []const u8{
+        &.{ "clean", "--cache" },     &.{ "clean", "--history" },
+        &.{ "clean", "--plugins" },   &.{ "clean", "--toolchains" },
+        &.{ "clean", "--synthetic" }, &.{ "clean", "--history", "--cache" },
+        &.{ "clean", "--all" },
     };
-    try std.testing.expect(false); // File still exists — clean did not work
+    for (variants) |args| {
+        var sandbox: Sandbox = try .init(true);
+        defer sandbox.deinit();
+        const dry_args = try std.mem.concat(gpa, []const u8, &.{ args, &.{"--dry-run"} });
+        defer gpa.free(dry_args);
+        var preview = try sandbox.zr(dry_args);
+        defer preview.deinit();
+        errdefer std.debug.print("{s}|{s}\n", .{ preview.stdout, preview.stderr });
+        try std.testing.expectEqual(0, preview.exit_code);
+        try expectLines(preview.stdout, "Would delete ", args);
+        for (FILES) |file| try std.testing.expect(sandbox.has(file.path));
+
+        var result = try sandbox.zr(args);
+        defer result.deinit();
+        errdefer std.debug.print("{s}|{s}\n", .{ result.stdout, result.stderr });
+        try std.testing.expectEqual(0, result.exit_code);
+        try expectLines(result.stdout, "Deleted ", args);
+        for (FILES) |file| {
+            try std.testing.expectEqual(!isMeant(args, file.option), sandbox.has(file.path));
+        }
+    }
 }
 
-test "clean: unknown option returns error" {
-    var result = try helpers.runZr(std.testing.allocator, &.{ "clean", "--invalid-option" }, null);
-    defer result.deinit();
+test "clean: --history deletes what the project has run" {
+    var sandbox: Sandbox = try .init(false);
+    defer sandbox.deinit();
+    const settings = "[tasks.bad]\ncmd = \"exit 3\"\n";
+    try sandbox.tmp.dir.writeFile(io, .{ .sub_path = "project/zr.toml", .data = settings });
+    var failed = try sandbox.zr(&.{ "run", "bad" });
+    defer failed.deinit();
+    var cleaned = try sandbox.zr(&.{ "clean", "--history" });
+    defer cleaned.deinit();
+    try std.testing.expectEqual(0, cleaned.exit_code);
 
-    try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Unknown option") != null);
+    var history = try sandbox.zr(&.{"history"});
+    defer history.deinit();
+    try std.testing.expect(std.mem.find(u8, history.stdout, "bad") == null);
+    var again = try sandbox.zr(&.{ "run", "--retry-failed" });
+    defer again.deinit();
+    try std.testing.expect(std.mem.find(u8, again.stdout, "No previous failures") != null);
 }
 
-test "clean: --all includes all cleanup targets" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
-    defer std.testing.allocator.free(tmp_path);
-
-    // Create a minimal zr.toml
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = helpers.HELLO_TOML });
-
-    var result = try helpers.runZr(std.testing.allocator, &.{ "clean", "--all", "--dry-run" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Verify --all mentions multiple cleanup targets
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "cache") != null or
-                          std.mem.indexOf(u8, result.stdout, "history") != null);
+test "clean: nothing to delete" {
+    var sandbox: Sandbox = try .init(false);
+    defer sandbox.deinit();
+    for ([_][]const []const u8{ &.{ "clean", "--all" }, &.{ "clean", "--all", "-n" } }) |args| {
+        var result = try sandbox.zr(args);
+        defer result.deinit();
+        try std.testing.expectEqual(0, result.exit_code);
+        try std.testing.expectEqualStrings("Nothing to delete\n", result.stdout);
+        try std.testing.expect(!sandbox.has("home/.zr") and !sandbox.has("project/.zr"));
+    }
 }
 
-test "clean: multiple flags work together" {
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
-    defer std.testing.allocator.free(tmp_path);
-
-    // Create a minimal zr.toml
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = helpers.HELLO_TOML });
-
-    var result = try helpers.runZr(std.testing.allocator, &.{ "clean", "--cache", "--history", "--dry-run" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Verify output mentions both targets
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "cache") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "history") != null);
+test "clean: with something wrong or no option, it deletes nothing" {
+    const cases = [_]struct { []const []const u8, u8, []const u8, []const u8 }{
+        .{ &.{ "clean", "--cache", "--histroy" }, 1, "", "clean: unknown option --histroy" },
+        .{ &.{ "clean", "--all", "cache" }, 1, "", "clean: 'cache'?\n\n  Hint: zr clean --help" },
+        .{ &.{"clean"}, 0, "Usage: zr clean", "" },
+        .{ &.{ "clean", "--help", "--all" }, 0, "Usage: zr clean", "" },
+        .{ &.{ "clean", "--dry-run" }, 0, "Usage: zr clean", "" },
+    };
+    for (cases) |case| {
+        const args, const code, const stdout, const stderr = case;
+        var sandbox: Sandbox = try .init(true);
+        defer sandbox.deinit();
+        var result = try sandbox.zr(args);
+        defer result.deinit();
+        errdefer std.debug.print("{s}|{s}\n", .{ result.stdout, result.stderr });
+        try std.testing.expectEqual(code, result.exit_code);
+        try std.testing.expect(std.mem.find(u8, result.stdout, stdout) != null);
+        try std.testing.expect(std.mem.find(u8, result.stderr, stderr) != null);
+        for (FILES) |file| try std.testing.expect(sandbox.has(file.path));
+    }
 }
