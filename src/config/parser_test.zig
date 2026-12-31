@@ -1643,6 +1643,40 @@ test "what a task wants and the file does not have is an error that names both" 
     );
 }
 
+test "a setting with a few words to choose from takes no other" {
+    try expectProblem("[tasks.a]\noutput_mode = \"append\"\n", 2, 1,
+        \\tasks.a.output_mode: expected one of "stream", "buffer", "discard"
+    );
+    try expectProblem("[tasks.a]\nnotify_on = \"never\"\n", 2, 1,
+        \\tasks.a.notify_on: expected one of "always", "success", "failure"
+    );
+    try expectProblem(
+        \\[tasks.a]
+        \\task_params = [{ name = "p", type = "integer" }]
+    , 2, 30,
+        \\tasks.a.task_params[0].type: expected one of "string", "number", "bool"
+    );
+    try expectProblem(
+        \\[tasks.a]
+        \\input_prompt = [{ name = "p", type = "boolean" }]
+    , 2, 31,
+        \\tasks.a.input_prompt[0].type: expected one of "string", "number", "bool", "secret"
+    );
+}
+
+test "output_mode and output_file have to fit" {
+    try expectProblem("[tasks.a]\noutput_mode = \"stream\"\n", 0, 0,
+        \\tasks.a: the output_mode "stream" needs an output_file
+    );
+    try expectProblem(
+        \\[tasks.a]
+        \\output_mode = "discard"
+        \\output_file = "a.log"
+    , 0, 0,
+        \\tasks.a: with the output_mode "discard" nothing goes to the output_file
+    );
+}
+
 /// A file with something of everything.
 const everything =
     \\include = ["other.toml"]

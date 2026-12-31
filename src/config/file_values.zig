@@ -53,6 +53,27 @@ pub const Scalar = struct {
     pub const sigilStringify = neverWritten(Scalar);
 };
 
+/// One of the names of the enum `T`.
+pub fn OneOf(comptime T: type) type {
+    return struct {
+        is: T,
+
+        const Name = @This();
+
+        pub fn sigilParse(context: *Context, value: Value) ParseError!Name {
+            const text = if (value == .string) value.string else "";
+            if (std.meta.stringToEnum(T, text)) |name| return .{ .is = name };
+            comptime var names: Text = "";
+            inline for (@typeInfo(T).@"enum".field_names) |name| {
+                names = names ++ (if (names.len > 0) ", " else "") ++ "\"" ++ name ++ "\"";
+            }
+            return context.fail(error.InvalidValue, "expected one of " ++ names, .{});
+        }
+
+        pub const sigilStringify = neverWritten(Name);
+    };
+}
+
 /// "500ms", "30s", "5m" or "2h".
 pub const Duration = struct {
     ms: u64,
@@ -164,9 +185,7 @@ pub const Var = union(enum) {
 
     pub const Command = struct {
         cmd: Text,
-        on_error: OnError = .empty,
-
-        pub const OnError = enum { empty, fail };
+        on_error: OneOf(enum { empty, fail }) = .{ .is = .empty },
     };
 
     pub fn sigilParse(context: *Context, value: Value) ParseError!Var {
@@ -185,7 +204,7 @@ pub const Params = struct {
 
     pub const Param = struct {
         name: Text,
-        type: Text = "string",
+        type: OneOf(types.ValueType) = .{ .is = .string },
         default: ?Scalar = null,
         description: ?Text = null,
     };

@@ -326,29 +326,29 @@ fn isVisible(self: *Worker) error{OutOfMemory}!bool {
 
 fn isQuiet(self: *const Worker) bool {
     const options = self.shared.options;
-    return options.silent_override or options.output_on_failure or self.context.task.silent;
+    const task = self.context.task;
+    return options.silent_override or options.output_on_failure or task.silent or
+        task.output_mode == .buffer;
 }
 
 /// What to do with the output of the task, or null if it has the terminal for itself.
 fn outputOptions(self: *Worker) error{OutOfMemory}!?task_output.Options {
     const task = self.context.task;
     const options = self.shared.options;
-    const Mode = enum { stream, buffer, discard };
-    const mode = std.meta.stringToEnum(Mode, task.output_mode orelse "");
     const is_quiet = self.isQuiet();
     const is_visible = try self.isVisible();
     const keeps = task.share_output or self.hasCache() or is_quiet or
         task.retry_on_patterns.len > 0;
     const has_filter = options.filter_options.isEnabled();
-    const is_plain = mode == null and !keeps and !has_filter and self.secrets.len == 0;
+    const is_gone = task.output_mode == .discard or task.output_file != null;
+    const is_plain = !is_gone and !keeps and !has_filter and self.secrets.len == 0;
     if (is_plain and is_visible) return null;
-    const file = if (mode == .stream) task.output_file else null;
     return .{
-        .is_shown = is_visible and !is_quiet and mode == null,
+        .is_shown = is_visible and !is_quiet and !is_gone,
         .keeps_stdout_clean = options.keeps_stdout_clean,
         .filter = options.filter_options,
         .use_color = options.use_color,
-        .file = if (file) |path| try self.context.path(self.arena, path) else null,
+        .file = if (task.output_file) |path| try self.context.path(self.arena, path) else null,
         .keeps = keeps,
         .secrets = self.secrets,
     };
@@ -504,16 +504,16 @@ fn join(arena: Allocator, start: []const u8, end: []const u8) error{OutOfMemory}
 fn notify(self: *Worker, result: *const TaskResult) void {
     const task = self.context.task;
     if (!self.shared.options.notify_override and !task.notify) return;
-    const when = std.meta.stringToEnum(notification.NotifyOn, task.notify_on orelse "");
-    if (!notification.shouldNotify(when orelse .always, result.success)) return;
-    const text = notification.buildMessage(
-        self.arena,
-        task.name,
-        result.success,
-        result.duration_ms,
-    ) catch return;
-    const title = task.notify_title orelse "zr";
-    notification.send(self.shared.io, self.arena, title, text, result.success);
+    switch (task.notify_on) {
+        .always => {},
+        .success => if (!result.success) return,
+        .failure => if (result.success) return,
+    }
+    const end = if (result.success) "succeeded" else "failed";
+    const duration: std.Io.Duration = .fromMilliseconds(@intCast(result.duration_ms));
+    const format = "{s} {s} in {f}";
+    const text = std.fmt.allocPrint(self.arena, format, .{ task.name, end, duration }) catch return;
+    notification.send(self.shared.io, self.arena, task.notify_title orelse "zr", text);
 }
 
 /// Shows, shares and keeps the output of a task that has ended.
