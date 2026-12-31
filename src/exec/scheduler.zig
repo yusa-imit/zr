@@ -11,7 +11,8 @@ const expr = @import("../config/expr.zig");
 const cache_store = @import("../cache/store.zig");
 const hooks = @import("hooks.zig");
 const types = @import("../config/types.zig");
-const output_capture = @import("output_capture.zig");
+const task_output = @import("task_output.zig");
+const TaskOutput = task_output.TaskOutput;
 const retry_strategy = @import("retry_strategy.zig");
 const filter_mod = @import("../output/filter.zig");
 const uptodate = @import("uptodate.zig");
@@ -484,14 +485,8 @@ pub const ScheduleResult = struct {
     }
 };
 
-/// Parse output mode string into enum (v1.37.0)
-fn parseOutputMode(mode_str: ?[]const u8) ?output_capture.OutputMode {
-    const str = mode_str orelse return null;
-    if (std.mem.eql(u8, str, "stream")) return .stream;
-    if (std.mem.eql(u8, str, "buffer")) return .buffer;
-    if (std.mem.eql(u8, str, "discard")) return .discard;
-    return null; // Invalid mode string
-}
+/// Where the output of a task goes instead of to the terminal: into a file, or nowhere.
+const OutputMode = enum { stream, buffer, discard };
 
 /// Context passed to each worker thread.
 const WorkerCtx = struct {
@@ -544,7 +539,7 @@ const WorkerCtx = struct {
     /// Output file path for stream mode (v1.37.0).
     output_file: ?[]const u8,
     /// Output capture mode (v1.37.0).
-    output_mode: ?output_capture.OutputMode,
+    output_mode: ?OutputMode,
     /// Output filtering options (grep, highlight, context).
     filter_options: filter_mod.FilterOptions,
     /// Silent mode: suppress output unless task fails (v1.73.0).
@@ -861,17 +856,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     };
     if (!executeHooks(io, arena.allocator(), ctx, .before, before_ctx)) {
         // Before hook failed with abort_task strategy
-        const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-        ctx.results_mutex.lockUncancelable(io);
-        defer ctx.results_mutex.unlock(io);
-        ctx.results.append(task_allocator, .{
-            .task_name = owned_name,
-            .success = false,
-            .exit_code = 255,
-            .duration_ms = 0,
-        }) catch task_allocator.free(owned_name);
-        if (!ctx.allow_failure) ctx.failed.store(true, .release);
-        return;
+        return recordFailure(io, &ctx, 255);
     }
 
     // Load .env files and merge with task env (v1.78.0)
@@ -890,17 +875,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     // Circular .env variable reference is an unrecoverable config error (v2.x)
     if (had_circular_env_ref) {
         std.debug.print("✗ [env_file]: circular variable reference detected in task '{s}'\n", .{ctx.task_name});
-        const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-        ctx.results_mutex.lockUncancelable(io);
-        defer ctx.results_mutex.unlock(io);
-        ctx.results.append(task_allocator, .{
-            .task_name = owned_name,
-            .success = false,
-            .exit_code = 255,
-            .duration_ms = 0,
-        }) catch task_allocator.free(owned_name);
-        if (!ctx.allow_failure) ctx.failed.store(true, .release);
-        return;
+        return recordFailure(io, &ctx, 255);
     }
 
     // Check required environment variables (v1.84.0)
@@ -945,17 +920,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
             }
             std.debug.print("\n  Hint: Set them in your shell or add to .env file\n\n", .{});
 
-            const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-            ctx.results_mutex.lockUncancelable(io);
-            defer ctx.results_mutex.unlock(io);
-            ctx.results.append(task_allocator, .{
-                .task_name = owned_name,
-                .success = false,
-                .exit_code = 1,
-                .duration_ms = 0,
-            }) catch task_allocator.free(owned_name);
-            if (!ctx.allow_failure) ctx.failed.store(true, .release);
-            return;
+            return recordFailure(io, &ctx, 1);
         }
     }
 
@@ -1001,17 +966,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
             }
             std.debug.print("\n  Hint: Set them in your shell or add to .env file\n\n", .{});
 
-            const owned_name = task_allocator.dupe(u8, ctx.task_name) catch return;
-            ctx.results_mutex.lockUncancelable(io);
-            defer ctx.results_mutex.unlock(io);
-            ctx.results.append(task_allocator, .{
-                .task_name = owned_name,
-                .success = false,
-                .exit_code = 1,
-                .duration_ms = 0,
-            }) catch task_allocator.free(owned_name);
-            if (!ctx.allow_failure) ctx.failed.store(true, .release);
-            return;
+            return recordFailure(io, &ctx, 1);
         }
     }
 
@@ -1075,35 +1030,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     // env vars from TOML reach the subprocess.
     const merged_env = joinEnv(task_allocator, env_with_files orelse ctx.env, effective_extra_env);
     defer if (merged_env) |env| freeEnv(task_allocator, env);
-
-    // Initialize OutputCapture if configured (v1.37.0), filtering is enabled, or silent mode
-    var output_cap: ?output_capture.OutputCapture = null;
-    defer if (output_cap) |*oc| oc.deinit();
-
-    // Enable OutputCapture if: (1) output_mode is set, (2) filtering is enabled, (3) silent mode, (4) cache enabled, (5) share_output, (6) redact, or (7) output_on_failure
-    const need_capture = ctx.output_mode != null or ctx.filter_options.isEnabled() or ctx.silent or ctx.cache or ctx.share_output or ctx.redact_names.len > 0 or ctx.secrets.len > 0 or ctx.output_on_failure;
-    // Track whether buffer mode was enabled purely for caching (need to relay output to user after completion)
-    const capture_for_cache = ctx.cache and !ctx.silent and !ctx.filter_options.isEnabled() and ctx.output_mode == null;
-    // Track whether buffer mode was enabled purely for share_output (need to relay output to user after completion)
-    const capture_for_share = ctx.share_output and !ctx.silent and !ctx.filter_options.isEnabled() and ctx.output_mode == null and !ctx.cache;
-    // Track whether buffer mode was enabled for output redaction (v1.89.0) or secrets masking (v1.98.0)
-    const capture_for_redact = (ctx.redact_names.len > 0 or ctx.secrets.len > 0) and !ctx.silent and !ctx.filter_options.isEnabled() and ctx.output_mode == null and !ctx.cache and !ctx.share_output;
-    // Track whether buffer mode was enabled purely for filtering (grep/grep-v/highlight/context)
-    const capture_for_filter = ctx.filter_options.isEnabled() and !ctx.silent and !ctx.cache and !ctx.share_output and ctx.output_mode == null;
-    if (need_capture) {
-        const capture_config = output_capture.OutputCaptureConfig{
-            .mode = ctx.output_mode orelse .buffer, // Use buffer mode for filtering/silent/cache
-            .output_file = ctx.output_file,
-            .max_buffer_size = 1024 * 1024, // 1MB default
-            .filter_options = ctx.filter_options,
-            .use_color = ctx.use_color,
-        };
-        output_cap = output_capture.OutputCapture.init(
-            io,
-            task_allocator,
-            capture_config,
-        ) catch null;
-    }
 
     const cwd = folderOf(arena.allocator(), &ctx) catch return;
 
@@ -1252,23 +1178,28 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         }
     }
 
-    // Determine stdio mode: if output capture is enabled, never inherit stdio
-    // (we need to capture the output via callback). Otherwise, use should_show_output.
-    const inherit_stdio_mode = if (output_cap != null) false else should_show_output;
-
-    var proc_result = process.run(io, task_allocator, .{
+    const output_options =
+        outputOptions(arena.allocator(), &ctx, effective_env, should_show_output) catch return;
+    var output: ?TaskOutput = null;
+    if (output_options) |options| {
+        output = TaskOutput.init(io, task_allocator, options) catch |err| {
+            const file = options.file orelse "output";
+            std.debug.print("✗ [{s}]: {s}: {t}\n", .{ ctx.task_name, file, err });
+            return recordFailure(io, &ctx, 1);
+        };
+    }
+    defer if (output) |*one| one.deinit();
+    const process_config: process.ProcessConfig = .{
         .cmd = effective_cmd,
         .cwd = cwd,
         .env = effective_env,
-        .inherit_stdio = inherit_stdio_mode,
+        .inherit_stdio = output == null and should_show_output,
         .timeout_ms = ctx.timeout_ms,
-        .output_callback = if (output_cap != null) captureLine else null,
-        .output_ctx = if (output_cap) |*oc| oc else null,
-    }) catch process.ProcessResult{
-        .exit_code = 1,
-        .duration_ms = 0,
-        .success = false,
+        .output_callback = if (output != null) TaskOutput.callback else null,
+        .output_ctx = if (output) |*one| one else null,
     };
+    const not_started: process.ProcessResult = .{ .exit_code = 1, .duration_ms = 0, .success = false };
+    var proc_result = process.run(io, task_allocator, process_config) catch not_started;
 
     // Retry on failure up to retry_max times (v1.47.0: enhanced with RetryStrategy)
     var retry_count: u32 = 0;
@@ -1293,13 +1224,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
             cb.recordFailure(now_ms);
         }
 
-        // Check if retry conditions are met (v1.47.0)
-        // Get captured output if available for pattern matching
-        const captured_output = if (output_cap) |*oc| oc.getBuffer() catch "" else "";
-        const should_retry_on_conditions = strategy.shouldRetry(proc_result.exit_code, captured_output);
-
-        if (!should_retry_on_conditions) {
-        } else {
+        if (shouldRetry(&strategy, proc_result.exit_code, &output)) {
             var attempt: u32 = 0;
             while (!proc_result.success and attempt < ctx.retry_max) : (attempt += 1) {
                 // Check circuit breaker state (v1.30.0)
@@ -1324,19 +1249,8 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 if (delay_ms > 0) {
                     io.sleep(.fromNanoseconds(delay_ms * std.time.ns_per_ms), .awake) catch break;
                 }
-                proc_result = process.run(io, task_allocator, .{
-                    .cmd = effective_cmd,
-                    .cwd = cwd,
-                    .env = effective_env,
-                    .inherit_stdio = inherit_stdio_mode,
-                    .timeout_ms = ctx.timeout_ms,
-                    .output_callback = if (output_cap != null) captureLine else null,
-                    .output_ctx = if (output_cap) |*oc| oc else null,
-                }) catch process.ProcessResult{
-                    .exit_code = 1,
-                    .duration_ms = 0,
-                    .success = false,
-                };
+                if (output) |*one| one.restart();
+                proc_result = process.run(io, task_allocator, process_config) catch not_started;
 
                 // Update circuit breaker with retry result (v1.30.0)
                 if (ctx.circuit_breaker) |cb| {
@@ -1349,10 +1263,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 }
 
                 // Re-check retry conditions after each attempt (v1.47.0)
-                const retry_output = if (output_cap) |*oc| oc.getBuffer() catch "" else "";
-                if (!strategy.shouldRetry(proc_result.exit_code, retry_output)) {
-                    break;
-                }
+                if (!shouldRetry(&strategy, proc_result.exit_code, &output)) break;
             }
         }
     }
@@ -1407,176 +1318,13 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         }
     }
 
-    // Handle silent mode: if task failed, dump buffered output to stderr (v1.73.0)
-    if (ctx.silent and !proc_result.success) {
-        if (output_cap) |*oc| {
-            if (oc.config.mode == .buffer) {
-                const buffered_output = oc.getBuffer() catch &[_]u8{};
-                if (buffered_output.len > 0) {
-                    std.debug.print("{s}", .{buffered_output});
-                }
-            }
+    if (output) |*one| {
+        const is_quiet = ctx.silent or ctx.output_on_failure;
+        if (is_quiet and !proc_result.success) {
+            if (ctx.output_on_failure) std.debug.print("Output ({s}):\n", .{ctx.task_name});
+            one.showKept() catch {};
         }
-    }
-
-    // Handle output-on-failure mode: show buffered output only if task failed (v1.108.0)
-    if (ctx.output_on_failure and !proc_result.success) {
-        if (output_cap) |*oc| {
-            if (oc.config.mode == .buffer) {
-                if (oc.getBuffer()) |buffered_output| {
-                    defer task_allocator.free(buffered_output);
-                    if (buffered_output.len > 0) {
-                        std.debug.print("Output ({s}):\n{s}", .{ ctx.task_name, buffered_output });
-                    }
-                } else |_| {}
-            }
-        }
-    }
-
-    // If we captured output for caching purposes, relay it to stdout/stderr so user sees it
-    if (capture_for_cache) {
-        if (output_cap) |*oc| {
-            if (oc.config.mode == .buffer) {
-                if (oc.getBuffer()) |buffered_output| {
-                    defer task_allocator.free(buffered_output);
-                    if (buffered_output.len > 0) {
-                        const stdout_f = std.Io.File.stdout();
-                        // Clear any in-progress spinner line before printing buffered output.
-                        if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
-                        stdout_f.writeStreamingAll(io, buffered_output) catch {};
-                    }
-                } else |_| {}
-                if (oc.getStderrBuffer()) |buffered_stderr| {
-                    defer task_allocator.free(buffered_stderr);
-                    if (buffered_stderr.len > 0) {
-                        std.Io.File.stderr().writeStreamingAll(io, buffered_stderr) catch {};
-                    }
-                } else |_| {}
-            }
-        }
-    }
-
-    // If share_output, relay output to stdout AND store trimmed output for downstream tasks (v1.87.0)
-    if (capture_for_share) {
-        if (output_cap) |*oc| {
-            if (oc.config.mode == .buffer) {
-                if (oc.getBuffer()) |buffered_output| {
-                    defer task_allocator.free(buffered_output);
-                    if (buffered_output.len > 0) {
-                        const stdout_f = std.Io.File.stdout();
-                        if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
-                        stdout_f.writeStreamingAll(io, buffered_output) catch {};
-                    }
-                } else |_| {}
-            }
-        }
-    }
-
-    // If we captured output purely for filtering (grep/grep-v/highlight/context), relay filtered output to stdout
-    if (capture_for_filter) {
-        if (output_cap) |*oc| {
-            if (oc.config.mode == .buffer) {
-                if (oc.getBuffer()) |buffered_output| {
-                    defer task_allocator.free(buffered_output);
-                    if (buffered_output.len > 0) {
-                        const stdout_f = std.Io.File.stdout();
-                        if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
-                        stdout_f.writeStreamingAll(io, buffered_output) catch {};
-                    }
-                } else |_| {}
-            }
-        }
-    }
-
-    // If redact is configured, relay output with sensitive values masked (v1.89.0)
-    // Also masks secret values (v1.98.0)
-    if (capture_for_redact and should_show_output) {
-        if (output_cap) |*oc| {
-            if (oc.config.mode == .buffer) {
-                if (oc.getBuffer()) |buffered_output| {
-                    defer task_allocator.free(buffered_output);
-                    if (buffered_output.len > 0) {
-                        var redacted: []const u8 = buffered_output;
-                        var owned_redacted: ?[]u8 = null;
-                        defer if (owned_redacted) |r| task_allocator.free(r);
-                        if (effective_env) |env| {
-                            // Mask redact_names values
-                            for (ctx.redact_names) |name| {
-                                for (env) |pair| {
-                                    if (std.mem.eql(u8, pair[0], name)) {
-                                        const val = pair[1];
-                                        if (val.len > 0) {
-                                            const new_output = std.mem.replaceOwned(u8, task_allocator, redacted, val, "***") catch break;
-                                            if (owned_redacted) |r| task_allocator.free(r);
-                                            owned_redacted = new_output;
-                                            redacted = new_output;
-                                        }
-                                        break;
-                                    }
-                                }
-                            }
-                            // Mask secret values from task-level env (v1.98.0)
-                            for (ctx.secrets) |name| {
-                                for (env) |pair| {
-                                    if (std.mem.eql(u8, pair[0], name)) {
-                                        const val = pair[1];
-                                        if (val.len > 0) {
-                                            const new_output = std.mem.replaceOwned(u8, task_allocator, redacted, val, "***") catch break;
-                                            if (owned_redacted) |r| task_allocator.free(r);
-                                            owned_redacted = new_output;
-                                            redacted = new_output;
-                                        }
-                                        break;
-                                    }
-                                }
-                            }
-                        }
-                        // Mask secret values from system/process environment (v1.98.0)
-                        for (ctx.secrets) |name| {
-                            const val = environ.getOwned(task_allocator, name) catch continue;
-                            defer task_allocator.free(val);
-                            if (val.len > 0) {
-                                const new_output = std.mem.replaceOwned(u8, task_allocator, redacted, val, "***") catch continue;
-                                if (owned_redacted) |r| task_allocator.free(r);
-                                owned_redacted = new_output;
-                                redacted = new_output;
-                            }
-                        }
-                        std.Io.File.stdout().writeStreamingAll(io, redacted) catch {};
-                    }
-                } else |_| {}
-            }
-        }
-    }
-
-    // Store captured output for downstream tasks if share_output=true and task succeeded (v1.87.0)
-    // Uses ctx.allocator (not task_allocator) so the stored strings outlive the task's arena.
-    if (ctx.share_output and proc_result.success) {
-        if (ctx.task_outputs) |outputs| {
-            if (output_cap) |*oc| {
-                if (oc.getBuffer()) |captured| {
-                    defer task_allocator.free(captured);
-                    const trimmed = std.mem.trimEnd(u8, captured, " \t\r\n");
-                    const name_dupe = ctx.allocator.dupe(u8, ctx.task_name) catch null;
-                    const val_dupe = ctx.allocator.dupe(u8, trimmed) catch null;
-                    if (name_dupe != null and val_dupe != null) {
-                        ctx.results_mutex.lockUncancelable(io);
-                        if (outputs.fetchRemove(name_dupe.?)) |old| {
-                            ctx.allocator.free(old.key);
-                            ctx.allocator.free(old.value);
-                        }
-                        outputs.put(name_dupe.?, val_dupe.?) catch {
-                            ctx.allocator.free(name_dupe.?);
-                            ctx.allocator.free(val_dupe.?);
-                        };
-                        ctx.results_mutex.unlock(io);
-                    } else {
-                        if (name_dupe) |n| ctx.allocator.free(n);
-                        if (val_dupe) |v| ctx.allocator.free(v);
-                    }
-                } else |_| {}
-            }
-        }
+        if (ctx.share_output and proc_result.success) shareOutput(io, &ctx, one) catch {};
     }
 
     // Allocate an owned copy of the name for TaskResult
@@ -1631,12 +1379,12 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
             var cached_stderr_needs_free = false;
             defer if (cached_stdout_needs_free) task_allocator.free(cached_stdout);
             defer if (cached_stderr_needs_free) task_allocator.free(cached_stderr);
-            if (output_cap) |*oc| {
-                if (oc.getBuffer()) |buf| {
+            if (output) |*one| {
+                if (one.text(.out, .hidden)) |buf| {
                     cached_stdout = buf;
                     cached_stdout_needs_free = true;
                 } else |_| {}
-                if (oc.getStderrBuffer()) |buf| {
+                if (one.text(.err, .hidden)) |buf| {
                     cached_stderr = buf;
                     cached_stderr_needs_free = true;
                 } else |_| {}
@@ -1718,9 +1466,94 @@ fn executeHooks(
     return true;
 }
 
-fn captureLine(line: []const u8, is_stderr: bool, ctx_opaque: ?*anyopaque) void {
-    const oc: *output_capture.OutputCapture = @ptrCast(@alignCast(ctx_opaque orelse return));
-    oc.writeLine(line, is_stderr) catch {};
+/// What to do with the output of a task, or null if it has the terminal for itself.
+fn outputOptions(
+    arena: std.mem.Allocator,
+    ctx: *const WorkerCtx,
+    env: ?[]const [2][]const u8,
+    is_visible: bool,
+) !?task_output.Options {
+    const is_quiet = ctx.silent or ctx.output_on_failure;
+    const keeps = ctx.share_output or ctx.cache or is_quiet or ctx.retry_on_patterns.len > 0;
+    const secrets = try secretsOf(arena, ctx, env);
+    const has_filter = ctx.filter_options.isEnabled();
+    if (ctx.output_mode == null and !keeps and !has_filter and secrets.len == 0) return null;
+    const file = if (ctx.output_mode == .stream) ctx.output_file else null;
+    return .{
+        .is_shown = is_visible and !is_quiet and ctx.output_mode == null,
+        .filter = ctx.filter_options,
+        .use_color = ctx.use_color,
+        .file = if (file) |path| try pathIn(arena, ctx.project_root, path) else null,
+        .keeps = keeps,
+        .secrets = secrets,
+    };
+}
+
+/// The values of the variables that `secrets` and `redact` name, in the task and in the shell.
+fn secretsOf(
+    arena: std.mem.Allocator,
+    ctx: *const WorkerCtx,
+    env: ?[]const [2][]const u8,
+) error{OutOfMemory}![]const []const u8 {
+    var values: std.ArrayList([]const u8) = .empty;
+    for ([_][]const []const u8{ ctx.secrets, ctx.redact_names }) |names| {
+        for (names) |name| {
+            for (env orelse &.{}) |pair| {
+                if (std.mem.eql(u8, pair[0], name)) try values.append(arena, pair[1]);
+            }
+            const value = environ.getOwned(arena, name) catch |err| switch (err) {
+                error.OutOfMemory => |e| return e,
+                else => continue,
+            };
+            try values.append(arena, value);
+        }
+    }
+    return task_output.secretsOf(arena, values.items);
+}
+
+fn shouldRetry(
+    strategy: *const retry_strategy.RetryStrategy,
+    exit_code: u8,
+    output: *?TaskOutput,
+) bool {
+    const one = if (output.*) |*one| one else return strategy.shouldRetry(exit_code, "");
+    const text = one.text(null, .visible) catch return false;
+    defer one.gpa.free(text);
+    return strategy.shouldRetry(exit_code, text);
+}
+
+/// Hands what the task has printed to the tasks after it.
+fn shareOutput(io: std.Io, ctx: *const WorkerCtx, output: *TaskOutput) error{OutOfMemory}!void {
+    const outputs = ctx.task_outputs orelse return;
+    const gpa = ctx.allocator;
+    const all = try output.text(.out, .visible);
+    defer gpa.free(all);
+    const text = try gpa.dupe(u8, std.mem.trimEnd(u8, all, " \t\r\n"));
+    errdefer gpa.free(text);
+    const name = try gpa.dupe(u8, ctx.task_name);
+    errdefer gpa.free(name);
+    ctx.results_mutex.lockUncancelable(io);
+    defer ctx.results_mutex.unlock(io);
+    try outputs.ensureUnusedCapacity(1);
+    if (outputs.fetchRemove(name)) |old| {
+        gpa.free(old.key);
+        gpa.free(old.value);
+    }
+    outputs.putAssumeCapacity(name, text);
+}
+
+/// Records that the task did not run because something is wrong.
+fn recordFailure(io: std.Io, ctx: *const WorkerCtx, exit_code: u8) void {
+    if (!ctx.allow_failure) ctx.failed.store(true, .release);
+    const name = ctx.allocator.dupe(u8, ctx.task_name) catch return;
+    ctx.results_mutex.lockUncancelable(io);
+    defer ctx.results_mutex.unlock(io);
+    ctx.results.append(ctx.allocator, .{
+        .task_name = name,
+        .success = false,
+        .exit_code = exit_code,
+        .duration_ms = 0,
+    }) catch ctx.allocator.free(name);
 }
 
 /// Run tasks with their dependencies respected, executing independent tasks in parallel.
@@ -2042,7 +1875,7 @@ pub fn run(
                 .circuit_breaker = circuit_breaker_ptr,
                 .retry_budget = if (retry_budget_tracker) |*rb| rb else null,
                 .output_file = task.output_file,
-                .output_mode = parseOutputMode(task.output_mode),
+                .output_mode = std.meta.stringToEnum(OutputMode, task.output_mode orelse ""),
                 .filter_options = sched_config.filter_options,
                 .silent = sched_config.silent_override or task.silent,
                 .sources = task.sources,
