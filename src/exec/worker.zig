@@ -435,6 +435,12 @@ fn runProcess(
     output: ?*TaskOutput,
 ) process.ProcessResult {
     const io = self.shared.io;
+    if (self.shared.options.shows_commands) {
+        const text = std.mem.trimEnd(u8, cmd, "\n");
+        // Without memory to hide the secrets, nothing of the command is shown.
+        const shown = task_output.hidden(self.arena, text, self.secrets) catch "";
+        self.tell("[{s}] $ {s}", .{shown});
+    }
     const result = process.run(io, self.shared.gpa, .{
         .cmd = cmd,
         .cwd = folder,

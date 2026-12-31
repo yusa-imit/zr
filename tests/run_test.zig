@@ -54,8 +54,16 @@ test "one task" {
         .{ .args = &.{ "run", "hello", "--no-color" }, .stdout = hello },
         .{ .args = &.{ "run", "hello", "--jobs=9999" }, .stdout = hello },
         .{ .args = &.{ "run", "hello", "--quiet" }, .stdout = "hello\n" },
-        .{ .args = &.{ "run", "hello", "--quiet", "--verbose" }, .stdout = "hello\n" },
-        .{ .args = &.{ "run", "hello", "--verbose" }, .stdout = hello },
+        .{
+            .args = &.{ "run", "hello", "--quiet", "--verbose" },
+            .stdout = "hello\n",
+            .stderr = "[hello] $ echo hello\n",
+        },
+        .{
+            .args = &.{ "run", "hello", "--verbose" },
+            .stdout = hello,
+            .stderr = "[hello] $ echo hello\n",
+        },
         .{ .args = &.{ "run", "lines" }, .stdout =
         \\one & two
         \\a=b;c

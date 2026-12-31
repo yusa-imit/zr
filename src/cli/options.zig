@@ -18,7 +18,12 @@ pub const global_flags = [_]sailor.arg.FlagDef{
     .{ .name = "force", .type = .bool, .help = "Run tasks that are up to date too" },
     .{ .name = "no-color", .type = .bool, .help = "Print no colors" },
     .{ .name = "quiet", .short = 'q', .type = .bool, .help = "Print only errors" },
-    .{ .name = "verbose", .short = 'v', .type = .bool, .help = "Print more" },
+    .{
+        .name = "verbose",
+        .short = 'v',
+        .type = .bool,
+        .help = "Show more, such as each command that runs",
+    },
     .{ .name = "silent", .short = 's', .type = .bool, .help = "Show only the output of failures" },
     .{
         .name = "format",

@@ -5,7 +5,7 @@
 ## For every command
 
 These options can stand before the command or after it. A value can have a blank in front in place of the
-`=`.
+`=`, and nothing after a single letter, as in `-j4`.
 
 | Option | What it does |
 |---|---|
@@ -26,7 +26,7 @@ These options can stand before the command or after it. A value can have a blank
 | `--show-env` | Show the variables of each task |
 | `--show-outputs` | Show the outputs that tasks share |
 | `--silent`, `-s` | Show only the output of failures |
-| `--verbose`, `-v` | Print more |
+| `--verbose`, `-v` | Show more, such as each command that runs |
 
 The variable `ZR_PROFILE` stands for `--profile`. A command that cannot show what it would do refuses
 `--dry-run`, and one that prints no JSON refuses `--format=json`. With it, only the JSON is on stdout, and
