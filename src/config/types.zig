@@ -1,5 +1,6 @@
 const std = @import("std");
 const owned = @import("owned.zig");
+const placeholders = @import("placeholders.zig");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
 
@@ -453,12 +454,9 @@ const Parameters = struct {
         arena: std.mem.Allocator,
         text: []const u8,
     ) error{OutOfMemory}![]const u8 {
-        var result = try arena.dupe(u8, text);
+        var result: []const u8 = try arena.dupe(u8, text);
         for (self.values) |pair| {
-            inline for (.{ "{{{{{s}}}}}", "${{{s}}}" }) |format| {
-                const mark = try std.fmt.allocPrint(arena, format, .{pair[0]});
-                result = try std.mem.replaceOwned(u8, arena, result, mark, pair[1]);
-            }
+            result = try placeholders.replace(arena, result, "", pair[0], pair[1]);
         }
         return result;
     }

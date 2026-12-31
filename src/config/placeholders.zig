@@ -47,13 +47,28 @@ pub fn fillMatrix(
     text: []const u8,
     env: []const [2][]const u8,
 ) error{OutOfMemory}![]const u8 {
-    const start = "${matrix.";
-    var result: []const u8 = text;
+    var result = text;
     for (env) |pair| {
         const name = std.mem.cutPrefix(u8, pair[0], "MATRIX_") orelse continue;
-        if (std.mem.find(u8, result, start) == null) break;
-        const placeholder = try std.mem.concat(arena, u8, &.{ start, name, "}" });
-        result = try std.mem.replaceOwned(u8, arena, result, placeholder, pair[1]);
+        result = try replace(arena, result, "matrix.", name, pair[1]);
+    }
+    return result;
+}
+
+/// `text` with `value` for each `${NAME}` and each `{{NAME}}`, where NAME is `prefix` and `name`.
+/// The result is in `arena` or is `text`.
+pub fn replace(
+    arena: Allocator,
+    text: []const u8,
+    prefix: []const u8,
+    name: []const u8,
+    value: []const u8,
+) error{OutOfMemory}![]const u8 {
+    var result = text;
+    for ([_][2][]const u8{ .{ "${", "}" }, .{ "{{", "}}" } }) |signs| {
+        if (std.mem.find(u8, result, signs[0]) == null) continue;
+        const mark = try std.mem.concat(arena, u8, &.{ signs[0], prefix, name, signs[1] });
+        result = try std.mem.replaceOwned(u8, arena, result, mark, value);
     }
     return result;
 }
@@ -65,6 +80,7 @@ test "fillMatrix" {
     for ([_][2][]const u8{
         .{ "a ${matrix.os}${matrix.os}", "a linuxlinux" },
         .{ "${matrix.other} ${os} ${matrix.os", "${matrix.other} ${os} ${matrix.os" },
+        .{ "{{matrix.os}} {{matrix.other}} {{os}}", "linux {{matrix.other}} {{os}}" },
     }) |case| {
         const text = try fillMatrix(arena.allocator(), case[0], &env);
         try std.testing.expectEqualStrings(case[1], text);
