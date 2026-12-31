@@ -5,9 +5,17 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const color = @import("../output/color.zig");
+const command_options = @import("options.zig");
 const loader = @import("../config/loader.zig");
+const run_answers = @import("run_answers.zig");
+const run_options = @import("run_options.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const common = @import("common.zig");
+
+/// What the commands that run a task here take for it.
+pub const flags = run_answers.flags ++ [_]command_options.Flag{
+    .{ .name = "param", .type = .string },
+};
 
 pub const Options = struct {
     task: []const u8,
@@ -21,53 +29,67 @@ pub const Options = struct {
     hint: []const u8 = "",
     /// The settings above the members, for the tasks that they share.
     workspace: ?*const loader.Config = null,
-    /// How many tasks of a member run side by side. 0 stands for one on each processor.
-    max_jobs: u32,
-    is_dry: bool,
-    as_json: bool = false,
-    use_color: bool,
+    /// Its path of the settings does not count.
+    settings: run_options.RunOptions,
 };
 
 pub const Outcome = struct { path: []const u8, success: bool };
 
 const Member = struct { name: []const u8, folder: []const u8 };
 
+/// `absent`: the member does not have the task. `refused`: the task needs a yes and got none.
+const State = enum { passed, failed, absent, refused };
+
 /// Runs a task in one member after the other, and leaves out those that do not have it.
 pub fn run(io: Io, gpa: Allocator, options: Options, w: *Io.Writer, ew: *Io.Writer) !u8 {
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    var group: Group = .{
+        .io = io,
+        .gpa = gpa,
+        .arena = arena_state.allocator(),
+        .options = options,
+        .settings = options.settings,
+        .w = w,
+        .ew = ew,
+    };
     var outcomes: std.ArrayList(Outcome) = .empty;
-    defer outcomes.deinit(gpa);
-    var skipped: usize = 0;
+    var absent: usize = 0;
     var success = true;
     for (options.members, options.names orelse options.members) |folder, name| {
         const member: Member = .{ .name = name, .folder = folder };
-        const outcome = runOne(io, gpa, options, member, w, ew) catch |err| switch (err) {
+        const state = group.runOne(member) catch |err| switch (err) {
             error.OutOfMemory, error.WriteFailed => |e| return e,
             else => failed: {
                 try printFailure(options, member, err, ew);
-                break :failed false;
+                break :failed .failed;
             },
         };
-        const has_passed = outcome orelse {
-            skipped += 1;
-            continue;
-        };
-        try outcomes.append(gpa, .{ .path = folder, .success = has_passed });
-        success = success and has_passed;
+        switch (state) {
+            .absent => absent += 1,
+            .refused => {},
+            .passed, .failed => {
+                const has_passed = state == .passed;
+                try outcomes.append(group.arena, .{ .path = folder, .success = has_passed });
+                success = success and has_passed;
+            },
+        }
     }
     // If nobody has the task, its name is wrong.
-    if (skipped == options.members.len) success = false;
+    if (absent == options.members.len) success = false;
 
     // A plan is always text.
-    if (options.as_json and !options.is_dry) {
+    if (options.settings.as_json and !options.settings.is_dry) {
+        const skipped = options.members.len - outcomes.items.len;
         try printOutcomes(options.task, outcomes.items, skipped, success, w);
     } else {
-        try printSummary(options, outcomes.items.len, skipped, success, w, ew);
+        try printSummary(options, outcomes.items.len, absent, success, w, ew);
     }
     return if (success) 0 else 1;
 }
 
 fn printFailure(options: Options, member: Member, err: anyerror, ew: *Io.Writer) !void {
-    const use_color = options.use_color;
+    const use_color = options.settings.use_color;
     switch (err) {
         error.FileNotFound => {
             const absent = "{s}: there is no {s}/zr.toml\n{s}";
@@ -92,85 +114,130 @@ fn printSummary(
     if (skipped == options.members.len) {
         const nobody = "no {s} define task '{s}'\n";
         const words = .{ options.noun, options.task };
-        return color.printError(ew, options.use_color, nobody, words);
+        return color.printError(ew, options.settings.use_color, nobody, words);
     }
     try w.writeByte('\n');
     if (skipped > 0) {
         const left_out = "  ({d} {s} skipped — task '{s}' not defined)\n";
         const words = .{ skipped, options.noun, options.task };
-        try color.printDim(w, options.use_color, left_out, words);
+        try color.printDim(w, options.settings.use_color, left_out, words);
     }
     if (success) {
+        if (passed == 0) return;
         const all = "All {d} {s} succeeded\n";
-        try color.printSuccess(w, options.use_color, all, .{ passed, options.noun });
+        try color.printSuccess(w, options.settings.use_color, all, .{ passed, options.noun });
     } else {
-        try color.printError(ew, options.use_color, "one or more {s} failed\n", .{options.noun});
+        const some = "one or more {s} failed\n";
+        try color.printError(ew, options.settings.use_color, some, .{options.noun});
     }
 }
 
-/// Whether the task has passed in `member`. Null if the member does not have it.
-fn runOne(
+const Group = struct {
     io: Io,
     gpa: Allocator,
+    arena: Allocator,
     options: Options,
-    member: Member,
+    /// With the answers to all questions so far, which count for the next members too.
+    settings: run_options.RunOptions,
     w: *Io.Writer,
     ew: *Io.Writer,
-) !?bool {
-    const path = try std.fs.path.join(gpa, &.{ member.folder, common.CONFIG_FILE });
-    defer gpa.free(path);
-    var config = try loader.loadFromFile(io, gpa, path);
-    defer config.deinit();
-    if (options.workspace) |above| try loader.inheritWorkspaceSharedTasks(gpa, &config, above);
-    if (!config.tasks.contains(options.task)) return null;
 
-    if (options.is_dry) {
-        try color.printBold(w, options.use_color, "\n── {s} (dry-run) ──\n", .{member.name});
-        try printPlan(io, gpa, &config, member.folder, options.task, w);
-        return true;
-    }
-    if (!options.as_json) {
-        try color.printBold(w, options.use_color, "\n── {s} ──\n", .{member.name});
-    }
-    try common.showSoFar(w, ew);
-    var result = try scheduler.run(io, gpa, &config, &.{options.task}, .{
-        .max_jobs = options.max_jobs,
-        .keeps_stdout_clean = options.as_json,
-        .project_root = member.folder,
-    });
-    defer result.deinit(gpa);
-    if (options.as_json) return result.total_success;
-    if (result.total_success) {
-        if (options.use_color) try w.writeAll(color.Code.bright_green);
-        try w.print("  ✓ {s}\n", .{member.name});
-        if (options.use_color) try w.writeAll(color.Code.reset);
-    } else {
-        if (options.use_color) try ew.writeAll(color.Code.bright_red);
-        try ew.print("  ✗ {s}: task failed\n", .{member.name});
-        if (options.use_color) try ew.writeAll(color.Code.reset);
-    }
-    return result.total_success;
-}
-
-fn printPlan(
-    io: Io,
-    gpa: Allocator,
-    config: *const loader.Config,
-    folder: []const u8,
-    task: []const u8,
-    w: *Io.Writer,
-) !void {
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    const step: scheduler.Step = .{ .names = &.{task} };
-    const plan = try scheduler.planDryRun(io, arena.allocator(), config, &.{step}, false, folder);
-    for (plan.levels, 0..) |level, number| {
-        try w.print("  Level {d}: ", .{number});
-        for (level.tasks, 0..) |name, index| {
-            if (index > 0) try w.writeAll(", ");
-            try w.writeAll(name);
+    fn runOne(self: *Group, member: Member) !State {
+        const io = self.io;
+        const gpa = self.gpa;
+        const w = self.w;
+        const ew = self.ew;
+        const task = self.options.task;
+        const settings = &self.settings;
+        const use_color = settings.use_color;
+        settings.config_path =
+            try std.fs.path.join(self.arena, &.{ member.folder, common.CONFIG_FILE });
+        var config = try loader.loadFromFile(io, gpa, settings.config_path);
+        defer config.deinit();
+        if (self.options.workspace) |above| {
+            try loader.inheritWorkspaceSharedTasks(gpa, &config, above);
         }
-        try w.writeByte('\n');
+        if (!config.tasks.contains(task)) return .absent;
+
+        if (settings.is_dry) {
+            try color.printBold(w, use_color, "\n── {s} (dry-run) ──\n", .{member.name});
+        } else if (!settings.as_json) {
+            try color.printBold(w, use_color, "\n── {s} ──\n", .{member.name});
+        }
+        const asks_on = if (settings.as_json) ew else w;
+        const groups = [_]run_answers.Group{.{ .names = &.{task} }};
+        const answers = try run_answers.collect(
+            io,
+            self.arena,
+            &config,
+            &groups,
+            settings,
+            member.name,
+            asks_on,
+            ew,
+        ) orelse return .failed;
+        if (settings.is_dry) {
+            try self.printPlan(&config, answers.steps, member.folder);
+            return .passed;
+        }
+        try self.keepAnswers(&answers);
+        for (answers.refused) |name| if (std.mem.eql(u8, name, task)) {
+            try color.printDim(asks_on, use_color, "  - {s} (left out)\n", .{member.name});
+            return .refused;
+        };
+
+        try common.showSoFar(w, ew);
+        const how = try answers.schedulerOptions(self.arena, &config, settings);
+        var result = try scheduler.runSteps(io, gpa, &config, answers.steps, how);
+        defer result.deinit(gpa);
+        const has_passed = result.total_success;
+        if (!settings.as_json) try printState(member, has_passed, use_color, w, ew);
+        return if (has_passed) .passed else .failed;
+    }
+
+    fn keepAnswers(self: *Group, answers: *const run_answers.Answers) error{OutOfMemory}!void {
+        var given = answers.given.iterator();
+        while (given.next()) |one| {
+            const name = try self.arena.dupe(u8, one.key_ptr.*);
+            const value = try self.arena.dupe(u8, one.value_ptr.*);
+            try self.settings.inputs.put(self.arena, name, value);
+        }
+    }
+
+    fn printPlan(
+        self: *const Group,
+        config: *const loader.Config,
+        steps: []const scheduler.Step,
+        folder: []const u8,
+    ) !void {
+        const w = self.w;
+        const plan = try scheduler.planDryRun(self.io, self.arena, config, steps, false, folder);
+        for (plan.levels, 0..) |level, number| {
+            try w.print("  Level {d}: ", .{number});
+            for (level.tasks, 0..) |name, index| {
+                if (index > 0) try w.writeAll(", ");
+                try w.writeAll(name);
+            }
+            try w.writeByte('\n');
+        }
+    }
+};
+
+fn printState(
+    member: Member,
+    has_passed: bool,
+    use_color: bool,
+    w: *Io.Writer,
+    ew: *Io.Writer,
+) !void {
+    if (has_passed) {
+        if (use_color) try w.writeAll(color.Code.bright_green);
+        try w.print("  ✓ {s}\n", .{member.name});
+        if (use_color) try w.writeAll(color.Code.reset);
+    } else {
+        if (use_color) try ew.writeAll(color.Code.bright_red);
+        try ew.print("  ✗ {s}: task failed\n", .{member.name});
+        if (use_color) try ew.writeAll(color.Code.reset);
     }
 }
 

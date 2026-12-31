@@ -87,6 +87,7 @@ comptime {
     _ = @import("repo_sync_test.zig");
     _ = @import("task_output_test.zig");
     _ = @import("member_folder_test.zig");
+    _ = @import("members_ask_test.zig");
     _ = @import("project_folder_test.zig");
     _ = @import("file_patterns_test.zig");
     _ = @import("show_test.zig");

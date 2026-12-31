@@ -532,7 +532,8 @@ cmd = "npm run build"
 
 `zr workspace run build` runs a task in all members that have it, each in its own folder. `zr affected
 build --base origin/main` does so only in those that have changed since, and `--include-dependents` adds
-those that need them.
+those that need them. A task asks its [questions](#questions) in each member. An answer to an
+`input_prompt` counts for all of them.
 
 ## Several repositories
 

@@ -837,24 +837,13 @@ fn runAfter(
     } else if (eql(u8, cmd, "completion")) {
         return completion.run(io, allocator, words, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "workspace")) {
-        return workspace.run(io, allocator, words, .{
-            .config_path = config_path,
-            .profile = profile_name,
-            .is_dry = dry_run,
-            .max_jobs = max_jobs,
-            .as_json = json_output,
-            .affected_base = affected_base,
-            .use_color = effective_color,
-        }, effective_w, ew);
+        const out = effective_w;
+        return workspace.run(io, allocator, words, &run_settings, affected_base, out, ew);
     } else if (eql(u8, cmd, "cache")) {
         return cache_cmd.cmdCache(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "repo")) {
-        return repo_cmd.cmdRepo(io, allocator, words, .{
-            .config = given_config,
-            .max_jobs = max_jobs,
-            .as_json = json_output,
-            .use_color = effective_color,
-        }, effective_w, ew);
+        const globals: repo_cmd.Globals = .{ .config = given_config, .settings = &run_settings };
+        return repo_cmd.cmdRepo(io, allocator, words, globals, effective_w, ew);
     } else if (eql(u8, cmd, "version")) {
         if (words.len > 0 and !options.isHelp(words[0])) {
             const text = "version: '{s}': it only shows the version of zr since 2.0.0\n\n" ++
@@ -873,7 +862,7 @@ fn runAfter(
     } else if (eql(u8, cmd, "export")) {
         return export_cmd.cmdExport(.of(io, allocator, &run_settings, effective_w, ew), words);
     } else if (eql(u8, cmd, "affected")) {
-        return affected_cmd.cmdAffected(io, allocator, words, profile_name, dry_run, max_jobs, config_path, json_output, effective_w, ew, effective_color);
+        return affected_cmd.cmdAffected(io, allocator, words, &run_settings, effective_w, ew);
     } else if (eql(u8, cmd, "clean")) {
         return clean_cmd.cmdClean(io, allocator, words, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "upgrade")) {

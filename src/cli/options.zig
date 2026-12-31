@@ -5,6 +5,8 @@ const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 
+pub const Flag = sailor.arg.FlagDef;
+
 pub fn isHelp(word: []const u8) bool {
     return std.mem.eql(u8, word, "--help") or std.mem.eql(u8, word, "-h");
 }
