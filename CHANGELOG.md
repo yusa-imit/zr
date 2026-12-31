@@ -108,6 +108,8 @@ has all that is gone.
 - `--verbose` prints no line `[verbose mode]`.
 - `zr show` and the JSON of `zr graph` have `env` as it stands in `zr.toml`, with `${NAME}` in it, and without
   what is only in `.env`. `zr env --task NAME` shows the values.
+- A task with a `matrix` no longer prints `Matrix task: NAME` after its variants.
+- What is wrong with an alias is said as other mistakes in the file are: `zr.toml: tasks.b.aliases: …`.
 - `--fail-fast` names the tasks that it has left out, and `--retry-failed` runs them too. It leaves out
   those with `allow_failure`.
 - `zr show` prints the retries as one table, `retry = { max = 3 }`.
@@ -122,6 +124,9 @@ has all that is gone.
   an error in the file now.
 - `delay = "5m"` waited only one minute, because `max_backoff` was a minute if nothing else was said. The
   limit is not below `delay` now.
+- **`--skip` with a mistake in the name ran the task that it should have left out.** A name that no task has
+  is an error now. An alias, the start of a name and a pattern such as `test:*` count too, and
+  `--dry-run` and `--explain` show what is left out.
 - `on_codes` and `on_patterns` in the `retry` of a mixin were an error. A task takes each setting of `retry`
   that it doesn't have from its mixins and its template, and can say `max = 0` or `jitter = false`.
 - `--fail-fast` said that it had stopped because of a task with `allow_failure`, and did not.

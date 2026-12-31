@@ -2,14 +2,12 @@ const std = @import("std");
 
 comptime {
     _ = @import("helpers.zig");
-    _ = @import("task_abbreviation_test.zig");
     _ = @import("alias_test.zig");
     _ = @import("cache_test.zig");
     _ = @import("cd_test.zig");
     _ = @import("clean_test.zig");
     _ = @import("command_options_test.zig");
     _ = @import("completion_test.zig");
-    _ = @import("concurrency_groups_test.zig");
     _ = @import("conditional_test.zig");
     _ = @import("dry_run_test.zig");
     _ = @import("explain_test.zig");
@@ -21,10 +19,11 @@ comptime {
     _ = @import("history_test.zig");
     _ = @import("home_test.zig");
     _ = @import("json_test.zig");
+    _ = @import("choice_test.zig");
     _ = @import("failing_test.zig");
     _ = @import("hooks_test.zig");
+    _ = @import("together_test.zig");
     _ = @import("init_test.zig");
-    _ = @import("20000_internal_tasks_test.zig");
     _ = @import("integration_path.zig");
     _ = @import("integration_path_separator.zig");
     _ = @import("integration_windows.zig");
@@ -34,18 +33,12 @@ comptime {
     _ = @import("notification_test.zig");
     _ = @import("run_report_test.zig");
     _ = @import("show_output_test.zig");
-    _ = @import("23000_groups_test.zig");
     _ = @import("26000_completion_install_test.zig");
-    _ = @import("30000_multi_task_run_test.zig");
-    _ = @import("33000_add_tag_test.zig");
-    _ = @import("34000_priority_test.zig");
     _ = @import("repo_test.zig");
     _ = @import("removed_test.zig");
     _ = @import("run_test.zig");
     _ = @import("run_again_test.zig");
-    _ = @import("run_only_test.zig");
     _ = @import("run_options_test.zig");
-    _ = @import("skip_test.zig");
     _ = @import("shell_ergonomics_test.zig");
     _ = @import("shell_hook_test.zig");
     _ = @import("serial_deps_test.zig");
@@ -57,8 +50,6 @@ comptime {
     _ = @import("members_ask_test.zig");
     _ = @import("project_folder_test.zig");
     _ = @import("file_patterns_test.zig");
-    _ = @import("task_filtering_test.zig");
-    _ = @import("task_aliases_test.zig");
     _ = @import("task_documentation_test.zig");
     _ = @import("task_documentation_parser_test.zig");
     _ = @import("upgrade_test.zig");
@@ -67,7 +58,6 @@ comptime {
     _ = @import("values_test.zig");
     _ = @import("project_test.zig");
     _ = @import("questions_test.zig");
-    _ = @import("several_tasks_test.zig");
     _ = @import("variables_test.zig");
     _ = @import("timeout_test.zig");
     _ = @import("watch_test.zig");

@@ -55,8 +55,8 @@ test "the last runs, how long ago they were, and what was given to them" {
         defer gpa.free(stdout);
         try folder.expect(args, 0, stdout, "");
     }
-    try folder.expect(&.{ "history", "--limit=0" }, 0, EMPTY, "");
-    try folder.expect(&.{ "history", "--tag=e" }, 0, EMPTY, "");
+    try folder.expect(&.{ "history", "--limit=0" }, 0, "No such runs.\n", "");
+    try folder.expect(&.{ "history", "--tag=e" }, 0, "No such runs.\n", "");
 }
 
 const DAY = 24 * 3600;

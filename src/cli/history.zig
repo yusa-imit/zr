@@ -75,11 +75,18 @@ pub fn run(
     const count_default: usize = if (subcommand == .stats) std.math.maxInt(usize) else 20;
     const count_max = given.number("limit") orelse count_default;
     var records = try store.readLast(io, arena, std.math.maxInt(usize));
+    const is_empty = records.len == 0;
     if (given.text("tag")) |tag| records = try withTag(arena, records, tag);
     records = records[records.len -| count_max..];
 
     const as_json = settings.as_json or given.has("json");
-    const about: About = .{ .arena = arena, .records = records, .w = w, .use_color = use_color };
+    const about: About = .{
+        .arena = arena,
+        .records = records,
+        .if_none = if (is_empty) EMPTY else "No such runs.\n",
+        .w = w,
+        .use_color = use_color,
+    };
     if (subcommand == .stats) {
         try about.writeStats(as_json);
     } else if (as_json) {
@@ -106,12 +113,13 @@ fn withTag(arena: Allocator, records: []const store.Record, tag: Text) ![]const 
 const About = struct {
     arena: Allocator,
     records: []const store.Record,
+    if_none: Text,
     w: *Io.Writer,
     use_color: bool,
 
     fn writeRuns(self: *const About, now: i64) !void {
         const w = self.w;
-        if (self.records.len == 0) return color.printDim(w, self.use_color, EMPTY, .{});
+        if (self.records.len == 0) return color.printDim(w, self.use_color, "{s}", .{self.if_none});
         try color.printHeader(w, self.use_color, "Recent Runs:\n", .{});
         for (self.records) |*record| {
             if (record.success) {
@@ -189,7 +197,7 @@ const About = struct {
 
         const w = self.w;
         if (as_json) return w.print("{f}\n", .{std.json.fmt(.{ .tasks = tasks }, .{})});
-        if (tasks.len == 0) return color.printDim(w, self.use_color, EMPTY, .{});
+        if (tasks.len == 0) return color.printDim(w, self.use_color, "{s}", .{self.if_none});
         const title = "Task Statistics ({d} total runs)\n";
         try color.printHeader(w, self.use_color, title, .{self.records.len});
         const head =
