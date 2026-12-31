@@ -80,8 +80,8 @@ pub const ProcessConfig = struct {
     /// Optional env var overrides. Each entry is [key, value].
     /// These are merged with the current process environment.
     env: ?[]const [2][]const u8,
-    /// Whether to inherit parent stdio (default true for interactive use).
-    /// Set to false in tests or when output capture is needed.
+    /// Whether the command has the terminal for itself. Otherwise it has nothing to read, and what
+    /// it prints goes to `output_callback` or nowhere.
     inherit_stdio: bool = true,
     /// Optional timeout in milliseconds. If the child does not exit within this time, it is killed
     /// (SIGKILL) with all that it has started.
@@ -113,6 +113,59 @@ const Watcher = struct {
     }
 };
 
+/// Hands on what the child prints until it has closed both streams. Kills it and says false if
+/// there is no thread for the second one.
+fn readBoth(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    config: *const ProcessConfig,
+    child: *std.process.Child,
+) bool {
+    const stderr: Reader = .{
+        .io = io,
+        .gpa = gpa,
+        .file = child.stderr orelse return true,
+        .emit = .{
+            .line_bytes_max = line_bytes_max,
+            .is_stderr = true,
+            .callback = config.output_callback.?,
+            .callback_ctx = config.output_ctx,
+        },
+    };
+    var stdout = stderr;
+    stdout.file = child.stdout.?;
+    stdout.emit.is_stderr = false;
+    const thread = std.Thread.spawn(.{}, Reader.read, .{&stderr}) catch {
+        process_tree.kill(io, gpa, child.id.?);
+        return false;
+    };
+    stdout.read();
+    thread.join();
+    return true;
+}
+
+/// Hands on what comes through a pipe.
+const Reader = struct {
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    file: std.Io.File,
+    emit: EmitOptions,
+
+    fn read(self: *const Reader) void {
+        var buffer: [1024]u8 = undefined;
+        var line: std.ArrayListUnmanaged(u8) = .empty;
+        defer line.deinit(self.gpa);
+        // top-level loop: ends when all that have the other end of the pipe have closed it.
+        while (true) {
+            const count = fs_util.read(self.io, self.file, &buffer) catch break;
+            if (count == 0) break;
+            emitLines(self.gpa, &line, buffer[0..count], self.emit);
+        }
+        if (line.items.len == 0) return;
+        self.emit.callback(line.items, self.emit.is_stderr, self.emit.callback_ctx);
+    }
+};
+
 /// Run a shell command and wait for it to complete.
 /// Inherits stdin/stdout/stderr from parent (user sees output in real-time).
 /// Uses `sh -c <cmd>` to support pipes, redirects, and shell builtins.
@@ -127,31 +180,21 @@ pub fn run(
 
     const argv = [_][]const u8{ "sh", "-c", config.cmd };
 
-    // When env overrides are provided, build a merged EnvMap.
-    // We use an ArenaAllocator so all temporary strings are freed together.
-    var maybe_arena: ?std.heap.ArenaAllocator = null;
-    var maybe_env_map: ?std.process.Environ.Map = null;
-    defer {
-        if (maybe_env_map) |*m| m.deinit();
-        if (maybe_arena) |*a| a.deinit();
-    }
+    var env_map = environ.createMap(allocator) catch return error.EnvSetupFailed;
+    defer env_map.deinit();
+    for (config.env orelse &.{}) |pair| try env_map.put(pair[0], pair[1]);
 
-    if (config.env) |env_pairs| {
-        // Build merged env: current environment + overrides
-        maybe_env_map = environ.createMap(allocator) catch return error.EnvSetupFailed;
-
-        for (env_pairs) |pair| {
-            maybe_env_map.?.put(pair[0], pair[1]) catch return error.EnvSetupFailed;
-        }
-    }
-
+    // A pipe that nobody reads would hold up the command once it is full.
+    const output: std.process.SpawnOptions.StdIo = if (config.inherit_stdio)
+        .inherit
+    else if (config.output_callback != null) .pipe else .ignore;
     var child = subprocess.spawn(io, allocator, .{
         .argv = &argv,
-        .stdin = if (config.inherit_stdio) .inherit else .close,
-        .stdout = if (config.inherit_stdio) .inherit else .pipe,
-        .stderr = if (config.inherit_stdio) .inherit else .pipe,
+        .stdin = if (config.inherit_stdio) .inherit else .ignore,
+        .stdout = output,
+        .stderr = output,
         .cwd = config.cwd,
-        .env_map = if (maybe_env_map) |*map| map else null,
+        .env_map = &env_map,
     }) catch return error.SpawnFailed;
     const pid = child.id.?;
 
@@ -167,106 +210,28 @@ pub fn run(
     else
         null;
 
-    // If output callback is provided and stdio is piped, spawn reader threads
-    const StreamReaderCtx = struct {
-        io: std.Io,
-        file: std.Io.File,
-        is_stderr: bool,
-        callback: OutputCallback,
-        callback_ctx: ?*anyopaque,
-        allocator: std.mem.Allocator,
-    };
-
-    const streamReader = struct {
-        fn run(ctx: StreamReaderCtx) void {
-            var buf: [1024]u8 = undefined;
-            var line_buf: std.ArrayListUnmanaged(u8) = .empty;
-            defer line_buf.deinit(ctx.allocator);
-
-            while (true) {
-                const n = fs_util.read(ctx.io, ctx.file, &buf) catch break;
-                if (n == 0) break; // EOF
-
-                emitLines(ctx.allocator, &line_buf, buf[0..n], .{
-                    .line_bytes_max = line_bytes_max,
-                    .is_stderr = ctx.is_stderr,
-                    .callback = ctx.callback,
-                    .callback_ctx = ctx.callback_ctx,
-                });
-            }
-
-            // Emit remaining partial line
-            if (line_buf.items.len > 0) {
-                ctx.callback(line_buf.items, ctx.is_stderr, ctx.callback_ctx);
-            }
-        }
-    }.run;
-
-    var maybe_stdout_thread: ?std.Thread = null;
-    var maybe_stderr_thread: ?std.Thread = null;
-
-    if (config.output_callback) |callback| {
-        if (!config.inherit_stdio) {
-            if (child.stdout) |stdout| {
-                const ctx = StreamReaderCtx{
-                    .io = io,
-                    .file = stdout,
-                    .is_stderr = false,
-                    .callback = callback,
-                    .callback_ctx = config.output_ctx,
-                    .allocator = allocator,
-                };
-                maybe_stdout_thread = std.Thread.spawn(.{}, streamReader, .{ctx}) catch null;
-            }
-            if (child.stderr) |stderr| {
-                const ctx = StreamReaderCtx{
-                    .io = io,
-                    .file = stderr,
-                    .is_stderr = true,
-                    .callback = callback,
-                    .callback_ctx = config.output_ctx,
-                    .allocator = allocator,
-                };
-                maybe_stderr_thread = std.Thread.spawn(.{}, streamReader, .{ctx}) catch null;
-            }
-        }
-    }
-
-    // Drain reader threads to EOF before reaping the child. Child.wait()
-    // closes the stdout/stderr pipe fds internally; joining after wait()
-    // races those closes against the reader threads' in-flight read(),
-    // which can return EBADF and silently truncate trailing output.
-    if (maybe_stdout_thread) |t| t.join();
-    if (maybe_stderr_thread) |t| t.join();
+    // Read to the end before `wait`, which closes the pipes.
+    const is_read = config.output_callback == null or readBoth(io, allocator, &config, &child);
 
     const end = child.wait(io);
     watcher.ended.set(io);
     if (watching) |thread| thread.join();
+    if (!is_read) return error.OutOfMemory;
     const term = end catch return error.WaitFailed;
 
     const end_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
     const duration_ms: u64 = @intCast(@max(0, end_ms - start_ms));
 
-    if (watcher.has_timed_out.load(.acquire)) {
-        return ProcessResult{
-            .exit_code = exit_code_of_timeout,
-            .duration_ms = duration_ms,
-            .success = false,
-            .has_timed_out = true,
-        };
-    }
-
-    const exit_code: u8 = switch (term) {
+    const has_timed_out = watcher.has_timed_out.load(.acquire);
+    const exit_code: u8 = if (has_timed_out) exit_code_of_timeout else switch (term) {
         .exited => |code| code,
-        .signal => 1,
-        .stopped => 1,
-        .unknown => 1,
+        .signal, .stopped, .unknown => 1,
     };
-
-    return ProcessResult{
+    return .{
         .exit_code = exit_code,
         .duration_ms = duration_ms,
         .success = exit_code == 0,
+        .has_timed_out = has_timed_out,
     };
 }
 
