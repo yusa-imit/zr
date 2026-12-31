@@ -46,6 +46,10 @@ Options:
   --include-dependencies    Also the members that a changed one depends on
   --exclude-self            Not the changed ones themselves
   --list                    Only list the members
+  --param <name=value>      Give a parameter of the task a value
+  --input <name=value>      Answer a question of a task beforehand
+  --yes                     Say yes to all tasks that ask first
+  --non-interactive         Ask nothing. What needs a yes is left out
   -h, --help                Show this help
 
 Examples:
@@ -362,7 +366,11 @@ Options:
   --affected [<ref>]     Only those that have changed since this commit or branch
   --repos <names>        Only these, which have commas between them
   --tags <tags>          Only those with one of these tags
-  -j, --jobs <n>         Run at most n tasks at once
+  --param <name=value>   Give a parameter of the task a value
+  --input <name=value>   Answer a question of a task beforehand
+  --yes                  Say yes to all tasks that ask first
+  --non-interactive      Ask nothing. What needs a yes is left out
+  -j, --jobs <n>         Run at most n tasks of a repository at once
   -n, --dry-run          Show what would run, and run nothing
   -c, --config <path>    The file with the repositories (default: zr-repos.toml)
   -h, --help             Show this help
@@ -613,6 +621,25 @@ Several projects in one folder, which are the members of a workspace.
   list    Show the folders of the members
   run     Run a task in every member that has it
   sync    Get the repositories of a zr-repos.toml, and make a workspace of them
+
+`zr --affected <ref> workspace run <task>` leaves out the members that have not changed.
+```
+
+### zr workspace run
+
+```text
+Usage: zr workspace run <task> [options]
+
+Runs a task in every member of the workspace that has it.
+
+Options:
+  --param <name=value>   Give a parameter of the task a value
+  --input <name=value>   Answer a question of a task beforehand
+  --yes                  Say yes to all tasks that ask first
+  --non-interactive      Ask nothing. What needs a yes is left out
+  -j, --jobs <n>         Run at most n tasks of a member at once
+  -n, --dry-run          Show what would run, and run nothing
+  -h, --help             Show this help
 
 `zr --affected <ref> workspace run <task>` leaves out the members that have not changed.
 ```

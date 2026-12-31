@@ -45,8 +45,9 @@ has all that is gone.
   `std.debug.print` outside the CLI/bench/test surface, `std.time.*`/`std.crypto.random` in
   library code, `anyerror` on a `pub fn`). File-length is a warning only (24 files over 800
   lines recorded, not gated).
-- `--yes`, `--non-interactive` and `--input NAME=VALUE` for `zr workflow`, as `zr run` has them. `--yes` also
-  counts for the `approval` of a stage.
+- `--yes`, `--non-interactive` and `--input NAME=VALUE` for `zr workflow`, `zr workspace run`, `zr affected`
+  and `zr repo run`, as `zr run` has them. `--yes` also counts for the `approval` of a stage. All but
+  `zr workflow` take `--param NAME=VALUE` too.
 
 ### Changed
 - `zr init --dry-run` prints the new file and nothing else on stdout. What there is to say about it goes to
@@ -92,13 +93,16 @@ has all that is gone.
 ### Fixed
 - **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they
   wrote their line. Every version from 1.97.0 to 1.114.0 does. They keep what stands there now.
-- **`zr workflow` ran a task with `confirm` without asking.** Every version from 1.90.0 to 1.114.0 does. It
-  asks now, also for `input_prompt`, before the stage starts.
+- **`zr workflow`, `zr workspace run`, `zr affected` and `zr repo run` ran a task with `confirm` without
+  asking.** Every version from 1.90.0 to 1.114.0 does. They ask now, also for `input_prompt`, before the
+  stage or the task in a folder starts.
 - **`params` of a task in a stage of a workflow went to the other tasks of that stage too**, so of two
   tasks with a different `target` both got the last one. 1.113.1 and 1.114.0 do that. Each task has its own
   now, and the defaults of its parameters, which were not filled in.
 - `parallel = false` of a stage was ignored. A stage gave no output of `share_output` to the stages after it,
   `retry_budget` began anew in each stage, and the line `done` stood under a stage that failed.
+- In the members of a workspace and in repositories, `{{name}}` of a parameter stood as it is although it
+  has a default, and `--force`, `--silent` and the filters for the output did nothing.
 - `${matrix.NAME}` of a workflow stood as it is in the `env`, `cwd` and hooks of its tasks. A matrix that
   leaves out every combination ran the workflow once, without values. It is an error now.
 - A comment after a value was part of the value: `deps = ["build"] # first` meant no dependency at all.

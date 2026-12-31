@@ -38,11 +38,8 @@ pub const SYNTAX: options.Syntax = .{
     \\  -h, --help             Show this help
     \\
     ,
-    .flags = &.{
+    .flags = &run_answers.flags ++ [_]options.Flag{
         .{ .name = "matrix-show", .type = .bool },
-        .{ .name = "yes", .type = .bool },
-        .{ .name = "non-interactive", .type = .bool },
-        .{ .name = "input", .type = .string },
     },
     .words = &.{"workflow name"},
 };
@@ -74,9 +71,7 @@ pub fn run(
         return 1;
     };
     var own_settings = settings.*;
-    own_settings.yes = given.has("yes");
-    own_settings.non_interactive = given.has("non-interactive");
-    if (!try takeInputs(arena, args, &own_settings.inputs, use_color, ew)) return 1;
+    if (!try run_answers.takeFlags(arena, given, args, &own_settings, "workflow", ew)) return 1;
     var flow: Flow = .{
         .io = io,
         .gpa = gpa,
@@ -97,29 +92,6 @@ pub fn run(
         return 1;
     }
     return if (settings.is_dry) flow.preview() else flow.runAll();
-}
-
-/// Adds the answers in `args`, where `--input` can stand more than once.
-fn takeInputs(
-    arena: Allocator,
-    args: []const Text,
-    inputs: *@FieldType(RunOptions, "inputs"),
-    use_color: bool,
-    ew: *Io.Writer,
-) !bool {
-    for (args, 0..) |arg, index| {
-        const pair = std.mem.cutPrefix(u8, arg, "--input=") orelse pair: {
-            if (!std.mem.eql(u8, arg, "--input")) continue;
-            break :pair args[index + 1];
-        };
-        const name, const value = std.mem.cutScalar(u8, pair, '=') orelse {
-            const text = "workflow: --input needs name=value, not '{s}'\n";
-            try color.printError(ew, use_color, text, .{pair});
-            return false;
-        };
-        try inputs.put(arena, name, value);
-    }
-    return true;
 }
 
 fn explainMissing(
@@ -305,22 +277,11 @@ const Flow = struct {
         const answers = try self.ask(tasks, where) orelse return false;
         try common.showSoFar(self.w, self.ew);
         const start = Io.Timestamp.now(self.io, .awake);
-        const jobs = self.settings.max_jobs;
-        const default_timeout = self.config.settings.default_timeout;
-        const run_options: scheduler.SchedulerConfig = .{
-            .max_jobs = if (jobs != 0) jobs else self.config.settings.jobs orelse 0,
-            .use_color = self.use_color,
-            .retry_budget = self.retries_left,
-            .extra_env = turn.env,
-            .filter_options = self.settings.filter,
-            .silent_override = self.settings.silent,
-            .force_run = self.settings.force,
-            .skip_tasks = answers.refused,
-            .default_timeout_ms = if (default_timeout) |seconds| seconds * 1000 else null,
-            .project_root = self.root,
-            .ran_before = &turn.before,
-            .task_outputs = &turn.outputs,
-        };
+        var run_options = try answers.schedulerOptions(self.arena, self.config, &self.settings);
+        run_options.retry_budget = self.retries_left;
+        run_options.extra_env = turn.env;
+        run_options.ran_before = &turn.before;
+        run_options.task_outputs = &turn.outputs;
         const started =
             scheduler.runSteps(self.io, self.gpa, self.config, answers.steps, run_options);
         var result = started catch |err| {

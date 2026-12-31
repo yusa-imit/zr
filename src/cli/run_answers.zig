@@ -5,6 +5,7 @@ const std = @import("std");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const expr = @import("../config/expr.zig");
+const command_options = @import("options.zig");
 const loader = @import("../config/loader.zig");
 const placeholders = @import("../config/placeholders.zig");
 const scheduler = @import("../exec/scheduler.zig");
@@ -35,6 +36,42 @@ pub const Group = struct {
 
 const Wanted = struct { name: []const u8, own: Pairs };
 
+/// The options of a command with which someone answers beforehand.
+pub const flags = [_]command_options.Flag{
+    .{ .name = "yes", .type = .bool },
+    .{ .name = "non-interactive", .type = .bool },
+    .{ .name = "input", .type = .string },
+};
+
+/// Puts what `args` have for `flags`, and for `--param`, into `options`. `given` has read them, but
+/// of an option that stands there twice it knows only the last one. If one is wrong, says so and
+/// returns false.
+pub fn takeFlags(
+    arena: Allocator,
+    given: anytype,
+    args: Names,
+    options: *RunOptions,
+    command: []const u8,
+    ew: *Io.Writer,
+) !bool {
+    options.yes = given.has("yes");
+    options.non_interactive = given.has("non-interactive");
+    const places = .{ .{ "--input", &options.inputs }, .{ "--param", &options.params } };
+    inline for (places) |place| for (args, 0..) |arg, index| {
+        const pair = std.mem.cutPrefix(u8, arg, place[0] ++ "=") orelse pair: {
+            if (!std.mem.eql(u8, arg, place[0])) continue;
+            break :pair args[index + 1];
+        };
+        const name, const value = std.mem.cutScalar(u8, pair, '=') orelse {
+            const text = "{s}: " ++ place[0] ++ " needs name=value, not '{s}'\n";
+            try color.printError(ew, options.use_color, text, .{ command, pair });
+            return false;
+        };
+        try place[1].put(arena, name, value);
+    };
+    return true;
+}
+
 pub const Answers = struct {
     steps: []const scheduler.Step,
     /// All tasks of the steps, with what they need.
@@ -43,7 +80,38 @@ pub const Answers = struct {
     given: Values,
     /// The tasks that need a yes and got none.
     refused: Names,
+
+    /// How to run the steps.
+    pub fn schedulerOptions(
+        answers: *const Answers,
+        arena: Allocator,
+        config: *const loader.Config,
+        options: *const RunOptions,
+    ) error{OutOfMemory}!scheduler.SchedulerConfig {
+        const skipped = [_]Names{ options.skip.items, answers.refused };
+        var result = optionsForHooks(config, options);
+        result.filter_options = options.filter;
+        result.silent_override = options.silent;
+        result.force_run = options.force;
+        result.skip_tasks = try std.mem.concat(arena, []const u8, &skipped);
+        return result;
+    }
 };
+
+/// How to run tasks that nobody has asked for by name.
+pub fn optionsForHooks(
+    config: *const loader.Config,
+    options: *const RunOptions,
+) scheduler.SchedulerConfig {
+    const settings = &config.settings;
+    return .{
+        .max_jobs = if (options.max_jobs != 0) options.max_jobs else settings.jobs orelse 0,
+        .keeps_stdout_clean = options.as_json,
+        .use_color = options.use_color,
+        .default_timeout_ms = if (settings.default_timeout) |count| count * 1000 else null,
+        .project_root = common.folderOf(options.config_path),
+    };
+}
 
 /// Finds out what the tasks of `groups` need. If something is wrong, says what and returns null.
 /// `command` comes before that.

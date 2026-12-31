@@ -32,7 +32,6 @@ src/cli/graph.zig:renderTasksDot:85
 src/cli/graph.zig:renderTasksJson:92
 src/cli/help.zig:cmdHelp:101
 src/cli/help.zig:line-length:2
-src/cli/repo.zig:line-length:1
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:8
 src/cli/show.zig:line-length:1
@@ -44,7 +43,7 @@ src/cli/tags.zig:line-length:3
 src/cli/upgrade.zig:line-length:1
 src/cli/which.zig:line-length:1
 src/cli/workspace.zig:cmdWorkspaceList:90
-src/cli/workspace.zig:cmdWorkspaceRun:152
+src/cli/workspace.zig:cmdWorkspaceRun:150
 src/cli/workspace.zig:doc-header:1
 src/cli/workspace.zig:line-length:21
 src/config/expr.zig:ban-list:2
@@ -67,8 +66,8 @@ src/graph/ascii.zig:renderNode:99
 src/graph/dag.zig:line-length:3
 src/graph/topo_sort.zig:getExecutionLevels:87
 src/main.zig:doc-header:1
-src/main.zig:line-length:43
-src/main.zig:runAfter:392
+src/main.zig:line-length:42
+src/main.zig:runAfter:381
 src/output/color.zig:doc-header:1
 src/output/color.zig:line-length:6
 src/output/filter.zig:doc-header:1

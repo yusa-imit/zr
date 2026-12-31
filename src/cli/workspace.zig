@@ -7,12 +7,13 @@ const common = @import("common.zig");
 const members_run = @import("members_run.zig");
 const project = @import("project.zig");
 const loader = @import("../config/loader.zig");
-const scheduler = @import("../exec/scheduler.zig");
+const run_answers = @import("run_answers.zig");
 const glob = @import("../util/glob.zig");
 const affected_mod = @import("../util/affected.zig");
 const environ = @import("../util/environ.zig");
 const synthetic = @import("../multirepo/synthetic.zig");
 const options = @import("options.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 pub const HELP =
     \\Usage: zr workspace list
@@ -30,33 +31,43 @@ pub const HELP =
 ;
 
 pub const LIST: options.Syntax = .{ .command = "workspace list", .help = HELP };
-pub const RUN: options.Syntax =
-    .{ .command = "workspace run", .help = HELP, .words = &.{"task name"} };
+pub const RUN: options.Syntax = .{
+    .command = "workspace run",
+    .help =
+    \\Usage: zr workspace run <task> [options]
+    \\
+    \\Runs a task in every member of the workspace that has it.
+    \\
+    \\Options:
+    \\  --param <name=value>   Give a parameter of the task a value
+    \\  --input <name=value>   Answer a question of a task beforehand
+    \\  --yes                  Say yes to all tasks that ask first
+    \\  --non-interactive      Ask nothing. What needs a yes is left out
+    \\  -j, --jobs <n>         Run at most n tasks of a member at once
+    \\  -n, --dry-run          Show what would run, and run nothing
+    \\  -h, --help             Show this help
+    \\
+    \\`zr --affected <ref> workspace run <task>` leaves out the members that have not changed.
+    \\
+    ,
+    .flags = &members_run.flags,
+    .words = &.{"task name"},
+};
 pub const SYNC: options.Syntax =
     .{ .command = "workspace sync", .help = HELP, .words = &.{"path"}, .optional = 1 };
-
-/// The options that zr reads for all commands.
-pub const Globals = struct {
-    config_path: []const u8,
-    profile: ?[]const u8 = null,
-    is_dry: bool = false,
-    max_jobs: u32 = 0,
-    as_json: bool = false,
-    affected_base: ?[]const u8 = null,
-    use_color: bool,
-};
 
 /// `zr workspace`. `all` begins with the subcommand.
 pub fn run(
     io: std.Io,
     allocator: std.mem.Allocator,
     all: []const []const u8,
-    globals: Globals,
+    settings: *const RunOptions,
+    affected_base: ?[]const u8,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
 ) !u8 {
-    const use_color = globals.use_color;
-    const path = globals.config_path;
+    const use_color = settings.use_color;
+    const path = settings.config_path;
     if (all.len == 0 or options.isHelp(all[0])) {
         try w.writeAll(HELP);
         return if (all.len == 0) 1 else 0;
@@ -79,9 +90,19 @@ pub fn run(
             defer given.deinit();
             if (try given.read(args, w, ew, use_color)) |code| return code;
             return switch (sub) {
-                .list => cmdWorkspaceList(io, allocator, path, globals.as_json, w, ew, use_color),
-                .run => cmdWorkspaceRun(io, allocator, given.word(0).?, &globals, w, ew),
+                .list => cmdWorkspaceList(io, allocator, path, settings.as_json, w, ew, use_color),
                 .sync => cmdWorkspaceSync(io, allocator, given.word(0), w, ew, use_color),
+                .run => {
+                    var arena: std.heap.ArenaAllocator = .init(allocator);
+                    defer arena.deinit();
+                    var own = settings.*;
+                    const name = syntax.command;
+                    const is_right =
+                        try run_answers.takeFlags(arena.allocator(), given, args, &own, name, ew);
+                    if (!is_right) return 1;
+                    const task = given.word(0).?;
+                    return cmdWorkspaceRun(io, allocator, task, &own, affected_base, w, ew);
+                },
             };
         },
     }
@@ -220,7 +241,8 @@ fn cmdWorkspaceRun(
     io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
-    globals: *const Globals,
+    settings: *const RunOptions,
+    affected_base: ?[]const u8,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
 ) !u8 {
@@ -235,17 +257,17 @@ fn cmdWorkspaceRun(
         root_config_opt = (try common.loadConfig(
             io,
             allocator,
-            globals.config_path,
-            globals.profile,
+            settings.config_path,
+            settings.profile,
             ew,
-            globals.use_color,
+            settings.use_color,
         )) orelse return 1;
         const ws = root_config_opt.?.workspace orelse {
             try color.printError(
                 ew,
-                globals.use_color,
+                settings.use_color,
                 "workspace: no [workspace] section in {s}\n\n  Hint: Add [workspace] members = [\"packages/*\"] to your zr.toml\n",
-                .{globals.config_path},
+                .{settings.config_path},
             );
             return 1;
         };
@@ -256,7 +278,7 @@ fn cmdWorkspaceRun(
     if (members.len == 0) {
         try color.printError(
             ew,
-            globals.use_color,
+            settings.use_color,
             "workspace: no member directories found\n\n  Hint: Check your [workspace] members patterns\n",
             .{},
         );
@@ -270,7 +292,7 @@ fn cmdWorkspaceRun(
     var affected_result_opt: ?affected_mod.AffectedResult = null;
     defer if (affected_result_opt) |*ar| ar.deinit(allocator);
 
-    if (globals.affected_base) |base_ref| {
+    if (affected_base) |base_ref| {
         const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch ".";
         defer allocator.free(cwd);
 
@@ -283,7 +305,7 @@ fn cmdWorkspaceRun(
         ) catch |err| {
             try color.printError(
                 ew,
-                globals.use_color,
+                settings.use_color,
                 "workspace: affected detection failed: {s}\n\n  Hint: Ensure git is installed and {s} is a valid git reference\n",
                 .{ @errorName(err), base_ref },
             );
@@ -337,20 +359,20 @@ fn cmdWorkspaceRun(
         }
 
         if (filtered.items.len == 0) {
-            if (globals.as_json) {
+            if (settings.as_json) {
                 try members_run.printOutcomes(task_name, &.{}, 0, true, w);
             } else {
-                try color.printDim(w, globals.use_color, "No affected members found (base: {s})\n", .{base_ref});
+                try color.printDim(w, settings.use_color, "No affected members found (base: {s})\n", .{base_ref});
             }
             return 0;
         }
 
         filtered_members = filtered.items;
 
-        if (!globals.as_json) {
-            try color.printBold(w, globals.use_color, "Affected members ({d} of {d}, base: {s}):\n", .{ filtered_members.len, members.len, base_ref });
+        if (!settings.as_json) {
+            try color.printBold(w, settings.use_color, "Affected members ({d} of {d}, base: {s}):\n", .{ filtered_members.len, members.len, base_ref });
             for (filtered_members) |m| {
-                try color.printDim(w, globals.use_color, "  {s}\n", .{m});
+                try color.printDim(w, settings.use_color, "  {s}\n", .{m});
             }
             try w.writeAll("\n");
         }
@@ -362,10 +384,7 @@ fn cmdWorkspaceRun(
         .task = task_name,
         .members = filtered_members,
         .workspace = if (root_config_opt) |*config| config else null,
-        .max_jobs = globals.max_jobs,
-        .is_dry = globals.is_dry,
-        .as_json = globals.as_json,
-        .use_color = globals.use_color,
+        .settings = settings.*,
     }, w, ew);
 }
 

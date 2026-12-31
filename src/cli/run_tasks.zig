@@ -102,26 +102,18 @@ const Run = struct {
 
         var outputs: Outputs = .init(self.gpa);
         defer scheduler.freeOutputs(&outputs);
-        const skipped = [_]Names{ options.skip.items, self.answers.refused };
+        var run_options = try self.answers.schedulerOptions(self.arena, self.config, options);
+        run_options.notify_override = options.notify;
+        run_options.only_mode = options.only;
+        run_options.keep_going = self.names.len > 1 and !options.fail_fast;
+        run_options.task_outputs = &outputs;
+        run_options.extra_env = env;
+        run_options.output_on_failure = options.output_on_failure;
+        const steps = self.answers.steps;
         const start = Io.Timestamp.now(self.io, .real);
         try common.showSoFar(self.w, self.ew);
-        var result = scheduler.runSteps(self.io, self.gpa, self.config, self.answers.steps, .{
-            .max_jobs = self.jobs(),
-            .keeps_stdout_clean = self.options.as_json,
-            .use_color = options.use_color,
-            .filter_options = options.filter,
-            .silent_override = options.silent,
-            .force_run = options.force,
-            .skip_tasks = try std.mem.concat(self.arena, []const u8, &skipped),
-            .notify_override = options.notify,
-            .only_mode = options.only,
-            .keep_going = self.names.len > 1 and !options.fail_fast,
-            .task_outputs = &outputs,
-            .default_timeout_ms = self.timeout(),
-            .extra_env = env,
-            .project_root = std.fs.path.dirname(options.config_path),
-            .output_on_failure = options.output_on_failure,
-        }) catch |err| return self.explain(err);
+        const started = scheduler.runSteps(self.io, self.gpa, self.config, steps, run_options);
+        var result = started catch |err| return self.explain(err);
         defer result.deinit(self.gpa);
         const elapsed: u64 =
             @intCast(@max(0, start.durationTo(.now(self.io, .real)).toMilliseconds()));
@@ -142,16 +134,6 @@ const Run = struct {
         return if (result.total_success) 0 else 1;
     }
 
-    fn jobs(self: *const Run) u32 {
-        if (self.options.max_jobs != 0) return self.options.max_jobs;
-        return self.config.settings.jobs orelse 0;
-    }
-
-    fn timeout(self: *const Run) ?u64 {
-        const seconds = self.config.settings.default_timeout orelse return null;
-        return seconds * 1000;
-    }
-
     /// Says why the tasks could not start.
     fn explain(self: *Run, err: anytype) !u8 {
         const use_color = self.options.use_color;
@@ -170,13 +152,8 @@ const Run = struct {
             try color.printDim(self.w, use_color, "⟳ Running " ++ moment ++ " hooks...\n", .{});
         }
         try common.showSoFar(self.w, self.ew);
-        var result = scheduler.run(self.io, self.gpa, self.config, names, .{
-            .max_jobs = self.jobs(),
-            .keeps_stdout_clean = self.options.as_json,
-            .use_color = use_color,
-            .default_timeout_ms = self.timeout(),
-            .project_root = std.fs.path.dirname(self.options.config_path),
-        }) catch |err| {
+        const run_options = run_answers.optionsForHooks(self.config, self.options);
+        var result = scheduler.run(self.io, self.gpa, self.config, names, run_options) catch |err| {
             const text = "run: the tasks of " ++ moment ++ " can't start: {t}\n";
             try color.printError(self.ew, use_color, text, .{err});
             return false;

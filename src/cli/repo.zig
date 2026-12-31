@@ -13,6 +13,8 @@ const status = @import("../multirepo/status.zig");
 const members_run = @import("members_run.zig");
 const options = @import("options.zig");
 const project = @import("project.zig");
+const run_answers = @import("run_answers.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 const Repo = types.RepoConfig;
 
 const REPOS_FILE = "zr-repos.toml";
@@ -20,9 +22,7 @@ const REPOS_FILE = "zr-repos.toml";
 /// The options that zr reads for all commands.
 pub const Globals = struct {
     config: ?[]const u8 = null,
-    max_jobs: u32 = 0,
-    as_json: bool = false,
-    use_color: bool,
+    settings: *const RunOptions,
 };
 
 pub const HELP =
@@ -110,13 +110,17 @@ pub const RUN: options.Syntax = .{
     \\  --affected [<ref>]     Only those that have changed since this commit or branch
     \\  --repos <names>        Only these, which have commas between them
     \\  --tags <tags>          Only those with one of these tags
-    \\  -j, --jobs <n>         Run at most n tasks at once
+    \\  --param <name=value>   Give a parameter of the task a value
+    \\  --input <name=value>   Answer a question of a task beforehand
+    \\  --yes                  Say yes to all tasks that ask first
+    \\  --non-interactive      Ask nothing. What needs a yes is left out
+    \\  -j, --jobs <n>         Run at most n tasks of a repository at once
     \\  -n, --dry-run          Show what would run, and run nothing
     \\  -c, --config <path>    The file with the repositories (default: zr-repos.toml)
     \\  -h, --help             Show this help
     \\
     ,
-    .flags = &.{
+    .flags = &members_run.flags ++ [_]options.Flag{
         .{ .name = "affected", .type = .string },
         .{ .name = "repos", .type = .string },
         .{ .name = "tags", .type = .string },
@@ -152,7 +156,7 @@ pub fn cmdRepo(
         if (std.mem.eql(u8, sub, command[0])) return command[1](io, gpa, args[1..], globals, w, ew);
     }
     const text = "repo: unknown subcommand '{s}'\n\n  Hint: sync, status, graph or run\n";
-    try color.printError(ew, globals.use_color, text, .{sub});
+    try color.printError(ew, globals.settings.use_color, text, .{sub});
     return 1;
 }
 
@@ -185,18 +189,18 @@ fn cmdRepoSync(
 ) !u8 {
     var given: options.Args(SYNC) = .init(gpa);
     defer given.deinit();
-    if (try given.read(args, w, ew, globals.use_color)) |code| return code;
+    if (try given.read(args, w, ew, globals.settings.use_color)) |code| return code;
     const how: sync.Options = .{
         .only_missing = given.has("clone-missing"),
         .should_pull = !given.has("no-pull"),
     };
     const path = given.text("config") orelse globals.config;
-    var config = try load(io, gpa, path, ew, globals.use_color) orelse return 1;
+    var config = try load(io, gpa, path, ew, globals.settings.use_color) orelse return 1;
     defer config.deinit(gpa);
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    const use_color = globals.use_color;
+    const use_color = globals.settings.use_color;
     try color.printBold(w, use_color, "\nRepository Sync Results:\n\n", .{});
     const State = @FieldType(sync.Result, "state");
     var counts: std.EnumArray(State, u32) = .initFill(0);
@@ -258,9 +262,9 @@ fn cmdRepoStatus(
 ) !u8 {
     var given: options.Args(STATUS) = .init(gpa);
     defer given.deinit();
-    if (try given.read(args, w, ew, globals.use_color)) |code| return code;
+    if (try given.read(args, w, ew, globals.settings.use_color)) |code| return code;
     const path = given.text("config") orelse globals.config;
-    var config = try load(io, gpa, path, ew, globals.use_color) orelse return 1;
+    var config = try load(io, gpa, path, ew, globals.settings.use_color) orelse return 1;
     defer config.deinit(gpa);
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
@@ -271,12 +275,12 @@ fn cmdRepoStatus(
         one.* = try status.read(io, arena.allocator(), repo);
         is_all_clean = is_all_clean and one.state == .clean;
     }
-    if (globals.as_json) {
+    if (globals.settings.as_json) {
         const json = std.json.fmt(.{ .repositories = statuses }, .{ .whitespace = .indent_2 });
         try w.print("{f}\n", .{json});
     } else {
-        try color.printBold(w, globals.use_color, "\nRepository Status:\n\n", .{});
-        for (statuses) |*one| try printStatus(w, one, globals.use_color);
+        try color.printBold(w, globals.settings.use_color, "\nRepository Status:\n\n", .{});
+        for (statuses) |*one| try printStatus(w, one, globals.settings.use_color);
         try w.writeByte('\n');
     }
     return if (is_all_clean) 0 else 1;
@@ -318,20 +322,20 @@ fn cmdRepoGraph(
 ) !u8 {
     var given: options.Args(GRAPH) = .init(gpa);
     defer given.deinit();
-    if (try given.read(args, w, ew, globals.use_color)) |code| return code;
-    const default: GraphFormat = if (globals.as_json) .json else .ascii;
+    if (try given.read(args, w, ew, globals.settings.use_color)) |code| return code;
+    const default: GraphFormat = if (globals.settings.as_json) .json else .ascii;
     const format = given.choice(GraphFormat, "format") orelse default;
     const path = given.text("config") orelse globals.config;
-    var config = try load(io, gpa, path, ew, globals.use_color) orelse return 1;
+    var config = try load(io, gpa, path, ew, globals.settings.use_color) orelse return 1;
     defer config.deinit(gpa);
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const filter: Filter = .{ .tags = given.text("tags") orelse "" };
-    const repos = try choose(arena.allocator(), &config, filter, ew, globals.use_color) orelse
-        return 1;
+    const use_color = globals.settings.use_color;
+    const repos = try choose(arena.allocator(), &config, filter, ew, use_color) orelse return 1;
     switch (format) {
-        .ascii => try printAsciiGraph(w, &config, repos, globals.use_color),
+        .ascii => try printAsciiGraph(w, &config, repos, use_color),
         .dot => try printDotGraph(w, &config, repos),
         .json => try printJsonGraph(arena.allocator(), w, &config, repos),
     }
@@ -352,17 +356,22 @@ fn cmdRepoRun(
     const all = try withBase(arena.allocator(), args);
     var given: options.Args(RUN) = .init(gpa);
     defer given.deinit();
-    if (try given.read(all, w, ew, globals.use_color)) |code| return code;
+    if (try given.read(all, w, ew, globals.settings.use_color)) |code| return code;
+    var settings = globals.settings.*;
+    settings.is_dry = given.has("dry-run");
+    if (!try run_answers.takeFlags(arena.allocator(), given, all, &settings, "repo run", ew)) {
+        return 1;
+    }
     const path = given.text("config") orelse globals.config;
-    var config = try load(io, gpa, path, ew, globals.use_color) orelse return 1;
+    var config = try load(io, gpa, path, ew, globals.settings.use_color) orelse return 1;
     defer config.deinit(gpa);
 
     const filter: Filter = .{
         .repos = given.text("repos") orelse "",
         .tags = given.text("tags") orelse "",
     };
-    const chosen = try choose(arena.allocator(), &config, filter, ew, globals.use_color) orelse
-        return 1;
+    const use_color = settings.use_color;
+    const chosen = try choose(arena.allocator(), &config, filter, ew, use_color) orelse return 1;
     var folders: std.ArrayList([]const u8) = .empty;
     var names: std.ArrayList([]const u8) = .empty;
     for (chosen) |repo| {
@@ -372,7 +381,7 @@ fn cmdRepoRun(
             const has_changed = affected.hasChanged(io, gpa, base, repo.path) catch |err| {
                 const failed = "{s}: cannot compare with {s}: {s}\n";
                 const words = .{ repo.name, base, @errorName(err) };
-                try color.printError(ew, globals.use_color, failed, words);
+                try color.printError(ew, use_color, failed, words);
                 return 1;
             };
             if (!has_changed) continue;
@@ -390,10 +399,7 @@ fn cmdRepoRun(
         .names = names.items,
         .noun = "repositories",
         .hint = "\n  Hint: zr repo sync --clone-missing\n",
-        .max_jobs = globals.max_jobs,
-        .is_dry = given.has("dry-run"),
-        .as_json = globals.as_json,
-        .use_color = globals.use_color,
+        .settings = settings,
     }, w, ew);
 }
 
@@ -556,7 +562,9 @@ test "repo command help returns success" {
     var err_buf: [1024]u8 = undefined;
     var err_writer = null_file.writer(io, &err_buf);
 
-    const result = try cmdRepo(io, t.allocator, &.{"help"}, .{ .use_color = false }, &writer.interface, &err_writer.interface);
+    const globals: Globals = .{ .settings = &.{ .config_path = "", .use_color = false } };
+    const out = &writer.interface;
+    const result = try cmdRepo(io, t.allocator, &.{"help"}, globals, out, &err_writer.interface);
 
     // Verify successful exit (exit code 0 means help was printed)
     try t.expectEqual(@as(u8, 0), result);

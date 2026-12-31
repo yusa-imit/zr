@@ -5,6 +5,8 @@ const loader = @import("../config/loader.zig");
 const common = @import("common.zig");
 const members_run = @import("members_run.zig");
 const options = @import("options.zig");
+const run_answers = @import("run_answers.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 const color = @import("../output/color.zig");
 const workspace_mod = @import("workspace.zig");
 const affected_util = @import("../util/affected.zig");
@@ -23,6 +25,10 @@ pub const SYNTAX: options.Syntax = .{
     \\  --include-dependencies    Also the members that a changed one depends on
     \\  --exclude-self            Not the changed ones themselves
     \\  --list                    Only list the members
+    \\  --param <name=value>      Give a parameter of the task a value
+    \\  --input <name=value>      Answer a question of a task beforehand
+    \\  --yes                     Say yes to all tasks that ask first
+    \\  --non-interactive         Ask nothing. What needs a yes is left out
     \\  -h, --help                Show this help
     \\
     \\Examples:
@@ -31,7 +37,7 @@ pub const SYNTAX: options.Syntax = .{
     \\  zr affected --list --base main
     \\
     ,
-    .flags = &.{
+    .flags = &members_run.flags ++ [_]options.Flag{
         .{ .name = "base", .type = .string },
         .{ .name = "include-dependents", .type = .bool },
         .{ .name = "include-dependencies", .type = .bool },
@@ -49,18 +55,22 @@ pub fn cmdAffected(
     io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
-    profile_name: ?[]const u8,
-    dry_run: bool,
-    max_jobs: u32,
-    config_path: []const u8,
-    json_output: bool,
+    globals: *const RunOptions,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const config_path = globals.config_path;
+    const json_output = globals.as_json;
+    const use_color = globals.use_color;
     var given: options.Args(SYNTAX) = .init(allocator);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    var settings = globals.*;
+    if (!try run_answers.takeFlags(arena.allocator(), given, args, &settings, "affected", ew)) {
+        return 1;
+    }
     const base_ref = given.text("base") orelse "HEAD";
     const include_dependents = given.has("include-dependents");
     const include_dependencies = given.has("include-dependencies");
@@ -68,13 +78,12 @@ pub fn cmdAffected(
     const list_only = given.has("list");
     const task_name = given.word(0);
     if (task_name == null and !list_only) {
-        const text = "affected: missing task name\n\n  Hint: zr affected --help\n";
-        try color.printError(ew, use_color, text, .{});
+        try color.printError(ew, use_color, "affected: missing task name\n", .{});
+        try ew.writeAll("\n  Hint: zr affected --help\n");
         return 1;
     }
 
-    // Load config to check if this is a workspace
-    var cfg = (try common.loadConfig(io, allocator, config_path, profile_name, ew, use_color)) orelse return 1;
+    var cfg = (try common.loadConfig(io, allocator, config_path, globals.profile, ew, use_color)) orelse return 1;
     defer cfg.deinit();
 
     if (cfg.workspace == null) {
@@ -211,9 +220,6 @@ pub fn cmdAffected(
         .task = task_name.?,
         .members = final_projects.items,
         .workspace = &cfg,
-        .max_jobs = max_jobs,
-        .is_dry = dry_run,
-        .as_json = json_output,
-        .use_color = use_color,
+        .settings = settings,
     }, w, ew);
 }
