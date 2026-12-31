@@ -777,7 +777,6 @@ After successful migration:
    - Workflow pipelines with stages
    - Expression engine for conditional execution
    - Resource limits and monitoring
-   - Interactive TUI mode
 
 3. **Optimize your setup**:
    - Enable caching for slow tasks

@@ -429,17 +429,6 @@ Across your project:
 - Follow the same documentation structure
 - Maintain a glossary for domain terms
 
-## Interactive Help
-
-The `zr irun` interactive task picker shows task help when browsing:
-
-```bash
-$ zr irun
-# Use arrow keys to navigate, press 'h' to see help for selected task
-```
-
-This allows users to explore tasks and their documentation without leaving the interface.
-
 ## Validation and Linting
 
 zr can validate task documentation:

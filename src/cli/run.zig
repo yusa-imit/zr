@@ -11,7 +11,6 @@ const watcher = @import("../watch/watcher.zig");
 const debounce = @import("../watch/debounce.zig");
 const livereload = @import("../watch/livereload.zig");
 const progress = @import("../output/progress.zig");
-const tui_runner = @import("tui_runner.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const matrix = @import("../exec/matrix.zig");
 const filter_mod = @import("../output/filter.zig");
@@ -219,11 +218,9 @@ pub fn cmdRun(
     max_jobs: u32,
     config_path: []const u8,
     json_output: bool,
-    monitor: bool,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
     use_color: bool,
-    task_control: ?*@import("../exec/control.zig").TaskControl,
     filter_options: filter_mod.FilterOptions,
     silent_override: bool,
     show_env: bool,
@@ -317,9 +314,7 @@ pub fn cmdRun(
 
         var sched_result_g = scheduler.run(io, allocator, &config, group_task_names.items, .{
             .max_jobs = effective_max_jobs,
-            .monitor = monitor,
             .use_color = use_color,
-            .task_control = task_control,
             .filter_options = filter_options,
             .silent_override = silent_override,
             .force_run = force_run,
@@ -1067,9 +1062,7 @@ pub fn cmdRun(
 
     var sched_result = scheduler.run(io, allocator, &config, &task_names, .{
         .max_jobs = effective_max_jobs,
-        .monitor = monitor,
         .use_color = use_color,
-        .task_control = task_control,
         .filter_options = filter_options,
         .silent_override = silent_override,
         .force_run = force_run,
@@ -2715,11 +2708,9 @@ test "cmdRun: missing config returns error" {
         1,
         "/tmp/zr_test_nonexistent/zr.toml",
         false,
-        false, // monitor
         &out_w.interface,
         &err_w.interface,
         false,
-        null,
         .{}, // filter_options
         false, // silent_override
         false, // show_env
@@ -2779,11 +2770,9 @@ test "cmdRun: unknown task returns error" {
         1,
         config_path,
         false,
-        false, // monitor
         &out_w.interface,
         &err_w.interface,
         false,
-        null,
         .{}, // filter_options
         false, // silent_override
         false, // show_env
@@ -2843,11 +2832,9 @@ test "cmdRun: dry run shows plan without executing" {
         1,
         config_path,
         false,
-        false, // monitor
         &out_w.interface,
         &err_w.interface,
         false,
-        null,
         .{}, // filter_options
         false, // silent_override
         false, // show_env
@@ -2907,11 +2894,9 @@ test "cmdRun: successful task returns 0" {
         1,
         config_path,
         false,
-        false, // monitor
         &out_w.interface,
         &err_w.interface,
         false,
-        null,
         .{}, // filter_options
         false, // silent_override
         false, // show_env
@@ -2971,11 +2956,9 @@ test "cmdRun: failing task returns 1" {
         1,
         config_path,
         false,
-        false, // monitor
         &out_w.interface,
         &err_w.interface,
         false,
-        null,
         .{}, // filter_options
         false, // silent_override
         false, // show_env

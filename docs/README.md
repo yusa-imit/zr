@@ -19,7 +19,6 @@ Welcome to the **zr** documentation! This guide will help you get started with z
 - **[Command Reference](guides/command-reference.md)** — Quick reference for all subcommands
 
 ### Advanced Topics
-- **[TUI Performance](guides/tui-performance.md)** — Optimize terminal UI for large task graphs
 - **[Adding Languages](guides/adding-language.md)** — Extend zr with new language toolchains
 
 ### Reference

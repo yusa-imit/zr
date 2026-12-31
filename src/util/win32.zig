@@ -55,23 +55,6 @@ pub const FILE_NOTIFY_INFORMATION = extern struct {
     FileNameLength: DWORD,
 };
 
-pub const KEY_EVENT: u16 = 0x0001;
-
-pub const KEY_EVENT_RECORD = extern struct {
-    bKeyDown: BOOL,
-    wRepeatCount: u16,
-    wVirtualKeyCode: u16,
-    wVirtualScanCode: u16,
-    uChar: extern union { UnicodeChar: u16, AsciiChar: u8 },
-    dwControlKeyState: DWORD,
-};
-
-pub const INPUT_RECORD = extern struct {
-    EventType: u16,
-    /// The other members of the union are not larger than the key event.
-    Event: extern union { KeyEvent: KEY_EVENT_RECORD },
-};
-
 pub extern "kernel32" fn TerminateProcess(
     process: HANDLE,
     exit_code: c_uint,
@@ -80,61 +63,6 @@ pub extern "kernel32" fn TerminateProcess(
 pub extern "kernel32" fn GetConsoleMode(console: HANDLE, mode: *DWORD) callconv(.winapi) BOOL;
 pub extern "kernel32" fn SetConsoleMode(console: HANDLE, mode: DWORD) callconv(.winapi) BOOL;
 pub extern "kernel32" fn SetConsoleOutputCP(code_page: c_uint) callconv(.winapi) BOOL;
-
-pub extern "kernel32" fn WaitForSingleObject(
-    handle: HANDLE,
-    milliseconds: DWORD,
-) callconv(.winapi) DWORD;
-
-pub extern "kernel32" fn PeekConsoleInputW(
-    console: HANDLE,
-    buffer: [*]INPUT_RECORD,
-    length: DWORD,
-    events_read: *DWORD,
-) callconv(.winapi) BOOL;
-
-pub extern "kernel32" fn ReadConsoleInputW(
-    console: HANDLE,
-    buffer: [*]INPUT_RECORD,
-    length: DWORD,
-    events_read: *DWORD,
-) callconv(.winapi) BOOL;
-
-extern "kernel32" fn LoadLibraryExW(
-    file_name: [*:0]const u16,
-    reserved: ?HANDLE,
-    flags: DWORD,
-) callconv(.winapi) ?windows.HMODULE;
-extern "kernel32" fn FreeLibrary(module: windows.HMODULE) callconv(.winapi) BOOL;
-extern "kernel32" fn GetProcAddress(
-    module: windows.HMODULE,
-    name: [*:0]const u8,
-) callconv(.winapi) ?*anyopaque;
-
-/// Takes the place of `std.DynLib`, which has no Windows implementation since Zig 0.16.
-pub const DynLib = struct {
-    module: windows.HMODULE,
-
-    /// Trusts the file: its code can do anything this process can.
-    pub fn open(path: []const u8) error{ FileNotFound, InvalidPath }!DynLib {
-        var path_w: [windows.PATH_MAX_WIDE:0]u16 = undefined;
-        if (path.len >= path_w.len) return error.InvalidPath;
-        const len = std.unicode.wtf8ToWtf16Le(&path_w, path) catch return error.InvalidPath;
-        path_w[len] = 0;
-        const module = LoadLibraryExW(path_w[0..len :0], null, 0) orelse return error.FileNotFound;
-        return .{ .module = module };
-    }
-
-    pub fn close(lib: *DynLib) void {
-        _ = FreeLibrary(lib.module);
-        lib.* = undefined;
-    }
-
-    pub fn lookup(lib: *DynLib, comptime T: type, name: [:0]const u8) ?T {
-        const address = GetProcAddress(lib.module, name) orelse return null;
-        return @ptrCast(@alignCast(address));
-    }
-};
 
 /// Null if the process does not exist or may not be queried.
 pub fn working_set_bytes(process: HANDLE) ?u64 {

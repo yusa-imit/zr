@@ -262,21 +262,6 @@ This enables orchestrating the same task with different configurations in a sing
 
 ---
 
-## Interactive Mode
-
-When using `zr irun` (interactive mode), zr prompts for required parameters:
-
-```bash
-$ zr irun deploy
-? Select parameter 'env': [dev, staging, prod] › dev
-? Select parameter 'region': [us-east-1, us-west-2, eu-west-1] › us-east-1
-✓ deploy env=dev region=us-east-1 (5.0s)
-```
-
-Optional parameters with defaults are skipped unless explicitly requested.
-
----
-
 ## Task Dependencies
 
 Tasks with parameters can depend on other tasks, and dependencies can pass parameters:

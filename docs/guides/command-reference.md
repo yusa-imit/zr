@@ -13,8 +13,6 @@ Complete reference for all `zr` CLI commands.
   - [history](#history) — View execution history
 - [Project Commands](#project-commands)
   - [init](#init) — Initialize configuration
-  - [add](#add) — Add tasks/workflows/profiles
-  - [edit](#edit) — Interactive editor
   - [validate](#validate) — Validate configuration
   - [setup](#setup) — Project setup
 - [Workspace Commands](#workspace-commands)
@@ -32,9 +30,6 @@ Complete reference for all `zr` CLI commands.
   - [tools outdated](#tools-outdated) — Check for updates
   - [setup](#setup) — Install project tools
 - [Interactive Commands](#interactive-commands)
-  - [interactive](#interactive) — Task picker TUI
-  - [live](#live) — Live log streaming
-  - [interactive-run](#interactive-run) — Run with controls
 - [Integration Commands](#integration-commands)
 - [Utility Commands](#utility-commands)
   - [show](#show) — Show task details
@@ -78,16 +73,12 @@ zr run build --profile production
 
 # Run with custom parallelism
 zr run test --jobs 4
-
-# Run with monitoring
-zr run build --monitor
 ```
 
 **Options**:
 - `--dry-run, -n` — Show execution plan without running
 - `--profile, -p <name>` — Activate profile
 - `--jobs, -j <N>` — Max parallel tasks
-- `--monitor, -m` — Live resource monitoring
 - `--skip=TASK` — Skip specific task(s) (repeatable, or comma-separated: `--skip=lint,format`)
 - `--dir=PATH` — Filter to tasks whose `cwd` matches the given directory prefix
 - `--notify` — Enable desktop notifications for all tasks in this run
@@ -109,10 +100,9 @@ zr !!
 zr !-2
 
 # Smart no-args behavior
-zr          # Runs default task, or shows picker, or auto-runs if single task
+zr          # Runs the task "default", or the only task there is, or shows the help
 ```
 
-**See also**: [workflow](#workflow), [watch](#watch), [interactive](#interactive)
 
 ---
 
@@ -355,65 +345,6 @@ zr init --from-npm --dry-run
 - `--from-task` — Migrate from `Taskfile.yml`
 - `--dry-run` — Preview generated config without writing
 
-**See also**: [Migration guide](migration.md), [add](#add)
-
----
-
-### add
-
-Interactively add tasks, workflows, or profiles.
-
-**Syntax**:
-```bash
-zr add <type> [name] [options]
-```
-
-**Examples**:
-```bash
-# Interactive task creation
-zr add task
-
-# Add task with name
-zr add task build
-
-# Add workflow
-zr add workflow ci
-
-# Add profile
-zr add profile production
-```
-
-**Types**:
-- `task` — Add a task
-- `workflow` — Add a workflow
-- `profile` — Add a profile
-
-**See also**: [edit](#edit), [init](#init)
-
----
-
-### edit
-
-Launch TUI editor for tasks, workflows, or profiles.
-
-**Syntax**:
-```bash
-zr edit <type> [options]
-```
-
-**Examples**:
-```bash
-# Edit tasks
-zr edit task
-
-# Edit workflows
-zr edit workflow
-
-# Edit profiles
-zr edit profile
-```
-
-**See also**: [add](#add)
 
 ---
 
@@ -783,94 +714,6 @@ python   3.11.7  → 3.12.1  (latest)
 ```
 
 **See also**: [tools install](#tools-install), [upgrade](#upgrade)
-
----
-
-## Interactive Commands
-
-### interactive
-
-Launch interactive TUI task picker.
-
-**Syntax**:
-```bash
-zr interactive [options]
-# or
-zr i
-```
-
-**Examples**:
-```bash
-# Launch task picker
-zr interactive
-
-# Shorthand
-zr i
-```
-
-**Features**:
-- Arrow keys to navigate
-- Enter to select/run
-- Space to multi-select
-- `/` to search
-- `q` to quit
-
-**See also**: [list](#list), [run](#run)
-
----
-
-### live
-
-Run task with live TUI log streaming.
-
-**Syntax**:
-```bash
-zr live <task> [options]
-```
-
-**Examples**:
-```bash
-# Run with live logs
-zr live build
-
-# Live logs for workflow
-zr live workflow ci
-```
-
-**Features**:
-- Real-time log streaming
-- Color-coded output
-- Task progress indicators
-
-
----
-
-### interactive-run
-
-Run task with interactive cancel/retry controls.
-
-**Syntax**:
-```bash
-zr interactive-run <task> [options]
-# or
-zr irun <task>
-```
-
-**Examples**:
-```bash
-# Run with controls
-zr interactive-run test
-
-# Shorthand
-zr irun test
-```
-
-**Controls**:
-- `Ctrl+C` — Cancel task
-- `r` — Retry failed task
-- `s` — Skip current task
-
-**See also**: [run](#run), [live](#live)
 
 ---
 

@@ -21,6 +21,9 @@ has all that is gone.
   `artifacts`, `artifact_retention` and `compress_artifacts` of a task. Such a section or setting is
   an error now. `zr schedule` wrote a file and never ran anything. `secrets` in a task still hides
   the values in what the task prints, and `[templates.NAME]` stays too.
+- The full-screen views and editors: `zr interactive`, `live`, `interactive-run`, `add` and `edit`,
+  `zr graph --interactive` and its formats `tui` and `interactive`, `--monitor`, and the list to pick
+  from when `zr` or `zr run` was started without a task. `zr run` says how to list the tasks then.
 
 ### Added
 - **Assertion baseline, `src/cache/store.zig`** (plan 001 item 3, partial): pre/post

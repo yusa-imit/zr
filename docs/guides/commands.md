@@ -22,42 +22,23 @@ Complete reference for all `zr` CLI commands.
 
 ### `run`
 
-Run a task and its dependencies. If no task is specified, launches an interactive task picker.
+Run a task and its dependencies.
 
 ```bash
 zr run [task]
 ```
 
-**Interactive Task Picker:**
-
-When `zr run` is called without a task name, an interactive TUI picker is launched (requires TTY):
-
-```bash
-zr run  # launches interactive picker
-```
-
-**Picker Features:**
-- **Real-time fuzzy search** — Filter tasks as you type using substring matching and Levenshtein distance (max distance: 3)
-- **Keyboard navigation** — Arrow keys, `j`/`k` (vim-style), `g` (top), `G` (bottom)
-- **Metadata preview** — Shows selected task's command, description, dependencies, tags
-- **Task and workflow support** — Unified picker for both tasks and workflows
-- **Search mode** — Press `/` to enter search, `Esc`/`Enter` to exit search
-- **Execute or quit** — Press `Enter` to run selected task, `q`/`Esc` to cancel
-
 **Examples:**
 ```bash
-zr run  # interactive picker
 zr run build  # run specific task
 zr run test build lint  # run multiple tasks
 zr run --dry-run deploy  # show execution plan without running
 zr run --profile prod build  # use a profile
-zr run --monitor test  # show live resource usage
 ```
 
 **Options:**
 - `--dry-run, -n` — Show what would run without executing
 - `--profile, -p <name>` — Use a named profile
-- `--monitor, -m` — Display live resource usage (CPU/memory)
 - `--jobs, -j <N>` — Max parallel tasks
 - `--grep <pattern>` — Filter output to lines matching pattern (pipe-separated alternatives)
 - `--grep-v <pattern>` — Filter output to exclude lines matching pattern (inverted match)
@@ -244,15 +225,13 @@ zr graph [OPTIONS]
 ```bash
 zr graph  # DOT format
 zr graph --ascii  # ASCII art tree
-zr graph --format tui  # Interactive TUI with mouse support
 zr graph --format json  # JSON output
 zr graph --format html > graph.html  # HTML visualization
 ```
 
 **Options:**
 - `--ascii` — ASCII tree view
-- `--format <fmt>` — Output format: `dot`, `ascii`, `tui`, `json`, `html`
-- `--format tui` — Interactive TUI with tree navigation (use `j/k` or click to navigate, mouse scroll to move, `q` to quit)
+- `--format <fmt>` — Output format: `dot`, `ascii`, `mermaid`, `json`, `html`
 
 ---
 
@@ -301,147 +280,6 @@ zr init --from-task  # convert from Taskfile.yml (Phase 13B)
 - `--from-make` — Convert from Makefile (Phase 13B)
 - `--from-just` — Convert from Justfile (Phase 13B)
 - `--from-task` — Convert from Taskfile.yml (Phase 13B)
-
----
-
-### `add`
-
-Interactively add a task, workflow, or profile.
-
-```bash
-zr add <type> [name]
-```
-
-**Examples:**
-```bash
-# Interactive task creation
-zr add task
-# Prompts for: name, command, description, dependencies
-
-# Add task with predefined name
-zr add task build
-# Prompts for: command, description, dependencies
-
-# Interactive workflow creation
-zr add workflow ci
-# Prompts for: description, multi-stage task lists
-
-# Interactive profile creation
-zr add profile production
-# Prompts for: environment variables (KEY=VALUE format)
-```
-
-**Interactive Prompts:**
-
-For **tasks**:
-- Task name (if not provided)
-- Add command? (y/n) → Command line
-- Add description? (y/n) → Description text
-- Add dependencies? (y/n) → Comma-separated task names
-
-For **workflows**:
-- Workflow name (if not provided)
-- Add description? (y/n) → Description text
-- Add stages (one per line, empty to finish)
-  - Stage 1 tasks (comma-separated)
-  - Stage 2 tasks (comma-separated)
-  - ... (continues until empty input)
-
-For **profiles**:
-- Profile name (if not provided)
-- Add environment variables? (y/n)
-  - Environment variable (KEY=VALUE format)
-  - ... (continues until empty input)
-
-**Notes:**
-- Appends to existing `zr.toml` file
-- Validates input format (e.g., KEY=VALUE for env vars)
-- Escapes special characters in TOML strings
-- Gracefully handles EOF (cancelled by user)
-
----
-
-### `edit` (v1.25.0)
-
-Interactively edit and create tasks, workflows, or profiles with guided prompts and live TOML preview.
-
-```bash
-zr edit <type>
-```
-
-**Examples:**
-```bash
-# Edit/create a task with interactive prompts
-zr edit task
-
-# Edit/create a workflow
-zr edit workflow
-
-# Edit/create a profile
-zr edit profile
-```
-
-**Interactive Prompts:**
-
-For **tasks**:
-- Task name (required)
-- Command (required)
-- Description (optional)
-- Dependencies (optional, comma-separated)
-
-For **workflows**:
-- Workflow name (required)
-
-For **profiles**:
-- Profile name (required)
-
-**Features:**
-
-- **Field Validation:** Required fields are enforced, optional fields can be skipped
-- **Context-Sensitive Help:** Each prompt shows helpful hints below the input
-- **Live TOML Preview:** Preview the generated TOML before confirming
-- **Automatic Appending:** Appends to existing `zr.toml` or creates a new one
-- **Graceful Cancellation:** Handles EOF and user cancellation cleanly
-
-**Example Session:**
-
-```bash
-$ zr edit task
-
-=== Create New Task ===
-
-Task name: build
-  💡 Unique task identifier
-> build
-
-Command: npm run build
-  💡 Shell command to execute
-> npm run build
-
-Description (optional): Build the application
-  💡 Human-readable description
-> Build the application
-
-Dependencies (optional): lint,test
-  💡 Comma-separated list of task names
-> lint,test
-
---- Generated TOML ---
-[tasks.build]
-cmd = "npm run build"
-description = "Build the application"
-deps = ["lint", "test"]
-
-
-Add to zr.toml? [Y/n]: y
-✓ Configuration appended to zr.toml
-```
-
-**Notes:**
-- Validates task name uniqueness (warns if task already exists)
-- Properly escapes TOML strings
-- Supports cancellation at any prompt (Ctrl+D or EOF)
-- Shows live preview before writing to file
 
 ---
 
@@ -647,62 +485,6 @@ zr cache clear --workspace
 # Clear cache for a specific workspace member
 zr cache clear --member packages/api
 ```
-
----
-
-## Interactive Commands
-
-### `interactive` (alias: `i`)
-
-Launch interactive TUI task picker.
-
-```bash
-zr interactive
-# or
-zr i
-```
-
-Shows a full-screen TUI with task selection, filtering, and execution.
-
-**Navigation:**
-- `j/k` or `↑/↓` arrow keys: Move selection
-- Mouse click: Select task directly
-- `Enter`: Execute selected task
-- `g/G`: Jump to top/bottom
-- `q`: Quit
-
----
-
-### `live`
-
-Run task with live TUI log streaming.
-
-```bash
-zr live <task>
-```
-
-Shows real-time task output in a TUI interface with scroll support.
-
-**Navigation:**
-- `j/k` or `↑/↓` arrow keys: Switch between tasks
-- Mouse click: Select task in task list
-- Mouse scroll: Scroll through task logs
-- `PgUp/PgDn`: Page up/down in logs
-- `q`: Quit
-
----
-
-### `interactive-run` (alias: `irun`)
-
-Run task with cancel/retry controls.
-
-```bash
-zr interactive-run <task>
-# or
-zr irun <task>
-```
-
-Interactive mode with cancel and retry buttons.
 
 ---
 
@@ -989,7 +771,6 @@ These options work with all commands:
 | `--verbose` | `-v` | Verbose output |
 | `--config <path>` | | Config file path (default: `zr.toml`) |
 | `--format <fmt>` | `-f` | Output format: `text` or `json` |
-| `--monitor` | `-m` | Display live resource usage (CPU/memory) |
 | `--affected <ref>` | | Run only affected members (e.g., `origin/main`) |
 
 ---

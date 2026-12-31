@@ -22,7 +22,6 @@ const output_capture = @import("exec/output_capture.zig");
 const retry_strategy = @import("exec/retry_strategy.zig");
 const color = @import("output/color.zig");
 const progress = @import("output/progress.zig");
-const monitor = @import("output/monitor.zig");
 const filter_mod = @import("output/filter.zig");
 const history = @import("history/store.zig");
 const watcher = @import("watch/watcher.zig");
@@ -41,11 +40,7 @@ const workspace = @import("cli/workspace.zig");
 const run_cmd = @import("cli/run.zig");
 const list_cmd = @import("cli/list.zig");
 const help_cmd = @import("cli/help.zig");
-const tui = @import("cli/tui.zig");
-const task_picker = @import("cli/task_picker.zig");
 const task_selector = @import("cli/task_selector.zig");
-const live_cmd = @import("cli/live.zig");
-const interactive_run = @import("cli/interactive_run.zig");
 const validate_cmd = @import("cli/validate.zig");
 const tools_cmd = @import("cli/tools.zig");
 const graph_cmd = @import("cli/graph.zig");
@@ -63,8 +58,6 @@ const affected_cmd = @import("cli/affected.zig");
 const clean_cmd = @import("cli/clean.zig");
 const upgrade_cmd = @import("cli/upgrade.zig");
 const alias_cmd = @import("cli/alias.zig");
-const add_cmd = @import("cli/add.zig");
-const config_editor = @import("cli/config_editor.zig");
 const failures_cmd = @import("cli/failures.zig");
 const status_cmd = @import("cli/status.zig");
 const show_cmd = @import("cli/show.zig");
@@ -76,13 +69,10 @@ const hash_util = @import("util/hash.zig");
 const glob = @import("util/glob.zig");
 const affected = @import("util/affected.zig");
 const numa = @import("util/numa.zig");
-const profiler = @import("util/profiler.zig");
-pub const tui_profiler = @import("util/tui_profiler.zig");
 const error_codes = @import("util/error_codes.zig");
 const resource = @import("exec/resource.zig");
 const resource_monitor = @import("exec/resource_monitor.zig");
 const metrics_export = @import("exec/metrics_export.zig");
-const control = @import("exec/control.zig");
 const toolchain_types = @import("toolchain/types.zig");
 const toolchain_installer = @import("toolchain/installer.zig");
 const toolchain_downloader = @import("toolchain/downloader.zig");
@@ -108,7 +98,6 @@ pub const std_options: std.Options = .{ .signal_stack_size = null };
 
 // Public exports for fuzz tests and external tools
 // Use different names to avoid shadowing internal const declarations
-pub const config_parser = parser;
 pub const config_expr = expr;
 pub const exec_output_capture = output_capture;
 
@@ -136,7 +125,6 @@ comptime {
     _ = output_capture;
     _ = color;
     _ = progress;
-    _ = monitor;
     _ = history;
     _ = watcher;
     _ = debounce;
@@ -152,9 +140,6 @@ comptime {
     _ = workspace;
     _ = run_cmd;
     _ = list_cmd;
-    _ = tui;
-    _ = live_cmd;
-    _ = interactive_run;
     _ = validate_cmd;
     _ = tools_cmd;
     _ = graph_cmd;
@@ -165,11 +150,9 @@ comptime {
     _ = glob;
     _ = affected;
     _ = numa;
-    _ = profiler;
     _ = resource;
     _ = resource_monitor;
     _ = metrics_export;
-    _ = control;
     _ = toolchain_types;
     _ = toolchain_installer;
     _ = toolchain_downloader;
@@ -180,7 +163,6 @@ comptime {
     _ = multirepo_graph;
     _ = multirepo_run;
     _ = multirepo_synthetic;
-    _ = @import("cli/line_input.zig");
     _ = explain_cmd;
     _ = doctor_cmd;
     _ = setup_cmd;
@@ -195,7 +177,6 @@ comptime {
     _ = alias_cmd;
     _ = show_cmd;
     _ = @import("util/levenshtein.zig");
-    _ = config_editor;
     _ = abbreviations;
     _ = removed;
 }
@@ -329,7 +310,6 @@ const global_flags = [_]sailor.arg.FlagDef{
     .{ .name = "format", .short = 'f', .type = .string, .default = "text", .help = "Output format: text or json" },
     .{ .name = "jobs", .short = 'j', .type = .int, .help = "Max parallel tasks (default: CPU count)" },
     .{ .name = "config", .type = .string, .help = "Config file path" },
-    .{ .name = "monitor", .short = 'm', .type = .bool, .help = "Display live resource usage during execution" },
     .{ .name = "affected", .type = .string, .help = "Run only affected workspace members" },
     .{ .name = "show-env", .type = .bool, .help = "Display resolved environment variables for the task" },
     .{ .name = "show-outputs", .type = .bool, .help = "Display captured task outputs (share_output=true) after execution" },
@@ -484,7 +464,7 @@ fn run(
         // Smart no-args behavior:
         // 1. If 'default' task exists → run it
         // 2. If single task exists → run it
-        // 3. If multiple tasks → interactive picker
+        // 3. If multiple tasks → show help
         // 4. Otherwise → show help
 
         // Try to find config file
@@ -509,7 +489,7 @@ fn run(
             defer empty_params.deinit();
             var empty_cli_env = std.StringHashMap([]const u8).init(allocator);
             defer empty_cli_env.deinit();
-            return run_cmd.cmdRun(io, allocator, "default", null, false, false, 0, config_path, false, false, w, ew, use_color, null, .{}, false, false, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env, &.{}, &.{}, null, false, true, false);
+            return run_cmd.cmdRun(io, allocator, "default", null, false, false, 0, config_path, false, w, ew, use_color, .{}, false, false, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env, &.{}, &.{}, null, false, true, false);
         }
 
         // Count tasks
@@ -526,44 +506,10 @@ fn run(
             defer empty_params2.deinit();
             var empty_cli_env2 = std.StringHashMap([]const u8).init(allocator);
             defer empty_cli_env2.deinit();
-            return run_cmd.cmdRun(io, allocator, single_task.key_ptr.*, null, false, false, 0, config_path, false, false, w, ew, use_color, null, .{}, false, false, empty_params2, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env2, &.{}, &.{}, null, false, true, false);
+            return run_cmd.cmdRun(io, allocator, single_task.key_ptr.*, null, false, false, 0, config_path, false, w, ew, use_color, .{}, false, false, empty_params2, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env2, &.{}, &.{}, null, false, true, false);
         } else {
-            // Multiple tasks → interactive picker
-            if (!fs_util.isTty(io, std.Io.File.stdout())) {
-                // No TTY → show help
-                try printHelp(w, use_color);
-                return 0;
-            }
-
-            const picker_result = task_picker.runPicker(
-                io,
-                allocator,
-                &config,
-                .{
-                    .fuzzy_search = true,
-                    .show_preview = true,
-                    .initial_query = "",
-                },
-                w,
-            ) catch |err| {
-                try color.printError(ew, use_color, "Failed to launch interactive picker: {}\n", .{err});
-                return 1;
-            };
-
-            if (!picker_result.executed) {
-                // User cancelled
-                return 0;
-            }
-
-            if (picker_result.kind == .task) {
-                var empty_params = std.StringHashMap([]const u8).init(allocator);
-                defer empty_params.deinit();
-                var empty_cli_env3 = std.StringHashMap([]const u8).init(allocator);
-                defer empty_cli_env3.deinit();
-                return run_cmd.cmdRun(io, allocator, picker_result.name, null, false, false, 0, config_path, false, false, w, ew, use_color, null, .{}, false, false, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env3, &.{}, &.{}, null, false, true, false);
-            } else {
-                return run_cmd.cmdWorkflow(io, allocator, picker_result.name, null, false, 0, config_path, false, w, ew, use_color, .{}, false, &.{});
-            }
+            try printHelp(w, use_color);
+            return 0;
         }
     }
 
@@ -705,7 +651,6 @@ fn run(
     const quiet = flag_parser.getBool("quiet", false);
     const verbose = flag_parser.getBool("verbose", false);
     const silent = flag_parser.getBool("silent", false);
-    const enable_monitor = flag_parser.getBool("monitor", false);
     const show_env = flag_parser.getBool("show-env", false);
     const show_outputs = flag_parser.getBool("show-outputs", false);
     // Resolve config path: explicit --config flag, or search parent directories for zr.toml
@@ -894,7 +839,7 @@ fn run(
         defer empty_params.deinit();
         var empty_cli_env4 = std.StringHashMap([]const u8).init(allocator);
         defer empty_cli_env4.deinit();
-        return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env4, &.{}, &.{}, null, false, true, false);
+        return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, effective_w, ew, effective_color, filter_options, silent, show_env, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env4, &.{}, &.{}, null, false, true, false);
     }
 
     // Alias expansion: if cmd is not a known built-in, check if it's an alias
@@ -902,13 +847,12 @@ fn run(
         "run",        "watch",      "workflow",   "list",
         "graph",      "history",    "init",       "validate",
         "completion", "workspace",  "cache",
-        "interactive", "i",          "live",
-        "interactive-run", "irun",       "tools",
+        "tools",
         "repo",       "version",
         "doctor",     "cd",         "shell-hook", "setup",      "env",        "export",
         "affected",   "clean",      "upgrade",    "alias",
         "show",
-        "explain",    "add",        "edit",       "failures",
+        "explain",    "failures",
         "which",      "deps",
         "tags",       "status",     "help",       "man",
     };
@@ -1036,7 +980,6 @@ fn run(
                 "  --force               Force re-run even if task outputs are up-to-date\n" ++
                 "  --show-env            Show effective environment variables\n" ++
                 "  --show-outputs        Show captured task outputs (share_output=true) after execution\n" ++
-                "  --monitor, -m         Display live resource usage during execution\n" ++
                 "  --quiet, -q           Suppress non-error output\n" ++
                 "  --verbose, -v         Verbose output\n" ++
                 "  -h, --help            Show this help\n\n" ++
@@ -1070,57 +1013,12 @@ fn run(
         }
 
         if (effective_args.len < 3 or (effective_args.len == 3 and explain_mode)) {
-            // No task name provided — launch interactive picker (unless --explain is only flag)
-            if (explain_mode and effective_args.len == 3) {
-                // `zr run --explain` with no task name
-                try color.printError(ew, effective_color, "run: --explain requires a task name\n\n  Hint: zr run <task-name> --explain\n", .{});
-                return 1;
-            }
-            if (!fs_util.isTty(io, std.Io.File.stdout())) {
-                try color.printError(ew, effective_color, "run: missing task name (no TTY for interactive picker)\n\n  Hint: zr run <task-name>\n", .{});
-                return 1;
-            }
-
-            // Load config for picker
-            var config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
-            defer config.deinit();
-
-            // Run interactive picker
-            const picker_result = task_picker.runPicker(
-                io,
-                allocator,
-                &config,
-                .{
-                    .fuzzy_search = true,
-                    .show_preview = true,
-                    .initial_query = "",
-                },
-                effective_w,
-            ) catch |err| {
-                try color.printError(ew, effective_color, "Failed to launch interactive picker: {}\n", .{err});
-                return 1;
-            };
-
-            if (!picker_result.executed) {
-                // User cancelled (q or Esc)
-                return 0;
-            }
-
-            // User selected a task/workflow — execute it
-            if (picker_result.kind == .task) {
-                // Reload config (picker consumed it)
-                config.deinit();
-                // Picker mode doesn't support params (empty map)
-                var empty_params = std.StringHashMap([]const u8).init(allocator);
-                defer empty_params.deinit();
-                var empty_cli_env5 = std.StringHashMap([]const u8).init(allocator);
-                defer empty_cli_env5.deinit();
-                return run_cmd.cmdRun(io, allocator, picker_result.name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, empty_params, &.{}, false, false, false, std.StringHashMap([]const u8).init(allocator), false, false, empty_cli_env5, &.{}, &.{}, null, false, true, false);
-            } else {
-                // Workflow selected — delegate to workflow command
-                config.deinit();
-                return run_cmd.cmdWorkflow(io, allocator, picker_result.name, profile_name, dry_run, max_jobs, config_path, false, effective_w, ew, effective_color, filter_options, silent, &.{});
-            }
+            const hint = if (explain_mode)
+                "zr run <task-name> --explain"
+            else
+                "zr run <task-name>, where zr list shows the names";
+            try color.printError(ew, effective_color, "run: missing task name\n\n  Hint: {s}\n", .{hint});
+            return 1;
         }
         // Support `zr run --only <task>` and `zr run --explain <task>` in addition to `zr run <task> --only`
         // Also support `zr run --tag=<tag>` (tag-filter mode without explicit task name → treat as "*")
@@ -1519,7 +1417,7 @@ fn run(
         // Without this, the generic glob path expands it into individual cmdRun calls,
         // causing shared dependencies (e.g. build.compile) to run once per selected task.
         if (std.mem.endsWith(u8, task_name, ".*") and !has_filters) {
-            return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
+            return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, effective_w, ew, effective_color, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
         }
 
         // Comma-separated multi-task run: "zr run build,test,lint" (v1.101.0)
@@ -1564,11 +1462,9 @@ fn run(
                     max_jobs,
                     config_path,
                     json_output,
-                    enable_monitor,
                     effective_w,
                     ew,
                     effective_color,
-                    null,
                     filter_options,
                     silent,
                     show_env,
@@ -1668,11 +1564,9 @@ fn run(
                     max_jobs,
                     config_path,
                     json_output,
-                    enable_monitor,
                     effective_w,
                     ew,
                     effective_color,
-                    null,
                     filter_options,
                     silent,
                     show_env,
@@ -1707,7 +1601,7 @@ fn run(
         }
 
         // No filtering — run single task directly (existing behavior)
-        return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, enable_monitor, effective_w, ew, effective_color, null, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
+        return run_cmd.cmdRun(io, allocator, task_name, profile_name, dry_run, force_run, max_jobs, config_path, json_output, effective_w, ew, effective_color, filter_options, silent, show_env, runtime_params, skip_tasks_list.items, notify_override, only_mode, show_outputs, cli_inputs, non_interactive, yes_confirm, cli_env, cli_env_files.items, runtime_tags.items, junit_path, output_on_failure, true, show_summary);
     } else if (std.mem.eql(u8, cmd, "watch")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
             try color.printInfo(effective_w, effective_color,
@@ -1966,7 +1860,7 @@ fn run(
         try help_cmd.cmdMan(io, allocator, &config, task_name, effective_w, ew);
         return 0;
     } else if (std.mem.eql(u8, cmd, "graph")) {
-        // Check if using new graph command flags (--type, --format, --interactive, etc.)
+        // Check if using new graph command flags (--type, --format, etc.)
         // If so, delegate to the full graph_cmd handler
         var use_new_graph = false;
         for (effective_args[2..]) |arg| {
@@ -2005,7 +1899,7 @@ fn run(
                 // "json"/"text" (those are consumed by the global flag parser
                 // above); the legacy graph path has no --format support, and
                 // extended formats require the `--format=<value>` spelling.
-                try color.printError(ew, effective_color, "graph: unknown format\n\n  Hint: Use --format=<fmt> for dot/mermaid/html/tui/interactive formats\n", .{});
+                try color.printError(ew, effective_color, "graph: unknown format\n\n  Hint: Use --format=<fmt> for dot/mermaid/html formats\n", .{});
                 return 1;
             }
         }
@@ -2160,57 +2054,6 @@ fn run(
             else => return err,
         };
         return 0;
-    } else if (std.mem.eql(u8, cmd, "interactive") or std.mem.eql(u8, cmd, "i")) {
-        return tui.cmdInteractive(io, allocator, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "live")) {
-        if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(effective_w, effective_color,
-                "Usage: zr live <TASK...> [OPTIONS]\n\n" ++
-                "Run tasks with live TUI log streaming.\n\n" ++
-                "ARGUMENTS:\n" ++
-                "  <task...>             One or more task names to run (required)\n\n" ++
-                "GLOBAL OPTIONS:\n" ++
-                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                "  --profile, -p NAME    Activate a named profile\n" ++
-                "  -h, --help            Show this help\n\n" ++
-                "EXAMPLES:\n" ++
-                "  zr live build                   # Run build with live log streaming\n" ++
-                "  zr live test lint               # Stream logs for test and lint in parallel\n",
-                .{},
-            );
-            return 0;
-        }
-        if (effective_args.len < 3) {
-            try color.printError(ew, effective_color, "live: missing task name\n\n  Hint: zr live <task-name> [task-name...]\n", .{});
-            return 1;
-        }
-        const task_names = effective_args[2..];
-        return live_cmd.cmdLive(io, allocator, task_names, profile_name, max_jobs, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "interactive-run") or std.mem.eql(u8, cmd, "irun")) {
-        if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(effective_w, effective_color,
-                "Usage: zr irun <TASK> [OPTIONS]\n\n" ++
-                "Run a task with interactive cancel/retry controls.\n\n" ++
-                "ARGUMENTS:\n" ++
-                "  <task>                Task name to run (required)\n\n" ++
-                "GLOBAL OPTIONS:\n" ++
-                "  --dry-run, -n         Preview what would run without executing\n" ++
-                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                "  --profile, -p NAME    Activate a named profile\n" ++
-                "  -h, --help            Show this help\n\n" ++
-                "EXAMPLES:\n" ++
-                "  zr irun build                   # Run build with interactive controls\n" ++
-                "  zr irun deploy                  # Deploy with cancel/retry on failure\n",
-                .{},
-            );
-            return 0;
-        }
-        if (effective_args.len < 3) {
-            try color.printError(ew, effective_color, "interactive-run: missing task name\n\n  Hint: zr interactive-run <task-name>\n", .{});
-            return 1;
-        }
-        const task_name = effective_args[2];
-        return interactive_run.cmdInteractiveRun(io, allocator, task_name, config_path, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "tools")) {
         const sub = if (effective_args.len >= 3) effective_args[2] else "";
         return tools_cmd.cmdTools(io, allocator, sub, effective_args, effective_w, ew, effective_color);
@@ -2399,35 +2242,6 @@ fn run(
         };
 
         return show_cmd.cmdShow(io, allocator, resolved_task_name, config_path, effective_w, ew, effective_color, output_flag, output_opts);
-    } else if (std.mem.eql(u8, cmd, "add")) {
-        const add_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return add_cmd.cmdAdd(io, allocator, add_args, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "edit")) {
-        const edit_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        if (edit_args.len == 0) {
-            try color.printError(ew, effective_color, "Usage: zr edit <task|workflow|profile>\n", .{});
-            return 1;
-        }
-        if (std.mem.eql(u8, edit_args[0], "--help") or std.mem.eql(u8, edit_args[0], "-h")) {
-            try color.printInfo(effective_w, effective_color,
-                "Usage: zr edit <task|workflow|profile> [OPTIONS]\n\n" ++
-                "Open a TUI editor to create or modify a task, workflow, or profile.\n\n" ++
-                "ARGUMENTS:\n" ++
-                "  task                  Edit a task definition\n" ++
-                "  workflow              Edit a workflow definition\n" ++
-                "  profile               Edit a profile definition\n\n" ++
-                "GLOBAL OPTIONS:\n" ++
-                "  --config <path>       Config file path (default: zr.toml)\n" ++
-                "  -h, --help            Show this help\n\n" ++
-                "EXAMPLES:\n" ++
-                "  zr edit task                    # Open TUI to edit a task\n" ++
-                "  zr edit workflow                # Open TUI to edit a workflow\n",
-                .{},
-            );
-            return 0;
-        }
-        const entity_type = edit_args[0];
-        return config_editor.cmdEdit(io, allocator, entity_type, edit_args[1..], effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "explain")) {
         const explain_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return explain_cmd.cmdExplain(io, allocator, explain_args, config_path, effective_w, ew, effective_color);
@@ -2568,9 +2382,6 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  deps outdated          Show available updates for dependencies\n", .{});
     try w.print("  deps lock              Generate lock file with resolved versions\n", .{});
     try w.print("  clean [OPTIONS]        Clean zr data (cache, history, toolchains, plugins)\n", .{});
-    try w.print("  interactive, i         Launch interactive TUI task picker\n", .{});
-    try w.print("  live <task>            Run task with live TUI log streaming\n", .{});
-    try w.print("  interactive-run, irun  Run task with cancel/retry controls\n", .{});
     try w.print("  init                   Scaffold a new zr.toml in the current directory\n", .{});
     try w.print("    --detect             Auto-detect project languages and generate tasks\n", .{});
     try w.print("    --from-npm           Migrate from package.json scripts\n", .{});
@@ -2578,8 +2389,6 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("    --from-just          Migrate from justfile\n", .{});
     try w.print("    --from-task          Migrate from Taskfile.yml\n", .{});
     try w.print("    --dry-run            Preview migration without creating files\n", .{});
-    try w.print("  add <type> [name]      Interactively add a task, workflow, or profile\n", .{});
-    try w.print("  edit <type>            TUI editor for creating tasks, workflows, or profiles\n", .{});
     try w.print("  setup                  Set up project (install tools, run setup tasks)\n", .{});
     try w.print("  validate               Validate zr.toml configuration file\n", .{});
     try w.print("  completion <shell>     Print shell completion script (bash|zsh|fish|powershell)\n", .{});
@@ -2617,7 +2426,6 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  --verbose, -v         Verbose output\n", .{});
     try w.print("  --config <path>       Config file path (default: zr.toml)\n", .{});
     try w.print("  --format, -f <fmt>    Output format: text (default) or json\n", .{});
-    try w.print("  --monitor, -m         Display live resource usage (CPU/memory) during execution\n", .{});
     try w.print("  --affected <ref>      Run only affected workspace members (e.g., origin/main)\n\n", .{});
     try color.printDim(w, use_color, "Config file: zr.toml (in current directory)\n", .{});
     try color.printDim(w, use_color, "Profile env: ZR_PROFILE=<name> (alternative to --profile)\n", .{});
@@ -2904,44 +2712,9 @@ test "workspace command: run missing task name returns error" {
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
-test "live --help shows help instead of treating flag as task name" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
-    defer null_file.close(io);
-
-    var out_buf: [4096]u8 = undefined;
-    var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(io, &out_buf);
-    var err_w = null_file.writer(io, &err_buf);
-
-    const fake_args = [_][]const u8{ "zr", "live", "--help" };
-    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 0), code);
-}
-
-test "irun --help shows help instead of treating flag as task name" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const null_file = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
-    defer null_file.close(io);
-
-    var out_buf: [4096]u8 = undefined;
-    var err_buf: [4096]u8 = undefined;
-    var out_w = null_file.writer(io, &out_buf);
-    var err_w = null_file.writer(io, &err_buf);
-
-    const fake_args = [_][]const u8{ "zr", "irun", "--help" };
-    const code = try run(io, allocator, &fake_args, &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 0), code);
-}
-
 // Force remote module test discovery by referencing it
 comptime {
     _ = remote.RemoteExecutor;
-    _ = tui_profiler.TuiProfiler;
     _ = cache_key.CacheKeyGenerator;
     _ = notification.NotifyOn;
 }

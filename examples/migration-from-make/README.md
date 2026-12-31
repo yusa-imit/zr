@@ -133,14 +133,6 @@ zr watch build src/
 
 Make requires external tools like `inotifywait`. zr has native filesystem watchers.
 
-### 6. **Interactive TUI** — Visual task selection
-
-```bash
-zr interactive
-```
-
-Pick tasks with arrow keys, see live logs, cancel with Ctrl+C.
-
 ## Comparison: Make vs zr
 
 | Feature | Make | zr |
