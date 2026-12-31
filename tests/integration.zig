@@ -39,7 +39,6 @@ comptime {
     _ = @import("integration_imports.zig");
     _ = @import("integration_path.zig");
     _ = @import("integration_path_separator.zig");
-    _ = @import("integration_pager.zig");
     _ = @import("integration_windows.zig");
     _ = @import("integration_windows_paths.zig");
     _ = @import("lang_provider_test.zig");
@@ -48,6 +47,7 @@ comptime {
     _ = @import("misc_test.zig");
     _ = @import("mixin_test.zig");
     _ = @import("notification_test.zig");
+    _ = @import("show_output_test.zig");
     _ = @import("output_filtering_test.zig");
     _ = @import("output_capture_test.zig");
     _ = @import("profile_test.zig");
@@ -94,7 +94,6 @@ comptime {
     _ = @import("project_folder_test.zig");
     _ = @import("file_patterns_test.zig");
     _ = @import("show_test.zig");
-    // _ = @import("show_streaming_test.zig"); // TODO: Fix memoryStats() API not available in Zig 0.15
     _ = @import("silent_mode_test.zig");
     _ = @import("task_filtering_test.zig");
     _ = @import("task_aliases_test.zig");

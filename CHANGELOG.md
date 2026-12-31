@@ -176,6 +176,12 @@ has all that is gone.
   `output_mode = "buffer"` the output of a task that failed was lost. It is shown then, as with `silent`.
 - A wrong word in `output_mode`, `notify_on` or the `type` of a parameter or question was ignored. It is an
   error that names the right ones, and so are `"stream"` without an `output_file` and `"discard"` with one.
+- `zr show` left most settings of a task out. It prints all that are set, also those from a template or mixin, in
+  the form of a `zr.toml`, and `***` for the variables in `secrets`.
+- `zr show --output --follow` showed nothing, because nobody emptied its buffer, and `--tail 0` ended in a stack
+  trace. The file is looked for in the folder of `zr.toml`, also with `--config`. `--search` and `--filter`
+  work together, and `zr show` finds a task by an alias or the start of its name. It asked for a pager
+  for more than 24 lines on any terminal. The pager decides itself now (`less -FRX`).
 - `notify` shows a message on macOS too. A title that starts with `-` was taken for an option.
 - In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
 - `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.

@@ -58,12 +58,7 @@ src/cli/run.zig:printDryRunPlan:122
 src/cli/run.zig:printRunSummaryTable:105
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:8
-src/cli/show.zig:ban-list:2
-src/cli/show.zig:cmdShow:289
-src/cli/show.zig:doc-header:1
-src/cli/show.zig:line-length:5
-src/cli/show.zig:streamDecompressedOutput:76
-src/cli/show.zig:streamProcessOutput:84
+src/cli/show.zig:line-length:1
 src/cli/status.zig:doc-header:1
 src/cli/status.zig:line-length:1
 src/cli/tags.zig:cmdTags:156
@@ -172,7 +167,6 @@ src/util/error_codes.zig:doc-header:1
 src/util/error_codes.zig:line-length:1
 src/util/glob.zig:line-length:5
 src/util/levenshtein.zig:line-length:3
-src/util/pager.zig:doc-header:1
 tests/21000_settings_test.zig:line-length:3
 tests/22000_settings_jobs_test.zig:line-length:1
 tests/23000_groups_test.zig:line-length:2
@@ -211,15 +205,12 @@ tests/fuzz_toml.zig:ban-list:1
 tests/fuzz_toml.zig:generateFuzzInput:72
 tests/graph_formats_test.zig:line-length:10
 tests/graph_test.zig:line-length:17
-tests/help_test.zig:line-length:3
 tests/helpers.zig:line-length:4
 tests/history_test.zig:line-length:9
 tests/hooks_test.zig:line-length:1
 tests/init_test.zig:line-length:3
 tests/input_prompt_test.zig:line-length:28
-tests/integration.zig:line-length:1
 tests/integration_dotenv.zig:line-length:2
-tests/integration_pager.zig:line-length:9
 tests/integration_path.zig:line-length:1
 tests/integration_path_separator.zig:line-length:27
 tests/integration_windows_paths.zig:ban-list:4
@@ -239,8 +230,7 @@ tests/run_test.zig:ban-list:1
 tests/run_test.zig:line-length:49
 tests/shell_ergonomics_test.zig:line-length:1
 tests/shell_hook_test.zig:line-length:2
-tests/show_streaming_test.zig:line-length:9
-tests/show_test.zig:line-length:18
+tests/show_test.zig:line-length:1
 tests/silent_mode_test.zig:line-length:6
 tests/skip_test.zig:line-length:10
 tests/tags_test.zig:line-length:11

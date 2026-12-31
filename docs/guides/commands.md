@@ -469,6 +469,8 @@ Usage: zr show <task> [options]
 
 Shows all settings of a task, or what it has written into its `output_file`.
 
+The settings have the form of a zr.toml, with those from a template or a mixin.
+
 Options:
   --output           Show what the task has written
   -h, --help         Show this help
