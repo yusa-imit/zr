@@ -4,9 +4,9 @@ const std = @import("std");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const just = @import("../migrate/just.zig");
+const languages = @import("../migrate/languages.zig");
 const make = @import("../migrate/make.zig");
 const npm = @import("../migrate/npm.zig");
-const registry = @import("../lang/registry.zig");
 const task_file = @import("../migrate/task.zig");
 const toml = @import("../migrate/toml.zig");
 const Plan = @import("../migrate/plan.zig");
@@ -100,7 +100,8 @@ pub fn run(
 
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    var folder = Io.Dir.cwd().openDir(io, common.folderOf(config_path), .{}) catch |err| {
+    const parent = common.folderOf(config_path);
+    var folder = Io.Dir.cwd().openDir(io, parent, .{ .iterate = true }) catch |err| {
         try color.printError(ew, use_color, "init: {s}: {t}\n", .{ config_path, err });
         return 1;
     };
@@ -250,32 +251,24 @@ const Maker = struct {
     }
 
     fn fromLanguages(self: *Maker) Error!Result {
-        const path = self.folder.realPathFileAlloc(self.io, ".", self.arena) catch |err| {
-            return self.refuse("the folder: {t}", .{err});
-        };
-        const found = registry.detectProjectLanguages(self.io, self.arena, path) catch |err| {
-            return self.refuse("the languages: {t}", .{err});
+        var finder: languages.Finder =
+            .{ .io = self.io, .arena = self.arena, .folder = self.folder };
+        const found = finder.find() catch |err| switch (err) {
+            error.Refused => return self.refuse("{s}", .{finder.problem}),
+            error.OutOfMemory => |e| return e,
         };
         var tasks: std.array_hash_map.String(toml.Task) = .empty;
         var summary: std.ArrayList(u8) = .empty;
-        for (found) |language| {
-            const makeTasks = language.provider.extractTasks orelse continue;
-            const suggested = makeTasks(self.io, self.arena, path) catch |err| {
-                return self.refuse("the tasks for {s}: {t}", .{ language.provider.name, err });
-            };
+        for (found) |*one| {
             const count_before = tasks.count();
-            for (suggested) |task| {
+            for (one.tasks) |task| {
                 const place = try tasks.getOrPut(self.arena, task.name);
-                if (!place.found_existing) place.value_ptr.* = .{
-                    .name = task.name,
-                    .description = task.description,
-                    .cmd = task.command,
-                };
+                if (!place.found_existing) place.value_ptr.* = task;
             }
-            // Bun also fits where there is a package.json, but Node has the same tasks.
+            // Where Bun has left its files, Node fits too and has the same tasks.
             if (tasks.count() == count_before) continue;
             const word = if (summary.items.len == 0) "for" else " and";
-            try summary.print(self.arena, "{s} {s}", .{ word, language.provider.name });
+            try summary.print(self.arena, "{s} {s}", .{ word, one.language });
         }
         if (tasks.count() == 0) {
             return example("with an example, because zr knows nothing in this folder");

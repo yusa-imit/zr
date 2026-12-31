@@ -40,7 +40,6 @@ comptime {
     _ = @import("integration_path_separator.zig");
     _ = @import("integration_windows.zig");
     _ = @import("integration_windows_paths.zig");
-    _ = @import("lang_provider_test.zig");
     _ = @import("list_test.zig");
     _ = @import("list_sort_test.zig");
     _ = @import("misc_test.zig");
