@@ -166,7 +166,12 @@ const Project = struct {
     /// Each run adds a line to `runs.txt`.
     fn countRuns(self: *Project) !usize {
         const gpa = std.testing.allocator;
-        const runs = try self.tmp.dir.readFileAlloc(io, "runs.txt", gpa, .limited(1 << 16));
+        const limit: std.Io.Limit = .limited(1 << 16);
+        const found = self.tmp.dir.readFileAlloc(io, "runs.txt", gpa, limit);
+        const runs = found catch |err| switch (err) {
+            error.FileNotFound => return 0,
+            else => return err,
+        };
         defer gpa.free(runs);
         return runs.len / 2;
     }
