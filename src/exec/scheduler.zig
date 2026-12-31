@@ -50,8 +50,7 @@ pub const SchedulerConfig = struct {
     /// Controlled by --force CLI flag.
     force_run: bool = false,
     /// List of task names to skip (v1.83.0).
-    /// Tasks in this list are marked as skipped (success=true, skipped=true, exit_code=0)
-    /// instead of being executed.
+    /// Tasks that do not run, as if they were done.
     skip_tasks: []const []const u8 = &.{},
     /// Global notify override — if true, enable notifications for all tasks (v1.83.1).
     notify_override: bool = false,
@@ -304,7 +303,7 @@ const Run = struct {
                 try self.turns.ended.put(task.name, .{ .step = step, .is_ok = false });
                 if (is_blocked) {
                     const result: TaskResult =
-                        .{ .task_name = task.name, .skipped = true, .exit_code = 1 };
+                        .{ .task_name = task.name, .skipped = .blocked, .exit_code = 1 };
                     self.shared.note(task, result, false);
                 } else if (try self.start(step, task)) |thread| {
                     threads[started] = thread;
@@ -315,7 +314,7 @@ const Run = struct {
         for (self.shared.results.items[first_result..]) |result| {
             const end = self.turns.ended.getPtr(result.task_name).?;
             const task = self.config.tasks.getPtr(result.task_name).?;
-            end.is_ok = result.success or (task.allow_failure and !result.skipped);
+            end.is_ok = result.success or (task.allow_failure and result.skipped == null);
         }
     }
 
@@ -323,9 +322,9 @@ const Run = struct {
     fn start(self: *Run, step: usize, task: *const types.Task) SchedulerError!?std.Thread {
         const shared = &self.shared;
         const io = shared.io;
-        if (try self.isLeftOut(step, task)) {
+        if (try self.whyLeftOut(step, task)) |reason| {
             const result: TaskResult =
-                .{ .task_name = task.name, .success = true, .skipped = true };
+                .{ .task_name = task.name, .success = true, .skipped = reason };
             shared.note(task, result, false);
             return null;
         }
@@ -351,19 +350,19 @@ const Run = struct {
         return thread;
     }
 
-    /// Whether `task` is not to run, by an option or by a condition of its own.
-    fn isLeftOut(
+    /// Why `task` is not to run, by an option or by a condition of its own. Null if it is.
+    fn whyLeftOut(
         self: *Run,
         step: usize,
         task: *const types.Task,
-    ) error{OutOfMemory}!bool {
+    ) error{OutOfMemory}!?Worker.Skipped {
         const skipped = self.shared.options.skip_tasks;
-        for (skipped) |name| if (std.mem.eql(u8, name, task.name)) return true;
+        for (skipped) |name| if (std.mem.eql(u8, name, task.name)) return .left_out;
         if (task.condition) |condition| {
-            if (!(try self.isTrue(condition, step, task) orelse true)) return true;
+            if (!(try self.isTrue(condition, step, task) orelse true)) return .condition;
         }
-        const condition = task.skip_if orelse return false;
-        return try self.isTrue(condition, step, task) orelse false;
+        const condition = task.skip_if orelse return null;
+        return if (try self.isTrue(condition, step, task) orelse false) .skip_if else null;
     }
 
     /// Null if nobody can say.
@@ -732,7 +731,7 @@ test "run: task with condition=false is skipped" {
     // Skipped task should not fail the pipeline
     try std.testing.expect(result.total_success);
     try std.testing.expectEqual(@as(usize, 1), result.results.items.len);
-    try std.testing.expect(result.results.items[0].skipped);
+    try std.testing.expectEqual(.condition, result.results.items[0].skipped);
     try std.testing.expect(result.results.items[0].success);
 }
 
@@ -752,7 +751,7 @@ test "run: task with condition=true runs normally" {
 
     try std.testing.expect(result.total_success);
     try std.testing.expectEqual(@as(usize, 1), result.results.items.len);
-    try std.testing.expect(!result.results.items[0].skipped);
+    try std.testing.expectEqual(null, result.results.items[0].skipped);
     try std.testing.expect(result.results.items[0].success);
 }
 
@@ -772,7 +771,7 @@ test "run: task with no condition always runs" {
 
     try std.testing.expect(result.total_success);
     try std.testing.expectEqual(@as(usize, 1), result.results.items.len);
-    try std.testing.expect(!result.results.items[0].skipped);
+    try std.testing.expectEqual(null, result.results.items[0].skipped);
 }
 
 test "planDryRun: what a step has done is over for the next one" {

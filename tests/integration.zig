@@ -48,6 +48,7 @@ comptime {
     _ = @import("mixin_test.zig");
     _ = @import("closed_output_test.zig");
     _ = @import("notification_test.zig");
+    _ = @import("run_report_test.zig");
     _ = @import("show_output_test.zig");
     _ = @import("output_filtering_test.zig");
     _ = @import("output_capture_test.zig");
@@ -67,10 +68,8 @@ comptime {
     _ = @import("33000_add_tag_test.zig");
     _ = @import("34000_priority_test.zig");
     _ = @import("35000_joined_argv_test.zig");
-    _ = @import("36000_junit_test.zig");
     _ = @import("37000_retry_failed_test.zig");
     _ = @import("38000_output_on_failure_test.zig");
-    _ = @import("39000_summary_test.zig");
     _ = @import("40000_env_file_test.zig");
     _ = @import("41000_status_test.zig");
     _ = @import("42000_task_args_test.zig");
