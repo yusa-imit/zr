@@ -46,7 +46,7 @@ pub fn cmdStatus(
         return 1;
     defer config.deinit();
     const count = config.tasks.count();
-    const failures = try readFailures(io, arena, std.fs.path.dirname(config_path) orelse ".");
+    const failures = try readFailures(io, arena, common.folderOf(config_path));
 
     if (as_json or given.has("json")) {
         const json = std.json.fmt(.{

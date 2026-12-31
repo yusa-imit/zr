@@ -256,9 +256,7 @@ test "28005: validate --show-includes shows file paths and task counts" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 
-    // Output should show the include tree with file paths
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "ci.zr.toml") != null or
-        std.mem.indexOf(u8, result.stderr, "ci.zr.toml") != null);
+    try std.testing.expectEqualStrings("ci.zr.toml: 2 tasks\nzr.toml: 1 task\n", result.stdout);
 }
 
 test "28006: list --source shows [filename] next to tasks from included files" {

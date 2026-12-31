@@ -539,7 +539,7 @@ Checks the settings, and says what is wrong with them.
 Options:
   --strict           Count warnings as errors
   --schema           Show all sections and settings that there are
-  --show-includes    Show the files that the settings include
+  --show-includes    Show the files that the tasks come from
   --config <path>    The file with the settings (default: zr.toml)
   -h, --help         Show this help
 ```

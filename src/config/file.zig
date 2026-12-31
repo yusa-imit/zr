@@ -243,6 +243,8 @@ pub fn Named(comptime T: type) type {
         items: []Item = &.{},
 
         const Items = @This();
+        /// For `schema.zig`.
+        pub const Each = T;
         pub const Item = struct { name: Text, table: T };
 
         /// A table, and the ones in it that are no setting of `T`.
@@ -308,6 +310,8 @@ fn Without(comptime keys: []const Text, comptime T: type) type {
         table: T,
 
         const Checked = @This();
+        /// For `schema.zig`.
+        pub const Table = T;
 
         pub fn sigilParse(context: *Context, value: Value) ParseError!Checked {
             try removed.refuse(context, try values.tableOf(context, value), keys);

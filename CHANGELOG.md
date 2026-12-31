@@ -346,6 +346,12 @@ has all that is gone.
   `has_tag` now. An answer to a question can bring in another task, and its questions are asked then.
 - Conditions looked for files, and asked git, in the folder where zr was started, and not in that of the
   project. `file.changed` did not see new files. On Windows `shell` ran `cmd.exe` and not `sh`.
+- `zr validate --schema` showed a small part of the settings, and some with values that zr refuses, such as
+  `retry = 3` and `cache = "hash"`. It shows all of them now, taken from what zr reads.
+- `zr validate` warned of more than 100 tasks, of a chain of more than ten, and of two `include`s, and
+  refused a task with a space or more than 64 characters in its name, though all of these run. It did not
+  see a missing `concurrency_group`, a missing task in `on_failure`, or one in `[profiles.NAME.tasks]`.
+  What has no effect is a warning now, such as `cache` without `sources`, and with `--strict` an error.
 
 ## [1.114.0] - 2026-09-05
 

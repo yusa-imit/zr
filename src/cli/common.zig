@@ -1,5 +1,6 @@
 const std = @import("std");
 const environ = @import("../util/environ.zig");
+const expr = @import("../config/expr.zig");
 const fs_util = @import("../util/fs_util.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
@@ -11,6 +12,11 @@ pub const CONFIG_FILE = "zr.toml";
 
 /// The longest answer to a question. What is longer counts as no answer.
 pub const ANSWER_BYTES_MAX = 256;
+
+/// The folder of the project: the one of its settings.
+pub fn folderOf(config_path: []const u8) []const u8 {
+    return std.fs.path.dirname(config_path) orelse ".";
+}
 
 /// Shows what zr has written so far, which ends with a question, and reads the line that answers it.
 /// It reads no further than that line, because the next question has its own answer. An empty text
@@ -96,20 +102,23 @@ pub fn loadConfig(
 }
 
 /// All tasks, each with an edge to what it needs. A dependency that is no task is in it too.
+/// `root` is the folder of the project. Without it, all conditions count as true.
 pub fn buildDag(
     io: std.Io,
     allocator: std.mem.Allocator,
     config: *const loader.Config,
+    root: ?[]const u8,
 ) !dag_mod.DAG {
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
     var dag = dag_mod.DAG.init(allocator);
     errdefer dag.deinit();
 
+    const facts: ?expr.Facts = if (root) |folder| .{ .root = folder } else null;
     var tasks = config.tasks.valueIterator();
     while (tasks.next()) |task| {
         try dag.addNode(task.name);
-        for (try task_graph.dependencies(io, arena.allocator(), config, task, .{})) |name| {
+        for (try task_graph.dependencies(io, arena.allocator(), config, task, facts)) |name| {
             try dag.addEdge(task.name, name);
         }
     }
@@ -130,7 +139,7 @@ pub fn explainFailure(
 ) !void {
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
-    var dag = try buildDag(io, gpa, config);
+    var dag = try buildDag(io, gpa, config, ".");
     defer dag.deinit();
     switch (err) {
         error.CycleDetected => if (try task_graph.findCircle(arena.allocator(), &dag, names)) |circle| {
@@ -249,7 +258,7 @@ test "buildDag with conditional dependencies - condition true" {
     };
     try config.putTask(.{ .name = "build", .cmd = "echo build", .deps_if = &deps_if });
 
-    var dag = try buildDag(io, allocator, &config);
+    var dag = try buildDag(io, allocator, &config, ".");
     defer dag.deinit();
 
     // build should depend on lint because condition is true
@@ -285,7 +294,7 @@ test "buildDag with conditional dependencies - condition false" {
     };
     try config.putTask(.{ .name = "build", .cmd = "echo build", .deps_if = &deps_if });
 
-    var dag = try buildDag(io, allocator, &config);
+    var dag = try buildDag(io, allocator, &config, ".");
     defer dag.deinit();
 
     // build should NOT depend on lint because condition is false
@@ -314,7 +323,7 @@ test "buildDag with optional dependencies - task exists" {
         .deps_optional = &.{ "format", "lint" },
     });
 
-    var dag = try buildDag(io, allocator, &config);
+    var dag = try buildDag(io, allocator, &config, ".");
     defer dag.deinit();
 
     // build should depend on format and lint because they exist
@@ -343,7 +352,7 @@ test "buildDag with optional dependencies - task missing" {
         .deps_optional = &.{ "format", "missing_task" },
     });
 
-    var dag = try buildDag(io, allocator, &config);
+    var dag = try buildDag(io, allocator, &config, ".");
     defer dag.deinit();
 
     // build should only depend on format (missing_task is ignored)
@@ -368,7 +377,7 @@ test "buildDag with mixed dependency types" {
 
     try config.addTask("build", "echo build", null, null, &[_][]const u8{ "install", "generate" });
 
-    var dag = try buildDag(io, allocator, &config);
+    var dag = try buildDag(io, allocator, &config, ".");
     defer dag.deinit();
 
     // Verify the regular deps

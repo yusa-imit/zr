@@ -318,6 +318,6 @@ const Collector = struct {
 
     /// The folder of the project.
     fn root(self: *const Collector) []const u8 {
-        return std.fs.path.dirname(self.options.config_path) orelse ".";
+        return common.folderOf(self.options.config_path);
     }
 };

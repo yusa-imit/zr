@@ -37,6 +37,8 @@ pub fn tableOf(context: *Context, value: Value) ParseError!sigil.core.Map {
 pub const Scalar = struct {
     text: Text,
 
+    pub const examples = [_]Text{"\"text\""};
+
     pub fn sigilParse(context: *Context, value: Value) ParseError!Scalar {
         const arena = context.tree.arena.allocator();
         return switch (value) {
@@ -59,15 +61,19 @@ pub fn OneOf(comptime T: type) type {
         is: T,
 
         const Name = @This();
+        pub const examples = quoted: {
+            const names = @typeInfo(T).@"enum".field_names;
+            var result: [names.len]Text = undefined;
+            for (&result, names) |*text, name| text.* = "\"" ++ name ++ "\"";
+            break :quoted result;
+        };
 
         pub fn sigilParse(context: *Context, value: Value) ParseError!Name {
             const text = if (value == .string) value.string else "";
             if (std.meta.stringToEnum(T, text)) |name| return .{ .is = name };
-            comptime var names: Text = "";
-            inline for (@typeInfo(T).@"enum".field_names) |name| {
-                names = names ++ (if (names.len > 0) ", " else "") ++ "\"" ++ name ++ "\"";
-            }
-            return context.fail(error.InvalidValue, "expected one of " ++ names, .{});
+            comptime var message: Text = "expected one of " ++ examples[0];
+            inline for (examples[1..]) |other| message = message ++ ", " ++ other;
+            return context.fail(error.InvalidValue, message, .{});
         }
 
         pub const sigilStringify = neverWritten(Name);
@@ -77,6 +83,8 @@ pub fn OneOf(comptime T: type) type {
 /// "500ms", "30s", "5m" or "2h".
 pub const Duration = struct {
     ms: u64,
+
+    pub const examples = [_]Text{ "\"30s\"", "\"500ms\"", "\"5m\"", "\"2h\"" };
 
     pub fn sigilParse(context: *Context, value: Value) ParseError!Duration {
         const text = if (value == .string) value.string else "";
@@ -91,6 +99,8 @@ pub const Duration = struct {
 /// Names with a text each, in a table, `{ KEY = "value" }`, or in an array, `[["KEY", "value"]]`.
 pub const Pairs = struct {
     items: [][2]Text = &.{},
+
+    pub const examples = [_]Text{"{ NAME = \"text\" }"};
 
     pub fn sigilParse(context: *Context, value: Value) ParseError!Pairs {
         if (value == .array) return .{ .items = try read([][2]Text, context, value) };
@@ -110,6 +120,8 @@ pub const Pairs = struct {
 pub const OneOrMore = struct {
     items: Texts = &.{},
 
+    pub const examples = [_]Text{ "[\"text\"]", "\"text\"" };
+
     pub fn sigilParse(context: *Context, value: Value) ParseError!OneOrMore {
         if (value != .string) return .{ .items = try read(Texts, context, value) };
         const items = try context.tree.arena.allocator().alloc(Text, 1);
@@ -123,6 +135,8 @@ pub const OneOrMore = struct {
 /// Exit codes.
 pub const Codes = struct {
     items: []const u8 = &.{},
+
+    pub const examples = [_]Text{"[1]"};
 
     pub fn sigilParse(context: *Context, value: Value) ParseError!Codes {
         if (value != .array) return context.fail(error.TypeMismatch, "expected an array", .{});
@@ -140,6 +154,8 @@ pub const Codes = struct {
 pub const Backoff = struct {
     is_exponential: bool = false,
 
+    pub const examples = [_]Text{ "\"exponential\"", "\"linear\"" };
+
     pub fn sigilParse(context: *Context, value: Value) ParseError!Backoff {
         if (value == .bool) return .{ .is_exponential = value.bool };
         const text = if (value == .string) value.string else "";
@@ -156,6 +172,8 @@ pub const Backoff = struct {
 pub const Description = struct {
     own: types.TaskDescription,
 
+    pub const examples = [_]Text{ "\"text\"", "{ short = \"text\", long = \"text\" }" };
+
     pub fn sigilParse(context: *Context, value: Value) ParseError!Description {
         if (value == .string) return .{ .own = .{ .string = value.string } };
         const Rich = @FieldType(types.TaskDescription, "rich");
@@ -170,6 +188,8 @@ pub const Confirm = struct {
     /// Empty for zr's own question.
     question: ?Text = null,
 
+    pub const examples = [_]Text{ "true", "\"your own question\"" };
+
     pub fn sigilParse(context: *Context, value: Value) ParseError!Confirm {
         if (value == .bool) return .{ .question = if (value.bool) "" else null };
         return .{ .question = try read(Text, context, value) };
@@ -182,6 +202,8 @@ pub const Confirm = struct {
 pub const Var = union(enum) {
     text: Text,
     command: Command,
+
+    pub const examples = [_]Text{ "\"text\"", "{ cmd = \"text\", on_error = \"empty\" }" };
 
     pub const Command = struct {
         cmd: Text,
@@ -202,11 +224,16 @@ pub const Params = struct {
     of_template: Pairs = .{},
     own: []Param = &.{},
 
+    pub const examples = [_]Text{ "[" ++ Param.example ++ "]", "{ NAME = \"text\" }" };
+
     pub const Param = struct {
         name: Text,
         type: OneOf(types.ValueType) = .{ .is = .string },
         default: ?Scalar = null,
         description: ?Text = null,
+
+        const example = "{ name = \"NAME\", type = \"string\", default = \"text\", " ++
+            "description = \"text\" }";
     };
 
     pub fn sigilParse(context: *Context, value: Value) ParseError!Params {
@@ -222,6 +249,8 @@ pub const StageTask = struct {
     name: Text,
     params: Pairs = .{},
 
+    pub const examples = [_]Text{ "\"NAME\"", "{ name = \"NAME\", params = { NAME = \"text\" } }" };
+
     pub fn sigilParse(context: *Context, value: Value) ParseError!StageTask {
         if (value == .string) return .{ .name = value.string };
         const Table = struct { name: Text, params: Pairs = .{} };
@@ -236,6 +265,8 @@ pub const StageTask = struct {
 pub const Matrix = struct {
     dimensions: []types.MatrixDim = &.{},
     exclude: []Pairs = &.{},
+
+    pub const examples = [_]Text{"{ NAME = [\"text\"], exclude = [{ NAME = \"text\" }] }"};
 
     pub fn sigilParse(context: *Context, value: Value) ParseError!Matrix {
         const map = try tableOf(context, value);

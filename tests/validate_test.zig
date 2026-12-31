@@ -1,1383 +1,186 @@
+//! `zr validate`, and what other commands say about the same mistakes.
+
 const std = @import("std");
-const io = std.testing.io;
 const helpers = @import("helpers.zig");
-const runZr = helpers.runZr;
-const writeTmpConfig = helpers.writeTmpConfig;
-const HELLO_TOML = helpers.HELLO_TOML;
 
-test "19: validate accepts valid config" {
-    const allocator = std.testing.allocator;
+const gpa = std.testing.allocator;
+const io = std.testing.io;
+
+const Text = []const u8;
+
+/// Runs `zr` with `args` where zr.toml is `settings`.
+fn runWith(settings: Text, args: []const Text) !helpers.ZrResult {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "validate", "--config", config }, null);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
+    gpa.free(try helpers.writeTmpConfig(gpa, tmp.dir, settings));
+    const path = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(path);
+    return helpers.runZr(gpa, args, path);
 }
 
-test "20: validate accepts simple usage" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // validate command doesn't take a path argument — it validates the config in the current directory
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
+fn expect(settings: Text, args: []const Text, code: u8, stdout: Text, stderr: Text) !void {
+    var result = try runWith(settings, args);
     defer result.deinit();
-    // Even if it fails, it shouldn't crash (exit code 0 or 1 both acceptable)
-    try std.testing.expect(result.exit_code <= 1);
+    errdefer std.debug.print("{s}\n{s}\n", .{ settings, result.stderr });
+    try std.testing.expectEqualStrings(stdout, result.stdout);
+    try std.testing.expectEqualStrings(stderr, result.stderr);
+    try std.testing.expectEqual(code, result.exit_code);
 }
 
-test "49: a field that zr does not know is an error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_with_unknown =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\unknown_field = "value"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_with_unknown);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "list" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(1, result.exit_code);
-    const problem = "zr.toml:3:1: tasks.test: unknown field \"unknown_field\"";
-    try std.testing.expect(std.mem.find(u8, result.stderr, problem) != null);
-}
-
-test "89: validate with --strict flag surfaces missing-description as a notice, not a failure" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Config with a task that lacks description — should trigger a --strict notice
-    const config_no_desc =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_no_desc);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Missing description / unreferenced-task are informational strict-mode
-    // notices, not warning_count-tracked issues — they don't fail --strict
-    // (see integration tests 220/238/408/607/661 and the cmdValidate unit test).
-    var result = try runZr(allocator, &.{ "--config", config, "validate", "--strict" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Verify that the strict-mode notice still appears
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "missing description") != null);
-}
-
-test "142: validate --schema displays schema information" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "validate", "--schema" }, tmp_path);
-    defer result.deinit();
-
-    // Should display schema info (may succeed or fail if no config found)
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
-}
-
-test "195: validate with invalid task name containing spaces" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create config with invalid task name (spaces)
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io,
-        \\[tasks."my task"]
-        \\cmd = "echo hello"
-        \\
-    );
-
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
-    defer result.deinit();
-
-    // Should fail validation
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "spaces") != null);
-}
-
-test "196: validate with task name exceeding 64 characters" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create config with very long task name (65 chars)
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io,
-        \\[tasks.this_is_a_very_long_task_name_that_exceeds_the_maximum_allowed_length]
-        \\cmd = "echo hello"
-        \\
-    );
-
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
-    defer result.deinit();
-
-    // Should fail validation
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "too long") != null);
-}
-
-test "197: validate with whitespace-only command" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create config with whitespace-only cmd
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io,
-        \\[tasks.empty]
-        \\cmd = "   "
-        \\
-    );
-
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
-    defer result.deinit();
-
-    // Should fail validation
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "empty") != null or
-        std.mem.indexOf(u8, result.stderr, "whitespace") != null);
-}
-
-test "206: validate with --schema flag displays full config schema" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    var result = try runZr(allocator, &.{ "validate", "--schema" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Schema output should contain sections like [tasks], [workflows], etc.
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "tasks") != null or
-        std.mem.indexOf(u8, result.stdout, "schema") != null);
-}
-
-test "220: validate accepts well-formed config in strict mode" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create valid config
-    const valid_toml =
-        \\[tasks.build]
-        \\cmd = "make build"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, valid_toml);
-
-    // Validate in strict mode
-    var result = try runZr(allocator, &.{ "validate", "--strict" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-// ═══════════════════════════════════════════════════════════════════════════
-// Additional Edge Cases and Advanced Scenarios (221-230)
-// ═══════════════════════════════════════════════════════════════════════════
-
-test "238: validate with --strict and additional warnings" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Config with potentially problematic but valid settings
-    const strict_toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\timeout = "1s"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, strict_toml);
-
-    // Validate in strict mode
-    var result = try runZr(allocator, &.{ "validate", "--strict" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "264: validate with malformed TOML reports parse error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create definitively malformed TOML with invalid key-value syntax
-    const bad_toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\invalid syntax here!!!
-        \\deps = ["missing", "quote
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, bad_toml);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(1, result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:3:9: ") != null);
-}
-
-test "280: validate with very large config file (100+ tasks)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Generate large config with 100 tasks
-    var large_config = std.ArrayList(u8).empty;
-    defer large_config.deinit(allocator);
-
-    for (0..100) |i| {
-        const task = try std.fmt.allocPrint(allocator, "[tasks.task{d}]\ncmd = \"echo task{d}\"\n\n", .{ i, i });
-        defer allocator.free(task);
-        try large_config.appendSlice(allocator, task);
-    }
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, large_config.items);
-
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    // Should handle large configs without timeout or memory issues
-}
-
-test "290: validate with task using expression syntax validates correctly" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const expr_toml =
-        \\[tasks.conditional]
-        \\cmd = "echo conditional"
-        \\condition = "env.CI == 'true'"
-        \\
-        \\[tasks.interpolated]
-        \\cmd = "echo {{env.USER}}"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, expr_toml);
-
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    // Should validate expression syntax without runtime evaluation errors
-}
-
-test "299: validate with nested task dependencies forms valid DAG" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const dag_toml =
-        \\[tasks.init]
-        \\cmd = "echo init"
-        \\
-        \\[tasks.compile]
-        \\cmd = "echo compile"
-        \\deps = ["init"]
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["compile"]
-        \\
-        \\[tasks.lint]
-        \\cmd = "echo lint"
-        \\deps = ["init"]
-        \\
-        \\[tasks.ci]
-        \\cmd = "echo ci"
-        \\deps = ["test", "lint"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, dag_toml);
-
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    // Should validate complex DAG without circular dependencies
-}
-
-test "303: validate with task using potentially invalid expression syntax" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const invalid_expr_toml =
-        \\[tasks.conditional]
-        \\cmd = "echo test"
-        \\condition = "platform == linux &&"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, invalid_expr_toml);
-
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
-    defer result.deinit();
-    // Expression validation may not catch incomplete expressions at parse time
-    // They're evaluated at runtime, so validate may succeed
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "323: validate with task that has empty deps array is valid" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const empty_deps_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\deps = []
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, empty_deps_toml);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "valid") != null or
-        std.mem.indexOf(u8, output, "✓") != null or
-        result.exit_code == 0);
-}
-
-test "343: validate with task containing all optional fields passes validation" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const full_task_toml =
-        \\[tasks.comprehensive]
-        \\description = "Task with all optional fields"
-        \\cmd = "echo test"
-        \\cwd = "."
-        \\timeout = "30s"
-        \\retry = { max = 2 }
-        \\allow_failure = true
-        \\deps = []
-        \\deps_serial = []
-        \\env = { KEY = "value" }
-        \\condition = "platform == \"darwin\""
-        \\max_concurrent = 5
-        \\tags = ["test", "comprehensive"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, full_task_toml);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-}
-
-test "357: validate with task using invalid field name reports schema error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const invalid_field_toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\invalid_field = "should_not_exist"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, invalid_field_toml);
-
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(1, result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stderr, "\"invalid_field\"") != null);
-}
-
-test "384: validate command with empty zr.toml file" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, "");
-
-    // Validate empty config
-    var result = try runZr(allocator, &.{"validate"}, tmp_path);
-    defer result.deinit();
-    // Should handle empty config gracefully
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "397: validate with --schema flag shows schema help" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    // Validate --schema should show schema help and succeed
-    var result = try runZr(allocator, &.{ "validate", "--schema" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should contain schema documentation
-    try std.testing.expect(std.mem.indexOf(u8, output, "[tasks.<name>]") != null);
-}
-
-test "408: validate with --strict flag on config with optional fields missing" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const minimal_toml =
-        \\[tasks.simple]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, minimal_toml);
-
-    var result = try runZr(allocator, &.{ "validate", "--strict" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should validate successfully even in strict mode with minimal config
-    try std.testing.expect(output.len > 0);
-}
-
-test "423: validate with workflow containing circular stage dependencies fails" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const circular_stages_toml =
-        \\[[workflows.circular.stages]]
-        \\name = "stage1"
-        \\tasks = ["task1"]
-        \\condition = "stages['stage2'].success"
-        \\
-        \\[[workflows.circular.stages]]
-        \\name = "stage2"
-        \\tasks = ["task2"]
-        \\condition = "stages['stage1'].success"
-        \\
-        \\[tasks.task1]
-        \\cmd = "echo task1"
-        \\
-        \\[tasks.task2]
-        \\cmd = "echo task2"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, circular_stages_toml);
-    defer allocator.free(config);
-
-    // This circular dependency should be caught during validation
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-    // May pass validation but fail at runtime - either is acceptable
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "432: validate with task containing very deeply nested deps (30+ levels)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Build a chain of 30 tasks
-    var toml_buf: std.Io.Writer.Allocating = .init(allocator);
-    defer toml_buf.deinit();
-    const writer = &toml_buf.writer;
-
-    var i: u32 = 0;
-    while (i < 30) : (i += 1) {
-        if (i == 0) {
-            try writer.print("[tasks.task{d}]\ncmd = \"echo {d}\"\n\n", .{ i, i });
-        } else {
-            try writer.print("[tasks.task{d}]\ncmd = \"echo {d}\"\ndeps = [\"task{d}\"]\n\n", .{ i, i, i - 1 });
-        }
-    }
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml_buf.written());
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-    // Should validate successfully or report depth limit
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "438: a task may have a matrix and its command from a template" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const matrix_template_toml =
-        \\[templates.node_test]
-        \\cmd = "node test.js"
-        \\
-        \\[tasks.test]
-        \\template = "node_test"
-        \\matrix = { version = ["16", "18", "20"] }
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, matrix_template_toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(0, result.exit_code);
-}
-
-test "470: validate with missing required task field shows specific error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const invalid_toml =
-        \\[tasks.broken]
-        \\# Missing cmd field
-        \\description = "This task has no cmd"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, invalid_toml);
-
-    var result = try runZr(allocator, &.{ "validate", "--strict" }, tmp_path);
-    defer result.deinit();
-    // Validate accepts config even with tasks having no cmd field (TOML is valid)
-    // The task will fail at runtime, not at validation time
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "480: validate with task having invalid timeout value" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const invalid_timeout_toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\timeout = -100
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, invalid_timeout_toml);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(1, result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stderr, "tasks.test.timeout: ") != null);
-}
-
-test "538: the tasks of a matrix have the command of a template with its parameters" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[templates.build]
-        \\cmd = "echo ${env}-${matrix.region}"
-        \\
-        \\params = ["env"]
-        \\
-        \\[tasks.prod-build]
-        \\template = "build"
-        \\params = { env = "production" }
-        \\matrix = { region = ["us", "eu"] }
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "prod-build" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(0, result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stdout, "production-us") != null);
-    try std.testing.expect(std.mem.find(u8, result.stdout, "production-eu") != null);
-}
-
-test "575: validate with --verbose flag shows detailed validation diagnostics" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\deps = ["test"]
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate", "--verbose" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should show validation success message
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "valid") != null or
-        std.mem.indexOf(u8, output, "✓") != null);
-}
-
-test "600: validate with invalid task name characters shows clear error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks."build:prod"]
-        \\cmd = "echo build"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Validate should check task name characters
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-    // May pass or fail depending on implementation
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
-}
-
-test "607: validate with --strict shows warnings for best practices violations" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const incomplete_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo testing"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, incomplete_toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate", "--strict" }, tmp_path);
-    defer result.deinit();
-    // Strict validation shows warnings for missing descriptions
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "warning") != null or std.mem.indexOf(u8, output, "strict") != null or output.len > 0);
-}
-
-test "633: validate with --schema and --format json outputs machine-readable validation schema" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate", "--schema", "--format", "json" }, tmp_path);
-    defer result.deinit();
-
-    // Should output schema in JSON format
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "661: validate with --strict on minimal config shows no errors" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const minimal_toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\description = "Build the project"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, minimal_toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate", "--strict" }, tmp_path);
-    defer result.deinit();
-
-    // Minimal but complete config should pass strict validation
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "667: validate with truly invalid TOML shows parse error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Completely invalid TOML that can't be parsed at all
-    const bad_toml =
-        \\this is not toml at all
-        \\random text [[[
-        \\invalid = = =
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, bad_toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Parser might be lenient, but completely invalid should fail or show warning
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    try std.testing.expect(output.len > 0);
-}
-
-test "678: validate with task referencing nonexistent dependency shows error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\deps = ["nonexistent"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should report validation error for missing dependency
-    try std.testing.expect(result.exit_code != 0);
-    const error_output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    try std.testing.expect(std.mem.indexOf(u8, error_output, "nonexistent") != null or error_output.len > 0);
-}
-
-test "701: validate with --schema flag and deeply nested task dependencies" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.a]
-        \\cmd = "echo a"
-        \\
-        \\[tasks.b]
-        \\cmd = "echo b"
-        \\deps = ["a"]
-        \\
-        \\[tasks.c]
-        \\cmd = "echo c"
-        \\deps = ["b"]
-        \\
-        \\[tasks.d]
-        \\cmd = "echo d"
-        \\deps = ["c"]
-        \\
-        \\[tasks.e]
-        \\cmd = "echo e"
-        \\deps = ["d"]
-        \\
-        \\[tasks.f]
-        \\cmd = "echo f"
-        \\deps = ["e"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate", "--schema" }, tmp_path);
-    defer result.deinit();
-
-    // Should validate deep dependency chains successfully
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "707: validate with task referencing undefined dependency shows error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\deps = ["nonexistent"]
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, config);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expect(result.exit_code != 0);
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    try std.testing.expect(std.mem.indexOf(u8, output, "nonexistent") != null or std.mem.indexOf(u8, output, "undefined") != null or std.mem.indexOf(u8, output, "not found") != null);
-}
-
-// Phase 9D: Error message improvements with Levenshtein suggestions
-
-test "731: validate with typo in dependency suggests similar task names" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["bulid"]
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, config);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail validation with suggestion
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    // Should suggest "build" for typo "bulid"
-    try std.testing.expect(std.mem.indexOf(u8, output, "Did you mean") != null or std.mem.indexOf(u8, output, "build") != null);
-}
-
-test "732: validate with multiple similar tasks shows up to 3 suggestions" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config =
-        \\[tasks.test_unit]
-        \\cmd = "echo test unit"
-        \\
-        \\[tasks.test_integration]
-        \\cmd = "echo test integration"
-        \\
-        \\[tasks.test_e2e]
-        \\cmd = "echo test e2e"
-        \\
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\deps = ["tets_unit"]
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, config);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    // Should show "Did you mean" with suggestions for "tets_unit" -> "test_unit"
-    try std.testing.expect(std.mem.indexOf(u8, output, "Did you mean") != null);
-}
-
-test "733: validate with close typo shows suggestion" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config =
-        \\[tasks.compile]
-        \\cmd = "echo compile"
-        \\
-        \\[tasks.deploy]
-        \\cmd = "echo deploy"
-        \\deps = ["comple"]
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, config);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    // Should suggest "compile" for typo "comple" (edit distance 1)
-    try std.testing.expect(std.mem.indexOf(u8, output, "Did you mean") != null or std.mem.indexOf(u8, output, "compile") != null);
-}
-
-test "734: validate with completely different dependency shows no suggestions" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["xyz123"]
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, config);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    // Should show error but no "Did you mean" (edit distance too large)
-    try std.testing.expect(std.mem.indexOf(u8, output, "xyz123") != null);
-}
-
-test "735: validate with exact match should not fail" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["build"]
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, config);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should pass validation
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "858: validate with malformed section header (missing closing bracket)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const bad_config =
-        \\[tasks.test
-        \\cmd = "echo test"
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, bad_config);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail validation
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:1:12: ") != null);
-}
-
-test "859: validate with malformed workflow section header" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const bad_config =
-        \\[workflows.build
-        \\
-        \\[[workflows.build.stages
-        \\tasks = ["test"]
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, bad_config);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail validation
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-}
-
-test "3902: validate warns about large task count (>100 tasks)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Create config with 101 tasks
-    var config_buf: std.Io.Writer.Allocating = .init(allocator);
-    defer config_buf.deinit();
-
-    var i: usize = 0;
-    while (i < 101) : (i += 1) {
-        const writer = &config_buf.writer;
-        try writer.print(
-            \\[tasks.task{d}]
-            \\cmd = "echo task {d}"
-            \\
-            \\
-        , .{ i, i });
-    }
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_buf.written());
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed with performance warning
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Performance") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, ">100") != null);
-}
-
-test "3903: validate warns about deep dependency chain (>10 levels)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Create config with 12-level deep dependency chain
-    var config_buf: std.Io.Writer.Allocating = .init(allocator);
-    defer config_buf.deinit();
-
-    const writer = &config_buf.writer;
-    try writer.writeAll(
-        \\[tasks.task0]
-        \\cmd = "echo task0"
-        \\
-        \\
-    );
-
-    var i: usize = 1;
-    while (i < 12) : (i += 1) {
-        try writer.print(
-            \\[tasks.task{d}]
-            \\cmd = "echo task {d}"
-            \\deps = ["task{d}"]
-            \\
-            \\
-        , .{ i, i, i - 1 });
-    }
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_buf.written());
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed with performance warning about deep chain
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "deep dependency chain") != null);
-}
-
-test "3904: validate warns about multiple imports (namespace collision risk)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create first import file
-    const import1_file = try tmp.dir.createFile(io, "import1.toml", .{});
-    defer import1_file.close(io);
-    try import1_file.writeStreamingAll(io,
-        \\[tasks.build]
-        \\cmd = "echo import1 build"
-        \\
-    );
-
-    // Create second import file
-    const import2_file = try tmp.dir.createFile(io, "import2.toml", .{});
-    defer import2_file.close(io);
-    try import2_file.writeStreamingAll(io,
-        \\[tasks.test]
-        \\cmd = "echo import2 test"
-        \\
-    );
-
-    // Create main config with multiple imports
-    const main_content = try std.fmt.allocPrint(allocator,
-        \\[imports]
-        \\files = ["{s}/import1.toml", "{s}/import2.toml"]
-        \\
-        \\[tasks.main]
-        \\cmd = "echo main"
-        \\deps = ["build", "test"]
-        \\
-    , .{ tmp_path, tmp_path });
-    defer allocator.free(main_content);
-
-    const main_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer main_file.close(io);
-    try main_file.writeStreamingAll(io, main_content);
-
-    var result = try runZr(allocator, &.{ "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should succeed with namespace collision warning
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "imports") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "namespace collision") != null or std.mem.indexOf(u8, result.stderr, "collision") != null);
-}
-
-test "validate --help: exits 0 and shows focused validate usage" {
-    const allocator = std.testing.allocator;
-    var result = try runZr(allocator, &.{ "validate", "--help" }, null);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Must show validate-specific usage, not run validation
-    try std.testing.expect(std.mem.startsWith(u8, result.stdout, "Usage: zr validate [options]"));
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--strict") != null);
-    // Must not show "Configuration valid" (validation output)
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Configuration valid") == null);
-}
-
-test "which --help: exits 0 and shows focused which usage" {
-    const allocator = std.testing.allocator;
-    var result = try runZr(allocator, &.{ "which", "--help" }, null);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Must show which-specific usage, not try to find a task named "--help"
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Usage: zr which <task>") != null);
-    // Must not show task-not-found error
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "not found") == null);
-}
-
-/// Runs `zr` with `args` where zr.toml is `settings`, and looks for `texts` on its stderr.
-fn expectRefused(settings: []const u8, args: []const []const u8, texts: []const []const u8) !void {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const config = try writeTmpConfig(allocator, tmp.dir, settings);
-    defer allocator.free(config);
-    const path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(path);
-    var result = try runZr(allocator, args, path);
+/// Looks for `texts` on the stderr of a command that fails.
+fn expectRefused(settings: Text, args: []const Text, texts: []const Text) !void {
+    var result = try runWith(settings, args);
     defer result.deinit();
     errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    for (texts) |text| try std.testing.expect(std.mem.indexOf(u8, result.stderr, text) != null);
+    try std.testing.expectEqual(1, result.exit_code);
+    for (texts) |text| try std.testing.expect(std.mem.find(u8, result.stderr, text) != null);
 }
 
-const CIRCLE =
-    \\[tasks.start]
-    \\cmd = "echo start"
-    \\deps = ["a"]
-    \\[tasks.a]
-    \\cmd = "echo a"
-    \\deps_serial = ["b"]
-    \\[tasks.b]
-    \\cmd = "echo b"
-    \\deps = ["a"]
-    \\[[workflows.w.stages]]
-    \\name = "first"
-    \\tasks = ["start"]
-    \\
-;
+test "settings without a mistake" {
+    const cases = [_][2]Text{
+        .{ "", "0 tasks" },
+        .{ "[tasks.a]\ncmd = 'a'\n", "1 task" },
+        .{
+            \\[tasks]
+            \\a = { cmd = "a", tags = [], deps = [] }
+            \\"with space" = { cmd = "b", deps_optional = ["gone"] }
+            \\all = { deps_serial = ["a"], deps_if = [{ task = "with space", condition = "true" }] }
+            \\[tasks.m]
+            \\cmd = "m ${matrix.os}"
+            \\matrix = { os = ["linux", "macos"] }
+            \\deps = ["a"]
+            \\[workflows.w]
+            \\tasks = ["a", "all"]
+            \\[workspace]
+            \\members = ["x"]
+            \\
+            ,
+            "4 tasks, 1 workflow",
+        },
+    };
+    for (cases) |case| {
+        const stdout = try std.mem.concat(gpa, u8, &.{ "✓ Configuration valid: ", case[1], "\n" });
+        defer gpa.free(stdout);
+        try expect(case[0], &.{"validate"}, 0, stdout, "");
+        try expect(case[0], &.{ "validate", "--strict" }, 0, stdout, "");
+    }
+}
+
+test "names that lead nowhere" {
+    try expect(
+        \\[settings]
+        \\before_all = ["one"]
+        \\after_all = ["build"]
+        \\on_error = ["two"]
+        \\[tasks.build]
+        \\cmd = "b"
+        \\deps = ["biuld", "completely-different"]
+        \\concurrency_group = "disk"
+        \\[tasks.all]
+        \\deps_serial = ["build", "x"]
+        \\deps_if = [{ task = "y", condition = "false" }]
+        \\[tasks.m]
+        \\cmd = "m"
+        \\matrix = { os = ["linux", "macos"] }
+        \\deps = ["z"]
+        \\[concurrency_groups.disc]
+        \\[profiles.p.tasks.bulid]
+        \\cmd = "other"
+        \\[[workflows.w.stages]]
+        \\name = "first"
+        \\tasks = ["build", "tset"]
+        \\on_failure = "clean"
+        \\
+    , &.{"validate"}, 1, "",
+        \\✗ tasks.all.deps_serial: there is no task "x"
+        \\✗ tasks.all.deps_if: there is no task "y"
+        \\✗ tasks.build.deps: there is no task "biuld". Did you mean "build"?
+        \\✗ tasks.build.deps: there is no task "completely-different"
+        \\✗ tasks.build.concurrency_group: there is no [concurrency_groups.disk]
+        \\✗ tasks.m.deps: there is no task "z"
+        \\✗ workflows.w, stage first: there is no task "tset"
+        \\✗ workflows.w, stage first: there is no task "clean"
+        \\✗ profiles.p.tasks: there is no task "bulid". Did you mean "build"?
+        \\✗ settings.before_all: there is no task "one"
+        \\✗ settings.on_error: there is no task "two"
+        \\✗ Configuration not valid: 11 errors
+        \\
+    );
+}
+
+test "what has no effect is a warning, and an error with --strict" {
+    const settings =
+        \\[tasks.a]
+        \\description = "nothing"
+        \\[tasks.b]
+        \\cmd = "  "
+        \\[tasks.c]
+        \\cmd = "c"
+        \\cache = true
+        \\[workflows.w]
+        \\description = "nothing"
+        \\[[workflows.x.stages]]
+        \\tasks = ["c", "c"]
+        \\
+    ;
+    const warnings =
+        \\⚠ tasks.a: it has neither a command nor a dependency
+        \\⚠ tasks.b: it has neither a command nor a dependency
+        \\⚠ tasks.c.cache: it has no effect without `sources`
+        \\⚠ workflows.w: it has no stage
+        \\⚠ workflows.x, stage stage-1: "c" is there twice, and runs once
+        \\
+    ;
+    const stdout = "✓ Configuration valid: 3 tasks, 2 workflows, 5 warnings\n";
+    try expect(settings, &.{"validate"}, 0, stdout, warnings);
+    const strict = warnings ++ "✗ Configuration not valid: 5 warnings\n";
+    try expect(settings, &.{ "validate", "--strict" }, 1, "", strict);
+}
+
+test "the reader names the place of a mistake" {
+    const field = "[tasks.a]\ncmd = 'a'\ntimeuot = '1s'\n";
+    try expectRefused(field, &.{"validate"}, &.{"zr.toml:3:1: tasks.a: unknown field \"timeuot\""});
+    try expectRefused("[tasks.a\ncmd = 'a'\n", &.{"validate"}, &.{"zr.toml:1:"});
+}
 
 test "tasks that need each other are refused and named" {
     // It depends on where the search begins which of the two is first.
-    const settings = CIRCLE;
-    try expectRefused(settings, &.{"validate"}, &.{ "circular dependency", "a → b" });
+    const settings =
+        \\[tasks.start]
+        \\cmd = "echo start"
+        \\deps = ["a"]
+        \\[tasks.a]
+        \\cmd = "echo a"
+        \\deps_serial = ["b"]
+        \\[tasks.b]
+        \\cmd = "echo b"
+        \\deps = ["a"]
+        \\[[workflows.w.stages]]
+        \\name = "first"
+        \\tasks = ["start"]
+        \\
+    ;
+    try expectRefused(settings, &.{"validate"}, &.{"✗ tasks: circular dependency: a → b → a"});
     try expectRefused(settings, &.{ "graph", "--ascii" }, &.{"circular dependency"});
     try expectRefused(settings, &.{ "run", "start" }, &.{"run: circular dependency: a → b → a"});
     try expectRefused(settings, &.{ "run", "start", "--dry-run" }, &.{"a → b → a"});
     const where = "workflow: stage 'first': circular dependency: a → b → a";
     try expectRefused(settings, &.{ "workflow", "w" }, &.{where});
+}
+
+test "a circle through a condition is an error only if the condition holds" {
+    const start =
+        \\[tasks.a]
+        \\deps_if = [{ task = "b", condition = "true" }]
+        \\[tasks.b]
+        \\cmd = "b"
+        \\deps_if = [{ task = "a", condition =
+    ;
+    const circle = "tasks: circular dependency: a → b → a";
+    try expectRefused(start ++ " 'true' }]\n", &.{"validate"}, &.{"✗ " ++ circle});
+    const warning = "⚠ " ++ circle ++ ", if all conditions hold\n";
+    const stdout = "✓ Configuration valid: 2 tasks, 1 warning\n";
+    try expect(start ++ " 'false' }]\n", &.{"validate"}, 0, stdout, warning);
 }
 
 test "a task that needs one that is not there is refused, and both are named" {
@@ -1393,22 +196,18 @@ test "a task that needs one that is not there is refused, and both are named" {
         \\tasks = ["biuld"]
         \\
     ;
-    const missing = "✗ Task 'middle': dependency 'biuld' not found";
-    try expectRefused(settings, &.{"validate"}, &.{ missing, "Did you mean: build?" });
     try expectRefused(settings, &.{ "run", "start" }, &.{"task 'middle' needs 'biuld'"});
     try expectRefused(settings, &.{ "workflow", "w" }, &.{"task 'biuld' not found"});
 }
 
-test "a task that only has serial dependencies is valid" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const settings = "[tasks.a]\ncmd = \"echo a\"\n[tasks.all]\ndeps_serial = [\"a\"]\n";
-    const config = try writeTmpConfig(allocator, tmp.dir, settings);
-    defer allocator.free(config);
-    const path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(path);
-    var result = try runZr(allocator, &.{"validate"}, path);
+test "validate --schema" {
+    var result = try runWith("[tasks.a", &.{ "validate", "--schema" });
     defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
+    try std.testing.expectEqual(0, result.exit_code);
+    for ([_]Text{
+        "\n[tasks.NAME]\ncmd = \"text\"\n",
+        "\n[[workflows.NAME.stages]]\n",
+        "\npoint = \"before\"  # or \"after\"",
+        "\ntimeout = \"30s\"  # or \"500ms\", \"5m\", \"2h\"\n",
+    }) |text| try std.testing.expect(std.mem.find(u8, result.stdout, text) != null);
 }
