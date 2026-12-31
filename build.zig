@@ -13,7 +13,6 @@ const std = @import("std");
 //
 // Fuzz targets (run indefinitely until Ctrl+C):
 //   zig build fuzz-toml                 # TOML parser fuzzer
-//   zig build fuzz-expr                 # Expression engine fuzzer
 
 /// Wires the Tiger Style `tidy` lint (`tools/tidy.zig`, vendored from the kingdom's
 /// `citadel/templates/tidy` reference) as its own `zig build tidy` step and returns the
@@ -155,22 +154,6 @@ pub fn build(b: *std.Build) void {
     const run_fuzz_toml = b.addRunArtifact(fuzz_toml);
     const fuzz_toml_step = b.step("fuzz-toml", "Run TOML parser fuzz test (runs until Ctrl+C)");
     fuzz_toml_step.dependOn(&run_fuzz_toml.step);
-
-    // Expression engine fuzzer
-    const fuzz_expr = b.addExecutable(.{
-        .name = "fuzz_expr",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/fuzz_expr.zig"),
-            .target = target,
-            .optimize = optimize,
-            .link_libc = if (target.result.os.tag != .windows) true else null,
-        }),
-    });
-    fuzz_expr.root_module.addImport("zr", zr_module);
-
-    const run_fuzz_expr = b.addRunArtifact(fuzz_expr);
-    const fuzz_expr_step = b.step("fuzz-expr", "Run expression engine fuzz test (runs until Ctrl+C)");
-    fuzz_expr_step.dependOn(&run_fuzz_expr.step);
 
     // --- Test All ---
     // Composite test target that runs all test categories

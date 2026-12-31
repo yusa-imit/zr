@@ -2,6 +2,7 @@
 //! configuration from them. Anything in the text that zr does not know is an error.
 
 const std = @import("std");
+const expr = @import("expr.zig");
 const file = @import("file.zig");
 const matrix = @import("matrix.zig");
 const owned = @import("owned.zig");
@@ -262,6 +263,8 @@ const Builder = struct {
                     try params.append(self.arena, .{ item.name, setting });
                 }
             }
+            const place = .{ name, source.name orelse position };
+            try self.checkCondition("workflows.{s}, stage {s}: condition", place, source.condition);
             stage.* = .{
                 .name = source.name orelse position,
                 .tasks = tasks,
@@ -423,7 +426,29 @@ const Builder = struct {
             ),
         };
         try self.takeGroup(&task);
-        return matrix.variants(self.arena, task, &source.matrix);
+        const tasks = try matrix.variants(self.arena, task, &source.matrix);
+        for (tasks) |*variant| {
+            inline for (.{ "condition", "skip_if", "output_if", "confirm_if" }) |field| {
+                const place = .{ name, field };
+                try self.checkCondition("tasks.{s}.{s}", place, @field(variant, field));
+            }
+            for (variant.deps_if) |dep| {
+                const place = .{ name, dep.task };
+                try self.checkCondition("tasks.{s}.deps_if for \"{s}\"", place, dep.condition);
+            }
+        }
+        return tasks;
+    }
+
+    /// `format` and `place` say where the condition stands.
+    fn checkCondition(
+        self: Builder,
+        comptime format: Text,
+        place: anytype,
+        condition: ?Text,
+    ) Error!void {
+        const problem = try expr.check(self.arena, condition orelse return) orelse return;
+        return self.fail(error.InvalidSetting, format ++ ": {s}", place ++ .{problem});
     }
 
     fn takeGroup(self: Builder, task: *types.Task) Error!void {

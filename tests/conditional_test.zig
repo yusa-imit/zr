@@ -1,395 +1,238 @@
+//! `condition`, `skip_if`, `output_if`, `confirm_if` and `deps_if`, with all that they can ask for.
+
 const std = @import("std");
-const io = std.testing.io;
-const builtin = @import("builtin");
 const helpers = @import("helpers.zig");
-const runZr = helpers.runZr;
-const runZrEnv = helpers.runZrEnv;
-const writeTmpConfig = helpers.writeTmpConfig;
 
-// Helper to run git commands
-fn runGitCommand(_: std.mem.Allocator, args: []const []const u8, cwd: []const u8) !void {
-    var child = try std.process.spawn(io, .{
-        .argv = args,
-        .cwd = .{ .path = cwd },
-        .stdout = .ignore,
-        .stderr = .ignore,
-    });
-    _ = try child.wait(io);
-}
+const gpa = std.testing.allocator;
+const io = std.testing.io;
 
-// Test skip_if with constant boolean
-test "882: skip_if with true constant skips task" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
+const Text = []const u8;
 
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
+const Project = struct {
+    tmp: std.testing.TmpDir,
+    path: [:0]u8,
 
-    const config_content = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.skipped]
-        \\cmd = "touch {s}/should_not_exist"
-        \\skip_if = "true"
-        \\
-        \\[tasks.executed]
-        \\cmd = "touch {s}/should_exist"
-        \\
-        ,
-        .{ tmp_path, tmp_path },
-    );
-    defer allocator.free(config_content);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "skipped" }, null);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // File should NOT exist (task was skipped)
-    const file_exists = blk: {
-        tmp.dir.access(io, "should_not_exist", .{}) catch |err| {
-            if (err == error.FileNotFound) {
-                break :blk false;
-            }
-            return err;
-        };
-        break :blk true;
-    };
-    try std.testing.expect(!file_exists);
-
-    // Now run the non-skipped task
-    var result2 = try runZr(allocator, &.{ "--config", config, "run", "executed" }, null);
-    defer result2.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
-
-    // This file SHOULD exist
-    try tmp.dir.access(io, "should_exist", .{});
-}
-
-// Test skip_if with false constant
-test "883: skip_if with false constant executes task" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_content = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.hello]
-        \\cmd = "touch {s}/marker"
-        \\skip_if = "false"
-        \\
-        ,
-        .{tmp_path},
-    );
-    defer allocator.free(config_content);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "hello" }, null);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // File SHOULD exist (task was executed)
-    try tmp.dir.access(io, "marker", .{});
-}
-
-// Test skip_if with environment variable
-test "884: skip_if with env variable condition" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_content = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.conditional]
-        \\cmd = "touch {s}/marker"
-        \\skip_if = "env.SKIP_TASK == 'yes'"
-        \\
-        ,
-        .{tmp_path},
-    );
-    defer allocator.free(config_content);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    // Test with SKIP_TASK=yes (should skip)
-    var env_map = std.process.Environ.Map.init(allocator);
-    defer env_map.deinit();
-    try env_map.put("SKIP_TASK", "yes");
-
-    var result = try runZrEnv(allocator, &.{ "--config", config, "run", "conditional" }, null, &env_map);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // File should NOT exist (task was skipped)
-    tmp.dir.access(io, "marker", .{}) catch |err| {
-        if (err == error.FileNotFound) {
-            // Expected - test passes
-        } else {
-            return err;
-        }
-    };
-}
-
-// Test git.dirty predicate
-test "885: git.dirty predicate detects uncommitted changes" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Initialize git repo with main as default branch
-    try runGitCommand(allocator, &.{"git", "init", "-b", "main"}, tmp_path);
-    try runGitCommand(allocator, &.{"git", "config", "user.name", "Test User"}, tmp_path);
-    try runGitCommand(allocator, &.{"git", "config", "user.email", "test@example.com"}, tmp_path);
-
-    const config_content = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.only_if_clean]
-        \\cmd = "touch {s}/marker"
-        \\skip_if = "git.dirty"
-        \\
-        ,
-        .{tmp_path},
-    );
-    defer allocator.free(config_content);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    // Create a file without staging it (makes repo dirty)
-    try tmp.dir.writeFile(io, .{ .sub_path = "test.txt", .data = "hello" });
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "only_if_clean" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // File should NOT exist (task was skipped because repo is dirty)
-    tmp.dir.access(io, "marker", .{}) catch |err| {
-        if (err == error.FileNotFound) {
-            // Expected - test passes
-        } else {
-            return err;
-        }
-    };
-}
-
-// Test git.branch predicate
-test "886: git.branch predicate matches current branch" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Initialize git repo with main as default branch
-    try runGitCommand(allocator, &.{"git", "init", "-b", "main"}, tmp_path);
-    try runGitCommand(allocator, &.{"git", "config", "user.name", "Test User"}, tmp_path);
-    try runGitCommand(allocator, &.{"git", "config", "user.email", "test@example.com"}, tmp_path);
-
-    // Create initial commit
-    try tmp.dir.writeFile(io, .{ .sub_path = "README.md", .data = "# Test\n" });
-    try runGitCommand(allocator, &.{ "git", "add", "README.md" }, tmp_path);
-    try runGitCommand(allocator, &.{ "git", "commit", "-m", "initial" }, tmp_path);
-
-    const config_content = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.only_on_main]
-        \\cmd = "touch {s}/marker"
-        \\skip_if = "git.branch != 'main'"
-        \\
-        ,
-        .{tmp_path},
-    );
-    defer allocator.free(config_content);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "only_on_main" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // File SHOULD exist (we're on main branch)
-    try tmp.dir.access(io, "marker", .{});
-}
-
-// Test git.tag predicate
-test "887: git.tag predicate matches current tag" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Initialize git repo with main as default branch
-    try runGitCommand(allocator, &.{"git", "init", "-b", "main"}, tmp_path);
-    try runGitCommand(allocator, &.{"git", "config", "user.name", "Test User"}, tmp_path);
-    try runGitCommand(allocator, &.{"git", "config", "user.email", "test@example.com"}, tmp_path);
-
-    // Create initial commit
-    try tmp.dir.writeFile(io, .{ .sub_path = "README.md", .data = "# Test\n" });
-    try runGitCommand(allocator, &.{ "git", "add", "README.md" }, tmp_path);
-    try runGitCommand(allocator, &.{ "git", "commit", "-m", "initial" }, tmp_path);
-
-    // Create a tag
-    try runGitCommand(allocator, &.{"git", "tag", "v1.0.0"}, tmp_path);
-
-    const config_content = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.only_on_release]
-        \\cmd = "touch {s}/marker"
-        \\skip_if = "git.tag != 'v*'"
-        \\
-        ,
-        .{tmp_path},
-    );
-    defer allocator.free(config_content);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "only_on_release" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-
-    // File SHOULD exist (we're on a v* tag)
-    try tmp.dir.access(io, "marker", .{});
-}
-
-// Test output_if field
-test "888: output_if controls task output visibility" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.verbose]
-        \\cmd = "echo 'This should not appear'"
-        \\output_if = "false"
-        \\
-        \\[tasks.quiet]
-        \\cmd = "echo 'This should appear'"
-        \\output_if = "true"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    // Run verbose task (output hidden)
-    var result1 = try runZr(allocator, &.{ "--config", config, "run", "verbose" }, null);
-    defer result1.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result1.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result1.stdout, "This should not appear") == null);
-
-    // Run quiet task (output shown)
-    var result2 = try runZr(allocator, &.{ "--config", config, "run", "quiet" }, null);
-    defer result2.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result2.stdout, "This should appear") != null);
-}
-
-// Test output_if with env variable
-test "889: output_if with env.DEBUG condition" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.debug]
-        \\cmd = "echo 'Debug output'"
-        \\output_if = "env.DEBUG == 'true'"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    // Test without DEBUG env var (output hidden)
-    var result1 = try runZr(allocator, &.{ "--config", config, "run", "debug" }, null);
-    defer result1.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result1.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result1.stdout, "Debug output") == null);
-
-    // Test with DEBUG=true (output shown)
-    var env_map = std.process.Environ.Map.init(allocator);
-    defer env_map.deinit();
-    try env_map.put("DEBUG", "true");
-
-    var result2 = try runZrEnv(allocator, &.{ "--config", config, "run", "debug" }, null, &env_map);
-    defer result2.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result2.stdout, "Debug output") != null);
-}
-
-// Test combined skip_if and output_if
-test "890: combined skip_if and output_if behavior" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_content = try std.fmt.allocPrint(
-        allocator,
-        \\[tasks.conditional]
-        \\cmd = "echo 'Running task' && touch {s}/marker"
-        \\skip_if = "env.SKIP == 'yes'"
-        \\output_if = "env.VERBOSE == 'yes'"
-        \\
-        ,
-        .{tmp_path},
-    );
-    defer allocator.free(config_content);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    // Test 1: not skipped, no output
-    {
-        var result = try runZr(allocator, &.{ "--config", config, "run", "conditional" }, null);
-        defer result.deinit();
-        try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-        try tmp.dir.access(io, "marker", .{});
-        try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Running task") == null);
+    /// A folder with `settings` as its zr.toml.
+    fn init(settings: Text) !Project {
+        var tmp = std.testing.tmpDir(.{});
+        errdefer tmp.cleanup();
+        try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = settings });
+        return .{ .tmp = tmp, .path = try tmp.dir.realPathFileAlloc(io, ".", gpa) };
     }
 
-    // Clean up marker
-    try tmp.dir.deleteFile(io, "marker");
+    fn deinit(self: *Project) void {
+        gpa.free(self.path);
+        self.tmp.cleanup();
+    }
 
-    // Test 2: skipped, output doesn't matter
-    {
-        var env_map = std.process.Environ.Map.init(allocator);
-        defer env_map.deinit();
-        try env_map.put("SKIP", "yes");
-
-        var result = try runZrEnv(allocator, &.{ "--config", config, "run", "conditional" }, null, &env_map);
+    fn git(self: *const Project, args: []const Text) !void {
+        const who = [_]Text{ "git", "-c", "user.name=T", "-c", "user.email=t@example.com" };
+        const argv = try std.mem.concat(gpa, Text, &.{ &who, args });
+        defer gpa.free(argv);
+        var result = try helpers.runCommand(gpa, argv, self.path);
         defer result.deinit();
-        try std.testing.expectEqual(@as(u8, 0), result.exit_code);
+        try std.testing.expectEqual(0, result.exit_code);
+    }
 
-        // File should NOT exist (task was skipped)
-        tmp.dir.access(io, "marker", .{}) catch |err| {
-            if (err == error.FileNotFound) {
-                // Expected - test passes
-            } else {
-                return err;
+    /// The tasks that `zr run` runs, and those of the plan, both in alphabetical order.
+    fn expectTasks(self: *const Project, args: []const Text, expected: Text) !void {
+        for ([_]Text{ "run", "--dry-run" }) |mode| {
+            const all = try std.mem.concat(gpa, Text, &.{ &.{ "run", mode }, args });
+            defer gpa.free(all);
+            const is_dry = all[1][0] == '-';
+            var result = try helpers.runZr(gpa, if (is_dry) all else all[1..], self.path);
+            defer result.deinit();
+            errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
+            try std.testing.expectEqual(0, result.exit_code);
+            var found: std.ArrayList(u8) = .empty;
+            defer found.deinit(gpa);
+            var lines = std.mem.splitScalar(u8, result.stdout, '\n');
+            while (lines.next()) |line| {
+                const marked = std.mem.cut(u8, line, if (is_dry) "→" else ">") orelse continue;
+                var words = std.mem.tokenizeAny(u8, marked[1], " [],");
+                while (words.next()) |word| if (word.len == 1) try found.append(gpa, word[0]);
             }
-        };
+            std.mem.sort(u8, found.items, {}, std.sort.asc(u8));
+            try std.testing.expectEqualStrings(expected, found.items);
+        }
+    }
+};
+
+/// Runs zr with `args` in `dir`, and compares the lines that start with ">" with `expected`.
+fn expectMarked(dir: std.Io.Dir, args: []const Text, stdin: Text, expected: Text) !void {
+    var result = try helpers.runZrWithStdin(gpa, dir, args, stdin);
+    defer result.deinit();
+    errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
+    try std.testing.expectEqual(0, result.exit_code);
+    var marked: std.ArrayList(u8) = .empty;
+    defer marked.deinit(gpa);
+    var lines = std.mem.splitScalar(u8, result.stdout, '\n');
+    while (lines.next()) |line| {
+        const start = std.mem.findScalar(u8, line, '>') orelse continue;
+        try marked.print(gpa, "{s} ", .{line[start + 1 ..]});
+    }
+    try std.testing.expectEqualStrings(expected, std.mem.trim(u8, marked.items, " "));
+}
+
+test "what a condition sees" {
+    var project: Project = try .init(
+        \\[vars]
+        \\place = "here"
+        \\[templates.t]
+        \\params = ["to"]
+        \\cmd = "echo '>template {{to}}'"
+        \\condition = "'{{to}}' != 'nowhere'"
+        \\[tasks]
+        \\t1 = { template = "t", params = { to = "a" } }
+        \\t2 = { template = "t", params = { to = "nowhere" } }
+        \\t3 = { cmd = "echo '>env'", env = { A = "a || b" }, condition = "env.A == 'a || b'" }
+        \\t4 = { cmd = "echo '>place'", condition = "{{place}} == 'here'" }
+        \\t5 = { cmd = "echo '>param'", params = [{ name = "x" }], condition = "params.x == 'y'" }
+        \\t6 = { cmd = "echo '>tag'", tags = ["ci"], condition = "has_tag('ci') && !has_tag('cd')" }
+        \\t7 = { cmd = "echo '>skipped'", skip_if = "env.NONE == 'a' || !(false || false)" }
+        \\t8 = { cmd = "echo '>not skipped'", skip_if = "env.NONE" }
+        \\t9 = { cmd = "echo '>hidden'", output_if = "params.x == 'z'" }
+        \\t10 = { cmd = "echo '>shown'", output_if = "params.x == 'y'" }
+        \\[tasks.m]
+        \\cmd = "echo '>${matrix.os}'"
+        \\condition = "'${matrix.os}' != 'bsd'"
+        \\matrix = { os = ["bsd", "linux"] }
+        \\[tasks.all]
+        \\deps_serial = ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8", "t9", "t10", "m"]
+        \\
+    );
+    defer project.deinit();
+    const expected = "template a env place param tag not skipped shown linux";
+    try expectMarked(project.tmp.dir, &.{ "run", "all", "x=y" }, "", expected);
+}
+
+test "conditions on files and git count from the folder of the project" {
+    var project: Project = try .init(
+        \\[tasks]
+        \\t1 = { cmd = "echo '>main'", condition = "git.branch == 'main' && git.branch != 'm'" }
+        \\t2 = { cmd = "echo '>tag'", condition = "git.tag == 'v1.*' && git.tag == 'other'" }
+        \\t3 = { cmd = "echo '>no tag'", condition = "git.tag == 'v2*'" }
+        \\t4 = { cmd = "echo '>dirty'", condition = "git.dirty" }
+        \\t5 = { cmd = "echo '>changed'", condition = "file.changed('src')" }
+        \\t6 = { cmd = "echo '>not changed'", condition = "!file.changed('zr.toml')" }
+        \\t7 = { cmd = "echo '>there'", condition = "file.exists('src') && shell('ls src/new')" }
+        \\all = { deps_serial = ["t1", "t2", "t3", "t4", "t5", "t6", "t7"] }
+        \\
+    );
+    defer project.deinit();
+    try project.git(&.{ "init", "-q", "-b", "main" });
+    try project.git(&.{ "add", "zr.toml" });
+    try project.git(&.{ "commit", "-q", "-m", "one" });
+    try project.git(&.{ "tag", "v1.0" });
+    try project.git(&.{ "tag", "other" });
+    try project.tmp.dir.createDirPath(io, "src");
+    try project.tmp.dir.createDirPath(io, "elsewhere");
+    try project.tmp.dir.writeFile(io, .{ .sub_path = "src/new", .data = "" });
+    const expected = "main tag dirty changed not changed there";
+    try expectMarked(project.tmp.dir, &.{ "run", "all" }, "", expected);
+
+    // From another folder, too.
+    var elsewhere = try project.tmp.dir.openDir(io, "elsewhere", .{});
+    defer elsewhere.close(io);
+    const config = try std.fs.path.join(gpa, &.{ project.path, "zr.toml" });
+    defer gpa.free(config);
+    try expectMarked(elsewhere, &.{ "--config", config, "run", "all" }, "", expected);
+}
+
+test "deps_if sees the parameters of the run" {
+    var project: Project = try .init(
+        \\[vars]
+        \\place = "here"
+        \\[tasks.a]
+        \\cmd = "echo '>a'"
+        \\params = [{ name = "mode", default = "slow" }, { name = "is_full", default = "false" }]
+        \\tags = ["ci"]
+        \\env = { A = "1" }
+        \\deps_if = [
+        \\  { task = "b", condition = "params.mode == 'fast' || params.is_full" },
+        \\  { task = "c", condition = "has_tag('ci') && env.A == '1' && {{place}} == 'here'" },
+        \\  { task = "d", condition = "!has_tag('ci') || env.A != '1' || env.NONE" },
+        \\]
+        \\[tasks.b]
+        \\cmd = "echo '>b'"
+        \\params = [{ name = "mode", default = "fast" }, { name = "size" }]
+        \\deps_if = [{ task = "e", condition = "params.mode == 'fast'" }]
+        \\[tasks.c]
+        \\cmd = "echo '>c'"
+        \\[tasks.d]
+        \\cmd = "echo '>d'"
+        \\[tasks.e]
+        \\cmd = "echo '>e'"
+        \\
+    );
+    defer project.deinit();
+    try project.expectTasks(&.{"a"}, "ac");
+    try project.expectTasks(&.{ "a", "size=1" }, "ac");
+    try project.expectTasks(&.{ "a", "mode=fast", "size=1" }, "abce");
+    // `b` has the value of `a`, and not its own default.
+    try project.expectTasks(&.{ "a", "is_full=true", "size=1" }, "abc");
+    try project.expectTasks(&.{ "b", "size=1" }, "be");
+    try project.expectTasks(&.{ "a,b", "size=1" }, "abce");
+}
+
+test "an answer can bring in another task with a question" {
+    var project: Project = try .init(
+        \\[tasks.a]
+        \\cmd = "echo '>a {{to}}'"
+        \\input_prompt = [{ name = "to", prompt = "Where to" }]
+        \\deps_if = [{ task = "b", condition = "{{to}} == 'prod'" }]
+        \\[tasks.b]
+        \\cmd = "echo '>b {{why}}'"
+        \\input_prompt = [{ name = "why", prompt = "Why" }]
+        \\confirm = "Sure?"
+        \\confirm_if = "{{why}} != 'fun' && '{{to}}' == prod"
+        \\
+    );
+    defer project.deinit();
+    try expectMarked(project.tmp.dir, &.{ "run", "a" }, "test\n", "a test");
+    try expectMarked(project.tmp.dir, &.{ "run", "a" }, "prod\nfun\n", "b fun a prod");
+    try expectMarked(project.tmp.dir, &.{ "run", "a" }, "prod\nwork\ny\n", "b work a prod");
+    try expectMarked(project.tmp.dir, &.{ "run", "a" }, "prod\nwork\nn\n", "a prod");
+}
+
+test "a wrong condition is refused before anything runs" {
+    const places = [_][2]Text{
+        .{ "[tasks.a]\ncmd = 'echo a'\ncondition = \"", "tasks.a.condition" },
+        .{ "[tasks.a]\ncmd = 'echo a'\nskip_if = \"", "tasks.a.skip_if" },
+        .{ "[tasks.a]\ncmd = 'echo a'\noutput_if = \"", "tasks.a.output_if" },
+        .{ "[tasks.a]\ncmd = 'echo a'\nconfirm_if = \"", "tasks.a.confirm_if" },
+        .{
+            "[tasks.a]\ntemplate = 't'\n[templates.t]\ncmd = 'b'\ncondition = \"",
+            "tasks.a.condition",
+        },
+        .{
+            "[tasks.a]\ndeps_if = [{ task = 'a', condition = \"platfrom == 'a'\" }]\n#",
+            "tasks.a.deps_if for \"a\"",
+        },
+        .{
+            "[tasks.a]\n[[workflows.w.stages]]\nname = 's'\ntasks = ['a']\ncondition = \"",
+            "workflows.w, stage s: condition",
+        },
+    };
+    for (places) |place| {
+        const settings = try std.mem.concat(gpa, u8, &.{ place[0], "platfrom == 'a'\"\n" });
+        defer gpa.free(settings);
+        var project: Project = try .init(settings);
+        defer project.deinit();
+        for ([_]Text{ "run a", "validate" }) |command| {
+            var args: [2]Text = undefined;
+            var count: usize = 0;
+            var words = std.mem.splitScalar(u8, command, ' ');
+            while (words.next()) |word| : (count += 1) args[count] = word;
+            var result = try helpers.runZr(gpa, args[0..count], project.path);
+            defer result.deinit();
+            errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
+            try std.testing.expectEqual(1, result.exit_code);
+            try std.testing.expect(std.mem.find(u8, result.stdout, "a\n") == null);
+            const problem = ": there is no \"platfrom\"";
+            const expected = try std.mem.concat(gpa, u8, &.{ place[1], problem });
+            defer gpa.free(expected);
+            try std.testing.expect(std.mem.find(u8, result.stderr, expected) != null);
+        }
     }
 }

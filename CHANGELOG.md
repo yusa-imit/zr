@@ -337,6 +337,15 @@ has all that is gone.
   `for (0..cwd.len + 1) |_|` loop that states the limit explicitly, per Tiger Style.
 - **`zr template apply` overwrote the start of `zr.toml`** (#212): it wrote the new task over the
   first lines of the file instead of after the last one.
+- Conditions gave wrong answers. `a || b || c`, `a && b && c`, parentheses and a `||` between quotes were
+  read wrongly, `platform != 'linux'` always held, and so did a condition with a mistake in it, such as
+  `platfrom == 'linux'`. A mistake is an error of the settings now, for `zr validate` and for every other
+  command. A name that stands without quotes on the left, as in `${matrix.os} == 'linux'`, is one: write
+  `'${matrix.os}' == 'linux'`. `file.hash` is gone. It always held.
+- In `deps_if`, `params.NAME` was always empty. All conditions know `params.NAME`, `{{NAME}}` and
+  `has_tag` now. An answer to a question can bring in another task, and its questions are asked then.
+- Conditions looked for files, and asked git, in the folder where zr was started, and not in that of the
+  project. `file.changed` did not see new files. On Windows `shell` ran `cmd.exe` and not `sh`.
 
 ## [1.114.0] - 2026-09-05
 

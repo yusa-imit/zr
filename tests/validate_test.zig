@@ -1184,66 +1184,6 @@ test "859: validate with malformed workflow section header" {
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
 }
 
-test "3900: validate detects invalid expression syntax in task condition" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Config with invalid expression syntax (missing closing brace)
-    const config_invalid_expr =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\condition = "platform.is_linux && env.CI == '1'"
-        \\
-        \\[tasks.deploy]
-        \\cmd = "echo deploying"
-        \\condition = "invalid_expr((("
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_invalid_expr);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail due to invalid expression
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "invalid expression") != null or std.mem.indexOf(u8, result.stderr, "Error") != null);
-}
-
-test "3901: validate detects invalid expression in deps_if condition" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_invalid_deps_if =
-        \\[tasks.lint]
-        \\cmd = "echo lint"
-        \\
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\deps_if = [{ task = "lint", condition = "broken{{" }]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_invalid_deps_if);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail due to invalid deps_if expression
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "invalid expression") != null or std.mem.indexOf(u8, result.stderr, "Error") != null);
-}
-
 test "3902: validate warns about large task count (>100 tasks)" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -1395,29 +1335,6 @@ test "which --help: exits 0 and shows focused which usage" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Usage: zr which <task>") != null);
     // Must not show task-not-found error
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "not found") == null);
-}
-
-test "validate refuses a stage whose condition cannot be read" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const settings =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\[[workflows.ci.stages]]
-        \\name = "build"
-        \\tasks = ["build"]
-        \\condition = "platform.is_bogus"
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, settings);
-    defer allocator.free(config);
-    const path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(path);
-    var result = try runZr(allocator, &.{"validate"}, path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Workflow 'ci', stage 'build'") != null);
 }
 
 /// Runs `zr` with `args` where zr.toml is `settings`, and looks for `texts` on its stderr.

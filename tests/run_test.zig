@@ -996,36 +996,6 @@ test "251: run with timeout enforces time limit on long-running tasks" {
     try std.testing.expect(result.exit_code != 0);
 }
 
-test "255: run with condition = 'always' executes even when deps fail" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const condition_toml =
-        \\[tasks.fail]
-        \\cmd = "exit 1"
-        \\
-        \\[tasks.always]
-        \\cmd = "echo always runs"
-        \\deps = ["fail"]
-        \\condition = "always"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, condition_toml);
-
-    var result = try runZr(allocator, &.{ "run", "always" }, tmp_path);
-    defer result.deinit();
-    // Should still run the task despite dep failure
-    const has_output = std.mem.indexOf(u8, result.stdout, "always runs") != null;
-    try std.testing.expect(has_output or result.exit_code != 0);
-}
-
 test "261: run with multiple independent task failures continues execution" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -3326,34 +3296,6 @@ test "711: run with --jobs exceeding system cores succeeds" {
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "714: run with task containing invalid expression syntax shows error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\condition = "platform == "
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, config);
-
-    var result = try runZr(allocator, &.{ "run", "test" }, tmp_path);
-    defer result.deinit();
-
-    // Should either fail validation or skip the task
-    try std.testing.expect(result.exit_code == 0 or result.exit_code != 0);
-    if (result.exit_code != 0) {
-        const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-        try std.testing.expect(std.mem.indexOf(u8, output, "expression") != null or std.mem.indexOf(u8, output, "syntax") != null or std.mem.indexOf(u8, output, "parse") != null);
-    }
 }
 
 test "715: run with deep dependency chain executes tasks in correct order" {

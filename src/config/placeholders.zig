@@ -13,7 +13,7 @@ pub const Values = struct {
     /// What the tasks with `share_output` have printed, for `{{output.NAME}}`.
     outputs: ?*const Map = null,
 
-    fn get(values: Values, name: []const u8) ?[]const u8 {
+    pub fn get(values: Values, name: []const u8) ?[]const u8 {
         if (std.mem.cutPrefix(u8, name, "output.")) |task| {
             return (values.outputs orelse return null).get(task);
         }

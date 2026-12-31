@@ -99,18 +99,20 @@ pub const Step = struct {
 pub const DryRunPlan = struct { levels: []const DryRunLevel };
 pub const DryRunLevel = struct { tasks: []const []const u8 };
 
-/// What `runSteps` would run.
+/// What `runSteps` would run in the project in `root`. With `only_mode`, nothing that they need.
 pub fn planDryRun(
     io: std.Io,
     arena: std.mem.Allocator,
     config: *const loader.Config,
     steps: []const Step,
     only_mode: bool,
+    root: []const u8,
 ) SchedulerError!DryRunPlan {
     var turns: Turns = .init(arena, steps);
     var levels: std.ArrayList(DryRunLevel) = .empty;
     for (steps, 0..) |step, index| {
-        const graph = try task_graph.graphOf(io, arena, config, step.names, only_mode);
+        const facts: expr.Facts = .{ .values = .{ .params = step.params }, .root = root };
+        const graph = try task_graph.graphOf(io, arena, config, step.names, only_mode, facts);
         const found = topo_sort.getExecutionLevels(arena, &graph) catch return error.CycleDetected;
         for (found.levels.items) |level| {
             var names: std.ArrayList([]const u8) = .empty;
@@ -270,10 +272,20 @@ const Run = struct {
     }
 
     fn runStep(self: *Run, step: usize) SchedulerError!void {
-        const names = self.turns.steps[step].names;
-        const is_alone = self.shared.options.only_mode;
-        const graph =
-            try task_graph.graphOf(self.shared.io, self.arena, self.config, names, is_alone);
+        const options = self.shared.options;
+        const own = self.turns.steps[step];
+        const facts: expr.Facts = .{
+            .values = .{ .params = own.params },
+            .root = options.project_root orelse ".",
+        };
+        const graph = try task_graph.graphOf(
+            self.shared.io,
+            self.arena,
+            self.config,
+            own.names,
+            options.only_mode,
+            facts,
+        );
         const levels = topo_sort.getExecutionLevels(self.arena, &graph) catch
             return error.CycleDetected;
         for (levels.levels.items) |level| {
@@ -328,10 +340,12 @@ const Run = struct {
             shared.note(task, result, false);
             return null;
         }
+        const context = self.contextOf(step, task);
+        const facts = context.facts(&.{});
         const turn: Turn = .{
             .shared = shared,
-            .context = self.contextOf(step, task),
-            .needs = try task_graph.dependencies(io, self.arena, self.config, task),
+            .context = context,
+            .needs = try task_graph.dependencies(io, self.arena, self.config, task, facts),
             .slots = try self.slotsOf(task),
             .own_slots = try self.slotsOfVariants(task),
         };
@@ -379,7 +393,8 @@ const Run = struct {
                 error.OutOfMemory => |e| return e,
                 error.CircularReference => return null,
             };
-        return self.shared.isTrue(condition, try task_env.pairsOf(self.arena, &variables));
+        const env = try task_env.pairsOf(self.arena, &variables);
+        return try self.shared.isTrue(condition, context.facts(env));
     }
 
     /// Those of its concurrency group, or else those that all tasks share.
@@ -491,7 +506,7 @@ test "graphOf: a task that is not there" {
     defer config.deinit();
 
     const names = [_][]const u8{"nonexistent"};
-    const result = task_graph.graphOf(io, allocator, &config, &names, false);
+    const result = task_graph.graphOf(io, allocator, &config, &names, false, .{});
     try std.testing.expectError(error.TaskNotFound, result);
 }
 
@@ -792,17 +807,17 @@ test "planDryRun: what a step has done is over for the next one" {
 
     const io = std.testing.io;
     const steps = [_]Step{ .{ .names = &.{ "mid", "early" } }, .{ .names = &.{ "top", "base" } } };
-    const plan = try planDryRun(io, arena, &config, &steps, false);
+    const plan = try planDryRun(io, arena, &config, &steps, false, ".");
     const expected = [_]DryRunLevel{
         .{ .tasks = &.{"base"} }, .{ .tasks = &.{ "early", "mid" } }, .{ .tasks = &.{"top"} },
     };
     try std.testing.expectEqualDeep(@as([]const DryRunLevel, &expected), plan.levels);
 
-    const alone = try planDryRun(io, arena, &config, &.{.{ .names = &.{"top"} }}, true);
+    const alone = try planDryRun(io, arena, &config, &.{.{ .names = &.{"top"} }}, true, ".");
     const only = [_]DryRunLevel{.{ .tasks = &.{"top"} }};
     try std.testing.expectEqualDeep(@as([]const DryRunLevel, &only), alone.levels);
 
-    const circle = planDryRun(io, arena, &config, &.{.{ .names = &.{"x"} }}, false);
+    const circle = planDryRun(io, arena, &config, &.{.{ .names = &.{"x"} }}, false, ".");
     try std.testing.expectError(error.CycleDetected, circle);
 }
 

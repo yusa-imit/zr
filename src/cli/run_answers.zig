@@ -65,13 +65,11 @@ const Collector = struct {
 
     fn collect(self: *Collector, groups: []const Names) !Answers {
         const names = try std.mem.concat(self.arena, []const u8, groups);
-        const tasks = try self.withDependencies(names);
-        try self.takeParams(names, tasks);
+        var params = self.options.params.iterator();
+        while (params.next()) |param| try self.given.put(param.key_ptr.*, param.value_ptr.*);
+        try self.refuseUnknown(names);
         try self.takeWords(names);
-        for (tasks) |task| {
-            if (self.isSkipped(task)) continue;
-            for (task.input_prompts) |*question| try self.answer(question, tasks);
-        }
+        const tasks = try self.askQuestions(names);
         var steps: std.ArrayList(scheduler.Step) = .empty;
         for (groups) |group| try self.addSteps(group, &steps);
         return .{
@@ -87,9 +85,15 @@ const Collector = struct {
         return error.Refused;
     }
 
-    fn withDependencies(self: *Collector, names: Names) error{OutOfMemory}!Tasks {
+    /// The tasks called `names`, and what they need if the parameters have the values `params`.
+    fn withDependencies(
+        self: *Collector,
+        names: Names,
+        params: *const Values,
+    ) error{OutOfMemory}!Tasks {
         if (!self.options.only) {
-            return task_graph.withDependencies(self.io, self.arena, self.config, names);
+            const facts: expr.Facts = .{ .values = .{ .params = params }, .root = self.root() };
+            return task_graph.withDependencies(self.io, self.arena, self.config, names, facts);
         }
         const tasks = try self.arena.alloc(*const types.Task, names.len);
         for (tasks, names) |*task, name| task.* = self.config.tasks.getPtr(name).?;
@@ -101,21 +105,17 @@ const Collector = struct {
         return false;
     }
 
-    /// The parameters that are given by name. One of `tasks` or `[vars]` has to know them.
-    fn takeParams(self: *Collector, names: Names, tasks: Tasks) !void {
-        var params = self.options.params.iterator();
-        while (params.next()) |param| {
-            const name = param.key_ptr.*;
-            const value = param.value_ptr.*;
-            if (!knows(tasks, name) and !self.config.vars.contains(name)) {
-                const list = try std.mem.join(self.arena, ",", names);
-                try self.refuse("Unknown parameter '{s}' for task '{s}'", .{ name, list });
-            }
-            try self.given.put(name, value);
+    /// One of the tasks that may run or `[vars]` has to know each parameter that is given by name.
+    fn refuseUnknown(self: *Collector, names: Names) !void {
+        const tasks =
+            try task_graph.withDependencies(self.io, self.arena, self.config, names, null);
+        var given = self.given.keyIterator();
+        while (given.next()) |key| {
+            const name = key.*;
+            if (knows(tasks, name) or self.config.vars.contains(name)) continue;
+            const list = try std.mem.join(self.arena, ",", names);
+            try self.refuse("Unknown parameter '{s}' for task '{s}'", .{ name, list });
         }
-        for (tasks) |task| for (task.task_params) |*param| {
-            if (self.given.get(param.name)) |value| try self.checkParam(param, value);
-        };
     }
 
     fn knows(tasks: Tasks, name: []const u8) bool {
@@ -191,7 +191,7 @@ const Collector = struct {
     /// something that it needs.
     fn valuesFor(self: *Collector, name: []const u8) !Values {
         var values = try self.given.clone();
-        for (try self.withDependencies(&.{name})) |task| {
+        for (try self.withDependencies(&.{name}, &self.given)) |task| {
             if (self.isSkipped(task)) continue;
             for (task.task_params) |param| {
                 if (values.contains(param.name)) continue;
@@ -204,6 +204,27 @@ const Collector = struct {
             }
         }
         return values;
+    }
+
+    /// Asks what the tasks called `names` and those that they need ask for, and returns these
+    /// tasks. An answer can decide on what else they need.
+    fn askQuestions(self: *Collector, names: Names) !Tasks {
+        // Ends once no answer is new.
+        while (true) {
+            const count = self.given.count();
+            var tasks: std.array_hash_map.String(*const types.Task) = .empty;
+            for (names) |name| for (try self.withDependencies(&.{name}, &self.given)) |task| {
+                try tasks.put(self.arena, task.name, task);
+            };
+            for (tasks.values()) |task| for (task.task_params) |*param| {
+                if (self.given.get(param.name)) |value| try self.checkParam(param, value);
+            };
+            for (tasks.values()) |task| {
+                if (self.isSkipped(task)) continue;
+                for (task.input_prompts) |*question| try self.answer(question, tasks.values());
+            }
+            if (self.given.count() == count) return tasks.values();
+        }
     }
 
     /// Finds the answer to a question of `input_prompt`, and asks it if there is none.
@@ -260,7 +281,7 @@ const Collector = struct {
         if (self.options.yes) return &.{};
         var seen: std.StringHashMap(void) = .init(self.arena);
         var refused: std.ArrayList([]const u8) = .empty;
-        for (steps) |step| for (try self.withDependencies(step.names)) |task| {
+        for (steps) |step| for (try self.withDependencies(step.names, step.params.?)) |task| {
             if ((try seen.getOrPut(task.name)).found_existing or self.isSkipped(task)) continue;
             if (!try self.needsYes(task, step.params.?)) continue;
             if (self.options.is_dry or !try self.isAllowed(task)) {
@@ -287,35 +308,16 @@ const Collector = struct {
 
     fn needsYes(self: *Collector, task: *const types.Task, values: *const Values) !bool {
         const condition = task.confirm_if orelse return task.confirm != null;
-        if (std.mem.find(u8, condition, "{{") != null) {
-            return isTrue(try placeholders.fill(self.arena, condition, .{ .params = values }));
-        }
-        var pairs: std.ArrayList([2][]const u8) = .empty;
-        var each = values.iterator();
-        while (each.next()) |value| {
-            try pairs.append(self.arena, .{ value.key_ptr.*, value.value_ptr.* });
-        }
-        const params = pairs.items;
-        const env = task.env;
-        const holds =
-            expr.evalConditionalDep(self.io, self.arena, condition, env, params, task.tags);
-        return holds catch |err| switch (err) {
-            error.OutOfMemory => |e| return e,
-            error.InvalidExpression => true,
-        };
+        return expr.holds(self.io, self.arena, condition, &.{
+            .env = task.env,
+            .values = .{ .params = values, .vars = &self.config.vars },
+            .tags = task.tags,
+            .root = self.root(),
+        });
+    }
+
+    /// The folder of the project.
+    fn root(self: *const Collector) []const u8 {
+        return std.fs.path.dirname(self.options.config_path) orelse ".";
     }
 };
-
-/// What a condition says that has only words in it: `live == live`. If it says nothing, true.
-fn isTrue(condition: []const u8) bool {
-    const text = std.mem.trim(u8, condition, " \t");
-    if (std.mem.eql(u8, text, "false")) return false;
-    for ([_][]const u8{ " == ", " != " }) |sign| {
-        const at = std.mem.find(u8, text, sign) orelse continue;
-        const quotes = " \t'\"";
-        const left = std.mem.trim(u8, text[0..at], quotes);
-        const right = std.mem.trim(u8, text[at + sign.len ..], quotes);
-        return std.mem.eql(u8, left, right) == (sign[1] == '=');
-    }
-    return true;
-}

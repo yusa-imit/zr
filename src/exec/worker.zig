@@ -106,13 +106,13 @@ pub const Shared = struct {
         try shared.results.append(shared.gpa, owned);
     }
 
-    /// Whether `condition` of a task with the variables `env` holds. It sees what ran before this
-    /// run and the tasks that this run has finished. Null if nobody can say.
+    /// Whether `condition` holds. Beside `facts` it sees what ran before this run and the tasks
+    /// that this run has finished.
     pub fn isTrue(
         shared: *Shared,
         condition: []const u8,
-        env: []const Pair,
-    ) error{OutOfMemory}!?bool {
+        facts: expr.Facts,
+    ) error{OutOfMemory}!bool {
         var state: expr.RuntimeState = .init(shared.gpa);
         defer state.deinit();
         if (shared.options.ran_before) |before| {
@@ -132,11 +132,9 @@ pub const Shared = struct {
                 });
             }
         }
-        const holds = expr.evalConditionWithState(shared.io, shared.gpa, condition, env, &state);
-        return holds catch |err| switch (err) {
-            error.OutOfMemory => |e| return e,
-            error.InvalidExpression => null,
-        };
+        var all = facts;
+        all.state = &state;
+        return expr.holds(shared.io, shared.gpa, condition, &all);
     }
 };
 
@@ -344,7 +342,7 @@ fn findSlot(self: *Worker) error{OutOfMemory}!?cache.Slot {
 fn isVisible(self: *Worker) error{OutOfMemory}!bool {
     if (!self.shared.options.inherit_stdio) return false;
     const condition = self.context.task.output_if orelse return true;
-    return try self.shared.isTrue(condition, self.env) orelse true;
+    return self.shared.isTrue(condition, self.context.facts(self.env));
 }
 
 fn isQuiet(self: *const Worker) bool {

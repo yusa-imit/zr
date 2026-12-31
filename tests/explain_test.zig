@@ -543,11 +543,11 @@ test "15017: zr explain shows required_env for task with required_env = [\"DATAB
 const TASK_WITH_SKIP_IF_TOML =
     \\[tasks.linux-only]
     \\cmd = "uname -a"
-    \\skip_if = "CI"
+    \\skip_if = "env.CI"
     \\
 ;
 
-test "15018: zr explain shows skip_if condition for task with skip_if = \"CI\"" {
+test "15018: zr explain shows skip_if condition for task with a skip_if" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();

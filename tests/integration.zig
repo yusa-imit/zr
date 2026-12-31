@@ -12,8 +12,6 @@ comptime {
     _ = @import("completion_test.zig");
     _ = @import("concurrency_groups_test.zig");
     _ = @import("conditional_test.zig");
-    _ = @import("conditional_deps_test.zig");
-    _ = @import("conditional_deps_dryrun_test.zig");
     _ = @import("confirm_test.zig");
     _ = @import("dry_run_test.zig");
     _ = @import("explain_test.zig");

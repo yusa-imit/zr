@@ -8,30 +8,35 @@ const DAG = @import("dag.zig").DAG;
 const Allocator = std.mem.Allocator;
 const Names = std.StringHashMap(void);
 
+const Params = std.StringHashMap([]const u8);
+
 /// What `task` needs, of every kind: `deps`, `deps_serial`, `deps_if` whose condition holds and
-/// `deps_optional` that exist. The names are those in `config`.
+/// `deps_optional` that exist. The names are those in `config`. `facts` says where the project is,
+/// and which values the parameters have. One that has none has its default. Without `facts`, all
+/// conditions count as true.
 pub fn dependencies(
     io: std.Io,
     arena: Allocator,
     config: *const types.Config,
     task: *const types.Task,
+    facts: ?expr.Facts,
 ) error{OutOfMemory}![]const []const u8 {
     var names: std.ArrayList([]const u8) = .empty;
     try names.appendSlice(arena, task.deps);
     try names.appendSlice(arena, task.deps_serial);
-    for (task.deps_if) |dep| {
-        const holds = expr.evalConditionalDep(
-            io,
-            arena,
-            dep.condition,
-            task.env,
-            task.params,
-            task.tags,
-        ) catch |err| switch (err) {
-            error.OutOfMemory => return error.OutOfMemory,
-            error.InvalidExpression => false,
+    if (task.deps_if.len > 0) {
+        var params = try cloneParams(arena, facts orelse .{});
+        try addDefaults(&params, task);
+        const own: expr.Facts = .{
+            .env = task.env,
+            .values = .{ .params = &params, .vars = &config.vars },
+            .tags = task.tags,
+            .root = if (facts) |given| given.root else ".",
         };
-        if (holds) try names.append(arena, dep.task);
+        for (task.deps_if) |dep| {
+            const is_wanted = facts == null or try expr.holds(io, arena, dep.condition, &own);
+            if (is_wanted) try names.append(arena, dep.task);
+        }
     }
     for (task.deps_optional) |name| {
         if (config.tasks.contains(name)) try names.append(arena, name);
@@ -39,13 +44,31 @@ pub fn dependencies(
     return names.items;
 }
 
-/// The tasks of `names` that are there, all that they need, and so on.
+fn cloneParams(arena: Allocator, facts: expr.Facts) error{OutOfMemory}!Params {
+    const params = facts.values.params orelse return .init(arena);
+    return params.cloneWithAllocator(arena);
+}
+
+fn addDefaults(params: *Params, task: *const types.Task) error{OutOfMemory}!void {
+    for (task.task_params) |param| {
+        const default = param.default orelse continue;
+        const place = try params.getOrPut(param.name);
+        if (!place.found_existing) place.value_ptr.* = default;
+    }
+}
+
+/// The tasks of `names` that are there, all that they need, and so on. The default of a task comes
+/// before the one of something that it needs.
 pub fn withDependencies(
     io: std.Io,
     arena: Allocator,
     config: *const types.Config,
     names: []const []const u8,
+    facts: ?expr.Facts,
 ) error{OutOfMemory}![]const *const types.Task {
+    var params = try cloneParams(arena, facts orelse .{});
+    var own = facts;
+    if (own) |*given| given.values.params = &params;
     var tasks: std.array_hash_map.String(*const types.Task) = .empty;
     var next = names;
     var index: usize = 0;
@@ -56,7 +79,9 @@ pub fn withDependencies(
             try tasks.put(arena, name, task);
         }
         if (index == tasks.count()) return tasks.values();
-        next = try dependencies(io, arena, config, tasks.values()[index]);
+        const task = tasks.values()[index];
+        try addDefaults(&params, task);
+        next = try dependencies(io, arena, config, task, own);
     }
 }
 
@@ -68,6 +93,7 @@ pub fn graphOf(
     config: *const types.Config,
     names: []const []const u8,
     is_alone: bool,
+    facts: expr.Facts,
 ) error{ OutOfMemory, TaskNotFound }!DAG {
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
@@ -85,7 +111,7 @@ pub fn graphOf(
     var index: usize = 0;
     while (index < tasks.items.len) : (index += 1) {
         const task = tasks.items[index];
-        for (try dependencies(io, arena, config, task)) |name| {
+        for (try dependencies(io, arena, config, task, facts)) |name| {
             if (!graph.nodes().contains(name)) {
                 if (is_alone) continue;
                 try tasks.append(arena, config.tasks.getPtr(name) orelse
@@ -252,7 +278,7 @@ test "graphOf: serial dependencies wait for what the ones before them need" {
         .{ .name = "build", .cmd = "true", .deps = &.{"gen"} },
         .{ .name = "main", .cmd = "true", .deps_serial = &.{ "clean", "build", "gen" } },
     }) |task| try config.putTask(task);
-    var graph = try graphOf(testing.io, gpa, &config, &.{"main"}, false);
+    var graph = try graphOf(testing.io, gpa, &config, &.{"main"}, false, .{});
     defer graph.deinit();
     try testing.expect(graph.graph.containsEdge("gen", "clean"));
     try testing.expect(graph.graph.containsEdge("build", "gen"));
@@ -260,11 +286,11 @@ test "graphOf: serial dependencies wait for what the ones before them need" {
     try testing.expect(!graph.graph.containsEdge("build", "clean"));
     try testing.expect(!graph.graph.containsEdge("gen", "build"));
 
-    var alone = try graphOf(testing.io, gpa, &config, &.{ "main", "clean" }, true);
+    var alone = try graphOf(testing.io, gpa, &config, &.{ "main", "clean" }, true, .{});
     defer alone.deinit();
     try testing.expectEqual(2, alone.nodeCount());
     try testing.expectError(
         error.TaskNotFound,
-        graphOf(testing.io, gpa, &config, &.{"gone"}, false),
+        graphOf(testing.io, gpa, &config, &.{"gone"}, false, .{}),
     );
 }

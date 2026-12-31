@@ -109,7 +109,7 @@ pub fn buildDag(
     var tasks = config.tasks.valueIterator();
     while (tasks.next()) |task| {
         try dag.addNode(task.name);
-        for (try task_graph.dependencies(io, arena.allocator(), config, task)) |name| {
+        for (try task_graph.dependencies(io, arena.allocator(), config, task, .{})) |name| {
             try dag.addEdge(task.name, name);
         }
     }

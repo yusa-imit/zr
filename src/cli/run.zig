@@ -18,20 +18,44 @@ const RunOptions = @import("run_options.zig").RunOptions;
 const Args = @import("options.zig").Args;
 const Syntax = @import("options.zig").Syntax;
 
-/// Whether a stage may run: its condition holds, or it has none. A condition that cannot be read
-/// holds, as for a task; `zr validate` names it.
-fn stageMayRun(
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    stage: types.Stage,
-    extra_env: ?[]const [2][]const u8,
-    ran_before: *const expr.RuntimeState,
-) error{OutOfMemory}!bool {
-    const condition = stage.condition orelse return true;
-    return expr.evalConditionWithState(io, gpa, condition, extra_env, ran_before) catch |err| switch (err) {
-        error.OutOfMemory => return error.OutOfMemory,
-        error.InvalidExpression => true,
-    };
+/// Prints each combination of the matrix of `workflow`.
+fn printCombinations(
+    workflow: *const types.Workflow,
+    combinations: []const matrix.MatrixCombination,
+    w: *std.Io.Writer,
+    use_color: bool,
+) !void {
+    const format = "Matrix combinations for workflow: {s}\n";
+    try color.printBold(w, use_color, format, .{workflow.name});
+    if (workflow.description) |text| try color.printDim(w, use_color, "  {s}\n", .{text});
+    try w.writeAll("\n");
+
+    var buffer: [32][]const u8 = undefined;
+    for (combinations, 1..) |*combination, number| {
+        var names: std.ArrayList([]const u8) = .initBuffer(&buffer);
+        var each = combination.variables.keyIterator();
+        while (each.next()) |name| names.appendBounded(name.*) catch break;
+        std.mem.sort([]const u8, names.items, {}, isBefore);
+
+        try color.printInfo(w, use_color, "Combination {d}:\n", .{number});
+        for (names.items, 0..) |name, index| {
+            if (index > 0) try w.writeAll(":");
+            try w.print("{s}={s}", .{ name, combination.variables.get(name).? });
+        }
+        try w.writeAll("\n");
+        for (names.items) |name| {
+            try w.print("  {s}: {s}\n", .{ name, combination.variables.get(name).? });
+        }
+        try w.writeAll("\n");
+    }
+
+    try color.printDim(w, use_color, "{d} combinations total\n", .{combinations.len});
+    const hint = "\nNo tasks were executed. Use 'zr workflow {s}' to run.\n";
+    try color.printDim(w, use_color, hint, .{workflow.name});
+}
+
+fn isBefore(_: void, a: []const u8, b: []const u8) bool {
+    return std.mem.lessThan(u8, a, b);
 }
 
 /// Asks whether a stage may run. Only `y` says yes; without an answer the stage is skipped.
@@ -141,6 +165,8 @@ pub fn cmdWorkflow(
         return 1;
     };
 
+    const root = std.fs.path.dirname(settings.config_path) orelse ".";
+
     // Expand matrix combinations if workflow has matrix config
     var combinations: []matrix.MatrixCombination = &[_]matrix.MatrixCombination{};
     defer {
@@ -159,45 +185,7 @@ pub fn cmdWorkflow(
             return 0;
         }
 
-        try color.printBold(err_writer, use_color, "Matrix combinations for workflow: {s}\n", .{wf_name});
-        if (wf.description) |desc| {
-            try color.printDim(err_writer, use_color, "  {s}\n", .{desc});
-        }
-        try err_writer.print("\n", .{});
-
-        var key_buf: [32][]const u8 = undefined;
-        for (combinations, 0..) |*combo, idx| {
-            var key_count: usize = 0;
-            var iter = combo.variables.keyIterator();
-            while (iter.next()) |key_ptr| {
-                if (key_count < key_buf.len) {
-                    key_buf[key_count] = key_ptr.*;
-                    key_count += 1;
-                }
-            }
-            const keys = key_buf[0..key_count];
-            std.mem.sort([]const u8, keys, {}, struct {
-                fn lessThan(_: void, a: []const u8, b: []const u8) bool {
-                    return std.mem.lessThan(u8, a, b);
-                }
-            }.lessThan);
-
-            try color.printInfo(err_writer, use_color, "Combination {d}:\n", .{idx + 1});
-            for (keys, 0..) |key, i| {
-                const value = combo.variables.get(key).?;
-                if (i > 0) try err_writer.writeAll(":");
-                try err_writer.print("{s}={s}", .{ key, value });
-            }
-            try err_writer.print("\n", .{});
-            for (keys) |key| {
-                const value = combo.variables.get(key).?;
-                try err_writer.print("  {s}: {s}\n", .{ key, value });
-            }
-            try err_writer.print("\n", .{});
-        }
-
-        try color.printDim(err_writer, use_color, "{d} combinations total\n", .{combinations.len});
-        try color.printDim(err_writer, use_color, "\nNo tasks were executed. Use 'zr workflow {s}' to run.\n", .{wf_name});
+        try printCombinations(&wf, combinations, err_writer, use_color);
         return 0;
     }
 
@@ -245,7 +233,7 @@ pub fn cmdWorkflow(
                 }
                 var plan_arena: std.heap.ArenaAllocator = .init(allocator);
                 defer plan_arena.deinit();
-                const plan = scheduler.planDryRun(io, plan_arena.allocator(), &config, &.{.{ .names = stage.tasks }}, false) catch |err| {
+                const plan = scheduler.planDryRun(io, plan_arena.allocator(), &config, &.{.{ .names = stage.tasks }}, false, root) catch |err| {
                     const where = try std.fmt.allocPrint(allocator, "workflow: stage '{s}'", .{stage.name});
                     defer allocator.free(where);
                     try common.explainFailure(io, allocator, &config, stage.tasks, err, where, err_writer, use_color);
@@ -321,6 +309,12 @@ pub fn cmdWorkflow(
         // What the conditions of the stages and their tasks see. Each combination has its own.
         var ran_before = expr.RuntimeState.init(allocator);
         defer ran_before.deinit();
+        const facts: expr.Facts = .{
+            .env = extra_env_slice orelse &.{},
+            .values = .{ .vars = &config.vars },
+            .state = &ran_before,
+            .root = root,
+        };
 
         // Inner loop: execute all stages for this matrix combination
         for (wf.stages) |stage| {
@@ -330,7 +324,8 @@ pub fn cmdWorkflow(
 
             // A stage that is skipped or fails to start has not succeeded.
             try ran_before.stages.put(stage.name, .{ .success = false });
-            if (!try stageMayRun(io, allocator, stage, extra_env_slice, &ran_before)) {
+            const condition = stage.condition orelse "true";
+            if (!try expr.holds(io, allocator, condition, &facts)) {
                 try color.printDim(w, use_color, "  Stage '{s}' skipped (condition)\n", .{stage.name});
                 continue;
             }
@@ -361,7 +356,7 @@ pub fn cmdWorkflow(
                 .filter_options = settings.filter,
                 .silent_override = settings.silent,
                 .default_timeout_ms = wf_default_timeout_ms,
-                .project_root = std.fs.path.dirname(settings.config_path),
+                .project_root = root,
                 .ran_before = &ran_before,
             }) catch |err| {
             const where = try std.fmt.allocPrint(allocator, "workflow: stage '{s}'", .{stage.name});
@@ -401,7 +396,7 @@ pub fn cmdWorkflow(
                         .filter_options = settings.filter,
                         .silent_override = settings.silent,
                         .default_timeout_ms = wf_default_timeout_ms,
-                        .project_root = std.fs.path.dirname(settings.config_path),
+                        .project_root = root,
                         .ran_before = &ran_before,
                     }) catch |err| {
                         try color.printError(err_writer, use_color, "workflow: on_failure task '{s}' failed: {s}\n", .{ failure_task, @errorName(err) });

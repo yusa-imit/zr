@@ -12,8 +12,7 @@
 # is debt inherited by plan 001 (zero prior `zig build test`-time linting in this realm),
 # not new debt from this change: `zig build tidy` fails on any *new* violation from here on.
 
-build.zig:build:143
-build.zig:line-length:1
+build.zig:build:127
 src/cli/affected.zig:cmdAffected:172
 src/cli/affected.zig:doc-header:1
 src/cli/affected.zig:line-length:10
@@ -48,9 +47,9 @@ src/cli/repo.zig:line-length:1
 src/cli/run.zig:ban-list:13
 src/cli/run.zig:cmdHistory:138
 src/cli/run.zig:cmdHistoryStats:75
-src/cli/run.zig:cmdWorkflow:361
+src/cli/run.zig:cmdWorkflow:332
 src/cli/run.zig:doc-header:1
-src/cli/run.zig:line-length:43
+src/cli/run.zig:line-length:40
 src/cli/run.zig:printDryRunPlan:122
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:8
@@ -61,7 +60,7 @@ src/cli/tags.zig:cmdTags:156
 src/cli/tags.zig:doc-header:1
 src/cli/tags.zig:line-length:3
 src/cli/upgrade.zig:line-length:1
-src/cli/validate.zig:cmdValidate:451
+src/cli/validate.zig:cmdValidate:398
 src/cli/validate.zig:doc-header:1
 src/cli/validate.zig:line-length:26
 src/cli/which.zig:line-length:1
@@ -70,11 +69,7 @@ src/cli/workspace.zig:cmdWorkspaceRun:152
 src/cli/workspace.zig:doc-header:1
 src/cli/workspace.zig:line-length:21
 src/config/expr.zig:ban-list:2
-src/config/expr.zig:doc-header:1
-src/config/expr.zig:evalPrimary:95
-src/config/expr.zig:evalTaskRef:74
-src/config/expr.zig:line-length:14
-src/config/expr_diagnostics.zig:doc-header:1
+src/config/expr.zig:line-length:6
 src/config/loader.zig:ban-list:2
 src/config/loader.zig:line-length:4
 src/config/types.zig:applyProfile:94
@@ -182,10 +177,6 @@ tests/41000_status_test.zig:line-length:11
 tests/42000_task_args_test.zig:line-length:13
 tests/affected_test.zig:line-length:25
 tests/concurrency_groups_test.zig:line-length:5
-tests/conditional_deps_dryrun_test.zig:line-length:16
-tests/conditional_deps_test.zig:line-length:4
-tests/conditional_test.zig:ban-list:4
-tests/conditional_test.zig:line-length:2
 tests/confirm_test.zig:line-length:10
 tests/enhanced_discovery_test.zig:line-length:4
 tests/env_export_test.zig:line-length:17
@@ -194,7 +185,6 @@ tests/env_test.zig:line-length:5
 tests/explain_test.zig:line-length:12
 tests/export_test.zig:line-length:14
 tests/fail_fast_test.zig:line-length:9
-tests/fuzz_expr.zig:generateExprInput:91
 tests/fuzz_toml.zig:ban-list:1
 tests/fuzz_toml.zig:generateFuzzInput:72
 tests/graph_formats_test.zig:line-length:10
@@ -221,7 +211,7 @@ tests/required_env_test.zig:line-length:1
 tests/retry_strategy_test.zig:line-length:1
 tests/run_only_test.zig:line-length:4
 tests/run_test.zig:ban-list:1
-tests/run_test.zig:line-length:49
+tests/run_test.zig:line-length:48
 tests/shell_ergonomics_test.zig:line-length:1
 tests/shell_hook_test.zig:line-length:2
 tests/show_test.zig:line-length:1
@@ -235,7 +225,7 @@ tests/task_filtering_test.zig:line-length:14
 tests/task_params_test.zig:line-length:19
 tests/upgrade_test.zig:line-length:1
 tests/uptodate_test.zig:line-length:26
-tests/validate_test.zig:line-length:13
+tests/validate_test.zig:line-length:10
 tests/vars_test.zig:line-length:2
 tests/watch_test.zig:line-length:1
 tests/workflow_matrix_test.zig:line-length:8
