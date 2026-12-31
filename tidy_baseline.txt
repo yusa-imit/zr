@@ -222,8 +222,8 @@ src/lang/zig.zig:doc-header:1
 src/lang/zig.zig:line-length:1
 src/main.zig:ban-list:5
 src/main.zig:doc-header:1
-src/main.zig:line-length:191
-src/main.zig:run:1812
+src/main.zig:line-length:190
+src/main.zig:run:1811
 src/migrate/justfile.zig:doc-header:1
 src/migrate/justfile.zig:line-length:6
 src/migrate/justfile.zig:parseToZrToml:95
