@@ -47,8 +47,25 @@ pub fn loadConfig(
     err_writer: *std.Io.Writer,
     use_color: bool,
 ) !?loader.Config {
-    var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
+    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    defer arena_state.deinit();
+    const from_shell = environ.getOwned(arena_state.allocator(), "ZR_PROFILE") catch "";
+    const given = profile_name_opt orelse if (from_shell.len > 0) from_shell else null;
+    const choice: loader.ProfileChoice = if (given) |name| .{ .name = name } else .default;
+    return loader.load(io, allocator, config_path, choice) catch |err| {
         switch (err) {
+            error.ProfileNotFound => {
+                // `load` has read the file, so it can be read.
+                var config = try loader.loadFromFile(io, allocator, config_path);
+                defer config.deinit();
+                const name = given orelse config.settings.default_profile.?;
+                try color.printError(
+                    err_writer,
+                    use_color,
+                    "profile: '{s}' not found in {s}\n\n  Hint: Add [profiles.{s}] to your zr.toml\n",
+                    .{ name, config_path, name },
+                );
+            },
             error.FileNotFound => {
                 try color.printError(
                     err_writer,
@@ -76,55 +93,6 @@ pub fn loadConfig(
         }
         return null;
     };
-
-    // Resolve effective profile: --profile flag, then ZR_PROFILE env var, then default_profile from [settings].
-    var effective_profile: ?[]const u8 = profile_name_opt;
-    var env_profile_buf: [256]u8 = undefined;
-    if (effective_profile == null) {
-        if (environ.getOwned(allocator, "ZR_PROFILE")) |pname| {
-            defer allocator.free(pname);
-            if (pname.len > 0 and pname.len <= env_profile_buf.len) {
-                @memcpy(env_profile_buf[0..pname.len], pname);
-                effective_profile = env_profile_buf[0..pname.len];
-            }
-        } else |_| {}
-    }
-
-    // Fallback to default_profile from [settings] section (v1.92.0)
-    if (effective_profile == null) {
-        if (config.settings.default_profile) |dp| {
-            effective_profile = dp;
-        }
-    }
-
-    if (effective_profile) |pname| {
-        config.applyProfile(pname) catch |err| switch (err) {
-            error.ProfileNotFound => {
-                try color.printError(
-                    err_writer,
-                    use_color,
-                    "profile: '{s}' not found in {s}\n\n  Hint: Add [profiles.{s}] to your zr.toml\n",
-                    .{ pname, config_path, pname },
-                );
-                config.deinit();
-                return null;
-            },
-            else => {
-                try color.printError(
-                    err_writer,
-                    use_color,
-                    "profile: Failed to apply '{s}': {s}\n",
-                    .{ pname, @errorName(err) },
-                );
-                config.deinit();
-                return null;
-            },
-        };
-        // Re-apply variable substitution with updated profile vars (v1.86.0)
-        try loader.applyVariableSubstitution(allocator, &config);
-    }
-
-    return config;
 }
 
 /// All tasks, each with an edge to what it needs. A dependency that is no task is in it too.

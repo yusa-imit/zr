@@ -290,6 +290,21 @@ fn digestOfCommand(arena: Allocator, request: Request) error{OutOfMemory}!Digest
     return finish(&hasher);
 }
 
+/// The names after a `$` in `cmd`, with or without braces. The command itself may set some of them.
+pub fn variablesIn(arena: Allocator, cmd: []const u8) error{OutOfMemory}![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    var parts = std.mem.splitScalar(u8, cmd, '$');
+    _ = parts.next();
+    while (parts.next()) |part| {
+        const text = if (std.mem.startsWith(u8, part, "{")) part[1..] else part;
+        const end = for (text, 0..) |byte, index| {
+            if (!std.ascii.isAlphanumeric(byte) and byte != '_') break index;
+        } else text.len;
+        if (end > 0 and !std.ascii.isDigit(text[0])) try names.append(arena, text[0..end]);
+    }
+    return names.items;
+}
+
 fn isPairBefore(_: void, a: [2][]const u8, b: [2][]const u8) bool {
     return switch (std.mem.order(u8, a[0], b[0])) {
         .lt => true,
@@ -375,6 +390,17 @@ test "nameOf" {
         const task, const name = case;
         try std.testing.expectEqualStrings(name, try nameOf(arena.allocator(), task));
     }
+}
+
+test "variablesIn" {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const cmd = "$CC -o ${OUT:-a} \"$HOME/x$\" $1 $$ ${#A_1} $(ls)$B";
+    const expected = [_][]const u8{ "CC", "OUT", "HOME", "B" };
+    try std.testing.expectEqualDeep(
+        @as([]const []const u8, &expected),
+        try variablesIn(arena.allocator(), cmd),
+    );
 }
 
 test "digestOfCommand: what makes another result" {

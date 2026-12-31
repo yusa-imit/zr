@@ -85,15 +85,16 @@ secrets = ["API_KEY"]
 
 | Setting | What it is |
 |---|---|
-| `env` | Variables for the command. `${HOME}` in a value stands for the one of zr, or for nothing if there is none. A backslash before the `$` keeps it as it is |
+| `env` | Variables for the command. `${HOME}` in a value stands for the one of zr, or for nothing if there is none. A backslash before the `$` keeps it as it is. The same holds in `cwd`. In `cmd` the shell puts the values in, also those of variables that the command sets itself |
 | `env_file` | A file with `NAME=value` lines, or several. The later one wins |
 | `required_env` | The task fails before it starts if one of these is not set |
 | `secrets` | As `required_env`, and their values are `***` in all that zr shows or keeps of the output |
 | `redact` | The values of these are `***` too, but they need not be set |
 
-If a variable is in several places, the first of these wins: `env`, `env_file`, the file `.env` beside
-`zr.toml`, the one of the [workspace](#workspaces), and the environment of zr. `load_dotenv = false` on top
-of the file leaves `.env` out. `zr env --task server` shows what a task gets.
+If a variable is in several places, the first of these wins: the `env` of the
+[profile](#profiles) that counts, the one of the task, `env_file`, the file `.env` beside `zr.toml`,
+the one of the [workspace](#workspaces), and the environment of zr. `load_dotenv = false` on top of the
+file leaves `.env` out. `zr env --task server` shows what a task gets.
 
 ### When it runs
 
