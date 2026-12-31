@@ -16,7 +16,7 @@ const types = @import("../upgrade/types.zig");
 const Args = @import("options.zig").Args;
 const Syntax = @import("options.zig").Syntax;
 
-const SYNTAX: Syntax = .{
+pub const SYNTAX: Syntax = .{
     .command = "upgrade",
     .help =
     \\Usage: zr upgrade [options]

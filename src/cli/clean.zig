@@ -28,7 +28,7 @@ const PLACES = [_]Place{
     .{ .kind = .plugins, .base = .home, .path = ".zr/plugins" },
 };
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "clean",
     .help =
     \\Usage: zr clean [options]

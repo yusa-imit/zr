@@ -7,7 +7,7 @@ const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
 const shell_hook = @import("shell_hook.zig");
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "env",
     .help =
     \\Usage: zr env [options]

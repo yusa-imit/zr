@@ -5,7 +5,7 @@ const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
 const options = @import("options.zig");
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "cd",
     .help =
     \\Usage: zr cd <member>

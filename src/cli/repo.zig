@@ -25,7 +25,7 @@ pub const Globals = struct {
     use_color: bool,
 };
 
-const HELP =
+pub const HELP =
     \\Usage: zr repo <command> [options]
     \\
     \\Several repositories, which a zr-repos.toml names.
@@ -39,7 +39,7 @@ const HELP =
     \\
 ;
 
-const SYNC: options.Syntax = .{
+pub const SYNC: options.Syntax = .{
     .command = "repo sync",
     .help =
     \\Usage: zr repo sync [options]
@@ -60,7 +60,7 @@ const SYNC: options.Syntax = .{
     },
 };
 
-const STATUS: options.Syntax = .{
+pub const STATUS: options.Syntax = .{
     .command = "repo status",
     .help =
     \\Usage: zr repo status [options]
@@ -77,7 +77,7 @@ const STATUS: options.Syntax = .{
 
 const GraphFormat = enum { ascii, dot, json };
 
-const GRAPH: options.Syntax = .{
+pub const GRAPH: options.Syntax = .{
     .command = "repo graph",
     .help =
     \\Usage: zr repo graph [options]
@@ -96,10 +96,10 @@ const GRAPH: options.Syntax = .{
         .{ .name = "tags", .type = .string },
         .{ .name = "config", .short = 'c', .type = .string },
     },
-    .choices = &.{.{ .flag = "format", .of = GraphFormat }},
+    .choices = &.{.{ .flag = "format", .names = std.meta.fieldNames(GraphFormat) }},
 };
 
-const RUN: options.Syntax = .{
+pub const RUN: options.Syntax = .{
     .command = "repo run",
     .help =
     \\Usage: zr repo run <task> [options]

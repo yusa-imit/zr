@@ -16,11 +16,24 @@ const options = @import("options.zig");
 const Config = config_types.Config;
 const Task = config_types.Task;
 
+pub const Command = enum { help, man };
+
+pub fn syntaxOf(comptime command: Command) options.Syntax {
+    const what = if (command == .help) "Shows what a task does" else "Prints a man page for a task";
+    const name = @tagName(command);
+    return .{
+        .command = name,
+        .help = "Usage: zr " ++ name ++ " <task>\n\n" ++ what ++
+            ", with its parameters and examples.\n",
+        .words = &.{"task name"},
+    };
+}
+
 /// `zr help` and `zr man`.
 pub fn run(
     io: std.Io,
     allocator: std.mem.Allocator,
-    comptime command: enum { help, man },
+    comptime command: Command,
     args: []const []const u8,
     config_path: []const u8,
     profile: ?[]const u8,
@@ -28,15 +41,7 @@ pub fn run(
     ew: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    const what = if (command == .help) "Shows what a task does" else "Prints a man page for a task";
-    const name = @tagName(command);
-    const syntax: options.Syntax = .{
-        .command = name,
-        .help = "Usage: zr " ++ name ++ " <task>\n\n" ++ what ++
-            ", with its parameters and examples.\n",
-        .words = &.{"task name"},
-    };
-    var given: options.Args(syntax) = .init(allocator);
+    var given: options.Args(syntaxOf(command)) = .init(allocator);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
     var config = (try common.loadConfig(io, allocator, config_path, profile, ew, use_color)) orelse

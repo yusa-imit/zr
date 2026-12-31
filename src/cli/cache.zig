@@ -10,7 +10,7 @@ const options = @import("options.zig");
 const project = @import("project.zig");
 const workspace = @import("workspace.zig");
 
-const HELP =
+pub const HELP =
     \\Usage: zr cache clear [task]... [options]
     \\       zr cache status
     \\
@@ -27,14 +27,14 @@ const HELP =
     \\
 ;
 
-const CLEAR: options.Syntax = .{
+pub const CLEAR: options.Syntax = .{
     .command = "cache clear",
     .help = HELP,
     .flags = &.{ .{ .name = "workspace", .type = .bool }, .{ .name = "member", .type = .string } },
     .takes_more = true,
 };
 
-const STATUS: options.Syntax = .{ .command = "cache status", .help = HELP };
+pub const STATUS: options.Syntax = .{ .command = "cache status", .help = HELP };
 
 /// `args` begins with the subcommand.
 pub fn cmdCache(

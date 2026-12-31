@@ -18,7 +18,7 @@ pub const ValidateOptions = struct {
     show_includes: bool = false,
 };
 
-const SYNTAX: Syntax = .{
+pub const SYNTAX: Syntax = .{
     .command = "validate",
     .help =
     \\Usage: zr validate [options]

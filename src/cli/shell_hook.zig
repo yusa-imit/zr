@@ -124,7 +124,7 @@ pub fn generateFishHook(_: std.mem.Allocator, w: anytype) !void {
 }
 
 /// Handle `zr shell-hook <shell>` command — output shell hook code
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "shell-hook",
     .help =
     \\Usage: zr shell-hook <bash|zsh|fish>

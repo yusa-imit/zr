@@ -65,7 +65,7 @@ pub const RunOptions = struct {
 };
 
 // The global ones never get here. They are for the hint after a typing error.
-const flags = options.global_flags ++ [_]sailor.arg.FlagDef{
+pub const flags = options.global_flags ++ [_]sailor.arg.FlagDef{
     .{ .name = "tag", .type = .string },
     .{ .name = "exclude-tag", .type = .string },
     .{ .name = "add-tag", .type = .string },

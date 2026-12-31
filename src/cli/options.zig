@@ -5,37 +5,35 @@ const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 
-/// The commands of zr.
-pub const commands = [_][]const u8{
-    "run",     "watch",      "workflow", "list",     "graph",      "history",   "init",
-    "cache",   "completion", "validate", "repo",     "version",    "workspace", "cd",
-    "env",     "shell-hook", "affected", "clean",    "upgrade",    "alias",     "show",
-    "explain", "export",     "which",    "tags",     "status",     "help",      "man",
-};
-
 pub fn isHelp(word: []const u8) bool {
     return std.mem.eql(u8, word, "--help") or std.mem.eql(u8, word, "-h");
 }
 
 /// The options that every command has. main.zig reads them before the command gets its own.
 pub const global_flags = [_]sailor.arg.FlagDef{
-    .{ .name = "profile", .short = 'p', .type = .string },
-    .{ .name = "dry-run", .short = 'n', .type = .bool },
-    .{ .name = "force", .type = .bool },
-    .{ .name = "no-color", .type = .bool },
-    .{ .name = "quiet", .short = 'q', .type = .bool },
-    .{ .name = "verbose", .short = 'v', .type = .bool },
-    .{ .name = "silent", .short = 's', .type = .bool },
-    .{ .name = "format", .short = 'f', .type = .string, .default = "text" },
-    .{ .name = "jobs", .short = 'j', .type = .int },
-    .{ .name = "config", .type = .string },
-    .{ .name = "affected", .type = .string },
-    .{ .name = "show-env", .type = .bool },
-    .{ .name = "show-outputs", .type = .bool },
-    .{ .name = "grep", .type = .string },
-    .{ .name = "grep-v", .type = .string },
-    .{ .name = "highlight", .type = .string },
-    .{ .name = "context", .short = 'C', .type = .int },
+    .{ .name = "profile", .short = 'p', .type = .string, .help = "Use the settings of a profile" },
+    .{ .name = "dry-run", .short = 'n', .type = .bool, .help = "Show what would run" },
+    .{ .name = "force", .type = .bool, .help = "Run tasks that are up to date too" },
+    .{ .name = "no-color", .type = .bool, .help = "Print no colors" },
+    .{ .name = "quiet", .short = 'q', .type = .bool, .help = "Print only errors" },
+    .{ .name = "verbose", .short = 'v', .type = .bool, .help = "Print more" },
+    .{ .name = "silent", .short = 's', .type = .bool, .help = "Show only the output of failures" },
+    .{
+        .name = "format",
+        .short = 'f',
+        .type = .string,
+        .default = "text",
+        .help = "Print text or JSON",
+    },
+    .{ .name = "jobs", .short = 'j', .type = .int, .help = "Run at most n tasks at once" },
+    .{ .name = "config", .type = .string, .help = "Read the settings from this file" },
+    .{ .name = "affected", .type = .string, .help = "Only members changed since this commit" },
+    .{ .name = "show-env", .type = .bool, .help = "Show the variables of each task" },
+    .{ .name = "show-outputs", .type = .bool, .help = "Show the outputs that tasks share" },
+    .{ .name = "grep", .type = .string, .help = "Show only lines with this" },
+    .{ .name = "grep-v", .type = .string, .help = "Show only lines without this" },
+    .{ .name = "highlight", .type = .string, .help = "Mark this in the output" },
+    .{ .name = "context", .short = 'C', .type = .int, .help = "Show n lines around these" },
 };
 
 /// Lets `parser`, one of sailor, read `args`. If something is wrong, says what and returns false.
@@ -97,8 +95,8 @@ pub const Syntax = struct {
     help: []const u8,
     /// A number cannot be negative.
     flags: []const sailor.arg.FlagDef = &.{},
-    /// The enums of the options that can only be one of a few words.
-    choices: []const struct { flag: []const u8, of: type } = &.{},
+    /// The options that can only be one of a few words.
+    choices: []const struct { flag: []const u8, names: []const [:0]const u8 } = &.{},
     /// Pairs of an option and what it is short for.
     short: []const [2][]const u8 = &.{},
     /// What its words are, such as "task name".
@@ -191,8 +189,11 @@ fn readChecked(
         }
     };
     inline for (syntax.choices) |choice| if (parser.get(choice.flag)) |value| {
-        if (std.meta.stringToEnum(choice.of, value.string) == null) {
-            const names = comptime listNames(choice.of);
+        const is_known = for (choice.names) |name| {
+            if (std.mem.eql(u8, name, value.string)) break true;
+        } else false;
+        if (!is_known) {
+            const names = comptime listNames(choice.names);
             const text = wrong ++ choice.flag ++ "={s}\n\n  Hint: " ++ names ++ "\n";
             try color.printError(ew, use_color, text, .{value.string});
             return false;
@@ -215,9 +216,8 @@ fn readChecked(
 }
 
 /// As in "a, b or c".
-fn listNames(comptime Choice: type) []const u8 {
+fn listNames(comptime names: []const [:0]const u8) []const u8 {
     var text: []const u8 = "";
-    const names = std.meta.fieldNames(Choice);
     for (names, 0..) |name, i| {
         const between = if (i == 0) "" else if (i + 1 == names.len) " or " else ", ";
         text = text ++ between ++ name;
@@ -253,7 +253,7 @@ test "read: names what is wrong" {
 
 test "Args: options, words and what is wrong with them" {
     const Order = enum { name, size, age };
-    const syntax: Syntax = .{
+    const syntax: Syntax = comptime .{
         .command = "find",
         .help = "Usage: zr find\n",
         .flags = &.{
@@ -261,7 +261,7 @@ test "Args: options, words and what is wrong with them" {
             .{ .name = "limit", .type = .int },
             .{ .name = "sort", .type = .string },
         },
-        .choices = &.{.{ .flag = "sort", .of = Order }},
+        .choices = &.{.{ .flag = "sort", .names = std.meta.fieldNames(Order) }},
         .short = &.{.{ "--first", "--limit=1" }},
         .words = &.{ "text", "folder" },
         .optional = 1,

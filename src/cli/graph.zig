@@ -25,7 +25,7 @@ pub const GraphType = enum {
     tasks, // Task dependency graph (workflow visualization)
 };
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "graph",
     .help =
     \\Usage: zr graph [options]
@@ -68,8 +68,8 @@ const SYNTAX: options.Syntax = .{
         .{ .name = "cycles-only", .type = .bool },
     },
     .choices = &.{
-        .{ .flag = "type", .of = GraphType },
-        .{ .flag = "format", .of = GraphFormat },
+        .{ .flag = "type", .names = std.meta.fieldNames(GraphType) },
+        .{ .flag = "format", .names = std.meta.fieldNames(GraphFormat) },
     },
     .short = &.{.{ "--json", "--format=json" }},
 };

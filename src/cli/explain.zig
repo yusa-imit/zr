@@ -8,7 +8,7 @@ const stats_mod = @import("../history/stats.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const options = @import("options.zig");
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "explain",
     .help =
     \\Usage: zr explain <task>... [options]

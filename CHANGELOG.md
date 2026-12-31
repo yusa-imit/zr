@@ -92,6 +92,12 @@ has all that is gone.
   the one of the member now, and its `cwd`, `env_file`, `sources` and hooks count from there. The `.env` of
   the member comes first, then the one of the workspace. A member that names its `dependencies` could not use
   the templates and mixins of the workspace.
+- Shells offered wrong words. After `zr run` they offered the short names in brackets that `zr list` prints
+  and not the tasks, after `zr workflow` nothing, and the script for zsh failed when `~/.zshrc` loaded it.
+  The scripts ask zr now, so they know every command, option and value, tasks, workflows, tags, profiles,
+  workspace members and aliases, and with `--config` those of that file. zsh, fish and PowerShell show what
+  each one does. Who has the script in a file has to write it anew once, for example with
+  `zr completion fish --install`.
 - The other commands ignored an option or a word that they do not know too. `zr init --form-npm` wrote a
   file with an example, `zr list --tag=ci` listed all tasks, and `zr history claer` showed the history.
   They name it now and do nothing, and so does a wrong value, such as `--limit=many`.
