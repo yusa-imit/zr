@@ -118,57 +118,6 @@ pub const ErrorDetail = struct {
     }
 };
 
-/// Common error factory functions for frequently used errors.
-pub const errors = struct {
-    pub fn taskNotFound(task_name: []const u8, suggestions: ?[]const []const u8) ErrorDetail {
-        var hint_buf: [512]u8 = undefined;
-        const hint = if (suggestions) |sugg| blk: {
-            if (sugg.len > 0) {
-                var stream: std.Io.Writer = .fixed(&hint_buf);
-                const writer = &stream;
-                writer.print("Did you mean one of these tasks?\n", .{}) catch break :blk null;
-                for (sugg) |s| {
-                    writer.print("    - {s}\n", .{s}) catch break :blk null;
-                }
-                break :blk stream.buffered();
-            }
-            break :blk "Run 'zr list' to see all available tasks";
-        } else "Run 'zr list' to see all available tasks";
-
-        return .{
-            .code = .task_not_found,
-            .message = task_name,
-            .hint = hint,
-        };
-    }
-
-    pub fn configNotFound(path: []const u8) ErrorDetail {
-        return .{
-            .code = .config_not_found,
-            .message = path,
-            .hint = "Run 'zr init' to create a new configuration file",
-        };
-    }
-
-    pub fn circularDependency(cycle: []const u8) ErrorDetail {
-        return .{
-            .code = .config_circular_dependency,
-            .message = "Circular dependency detected",
-            .context = cycle,
-            .hint = "Remove one of the dependencies to break the cycle",
-        };
-    }
-
-    pub fn invalidExpression(expr: []const u8, reason: []const u8) ErrorDetail {
-        return .{
-            .code = .config_invalid_expression,
-            .message = reason,
-            .context = expr,
-            .hint = "Check the expression syntax. Valid operators: ==, !=, <, >, <=, >=, &&, ||",
-        };
-    }
-};
-
 // Tests
 const testing = std.testing;
 
@@ -221,28 +170,4 @@ test "ErrorDetail print with location" {
 
     try testing.expect(std.mem.indexOf(u8, output, "zr.toml:42:10") != null);
     try testing.expect(std.mem.indexOf(u8, output, "tasks.build") != null);
-}
-
-test "errors.taskNotFound without suggestions" {
-    const err = errors.taskNotFound("missing-task", null);
-    try testing.expectEqual(ErrorCode.task_not_found, err.code);
-    try testing.expectEqualStrings("missing-task", err.message);
-}
-
-test "errors.configNotFound" {
-    const err = errors.configNotFound("/path/to/zr.toml");
-    try testing.expectEqual(ErrorCode.config_not_found, err.code);
-    try testing.expect(std.mem.indexOf(u8, err.hint.?, "zr init") != null);
-}
-
-test "errors.circularDependency" {
-    const err = errors.circularDependency("A -> B -> C -> A");
-    try testing.expectEqual(ErrorCode.config_circular_dependency, err.code);
-    try testing.expectEqualStrings("A -> B -> C -> A", err.context.?);
-}
-
-test "errors.invalidExpression" {
-    const err = errors.invalidExpression("${foo bar}", "Unexpected token 'bar'");
-    try testing.expectEqual(ErrorCode.config_invalid_expression, err.code);
-    try testing.expectEqualStrings("${foo bar}", err.context.?);
 }

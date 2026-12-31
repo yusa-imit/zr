@@ -12,78 +12,6 @@ const options = @import("options.zig");
 
 const assert = stdx.assert;
 
-fn processOutput(
-    allocator: Allocator,
-    contents: []const u8,
-    opts: ShowOutputOptions,
-    w: anytype,
-    use_color: bool,
-) !void {
-    // Split contents into lines
-    var lines = std.ArrayList([]const u8).empty;
-    defer lines.deinit(allocator);
-
-    var line_iter = std.mem.splitScalar(u8, contents, '\n');
-    while (line_iter.next()) |line| {
-        // Skip empty lines (from trailing newline)
-        if (line.len > 0) {
-            try lines.append(allocator, line);
-        }
-    }
-
-    // Apply search pattern filter
-    var filtered_lines = std.ArrayList([]const u8).empty;
-    defer filtered_lines.deinit(allocator);
-
-    if (opts.search_pattern) |pattern| {
-        for (lines.items) |line| {
-            if (std.mem.indexOf(u8, line, pattern) != null) {
-                try filtered_lines.append(allocator, line);
-            }
-        }
-    } else if (opts.filter_regex) |_| {
-        // For now, treat regex filter as simple substring match
-        // Full regex support would require additional dependency
-        for (lines.items) |line| {
-            if (opts.filter_regex) |pattern| {
-                if (std.mem.indexOf(u8, line, pattern) != null) {
-                    try filtered_lines.append(allocator, line);
-                }
-            }
-        }
-    } else {
-        // No filter, use all lines
-        try filtered_lines.appendSlice(allocator, lines.items);
-    }
-
-    // Apply head/tail limits
-    var output_lines = std.ArrayList([]const u8).empty;
-    defer output_lines.deinit(allocator);
-
-    if (opts.head_lines) |n| {
-        const count = @min(n, filtered_lines.items.len);
-        try output_lines.appendSlice(allocator, filtered_lines.items[0..count]);
-    } else if (opts.tail_lines) |n| {
-        const count = @min(n, filtered_lines.items.len);
-        const start = filtered_lines.items.len - count;
-        try output_lines.appendSlice(allocator, filtered_lines.items[start..]);
-    } else {
-        // No limit, use all filtered lines
-        try output_lines.appendSlice(allocator, filtered_lines.items);
-    }
-
-    // Output with highlighting
-    for (output_lines.items) |line| {
-        if (opts.search_pattern) |pattern| {
-            try highlightMatches(line, pattern, w, use_color);
-            try w.writeAll("\n");
-        } else {
-            try w.writeAll(line);
-            try w.writeAll("\n");
-        }
-    }
-}
-
 fn highlightMatches(
     line: []const u8,
     pattern: []const u8,
@@ -855,57 +783,6 @@ test "cmdShow nonexistent task returns error" {
     // Test with non-existent task - this will fail to load config but that's okay for this test
     const exit_code = try cmdShow(io, allocator, "nonexistent", "zr.toml", &out_w.interface, &err_w.interface, false, false, opts);
     try std.testing.expectEqual(@as(u8, 1), exit_code);
-}
-
-test "processOutput with search pattern" {
-    const allocator = std.testing.allocator;
-    const contents = "line 1 ERROR\nline 2 OK\nline 3 ERROR\nline 4 OK\n";
-
-    var out_buf: [4096]u8 = undefined;
-    var fbs: std.Io.Writer = .fixed(&out_buf);
-    const writer_iface = &fbs;
-
-    const opts = ShowOutputOptions{ .search_pattern = "ERROR" };
-    try processOutput(allocator, contents, opts, writer_iface, false);
-
-    const output = fbs.buffered();
-    try std.testing.expect(std.mem.indexOf(u8, output, "line 1 ERROR") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "line 3 ERROR") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "line 2 OK") == null);
-}
-
-test "processOutput with head limit" {
-    const allocator = std.testing.allocator;
-    const contents = "line 1\nline 2\nline 3\nline 4\nline 5\n";
-
-    var out_buf: [4096]u8 = undefined;
-    var fbs: std.Io.Writer = .fixed(&out_buf);
-    const writer_iface = &fbs;
-
-    const opts = ShowOutputOptions{ .head_lines = 2 };
-    try processOutput(allocator, contents, opts, writer_iface, false);
-
-    const output = fbs.buffered();
-    try std.testing.expect(std.mem.indexOf(u8, output, "line 1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "line 2") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "line 3") == null);
-}
-
-test "processOutput with tail limit" {
-    const allocator = std.testing.allocator;
-    const contents = "line 1\nline 2\nline 3\nline 4\nline 5\n";
-
-    var out_buf: [4096]u8 = undefined;
-    var fbs: std.Io.Writer = .fixed(&out_buf);
-    const writer_iface = &fbs;
-
-    const opts = ShowOutputOptions{ .tail_lines = 2 };
-    try processOutput(allocator, contents, opts, writer_iface, false);
-
-    const output = fbs.buffered();
-    try std.testing.expect(std.mem.indexOf(u8, output, "line 4") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "line 5") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "line 1") == null);
 }
 
 test "highlightMatches highlights all occurrences" {

@@ -44,13 +44,6 @@ pub fn killProcess(pid: std.process.Child.Id) void {
     }
 }
 
-/// Cross-platform getenv wrapper.
-/// Returns null on Windows (where POSIX getenv is unavailable).
-pub fn getenv(key: []const u8) ?[:0]const u8 {
-    if (comptime native_os == .windows) return null;
-    return environ.get(key);
-}
-
 // Tests
 test "getHome returns valid path" {
     const home = getHome();
@@ -74,24 +67,6 @@ test "killProcess handles invalid PID without panic" {
         killProcess(0); // invalid handle, TerminateProcess failure caught internally
     }
     // If we reach here, no panic occurred — that IS the assertion
-}
-
-test "getenv returns env vars on POSIX" {
-    if (comptime native_os == .windows) {
-        // Windows always returns null
-        try std.testing.expectEqual(@as(?[:0]const u8, null), getenv("PATH"));
-    } else {
-        // PATH should exist on all POSIX systems
-        const path = getenv("PATH");
-        try std.testing.expect(path != null);
-        if (path) |p| {
-            try std.testing.expect(p.len > 0);
-            // Verify PATH contains reasonable path separators
-            const has_separator = std.mem.indexOfScalar(u8, p, ':') != null or
-                std.mem.indexOfScalar(u8, p, '/') != null;
-            try std.testing.expect(has_separator);
-        }
-    }
 }
 
 test "openStandardStreams: a closed stdin is replaced, open streams are left alone" {

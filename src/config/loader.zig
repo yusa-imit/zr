@@ -13,7 +13,6 @@ pub const Profile = types.Profile;
 pub const ProfileTaskOverride = types.ProfileTaskOverride;
 pub const MatrixDim = types.MatrixDim;
 pub const Workspace = types.Workspace;
-pub const RemoteCacheConfig = types.RemoteCacheConfig;
 pub const TaskHook = types.TaskHook;
 pub const HookPoint = types.HookPoint;
 pub const HookFailureStrategy = types.HookFailureStrategy;
@@ -327,46 +326,6 @@ fn mergeEnvIntoTask(allocator: std.mem.Allocator, task: *Task, env_map: *std.Str
     task.env = new_env;
 }
 
-/// Discover workspace members from a glob pattern.
-/// Returns owned slice of discovered member paths.
-pub fn discoverWorkspaceMembers(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    pattern: []const u8,
-) ![][]const u8 {
-    const glob_mod = @import("../util/glob.zig");
-
-    var members = std.ArrayList([]const u8).empty;
-    errdefer {
-        for (members.items) |m| allocator.free(m);
-        members.deinit(allocator);
-    }
-
-    // Build pattern for finding zr.toml files in member directories
-    var pattern_buf: [std.fs.max_path_bytes]u8 = undefined;
-    const toml_pattern = try std.fmt.bufPrint(&pattern_buf, "{s}/zr.toml", .{pattern});
-
-    // Use glob to find matching zr.toml files
-    const cwd = std.Io.Dir.cwd();
-    const matches = try glob_mod.find(io, allocator, cwd, toml_pattern);
-    defer {
-        for (matches) |m| allocator.free(m);
-        allocator.free(matches);
-    }
-
-    // Extract directory paths from zr.toml paths
-    for (matches) |match_path| {
-        // Remove "/zr.toml" suffix to get member directory
-        if (std.mem.endsWith(u8, match_path, "/zr.toml")) {
-            const dir_path = match_path[0 .. match_path.len - "/zr.toml".len];
-            const owned_path = try allocator.dupe(u8, dir_path);
-            try members.append(allocator, owned_path);
-        }
-    }
-
-    return members.toOwnedSlice(allocator);
-}
-
 test "parseDurationMs: various units" {
     try std.testing.expectEqual(@as(?u64, 500), parseDurationMs("500ms"));
     try std.testing.expectEqual(@as(?u64, 30_000), parseDurationMs("30s"));
@@ -601,46 +560,4 @@ test "resolveMixins: mixin env parsed from array-of-pairs syntax is applied to t
     try std.testing.expectEqual(@as(usize, 1), task.env.len);
     try std.testing.expectEqualStrings("A", task.env[0][0]);
     try std.testing.expectEqualStrings("parent_a", task.env[0][1]);
-}
-
-/// Loads the file of a member and frees it.
-fn loadMember(gpa: std.mem.Allocator, path: []const u8) !void {
-    var config = try loadFromFile(std.testing.io, gpa, path);
-    defer config.deinit();
-    try std.testing.expect(config.tasks.get("lint").?.inherited);
-    try std.testing.expectEqualStrings("tasks.toml", config.tasks.get("test").?.source_file.?);
-}
-
-test "loadFromFile: frees everything when there is no memory" {
-    const io = std.testing.io;
-    const gpa = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, "member/ci");
-    for ([_][2][]const u8{
-        .{
-            "zr.toml",
-            \\[workspace]
-            \\members = ["member"]
-            \\[workspace.shared_tasks.lint]
-            \\cmd = "echo lint"
-            \\mixins = ["loud"]
-            \\[mixins.loud]
-            \\env = { LOUD = "1" }
-            \\
-        },
-        .{
-            "member/zr.toml",
-            \\include = ["ci/tasks.toml"]
-            \\[tasks.build]
-            \\cmd = "echo ${LOUD}"
-            \\mixins = ["loud"]
-            \\
-        },
-        .{ "member/ci/tasks.toml", "[tasks.test]\ncmd = \"echo test\"\ntags = [\"ci\"]\n" },
-    }) |file| try tmp.dir.writeFile(io, .{ .sub_path = file[0], .data = file[1] });
-    const path = try tmp.dir.realPathFileAlloc(io, "member/zr.toml", gpa);
-    defer gpa.free(path);
-    try loadMember(gpa, path);
-    try std.testing.checkAllAllocationFailures(gpa, loadMember, .{path});
 }

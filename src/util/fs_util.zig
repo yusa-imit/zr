@@ -98,28 +98,11 @@ pub fn seekToEnd(io: Io, file: Io.File) (Io.File.SeekError || Io.File.LengthErro
     return seekTo(io, file, try file.length(io));
 }
 
-/// Deletes the file or directory tree at `absolute_path`. A missing entry is not an error, but a
-/// missing parent directory is `error.FileNotFound`.
-pub fn deleteTreeAbsolute(io: Io, absolute_path: []const u8) !void {
-    std.debug.assert(std.fs.path.isAbsolute(absolute_path));
-    const parent = std.fs.path.dirname(absolute_path) orelse return error.CannotDeleteRootDirectory;
-    const dir = try Io.Dir.cwd().openDir(io, parent, .{});
-    defer dir.close(io);
-    return dir.deleteTree(io, std.fs.path.basename(absolute_path));
-}
-
 /// Caller owns the returned memory. std returns a sentinel terminated slice, which must not be
 /// freed as a plain `[]u8`: the lengths differ by one.
 pub fn realpathAlloc(io: Io, dir: Io.Dir, gpa: Allocator, path: []const u8) ![]u8 {
     var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
     const len = try dir.realPathFile(io, path, &buffer);
-    return gpa.dupe(u8, buffer[0..len]);
-}
-
-/// Caller owns the returned memory.
-pub fn cwdAlloc(io: Io, gpa: Allocator) ![]u8 {
-    var buffer: [Io.Dir.max_path_bytes]u8 = undefined;
-    const len = try std.process.currentPath(io, &buffer);
     return gpa.dupe(u8, buffer[0..len]);
 }
 
@@ -181,19 +164,6 @@ test "seekToEnd: the next write appends, seekTo: the next read starts there" {
     try std.testing.expectEqualStrings("one\ntwo\nthree\n", content);
 }
 
-test "realpathAlloc: the result is freed with its own length" {
-    const io = std.testing.io;
-    const gpa = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const path: []u8 = try realpathAlloc(io, tmp.dir, gpa, ".");
-    defer gpa.free(path);
-    try std.testing.expect(std.fs.path.isAbsolute(path));
-    const cwd: []u8 = try cwdAlloc(io, gpa);
-    defer gpa.free(cwd);
-    try std.testing.expect(std.mem.startsWith(u8, path, cwd));
-}
-
 test "isTty: a regular file is not a terminal" {
     const io = std.testing.io;
     var tmp = std.testing.tmpDir(.{});
@@ -203,21 +173,12 @@ test "isTty: a regular file is not a terminal" {
     try std.testing.expect(!isTty(io, file));
 }
 
-test "deleteTreeAbsolute: missing entry succeeds, missing parent is an error" {
+test "realpathAlloc: the result is freed with its own length" {
     const io = std.testing.io;
     const gpa = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    try tmp.dir.createDirPath(io, "tree/inner");
-    const root = try realpathAlloc(io, tmp.dir, gpa, ".");
-    defer gpa.free(root);
-    const tree = try std.fs.path.join(gpa, &.{ root, "tree" });
-    defer gpa.free(tree);
-    const orphan = try std.fs.path.join(gpa, &.{ root, "none", "tree" });
-    defer gpa.free(orphan);
-
-    try deleteTreeAbsolute(io, tree);
-    try std.testing.expectError(error.FileNotFound, tmp.dir.access(io, "tree", .{}));
-    try deleteTreeAbsolute(io, tree);
-    try std.testing.expectError(error.FileNotFound, deleteTreeAbsolute(io, orphan));
+    const path: []u8 = try realpathAlloc(io, tmp.dir, gpa, ".");
+    defer gpa.free(path);
+    try std.testing.expect(std.fs.path.isAbsolute(path));
 }

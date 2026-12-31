@@ -271,82 +271,6 @@ pub fn interpolateMatrixEnv(allocator: std.mem.Allocator, input: []const u8, ext
     return result.toOwnedSlice(allocator);
 }
 
-/// Circuit breaker state for a task (v1.30.0).
-/// Tracks failure rate and determines when to stop retrying.
-const CircuitBreakerState = struct {
-    config: types.CircuitBreakerConfig,
-    failure_count: u32 = 0,
-    success_count: u32 = 0,
-    last_failure_time: ?i64 = null, // Unix timestamp in milliseconds
-    is_open: bool = false,
-
-    fn init(config: types.CircuitBreakerConfig) CircuitBreakerState {
-        return .{ .config = config };
-    }
-
-    /// Record a successful execution.
-    fn recordSuccess(self: *CircuitBreakerState, now_ms: i64) void {
-        self.success_count += 1;
-        self.pruneOldFailures(now_ms);
-        self.updateState(now_ms);
-    }
-
-    /// Record a failed execution.
-    fn recordFailure(self: *CircuitBreakerState, now_ms: i64) void {
-        self.failure_count += 1;
-        self.last_failure_time = now_ms;
-        self.pruneOldFailures(now_ms);
-        self.updateState(now_ms);
-    }
-
-    /// Remove failures older than the time window.
-    fn pruneOldFailures(self: *CircuitBreakerState, now_ms: i64) void {
-        if (self.last_failure_time) |last| {
-            if (now_ms - last > self.config.window_ms) {
-                // All failures are outside the window
-                self.failure_count = 0;
-                self.success_count = 0;
-            }
-        }
-    }
-
-    /// Update circuit state based on current failure rate.
-    fn updateState(self: *CircuitBreakerState, now_ms: i64) void {
-        // First check if circuit should reset (half-open state)
-        if (self.is_open) {
-            if (self.last_failure_time) |last| {
-                if (now_ms - last >= self.config.reset_timeout_ms) {
-                    // Half-open state: allow one retry attempt
-                    self.is_open = false;
-                    self.failure_count = 0;
-                    self.success_count = 0;
-                    return;
-                }
-            }
-        }
-
-        // Then check if circuit should trip based on failure rate
-        const total = self.failure_count + self.success_count;
-        if (total < self.config.min_attempts) {
-            self.is_open = false;
-            return;
-        }
-
-        const failure_rate = @as(f64, @floatFromInt(self.failure_count)) / @as(f64, @floatFromInt(total));
-
-        if (failure_rate >= self.config.failure_threshold) {
-            self.is_open = true;
-        } else {
-            self.is_open = false;
-        }
-    }
-
-    /// Check if circuit breaker should prevent retries.
-    fn shouldPreventRetry(self: *const CircuitBreakerState) bool {
-        return self.is_open;
-    }
-};
-
 /// Retry budget tracker for workflows (v1.30.0).
 /// Prevents retry storms by limiting total retries across all tasks.
 const RetryBudgetTracker = struct {
@@ -531,8 +455,6 @@ const WorkerCtx = struct {
     output_if: ?[]const u8,
     /// Task hooks for pre/post execution (v1.24.0).
     task_hooks: []const loader.TaskHook,
-    /// Circuit breaker state for retry failure rate limiting (v1.30.0).
-    circuit_breaker: ?*CircuitBreakerState,
     /// Retry budget tracker for workflow-level retry limiting (v1.30.0).
     retry_budget: ?*RetryBudgetTracker,
     /// Output file path for stream mode (v1.37.0).
@@ -1170,22 +1092,9 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         var rand_impl = if (strategy.jitter) prng.random() else undefined;
         const rand_ptr: ?*std.Random = if (strategy.jitter) &rand_impl else null;
 
-        // Record initial failure for circuit breaker (v1.30.0)
-        if (ctx.circuit_breaker) |cb| {
-            const now_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
-            cb.recordFailure(now_ms);
-        }
-
         if (shouldRetry(&strategy, proc_result.exit_code, &output)) {
             var attempt: u32 = 0;
             while (!proc_result.success and attempt < ctx.retry_max) : (attempt += 1) {
-                // Check circuit breaker state (v1.30.0)
-                if (ctx.circuit_breaker) |cb| {
-                    if (cb.shouldPreventRetry()) {
-                        break;
-                    }
-                }
-
                 // Check retry budget (v1.30.0)
                 if (ctx.retry_budget) |rb| {
                     if (!rb.tryConsume(io)) {
@@ -1204,27 +1113,9 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                 if (output) |*one| one.restart();
                 proc_result = process.run(io, task_allocator, process_config) catch not_started;
 
-                // Update circuit breaker with retry result (v1.30.0)
-                if (ctx.circuit_breaker) |cb| {
-                    const now_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
-                    if (proc_result.success) {
-                        cb.recordSuccess(now_ms);
-                    } else {
-                        cb.recordFailure(now_ms);
-                    }
-                }
-
                 // Re-check retry conditions after each attempt (v1.47.0)
                 if (!shouldRetry(&strategy, proc_result.exit_code, &output)) break;
             }
-        }
-    }
-
-    // Record final success for circuit breaker (v1.30.0)
-    if (proc_result.success and ctx.circuit_breaker != null) {
-        if (ctx.circuit_breaker) |cb| {
-            const now_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
-            cb.recordSuccess(now_ms);
         }
     }
 
@@ -1642,10 +1533,6 @@ pub fn run(
         executed_tasks.deinit();
     }
 
-    // Initialize circuit breaker states for tasks that have circuit_breaker config (v1.30.0)
-    var circuit_breakers = std.StringHashMap(CircuitBreakerState).init(allocator);
-    defer circuit_breakers.deinit();
-
     // Initialize retry budget tracker from workflow config (v1.34.0)
     var retry_budget_tracker: ?RetryBudgetTracker = null;
     if (sched_config.retry_budget) |budget| {
@@ -1828,18 +1715,6 @@ pub fn run(
 
             const task_env_slice: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
 
-            // Initialize circuit breaker for this task if configured (v1.30.0)
-            var circuit_breaker_ptr: ?*CircuitBreakerState = null;
-            if (task.circuit_breaker) |cb_config| {
-                const result = circuit_breakers.getOrPut(task_name) catch null;
-                if (result) |gop| {
-                    if (!gop.found_existing) {
-                        gop.value_ptr.* = CircuitBreakerState.init(cb_config);
-                    }
-                    circuit_breaker_ptr = gop.value_ptr;
-                }
-            }
-
             // The worker frees the list, because it outlives this pass of the loop.
             const owned_task_deps = blk: {
                 var arena: std.heap.ArenaAllocator = .init(allocator);
@@ -1877,7 +1752,6 @@ pub fn run(
                 .use_color = sched_config.use_color,
                 .output_if = task.output_if,
                 .task_hooks = task.hooks,
-                .circuit_breaker = circuit_breaker_ptr,
                 .retry_budget = if (retry_budget_tracker) |*rb| rb else null,
                 .output_file = task.output_file,
                 .output_mode = std.meta.stringToEnum(OutputMode, task.output_mode orelse ""),
@@ -2388,96 +2262,6 @@ test "max_concurrent: field parsed and defaults to 0" {
     try config.addTask("build", "true", null, null, &[_][]const u8{});
     const task = config.tasks.get("build").?;
     try std.testing.expectEqual(@as(u32, 0), task.max_concurrent);
-}
-
-// v1.30.0 — Circuit Breaker Tests
-test "CircuitBreakerState: init with default config" {
-    const config = types.CircuitBreakerConfig{};
-    const cb = CircuitBreakerState.init(config);
-    try std.testing.expectEqual(@as(u32, 0), cb.failure_count);
-    try std.testing.expectEqual(@as(u32, 0), cb.success_count);
-    try std.testing.expect(!cb.is_open);
-}
-
-test "CircuitBreakerState: record success" {
-    const io = std.testing.io;
-    const config = types.CircuitBreakerConfig{};
-    var cb = CircuitBreakerState.init(config);
-    const now_ms: i64 = std.Io.Timestamp.now(io, .real).toMilliseconds();
-    cb.recordSuccess(now_ms);
-    try std.testing.expectEqual(@as(u32, 1), cb.success_count);
-    try std.testing.expectEqual(@as(u32, 0), cb.failure_count);
-    try std.testing.expect(!cb.is_open);
-}
-
-test "CircuitBreakerState: record failure" {
-    const io = std.testing.io;
-    const config = types.CircuitBreakerConfig{};
-    var cb = CircuitBreakerState.init(config);
-    const now_ms: i64 = std.Io.Timestamp.now(io, .real).toMilliseconds();
-    cb.recordFailure(now_ms);
-    try std.testing.expectEqual(@as(u32, 1), cb.failure_count);
-    try std.testing.expectEqual(@as(u32, 0), cb.success_count);
-}
-
-test "CircuitBreakerState: opens after threshold exceeded" {
-    const io = std.testing.io;
-    const config = types.CircuitBreakerConfig{
-        .failure_threshold = 0.5, // 50% failure rate
-        .min_attempts = 3,
-    };
-    var cb = CircuitBreakerState.init(config);
-    const now_ms: i64 = std.Io.Timestamp.now(io, .real).toMilliseconds();
-
-    // First 3 attempts: 2 failures, 1 success = 66% failure rate
-    cb.recordFailure(now_ms);
-    cb.recordFailure(now_ms + 100);
-    cb.recordSuccess(now_ms + 200);
-
-    // Circuit should be open (66% > 50% threshold, 3 >= min_attempts)
-    try std.testing.expect(cb.is_open);
-    try std.testing.expect(cb.shouldPreventRetry());
-}
-
-test "CircuitBreakerState: stays closed below threshold" {
-    const io = std.testing.io;
-    const config = types.CircuitBreakerConfig{
-        .failure_threshold = 0.5, // 50% failure rate
-        .min_attempts = 3,
-    };
-    var cb = CircuitBreakerState.init(config);
-    const now_ms: i64 = std.Io.Timestamp.now(io, .real).toMilliseconds();
-
-    // 3 attempts: 1 failure, 2 success = 33% failure rate
-    cb.recordFailure(now_ms);
-    cb.recordSuccess(now_ms + 100);
-    cb.recordSuccess(now_ms + 200);
-
-    // Circuit should stay closed (33% < 50% threshold)
-    try std.testing.expect(!cb.is_open);
-    try std.testing.expect(!cb.shouldPreventRetry());
-}
-
-test "CircuitBreakerState: resets after timeout" {
-    const io = std.testing.io;
-    const config = types.CircuitBreakerConfig{
-        .failure_threshold = 0.5,
-        .min_attempts = 2,
-        .reset_timeout_ms = 100, // 100ms reset timeout
-    };
-    var cb = CircuitBreakerState.init(config);
-    const now_ms: i64 = std.Io.Timestamp.now(io, .real).toMilliseconds();
-
-    // Open the circuit with 2 failures
-    cb.recordFailure(now_ms);
-    cb.recordFailure(now_ms + 10);
-    try std.testing.expect(cb.is_open);
-
-    // After reset timeout, circuit should close (half-open state)
-    cb.updateState(now_ms + 150);
-    try std.testing.expect(!cb.is_open);
-    try std.testing.expectEqual(@as(u32, 0), cb.failure_count); // Reset
-    try std.testing.expectEqual(@as(u32, 0), cb.success_count); // Reset
 }
 
 // v1.30.0 — Retry Budget Tests

@@ -568,30 +568,11 @@ pub const TaskParam = struct {
     }
 };
 
-/// Watch mode configuration for a task ([tasks.*.watch] section).
-/// v1.17.0 feature for advanced watch mode.
-/// Circuit breaker configuration for task retries.
-/// Automatically stops retrying if failure rate exceeds threshold.
-/// v1.30.0 feature for enhanced error recovery.
-pub const CircuitBreakerConfig = struct {
-    /// Failure threshold: if failure_count / (failure_count + success_count) > threshold, circuit opens.
-    /// Range: 0.0 to 1.0 (e.g., 0.5 = 50% failure rate trips the breaker).
-    failure_threshold: f64 = 0.5,
-    /// Time window in milliseconds to track failures (default: 60 seconds).
-    /// Failures older than this are not counted toward the threshold.
-    window_ms: u64 = 60_000,
-    /// Minimum number of attempts before circuit breaker can trip (prevents tripping on first failure).
-    /// Default: 3 attempts.
-    min_attempts: u32 = 3,
-    /// How long the circuit stays open before attempting to retry again (half-open state).
-    /// Default: 30 seconds.
-    reset_timeout_ms: u64 = 30_000,
-};
-
+/// The section `[tasks.NAME.watch]`.
 pub const WatchConfig = struct {
     /// Debounce delay in milliseconds before triggering task execution.
     /// Multiple rapid changes within this window are coalesced into one execution.
-    /// Default: 300ms (ignored if adaptive_debounce is true)
+    /// Default: 300ms
     debounce_ms: u64 = 300,
     /// Glob patterns for file inclusion (e.g., ["**/*.zig", "*.toml"]).
     /// Empty list means watch all files in the paths.
@@ -602,9 +583,6 @@ pub const WatchConfig = struct {
     /// Watch mode: "native" (inotify/kqueue/ReadDirectoryChangesW) or "polling"
     /// If null, auto-selects native if available, fallback to polling.
     mode: ?[]const u8 = null,
-    /// Enable adaptive debouncing (automatically adjusts delay based on change frequency).
-    /// Default: false (uses fixed debounce_ms)
-    adaptive_debounce: bool = false,
 
     pub fn deinit(self: *WatchConfig, allocator: std.mem.Allocator) void {
         owned.free(allocator, self.*);
@@ -763,10 +741,6 @@ pub const Task = struct {
     /// Template placeholders use ${param_name} syntax.
     /// v1.29.0 feature for task templates.
     params: []const [2][]const u8 = &.{},
-    /// Circuit breaker configuration for automatic retry failure rate limiting.
-    /// If null, circuit breaker is disabled (retries will continue up to retry_max).
-    /// v1.30.0 feature for enhanced error recovery.
-    circuit_breaker: ?CircuitBreakerConfig = null,
     /// Output file path for streaming task stdout/stderr to a file.
     /// If null, output is inherited (displayed in terminal or captured by TUI).
     /// v1.37.0 feature for enhanced task output capture.

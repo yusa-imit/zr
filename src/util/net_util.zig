@@ -1,64 +1,9 @@
 //! TCP helpers for the check for a new version.
 
 const std = @import("std");
-const builtin = @import("builtin");
 const Io = std.Io;
 const net = std.Io.net;
-const posix = std.posix;
 const net_util = @This();
-
-pub const ListenError = net.IpAddress.ListenError || posix.SetSockOptError;
-
-/// Listens on 127.0.0.1 with SO_REUSEADDR and without SO_REUSEPORT: a restart can reuse the port
-/// at once, and a second server on the port still fails with `error.AddressInUse`. The
-/// `reuse_address` option of std sets both on POSIX, which would let the second server succeed.
-pub fn listenLoopback(io: Io, port: u16, backlog: u31) ListenError!net.Server {
-    std.debug.assert(port > 0);
-    std.debug.assert(backlog > 0);
-    const address: net.IpAddress = .{ .ip4 = .loopback(port) };
-    if (builtin.os.tag == .windows) {
-        return address.listen(io, .{ .reuse_address = true, .kernel_backlog = backlog });
-    }
-
-    const rc = posix.system.socket(posix.AF.INET, posix.SOCK.STREAM, posix.IPPROTO.TCP);
-    switch (posix.errno(rc)) {
-        .SUCCESS => {},
-        .MFILE => return error.ProcessFdQuotaExceeded,
-        .NFILE => return error.SystemFdQuotaExceeded,
-        .NOBUFS, .NOMEM => return error.SystemResources,
-        else => |err| return posix.unexpectedErrno(err),
-    }
-    const handle: posix.socket_t = @intCast(rc);
-    errdefer _ = posix.system.close(handle);
-
-    const enable: c_int = 1;
-    const enable_bytes = std.mem.asBytes(&enable);
-    try posix.setsockopt(handle, posix.SOL.SOCKET, posix.SO.REUSEADDR, enable_bytes);
-
-    const sockaddr: posix.sockaddr.in = .{
-        .port = std.mem.nativeToBig(u16, port),
-        // Network byte order: the bytes as they are in memory.
-        .addr = @as(*align(1) const u32, @ptrCast(&address.ip4.bytes)).*,
-    };
-    const bound = posix.system.bind(handle, @ptrCast(&sockaddr), @sizeOf(posix.sockaddr.in));
-    switch (posix.errno(bound)) {
-        .SUCCESS => {},
-        .ADDRINUSE => return error.AddressInUse,
-        .ADDRNOTAVAIL => return error.AddressUnavailable,
-        else => |err| return posix.unexpectedErrno(err),
-    }
-    switch (posix.errno(posix.system.listen(handle, backlog))) {
-        .SUCCESS => {},
-        .ADDRINUSE => return error.AddressInUse,
-        else => |err| return posix.unexpectedErrno(err),
-    }
-    return .{ .socket = .{ .handle = handle, .address = address }, .options = {} };
-}
-
-pub fn connectLoopback(io: Io, port: u16) net.IpAddress.ConnectError!net.Stream {
-    const address: net.IpAddress = .{ .ip4 = .loopback(port) };
-    return address.connect(io, .{ .mode = .stream });
-}
 
 /// Connects to an IP address literal or a host name.
 pub fn connectHost(io: Io, host: []const u8, port: u16) !net.Stream {
@@ -92,18 +37,13 @@ pub fn read(io: Io, stream: net.Stream, buffer: []u8) net.Stream.Reader.Error!us
     return stream.read(io, &data);
 }
 
-test "listenLoopback: a second listener on the port is refused" {
+test "bytes travel both ways and closing reads as zero bytes" {
     const io = std.testing.io;
-    var first = try listenLoopback(io, 45741, 1);
-    defer first.deinit(io);
-    try std.testing.expectError(error.AddressInUse, listenLoopback(io, 45741, 1));
-}
-
-test "listenLoopback: bytes travel both ways and closing reads as zero bytes" {
-    const io = std.testing.io;
-    var listener = try listenLoopback(io, 45742, 1);
+    // The system takes a free port.
+    const any_port: net.IpAddress = .{ .ip4 = .loopback(0) };
+    var listener = try any_port.listen(io, .{});
     defer listener.deinit(io);
-    const client = try connectLoopback(io, 45742);
+    const client = try connectHost(io, "127.0.0.1", listener.socket.address.getPort());
     const server = try listener.accept(io);
     defer server.close(io);
 

@@ -20,11 +20,8 @@ const progress = @import("output/progress.zig");
 const filter_mod = @import("output/filter.zig");
 const history = @import("history/store.zig");
 const watcher = @import("watch/watcher.zig");
-const debounce = @import("watch/debounce.zig");
 const cache = @import("exec/cache.zig");
 const types = @import("config/types.zig");
-const toml_highlight = @import("config/toml_highlight.zig");
-const error_display = @import("config/error_display.zig");
 const project = @import("cli/project.zig");
 const common = @import("cli/common.zig");
 const completion = @import("cli/completion.zig");
@@ -105,11 +102,8 @@ comptime {
     _ = progress;
     _ = history;
     _ = watcher;
-    _ = debounce;
     _ = cache;
     _ = types;
-    _ = toml_highlight;
-    _ = error_display;
     _ = common;
     _ = completion;
     _ = init;
@@ -232,34 +226,6 @@ fn printUnknownCommandError(
     };
 
     try err.print(ew, use_color);
-}
-
-/// Suggest similar commands using Levenshtein distance.
-/// Prints "Did you mean?" suggestions to the error writer if close matches are found.
-/// DEPRECATED: Use printUnknownCommandError instead for new code.
-fn suggestSimilarCommands(
-    allocator: std.mem.Allocator,
-    unknown_cmd: []const u8,
-    known_commands: []const []const u8,
-    ew: *std.Io.Writer,
-    use_color: bool,
-) !void {
-    const suggestions = try levenshtein.findClosestMatches(
-        allocator,
-        unknown_cmd,
-        known_commands,
-        3, // max distance: allow up to 3 edits
-        3, // max suggestions: show at most 3 alternatives
-    );
-    defer allocator.free(suggestions);
-
-    if (suggestions.len > 0) {
-        try ew.print("\n", .{});
-        try color.printInfo(ew, use_color, "Did you mean?\n", .{});
-        for (suggestions) |suggestion| {
-            try ew.print("    {s}\n", .{suggestion.name});
-        }
-    }
 }
 
 const global_flags = options.global_flags;
@@ -1244,4 +1210,3 @@ test "workspace command: run missing task name returns error" {
 comptime {
     _ = notification.NotifyOn;
 }
-

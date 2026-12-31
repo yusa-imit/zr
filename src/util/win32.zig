@@ -63,17 +63,3 @@ pub extern "kernel32" fn TerminateProcess(
 pub extern "kernel32" fn GetConsoleMode(console: HANDLE, mode: *DWORD) callconv(.winapi) BOOL;
 pub extern "kernel32" fn SetConsoleMode(console: HANDLE, mode: DWORD) callconv(.winapi) BOOL;
 pub extern "kernel32" fn SetConsoleOutputCP(code_page: c_uint) callconv(.winapi) BOOL;
-
-/// Null if the process does not exist or may not be queried.
-pub fn working_set_bytes(process: HANDLE) ?u64 {
-    var counters: windows.PROCESS.VM_COUNTERS = undefined;
-    const status = windows.ntdll.NtQueryInformationProcess(
-        process,
-        .VmCounters,
-        &counters,
-        @sizeOf(windows.PROCESS.VM_COUNTERS),
-        null,
-    );
-    if (status != .SUCCESS) return null;
-    return counters.WorkingSetSize;
-}

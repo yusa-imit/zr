@@ -228,28 +228,6 @@ fn isNewerVersion(new_ver: []const u8, current_ver: []const u8) !bool {
     return new_parsed.gt(current_parsed);
 }
 
-/// Get platform-specific download URL for a release
-pub fn getDownloadUrl(release: Release) ![]const u8 {
-    // Construct URL based on platform
-    const os_name = switch (builtin.os.tag) {
-        .linux => "linux",
-        .macos => "macos",
-        .windows => "windows",
-        else => return error.UnsupportedPlatform,
-    };
-
-    const arch_name = switch (builtin.cpu.arch) {
-        .x86_64 => "x86_64",
-        .aarch64 => "aarch64",
-        else => return error.UnsupportedArchitecture,
-    };
-
-    // Format: https://github.com/yusa-imit/zr/releases/download/v1.0.0/zr-v1.0.0-linux-x86_64.tar.gz
-    _ = os_name;
-    _ = arch_name;
-    return release.download_url;
-}
-
 test "isNewerVersion comparison" {
     try std.testing.expect(try isNewerVersion("0.0.5", "0.0.4"));
     try std.testing.expect(try isNewerVersion("0.1.0", "0.0.4"));
@@ -333,17 +311,6 @@ test "readResponseBounded returns null on a read error" {
     var stream: FakeStream = .{ .data = "partial", .chunk_size = 4, .fail_after_data = true };
 
     try std.testing.expectEqual(null, try readResponseBounded(allocator, &stream, 64));
-}
-
-test "getDownloadUrl platform detection" {
-    const allocator = std.testing.allocator;
-    var release = Release.init(allocator);
-    defer release.deinit();
-
-    release.download_url = try allocator.dupe(u8, "https://example.com/download");
-
-    const url = try getDownloadUrl(release);
-    try std.testing.expect(url.len > 0);
 }
 
 fn parseReleasesFixture(

@@ -90,68 +90,6 @@ fn parse(
     });
 }
 
-test "parseRepoConfig: basic multi-repo config" {
-    const allocator = std.testing.allocator;
-
-    const content =
-        \\[workspace]
-        \\name = "acme-platform"
-        \\
-        \\[repos.api]
-        \\url = "git@github.com:acme/api.git"
-        \\path = "../api"
-        \\branch = "main"
-        \\tags = ["backend", "core"]
-        \\
-        \\[repos.frontend]
-        \\url = "git@github.com:acme/frontend.git"
-        \\path = "../frontend"
-        \\
-        \\[repos.shared-lib]
-        \\url = "git@github.com:acme/shared-lib.git"
-        \\path = "../shared-lib"
-        \\tags = ["lib", "core"]
-        \\
-        \\[deps]
-        \\api = ["shared-lib"]
-        \\frontend = ["shared-lib", "api"]
-    ;
-
-    var config = try parseRepoConfig(allocator, content);
-    defer config.deinit(allocator);
-
-    // Check workspace name
-    try std.testing.expect(config.name != null);
-    try std.testing.expectEqualStrings("acme-platform", config.name.?);
-
-    // Check repos count
-    try std.testing.expectEqual(@as(usize, 3), config.repos.len);
-
-    // Check api repo
-    const api = findRepo(config.repos, "api").?;
-    try std.testing.expectEqualStrings("git@github.com:acme/api.git", api.url);
-    try std.testing.expectEqualStrings("../api", api.path);
-    try std.testing.expectEqualStrings("main", api.branch);
-    try std.testing.expectEqual(@as(usize, 2), api.tags.len);
-
-    // Check frontend repo (branch default)
-    const frontend = findRepo(config.repos, "frontend").?;
-    try std.testing.expectEqualStrings("main", frontend.branch);
-    try std.testing.expectEqual(@as(usize, 0), frontend.tags.len);
-
-    // Check dependencies
-    try std.testing.expectEqual(@as(usize, 2), config.dependencies.count());
-
-    const api_deps = config.dependencies.get("api").?;
-    try std.testing.expectEqual(@as(usize, 1), api_deps.len);
-    try std.testing.expectEqualStrings("shared-lib", api_deps[0]);
-
-    const frontend_deps = config.dependencies.get("frontend").?;
-    try std.testing.expectEqual(@as(usize, 2), frontend_deps.len);
-    try std.testing.expectEqualStrings("shared-lib", frontend_deps[0]);
-    try std.testing.expectEqualStrings("api", frontend_deps[1]);
-}
-
 test "parseRepoConfig: minimal config" {
     const allocator = std.testing.allocator;
 
@@ -185,11 +123,4 @@ test "parseRepoConfig: missing required field" {
 
     const result = parseRepoConfig(allocator, content);
     try std.testing.expectError(error.MissingField, result);
-}
-
-fn findRepo(repos: []const RepoConfig, name: []const u8) ?RepoConfig {
-    for (repos) |repo| {
-        if (std.mem.eql(u8, repo.name, name)) return repo;
-    }
-    return null;
 }

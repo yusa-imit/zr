@@ -118,96 +118,9 @@ pub fn selectTasks(
     };
 }
 
-/// Parse comma-separated tag list into owned slice.
-/// Caller owns returned slice and must free each string + the slice itself.
-pub fn parseTags(allocator: std.mem.Allocator, tags_str: []const u8) ![][]const u8 {
-    var tags = std.ArrayList([]const u8).empty;
-    errdefer {
-        for (tags.items) |tag| allocator.free(tag);
-        tags.deinit(allocator);
-    }
-
-    var iter = std.mem.splitScalar(u8, tags_str, ',');
-    while (iter.next()) |tag| {
-        const trimmed = std.mem.trim(u8, tag, " \t");
-        if (trimmed.len > 0) {
-            try tags.append(allocator, try allocator.dupe(u8, trimmed));
-        }
-    }
-
-    return tags.toOwnedSlice(allocator);
-}
-
 // ────────────────────────────────────────────────────────────────────────────
 // Tests
 // ────────────────────────────────────────────────────────────────────────────
-
-test "parseTags: single tag" {
-    const allocator = std.testing.allocator;
-
-    const tags = try parseTags(allocator, "ci");
-    defer {
-        for (tags) |tag| allocator.free(tag);
-        allocator.free(tags);
-    }
-
-    try std.testing.expectEqual(@as(usize, 1), tags.len);
-    try std.testing.expectEqualStrings("ci", tags[0]);
-}
-
-test "parseTags: multiple tags" {
-    const allocator = std.testing.allocator;
-
-    const tags = try parseTags(allocator, "ci,fast,unit");
-    defer {
-        for (tags) |tag| allocator.free(tag);
-        allocator.free(tags);
-    }
-
-    try std.testing.expectEqual(@as(usize, 3), tags.len);
-    try std.testing.expectEqualStrings("ci", tags[0]);
-    try std.testing.expectEqualStrings("fast", tags[1]);
-    try std.testing.expectEqualStrings("unit", tags[2]);
-}
-
-test "parseTags: tags with whitespace" {
-    const allocator = std.testing.allocator;
-
-    const tags = try parseTags(allocator, " ci , fast , unit ");
-    defer {
-        for (tags) |tag| allocator.free(tag);
-        allocator.free(tags);
-    }
-
-    try std.testing.expectEqual(@as(usize, 3), tags.len);
-    try std.testing.expectEqualStrings("ci", tags[0]);
-    try std.testing.expectEqualStrings("fast", tags[1]);
-    try std.testing.expectEqualStrings("unit", tags[2]);
-}
-
-test "parseTags: empty string returns empty slice" {
-    const allocator = std.testing.allocator;
-
-    const tags = try parseTags(allocator, "");
-    defer {
-        for (tags) |tag| allocator.free(tag);
-        allocator.free(tags);
-    }
-
-    try std.testing.expectEqual(@as(usize, 0), tags.len);
-}
-
-test "parseTags: only whitespace returns empty slice" {
-    const allocator = std.testing.allocator;
-
-    const tags = try parseTags(allocator, "   \t  ");
-    defer {
-        for (tags) |tag| allocator.free(tag);
-        allocator.free(tags);
-    }
-
-    try std.testing.expectEqual(@as(usize, 0), tags.len);
-}
 
 test "selectTasks: dir_filter includes only tasks with matching cwd prefix" {
     const allocator = std.testing.allocator;
@@ -329,32 +242,4 @@ test "selectTasks: dir_filter excludes tasks with no cwd" {
 
     _ = &t1;
     _ = &t2;
-}
-
-test "parseTags: trailing comma is ignored" {
-    const allocator = std.testing.allocator;
-
-    const tags = try parseTags(allocator, "ci,fast,");
-    defer {
-        for (tags) |tag| allocator.free(tag);
-        allocator.free(tags);
-    }
-
-    try std.testing.expectEqual(@as(usize, 2), tags.len);
-    try std.testing.expectEqualStrings("ci", tags[0]);
-    try std.testing.expectEqualStrings("fast", tags[1]);
-}
-
-test "parseTags: multiple consecutive commas" {
-    const allocator = std.testing.allocator;
-
-    const tags = try parseTags(allocator, "ci,,fast");
-    defer {
-        for (tags) |tag| allocator.free(tag);
-        allocator.free(tags);
-    }
-
-    try std.testing.expectEqual(@as(usize, 2), tags.len);
-    try std.testing.expectEqualStrings("ci", tags[0]);
-    try std.testing.expectEqualStrings("fast", tags[1]);
 }

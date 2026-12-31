@@ -8,7 +8,6 @@ const loader = @import("../config/loader.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const history = @import("../history/store.zig");
 const watcher = @import("../watch/watcher.zig");
-const debounce = @import("../watch/debounce.zig");
 const progress = @import("../output/progress.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const matrix = @import("../exec/matrix.zig");
@@ -1279,7 +1278,6 @@ pub fn cmdWatch(
 
     // Verify task exists and extract WatchConfig before starting the watch loop (v1.17.0).
     var watch_options = watcher.WatcherOptions{};
-    var use_adaptive_debounce = false;
     {
         const path = settings.config_path;
         const profile = settings.profile;
@@ -1292,7 +1290,6 @@ pub fn cmdWatch(
                 watch_options.debounce_ms = watch_cfg.debounce_ms;
                 watch_options.patterns = watch_cfg.patterns;
                 watch_options.exclude_patterns = watch_cfg.exclude_patterns;
-                use_adaptive_debounce = watch_cfg.adaptive_debounce;
             }
         } else {
             // Build list of available task names for suggestions
@@ -1340,32 +1337,13 @@ pub fn cmdWatch(
     };
     defer watch.deinit();
 
-    // Initialize adaptive debouncer if enabled
-    var adaptive_debouncer: ?debounce.AdaptiveDebouncer = null;
-    if (use_adaptive_debounce) {
-        const min_delay = watch_options.debounce_ms; // Use configured debounce as min
-        const max_delay = min_delay * 10; // Max is 10x min (e.g., 300ms -> 3000ms)
-        adaptive_debouncer = try debounce.AdaptiveDebouncer.init(
-            allocator,
-            min_delay,
-            max_delay,
-            60, // 60 second window for change frequency tracking
-            100, // Track last 100 changes
-        );
-    }
-    defer if (adaptive_debouncer) |*d| d.deinit(allocator);
-
     // Log which mode we're using
     const mode_str = switch (watch.mode) {
         .native => "native",
         .polling => "polling",
     };
     try color.printDim(w, use_color, "  (using {s} mode", .{mode_str});
-    if (use_adaptive_debounce) {
-        if (adaptive_debouncer) |d| {
-            try color.printDim(w, use_color, ", adaptive debounce: {d}-{d}ms", .{ d.min_delay_ms, d.max_delay_ms });
-        }
-    } else if (watch_options.debounce_ms > 0) {
+    if (watch_options.debounce_ms > 0) {
         try color.printDim(w, use_color, ", debounce: {d}ms", .{watch_options.debounce_ms});
     }
     if (watch_options.patterns.len > 0) {
@@ -1395,18 +1373,8 @@ pub fn cmdWatch(
             };
             changed_path = event.path;
 
-            // Record change for adaptive debouncer
-            if (adaptive_debouncer) |*d| {
-                d.recordChange(io);
-                const current_delay = d.getDelay();
-                // Sleep for adaptive delay
-                try io.sleep(.fromNanoseconds(current_delay * std.time.ns_per_ms), .awake);
-                try color.printInfo(w, use_color, "\nChange detected", .{});
-                try color.printDim(w, use_color, ": {s} (debounce: {d}ms)\n", .{ event.path, current_delay });
-            } else {
-                try color.printInfo(w, use_color, "\nChange detected", .{});
-                try color.printDim(w, use_color, ": {s}\n", .{event.path});
-            }
+            try color.printInfo(w, use_color, "\nChange detected", .{});
+            try color.printDim(w, use_color, ": {s}\n", .{event.path});
         }
         first_run = false;
 
