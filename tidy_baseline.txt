@@ -48,7 +48,7 @@ src/graph/dag.zig:line-length:3
 src/graph/topo_sort.zig:getExecutionLevels:87
 src/main.zig:doc-header:1
 src/main.zig:line-length:41
-src/main.zig:runAfter:381
+src/main.zig:runAfter:378
 src/output/color.zig:doc-header:1
 src/output/color.zig:line-length:6
 src/output/filter.zig:doc-header:1
@@ -87,7 +87,7 @@ tests/fail_fast_test.zig:line-length:9
 tests/fuzz_toml.zig:ban-list:1
 tests/fuzz_toml.zig:generateFuzzInput:72
 tests/graph_test.zig:line-length:1
-tests/helpers.zig:line-length:4
+tests/helpers.zig:line-length:3
 tests/hooks_test.zig:line-length:1
 tests/input_prompt_test.zig:line-length:28
 tests/integration_dotenv.zig:line-length:2
@@ -104,8 +104,6 @@ tests/repo_test.zig:line-length:3
 tests/required_env_test.zig:line-length:1
 tests/retry_strategy_test.zig:line-length:1
 tests/run_only_test.zig:line-length:4
-tests/run_test.zig:ban-list:1
-tests/run_test.zig:line-length:48
 tests/shell_ergonomics_test.zig:line-length:1
 tests/shell_hook_test.zig:line-length:2
 tests/show_test.zig:line-length:1
@@ -121,5 +119,5 @@ tests/upgrade_test.zig:line-length:1
 tests/uptodate_test.zig:line-length:26
 tests/vars_test.zig:line-length:2
 tests/watch_test.zig:line-length:1
-tests/workflow_test.zig:line-length:11
+tests/workflow_test.zig:line-length:1
 tests/workspace_inheritance_test.zig:line-length:2

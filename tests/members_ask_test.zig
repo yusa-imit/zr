@@ -3,6 +3,7 @@
 
 const std = @import("std");
 const gpa = std.testing.allocator;
+const Case = @import("folder.zig").Case;
 const Folder = @import("folder.zig").Folder;
 
 const Text = []const u8;
@@ -23,20 +24,13 @@ const TASKS =
     \\
 ;
 
-const Case = struct {
-    args: Texts,
-    /// The answers of the user.
-    input: Text = "",
-    code: u8 = 0,
-    stdout: Text = "",
-    stderr: Text = "",
-};
-
 fn expectAll(folder: *Folder, command: Text, cases: []const Case) !void {
     for (cases) |case| {
         const args = try std.mem.concat(gpa, Text, &.{ &.{ command, "run" }, case.args });
         defer gpa.free(args);
-        try folder.expectAsking(args, case.input, case.code, case.stdout, case.stderr);
+        var with_command = case;
+        with_command.args = args;
+        try folder.expectAll(&.{with_command});
     }
 }
 
@@ -144,8 +138,10 @@ test "what the members of a workspace ask" {
         "\"ran\":1,\"skipped\":1,\"success\":true}\n";
     // The questions and what the tasks print stand on stderr then.
     const args: Texts = &.{ "--format=json", "workspace", "run", "drop" };
-    try folder.expectAsking(args, "n\ny\n", 0, outcomes, "Really? [y/N]: \n" ++
-        "  - app (left out)\nReally? [y/N]: \ndropped\n");
+    const asked = "Really? [y/N]: \n  - app (left out)\nReally? [y/N]: \ndropped\n";
+    try folder.expectAll(&.{
+        .{ .args = args, .input = "n\ny\n", .stdout = outcomes, .stderr = asked },
+    });
 }
 
 test "what the repositories ask" {

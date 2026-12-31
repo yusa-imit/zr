@@ -41,15 +41,6 @@ const TASKS =
     \\
 ;
 
-const Case = struct { args: Texts, code: u8 = 0, stdout: Text = "", stderr: Text = "" };
-
-fn expectAll(folder: *Folder, cases: []const Case) !void {
-    for (cases) |case| {
-        errdefer std.debug.print("zr {f}\n", .{std.json.fmt(case.args, .{})});
-        try folder.expect(case.args, case.code, case.stdout, case.stderr);
-    }
-}
-
 test "tasks, as text and in the formats of other tools" {
     var folder: Folder = try .init(&.{.{ "zr.toml", TASKS }});
     defer folder.deinit();
@@ -66,7 +57,7 @@ test "tasks, as text and in the formats of other tools" {
         \\└── db.up
         \\
     ;
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{ .args = &.{"graph"}, .stdout =
         \\Dependency Graph:
         \\
@@ -136,7 +127,7 @@ test "tasks as JSON, with all that they need and with their levels" {
         "{\"name\":\"build_fast\",\"cmd\":\"make -j\",\"deps\":[]," ++ none ++
         ",\"tags\":[],\"env\":{}}," ++
         "{\"name\":\"db.up\",\"cmd\":\"up\",\"cwd\":\"db\",\"deps\":[]," ++ none ++
-        ",\"tags\":[\"slow\"],\"env\":{},\"timeout_ms\":2000}," ++
+        ",\"tags\":[\"slow\"],\"env\":{},\"timeout_ms\":N}," ++
         "{\"name\":\"deploy\",\"cmd\":\"true\",\"deps\":[\"test\"]," ++
         "\"deps_serial\":[\"build-fast\"]," ++
         "\"deps_if\":[{\"task\":\"db.up\",\"condition\":\"env.ZR_GRAPH == \\\"1\\\"\"}]," ++
@@ -148,7 +139,7 @@ test "tasks as JSON, with all that they need and with their levels" {
         "{\"name\":\"db.up\",\"deps\":[]}]}," ++
         "{\"index\":1,\"tasks\":[{\"name\":\"test\",\"deps\":[\"build\"]}]}," ++
         "{\"index\":2,\"tasks\":[{\"name\":\"deploy\",\"deps\":[\"test\"]}]}]}\n";
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{ .args = &.{ "graph", "--json" }, .stdout = json },
         .{ .args = &.{ "--format=json", "graph" }, .stdout = json },
         .{ .args = &.{ "--format=json", "graph", "--type=tasks" }, .stdout = json },
@@ -207,7 +198,7 @@ test "only some of the tasks" {
     }
 
     const hint = "\n\n  Hint: Run 'zr list' to see the tasks\n";
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{
             .args = &.{ "graph", "--from=typo" },
             .code = 1,
@@ -286,7 +277,7 @@ test "tasks that need each other can be drawn, but have no levels" {
         \\  Hint: Take one of these dependencies out
         \\
     ;
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{ .args = &.{"graph"}, .code = 1, .stderr = circle },
         .{ .args = &.{ "graph", "--ascii" }, .code = 1, .stderr = circle },
         .{ .args = &.{ "graph", "--json" }, .code = 1, .stderr = circle },
@@ -321,7 +312,7 @@ test "the members of a workspace" {
         "{{\"path\":\"p/app\",\"dependencies\":[\"p/core\",\"p/gone\"],\"affected\":{}}}," ++
         "{{\"path\":\"p/core\",\"dependencies\":[],\"affected\":false}}," ++
         "{{\"path\":\"p/web\",\"dependencies\":[\"p/app\"],\"affected\":false}}]}}\n";
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{ .args = &.{ "graph", "--affected=HEAD" }, .stdout =
         \\Dependency Graph:
         \\
@@ -368,7 +359,7 @@ test "the members of a workspace" {
         \\
         },
         .{
-            .args = &.{ "graph", "--json", "--affected=HEAD" },
+            .args = &.{ "--affected=HEAD", "graph", "--json" },
             .stdout = std.fmt.comptimePrint(nodes, .{true}),
         },
         .{ .args = &.{ "graph", "--json" }, .stdout = std.fmt.comptimePrint(nodes, .{false}) },
@@ -455,7 +446,7 @@ test "the repositories of a project" {
         \\}
         \\
     ;
-    try expectAll(&folder, &.{
+    try folder.expectAll(&.{
         .{ .args = &.{ "repo", "graph" }, .stdout =
         \\Dependency Graph:
         \\

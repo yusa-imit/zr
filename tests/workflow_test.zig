@@ -1,29 +1,7 @@
 //! `zr workflow`: which tasks of a workflow run, in which order, and with which values.
 
 const std = @import("std");
-const Folder = @import("folder.zig").Folder;
-
-const Text = []const u8;
-const Texts = []const Text;
-
-/// Runs each `args` in one folder with `settings`. The stages have a task each, or run their tasks
-/// one after another, so the order of the output is always the same.
-fn expectAll(settings: Text, cases: []const Case) !void {
-    var folder: Folder = try .init(&.{.{ "zr.toml", settings }});
-    defer folder.deinit();
-    for (cases) |case| {
-        try folder.expectAsking(case.args, case.input, case.code, case.stdout, case.stderr);
-    }
-}
-
-const Case = struct {
-    args: Texts,
-    /// The answers of the user.
-    input: Text = "",
-    code: u8 = 0,
-    stdout: Text = "",
-    stderr: Text = "",
-};
+const expectAll = @import("folder.zig").expectAll;
 
 test "stages, one after another" {
     const settings =
