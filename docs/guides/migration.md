@@ -779,7 +779,6 @@ After successful migration:
    - Resource limits and monitoring
    - Interactive TUI mode
    - Plugin system
-   - MCP/LSP integration for AI tools
 
 3. **Optimize your setup**:
    - Enable caching for slow tasks

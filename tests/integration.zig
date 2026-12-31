@@ -65,8 +65,6 @@ comptime {
     _ = @import("list_test.zig");
     _ = @import("list_sort_test.zig");
     _ = @import("live_test.zig");
-    _ = @import("lsp_test.zig");
-    _ = @import("mcp_test.zig");
     _ = @import("misc_test.zig");
     _ = @import("mixin_test.zig");
     _ = @import("monitor_test.zig");
@@ -106,6 +104,7 @@ comptime {
     _ = @import("retry_hooks_test.zig");
     _ = @import("retry_section_syntax_test.zig");
     _ = @import("required_env_test.zig");
+    _ = @import("removed_test.zig");
     _ = @import("run_test.zig");
     _ = @import("run_only_test.zig");
     _ = @import("schedule_test.zig");

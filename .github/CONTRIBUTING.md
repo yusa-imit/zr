@@ -44,8 +44,6 @@ zr/
 │   ├── exec/         # Task execution engine
 │   ├── graph/        # DAG & topological sort
 │   ├── plugin/       # Plugin system
-│   ├── lsp/          # Language Server Protocol
-│   ├── mcp/          # Model Context Protocol
 │   └── main.zig      # Entry point
 ├── tests/            # Integration tests (42 test modules)
 ├── examples/         # Example projects (11 examples)
@@ -362,8 +360,6 @@ Contributors don't need to worry about versioning — maintainers handle release
 - [Zig Language Reference](https://ziglang.org/documentation/master/)
 - [Zig Standard Library Docs](https://ziglang.org/documentation/master/std/)
 - [TOML Specification](https://toml.io/en/v1.0.0)
-- [LSP Specification](https://microsoft.github.io/language-server-protocol/)
-- [MCP Specification](https://spec.modelcontextprotocol.io/)
 
 ---
 

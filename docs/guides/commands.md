@@ -15,7 +15,6 @@ Complete reference for all `zr` CLI commands.
 - [Publishing Commands](#publishing-commands)
 - [Development Commands](#development-commands)
 - [CI/CD Commands](#cicd-commands)
-- [MCP & LSP Commands](#mcp--lsp-commands)
 - [Global Options](#global-options)
 
 ---
@@ -1396,59 +1395,6 @@ circleci:
 
 ---
 
-## MCP & LSP Commands
-
-### `mcp serve`
-
-Start MCP (Model Context Protocol) server for AI agent integration.
-
-```bash
-zr mcp serve
-```
-
-Starts an MCP server on stdio for integration with:
-- Claude Code (Anthropic)
-- Cursor (AI code editor)
-
-Provides 9 MCP tools:
-- `run_task`
-- `list_tasks`
-- `show_task`
-- `validate_config`
-- `show_graph`
-- `run_workflow`
-- `task_history`
-- `estimate_duration`
-- `generate_config`
-
-See [MCP Integration Guide](mcp-integration.md) for setup.
-
----
-
-### `lsp`
-
-Start LSP (Language Server Protocol) server for editor integration.
-
-```bash
-zr lsp
-```
-
-Starts an LSP server on stdio for integration with:
-- VS Code
-- Neovim
-- Emacs
-- Any LSP-compatible editor
-
-Features:
-- Real-time diagnostics (TOML parse errors)
-- Autocomplete (task names, fields, expressions)
-- Hover documentation
-- Go-to-definition for task references
-
-See [LSP Setup Guide](lsp-setup.md) for configuration.
-
----
-
 ## Global Options
 
 These options work with all commands:
@@ -1520,5 +1466,3 @@ zr watch build src/ include/
 
 - [Configuration Reference](configuration.md) — `zr.toml` schema
 - [Getting Started](getting-started.md) — quick start guide
-- [MCP Integration](mcp-integration.md) — AI agent integration
-- [LSP Setup](lsp-setup.md) — editor integration
