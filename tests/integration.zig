@@ -3,9 +3,7 @@ const std = @import("std");
 comptime {
     _ = @import("helpers.zig");
     _ = @import("abbreviations_test.zig");
-    _ = @import("add_test.zig");
     _ = @import("task_abbreviation_test.zig");
-    _ = @import("add_interactive_test.zig");
     _ = @import("affected_test.zig");
     _ = @import("alias_test.zig");
     _ = @import("cache_test.zig");
@@ -22,7 +20,6 @@ comptime {
     _ = @import("confirm_test.zig");
     _ = @import("doctor_test.zig");
     _ = @import("dry_run_test.zig");
-    _ = @import("edit_test.zig");
     _ = @import("explain_test.zig");
     _ = @import("enhanced_discovery_test.zig");
     _ = @import("env_test.zig");
@@ -36,11 +33,9 @@ comptime {
     _ = @import("failures_test.zig");
     _ = @import("graph_test.zig");
     _ = @import("graph_formats_test.zig");
-    // _ = @import("graph_interactive_test.zig"); // TODO: Fix TestRunner API not in helpers
     _ = @import("history_test.zig");
     _ = @import("hooks_test.zig");
     _ = @import("init_test.zig");
-    _ = @import("interactive_run_test.zig");
     _ = @import("input_prompt_test.zig");
     _ = @import("20000_internal_tasks_test.zig");
     _ = @import("integration_imports.zig");
@@ -48,16 +43,13 @@ comptime {
     _ = @import("integration_path_separator.zig");
     _ = @import("integration_pager.zig");
     _ = @import("integration_resource.zig");
-    _ = @import("integration_tui_mouse.zig");
     _ = @import("integration_windows.zig");
     _ = @import("integration_windows_paths.zig");
     _ = @import("lang_provider_test.zig");
     _ = @import("list_test.zig");
     _ = @import("list_sort_test.zig");
-    _ = @import("live_test.zig");
     _ = @import("misc_test.zig");
     _ = @import("mixin_test.zig");
-    _ = @import("monitor_test.zig");
     _ = @import("notification_test.zig");
     _ = @import("numa_affinity_test.zig");
     _ = @import("output_filtering_test.zig");
@@ -95,7 +87,6 @@ comptime {
     _ = @import("run_test.zig");
     _ = @import("run_only_test.zig");
     _ = @import("skip_test.zig");
-    _ = @import("task_picker_test.zig");
     _ = @import("setup_test.zig");
     _ = @import("shell_ergonomics_test.zig");
     _ = @import("shell_hook_test.zig");
@@ -108,7 +99,6 @@ comptime {
     _ = @import("task_documentation_test.zig");
     _ = @import("task_documentation_parser_test.zig");
     _ = @import("tools_test.zig");
-    _ = @import("tui_test.zig");
     _ = @import("upgrade_test.zig");
     _ = @import("uptodate_test.zig");
     _ = @import("validate_test.zig");

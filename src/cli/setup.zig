@@ -118,11 +118,9 @@ pub fn cmdSetup(
             1, // max_jobs
             "zr.toml", // config_path
             false, // json_output
-            false, // monitor
             w,
             ew,
             use_color,
-            null, // task_control
             .{}, // filter_options
             false, // silent_override
             false, // show_env

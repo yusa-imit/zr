@@ -7,11 +7,11 @@ pub const BASH_COMPLETION =
     \\_zr_completion() {
     \\    local cur="${COMP_WORDS[COMP_CWORD]}"
     \\    local prev="${COMP_WORDS[COMP_CWORD-1]}"
-    \\    local commands="run watch workflow list graph history workspace affected cache clean interactive live interactive-run irun init setup validate completion tools repo version doctor env export upgrade alias show ai"
-    \\    local options="--help --version --profile --dry-run --jobs --no-color --quiet --verbose --config --format --monitor --affected -h -p -n -j -q -v -f -m"
+    \\    local commands="run watch workflow list graph history workspace affected cache clean init setup validate completion tools repo version doctor env export upgrade alias show ai"
+    \\    local options="--help --version --profile --dry-run --jobs --no-color --quiet --verbose --config --format --affected -h -p -n -j -q -v -f"
     \\
     \\    case "$prev" in
-    \\        run|watch|live|affected|interactive-run|irun|show)
+    \\        run|watch|affected|show)
     \\            # Complete task names from zr.toml
     \\            local tasks
     \\            tasks=$(zr list 2>/dev/null | awk 'NR>1 && /^  / {print $1}')
@@ -97,10 +97,6 @@ pub const ZSH_COMPLETION =
     \\        'affected:Run task on affected workspace members'
     \\        'cache:Manage task cache (clear|status)'
     \\        'clean:Clean zr data (cache, history, toolchains, plugins)'
-    \\        'interactive:Launch interactive TUI task picker'
-    \\        'live:Run task with live TUI log streaming'
-    \\        'interactive-run:Run task with cancel/retry controls'
-    \\        'irun:Alias for interactive-run'
     \\        'init:Scaffold a new zr.toml'
     \\        'setup:Set up project (install tools, run setup tasks)'
     \\        'validate:Validate zr.toml configuration file'
@@ -134,8 +130,6 @@ pub const ZSH_COMPLETION =
     \\        '--config[Config file path]:file:_files'
     \\        '--format[Output format]:format:(text json)'
     \\        '-f[Output format]:format:(text json)'
-    \\        '--monitor[Display live resource usage]'
-    \\        '-m[Display live resource usage]'
     \\        '--affected[Run only affected workspace members]:ref'
     \\    )
     \\    _arguments -C \
@@ -147,7 +141,7 @@ pub const ZSH_COMPLETION =
     \\            _describe 'command' commands ;;
     \\        args)
     \\            case $words[2] in
-    \\                run|watch|live|affected|interactive-run|irun)
+    \\                run|watch|affected)
     \\                    local -a tasks
     \\                    tasks=(${(f)"$(zr list 2>/dev/null | awk 'NR>1 && /^  / {print $1}')"})
     \\                    _describe 'task' tasks ;;
@@ -211,11 +205,6 @@ pub const FISH_COMPLETION =
     \\complete -c zr -f -n '__fish_use_subcommand' -a affected   -d 'Run task on affected members'
     \\complete -c zr -f -n '__fish_use_subcommand' -a cache      -d 'Manage task cache'
     \\complete -c zr -f -n '__fish_use_subcommand' -a clean      -d 'Clean zr data'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a interactive -d 'Interactive TUI task picker'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a i          -d 'Alias for interactive'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a live       -d 'Run task with live log streaming'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a interactive-run -d 'Run with cancel/retry controls'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a irun       -d 'Alias for interactive-run'
     \\complete -c zr -f -n '__fish_use_subcommand' -a init       -d 'Scaffold a new zr.toml'
     \\complete -c zr -f -n '__fish_use_subcommand' -a setup      -d 'Set up project environment'
     \\complete -c zr -f -n '__fish_use_subcommand' -a validate   -d 'Validate zr.toml'
@@ -237,8 +226,8 @@ pub const FISH_COMPLETION =
     \\complete -c zr -f -n '__fish_seen_subcommand_from cache' -a 'clear status'
     \\complete -c zr -f -n '__fish_seen_subcommand_from alias' -a 'add list remove show'
     \\
-    \\# Task name completions for run/watch/live/affected/interactive-run/irun/show
-    \\complete -c zr -f -n '__fish_seen_subcommand_from run watch live affected interactive-run irun show' -a '(__zr_tasks)'
+    \\# Task name completions for run/watch/affected/show
+    \\complete -c zr -f -n '__fish_seen_subcommand_from run watch affected show' -a '(__zr_tasks)'
     \\
     \\# Workflow name completions for workflow
     \\complete -c zr -f -n '__fish_seen_subcommand_from workflow' -a '(__zr_workflows)'
@@ -257,7 +246,6 @@ pub const FISH_COMPLETION =
     \\complete -c zr -l verbose    -s v -d 'Verbose output'
     \\complete -c zr -l config           -d 'Config file path' -r -F
     \\complete -c zr -l format     -s f -d 'Output format' -r -a 'text json'
-    \\complete -c zr -l monitor    -s m -d 'Display live resource usage'
     \\complete -c zr -l affected         -d 'Run only affected members' -r
     \\
 ;
@@ -294,17 +282,17 @@ pub const POWERSHELL_COMPLETION =
     \\
     \\    $commands = @(
     \\        'run', 'watch', 'workflow', 'list', 'graph', 'history', 'workspace', 'affected',
-    \\        'cache', 'clean', 'interactive', 'i', 'live', 'interactive-run', 'irun',
+    \\        'cache', 'clean',
     \\        'init', 'setup', 'validate', 'completion', 'tools', 'repo',
     \\        'version', 'doctor',
     \\        'env', 'export', 'upgrade', 'alias', 'show',
-    \\        'add', 'edit', 'failures'
+    \\        'failures'
     \\    )
     \\
     \\    $globalOptions = @(
     \\        '--help', '-h', '--version', '--profile', '-p', '--dry-run', '-n',
     \\        '--jobs', '-j', '--no-color', '--quiet', '-q', '--verbose', '-v',
-    \\        '--config', '--format', '-f', '--monitor', '-m', '--affected'
+    \\        '--config', '--format', '-f', '--affected'
     \\    )
     \\
     \\    # Get the position of the subcommand
@@ -324,7 +312,7 @@ pub const POWERSHELL_COMPLETION =
     \\
     \\    # Complete subcommand-specific arguments
     \\    switch ($subcommand) {
-    \\        { $_ -in 'run', 'watch', 'live', 'affected', 'interactive-run', 'irun', 'show' } {
+    \\        { $_ -in 'run', 'watch', 'affected', 'show' } {
     \\            Get-ZrTasks | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
     \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', "Task: $_")
     \\            }
@@ -649,10 +637,7 @@ test "completion scripts include new Phase 5-7 commands" {
     try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "clean") != null);
 }
 
-test "completion scripts include --monitor and --affected flags" {
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "--monitor") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "--monitor") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "monitor") != null);
+test "completion scripts include the --affected flag" {
 
     try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "--affected") != null);
     try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "--affected") != null);

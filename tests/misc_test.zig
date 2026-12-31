@@ -110,43 +110,6 @@ test "53: watch requires task argument" {
     try std.testing.expect(result.exit_code != 0);
 }
 
-test "54: interactive command error handling" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Should work or gracefully handle non-interactive environment
-    var result = try runZr(allocator, &.{ "--config", config, "interactive" }, tmp_path);
-    defer result.deinit();
-
-    // Interactive mode should either succeed or exit gracefully
-    // In CI/non-interactive environments, it may exit with error, which is acceptable
-    // Just verify it doesn't crash (runZr returned successfully)
-}
-
-test "55: live requires task argument" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "live" }, tmp_path);
-    defer result.deinit();
-    // Should fail without task argument
-    try std.testing.expect(result.exit_code != 0);
-}
-
 test "85: setup with --check flag validates environment" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -349,46 +312,6 @@ test "166: watch with nonexistent task fails gracefully" {
 
     // Should fail with nonexistent task
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-}
-
-test "179: interactive-run provides cancel and retry controls" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // interactive-run requires terminal input, so we expect it to fail gracefully
-    // when run without a TTY, but should not panic/crash
-    var result = try runZr(allocator, &.{ "--config", config, "interactive-run", "hello" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail gracefully (exit code 1) or succeed (exit code 0)
-    try std.testing.expect(result.exit_code <= 1);
-}
-
-test "180: live command streams task logs in real-time TUI" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // live command requires terminal, so we expect it to fail gracefully
-    // when run without a TTY, but should not panic/crash
-    var result = try runZr(allocator, &.{ "--config", config, "live", "hello" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail gracefully (exit code 1) or succeed (exit code 0)
-    try std.testing.expect(result.exit_code <= 1);
 }
 
 test "191: upgrade with --version flag specifies target version" {
@@ -766,48 +689,6 @@ test "366: upgrade --version flag targets specific version" {
     defer result.deinit();
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should indicate version target or availability
-    try std.testing.expect(output.len > 0);
-}
-
-test "380: i command as shorthand for interactive" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    // Test 'i' shorthand for 'interactive'
-    // Interactive requires terminal, so we expect it to fail gracefully
-    var result = try runZr(allocator, &.{ "i" }, tmp_path);
-    defer result.deinit();
-    // Should either succeed or fail gracefully with error message
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "381: irun command as shorthand for interactive-run" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    // Test 'irun' shorthand for 'interactive-run'
-    // interactive-run requires terminal, so we expect it to fail gracefully
-    var result = try runZr(allocator, &.{ "irun", "hello" }, tmp_path);
-    defer result.deinit();
-    // Should either succeed or fail gracefully with error message
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     try std.testing.expect(output.len > 0);
 }
 
@@ -1228,56 +1109,6 @@ test "628: completion with invalid shell shows supported shells in error" {
     try std.testing.expect(std.mem.indexOf(u8, output, "bash") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "zsh") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "fish") != null);
-}
-
-test "629: live with single task shows task name" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.mytask]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "live", "mytask" }, tmp_path);
-    defer result.deinit();
-
-    // Should mention the task name somewhere in output
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "mytask") != null or
-                           std.mem.indexOf(u8, output, "hello") != null or
-                           output.len > 0);
-}
-
-test "630: interactive-run requires task argument" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "interactive-run" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail without task argument
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    try std.testing.expect(output.len > 0);
 }
 
 test "636: doctor with --format json runs diagnostics (format flag currently ignored)" {

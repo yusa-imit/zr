@@ -5,8 +5,6 @@ const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const platform = @import("../util/platform.zig");
 const resource = @import("resource.zig");
-const control = @import("control.zig");
-const monitor_mod = @import("../output/monitor.zig");
 const stdx = @import("../stdx.zig");
 
 const assert = stdx.assert;
@@ -97,16 +95,6 @@ pub const ProcessConfig = struct {
     output_callback: ?OutputCallback = null,
     /// Optional context passed to output_callback.
     output_ctx: ?*anyopaque = null,
-    /// Optional task control handle for cancel/pause/resume operations.
-    task_control: ?*control.TaskControl = null,
-    /// If true, spawn a monitor thread to display live resource usage.
-    enable_monitor: bool = false,
-    /// Task name for monitor display.
-    monitor_task_name: ?[]const u8 = null,
-    /// Whether to use color in monitor output.
-    monitor_use_color: bool = false,
-    /// Allocator for monitor context.
-    monitor_allocator: ?std.mem.Allocator = null,
 };
 
 /// Context shared between the main thread and the timeout watcher thread.
@@ -220,51 +208,6 @@ fn resourceTracker(io: std.Io, ctx: ResourceTrackerCtx) void {
     }
 }
 
-/// Context for task control monitoring thread.
-const ControlWatcherCtx = struct {
-    pid: std.process.Child.Id,
-    ctrl: *control.TaskControl,
-    /// Written to true by watcher if it cancels the process.
-    cancelled: *std.atomic.Value(bool),
-    /// Written to true by main thread when child exits normally.
-    done: *std.atomic.Value(bool),
-};
-
-fn controlWatcher(io: std.Io, ctx: ControlWatcherCtx) void {
-    // Check control signals every 50ms
-    const check_interval_ms: u64 = 50;
-    var paused = false;
-
-    while (!ctx.done.load(.acquire)) {
-        io.sleep(.fromNanoseconds(check_interval_ms * std.time.ns_per_ms), .awake) catch return;
-        if (ctx.done.load(.acquire)) return;
-
-        if (ctx.ctrl.isCancelRequested()) {
-            platform.killProcess(ctx.pid);
-            ctx.cancelled.store(true, .release);
-            ctx.ctrl.clearSignal();
-            return;
-        }
-
-        if (ctx.ctrl.isPauseRequested()) {
-            platform.pauseProcess(ctx.pid);
-            paused = true;
-            ctx.ctrl.clearSignal();
-        }
-
-        if (ctx.ctrl.isResumeRequested()) {
-            platform.resumeProcess(ctx.pid);
-            paused = false;
-            ctx.ctrl.clearSignal();
-        }
-    }
-
-    // If we exit normally while paused, resume the process
-    if (paused) {
-        platform.resumeProcess(ctx.pid);
-    }
-}
-
 /// Run a shell command and wait for it to complete.
 /// Inherits stdin/stdout/stderr from parent (user sees output in real-time).
 /// Uses `sh -c <cmd>` to support pipes, redirects, and shell builtins.
@@ -318,11 +261,6 @@ pub fn run(
     }) catch return error.SpawnFailed;
     const pid = child.id.?;
 
-    // Register PID with task control (if provided)
-    if (config.task_control) |ctrl| {
-        ctrl.setPid(pid);
-    }
-
     // Apply hard limits to the spawned process
     resource.applyHardLimits(io, &hard_limits, pid) catch {
         // If hard limit application fails, continue with soft limits
@@ -332,11 +270,9 @@ pub fn run(
     // Optionally start a timeout watcher thread
     var timed_out = std.atomic.Value(bool).init(false);
     var limit_exceeded = std.atomic.Value(bool).init(false);
-    var cancelled = std.atomic.Value(bool).init(false);
     var child_done = std.atomic.Value(bool).init(false);
     var maybe_timeout_thread: ?std.Thread = null;
     var maybe_resource_thread: ?std.Thread = null;
-    var maybe_control_thread: ?std.Thread = null;
 
     if (config.timeout_ms) |timeout_ms| {
         const ctx = TimeoutCtx{
@@ -360,17 +296,6 @@ pub fn run(
         maybe_resource_thread = std.Thread.spawn(.{}, resourceWatcher, .{ io, ctx }) catch null;
     }
 
-    // Optionally start task control monitoring thread
-    if (config.task_control) |ctrl| {
-        const ctx = ControlWatcherCtx{
-            .pid = pid,
-            .ctrl = ctrl,
-            .cancelled = &cancelled,
-            .done = &child_done,
-        };
-        maybe_control_thread = std.Thread.spawn(.{}, controlWatcher, .{ io, ctx }) catch null;
-    }
-
     // Start resource usage tracker for analytics
     var peak_memory = std.atomic.Value(u64).init(0);
     var cpu_sum = std.atomic.Value(u64).init(0);
@@ -385,21 +310,6 @@ pub fn run(
             .done = &child_done,
         };
         maybe_tracker_thread = std.Thread.spawn(.{}, resourceTracker, .{ io, ctx }) catch null;
-    }
-
-    // Optionally start monitor display thread
-    var maybe_monitor_thread: ?std.Thread = null;
-    var maybe_monitor_ctx: ?monitor_mod.MonitorContext = null;
-    if (config.enable_monitor and config.monitor_task_name != null and config.monitor_allocator != null) {
-        const ctx = monitor_mod.MonitorContext{
-            .pid = pid,
-            .task_name = config.monitor_task_name.?,
-            .done = &child_done,
-            .use_color = config.monitor_use_color,
-            .allocator = config.monitor_allocator.?,
-        };
-        maybe_monitor_ctx = ctx;
-        maybe_monitor_thread = std.Thread.spawn(.{}, monitor_mod.monitorDisplay, .{ io, &maybe_monitor_ctx.? }) catch null;
     }
 
     // If output callback is provided and stdio is piped, spawn reader threads
@@ -480,9 +390,7 @@ pub fn run(
     child_done.store(true, .release);
     if (maybe_timeout_thread) |t| t.join();
     if (maybe_resource_thread) |t| t.join();
-    if (maybe_control_thread) |t| t.join();
     if (maybe_tracker_thread) |t| t.join();
-    if (maybe_monitor_thread) |t| t.join();
 
     const end_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
     const duration_ms: u64 = @intCast(@max(0, end_ms - start_ms));
@@ -497,7 +405,7 @@ pub fn run(
         0.0;
 
     // If killed by timeout, resource limit, or cancellation, report failure
-    if (timed_out.load(.acquire) or limit_exceeded.load(.acquire) or cancelled.load(.acquire)) {
+    if (timed_out.load(.acquire) or limit_exceeded.load(.acquire)) {
         return ProcessResult{
             .exit_code = 1,
             .duration_ms = duration_ms,

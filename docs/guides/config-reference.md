@@ -618,11 +618,6 @@ env = { SERVICE_NAME = "${params.name}", PORT = "${params.port}" }
 cmd = "kubectl scale --replicas=${params.replicas} deployment/${params.name}"
 ```
 
-Usage:
-```bash
-zr add task --from-template service --param name=api --param port=3000
-```
-
 ---
 
 ## Expressions

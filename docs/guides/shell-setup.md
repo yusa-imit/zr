@@ -47,18 +47,9 @@ script = "docker-compose up"
 zr  # Auto-runs 'start' task
 ```
 
-### 3. Interactive Picker
+### 3. Help
 
-If multiple tasks exist (and no `default`), zr launches a fuzzy picker:
-
-```bash
-zr  # Opens interactive task picker
-# Use arrow keys, type to filter, Enter to run
-```
-
-### 4. Help Fallback
-
-If no config exists or no tasks are defined, shows help:
+In any other case, zr shows its help:
 
 ```bash
 zr  # Shows usage and commands

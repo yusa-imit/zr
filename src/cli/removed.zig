@@ -3,6 +3,7 @@
 const std = @import("std");
 
 const commands = [_][]const u8{
+    "add",
     "analytics",
     "artifacts",
     "bench",
@@ -10,8 +11,13 @@ const commands = [_][]const u8{
     "codeowners",
     "conformance",
     "context",
+    "edit",
     "estimate",
+    "interactive",
+    "interactive-run",
+    "irun",
     "lint",
+    "live",
     "lsp",
     "mcp",
     "monitor",

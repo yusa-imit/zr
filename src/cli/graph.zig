@@ -7,9 +7,6 @@ const loader = @import("../config/loader.zig");
 const workspace = @import("workspace.zig");
 const affected_mod = @import("../util/affected.zig");
 const synthetic = @import("../multirepo/synthetic.zig");
-const graph_tui = @import("graph_tui.zig");
-const graph_interactive = @import("graph_interactive.zig");
-const history_store = @import("../history/store.zig");
 
 /// Output format for graph visualization
 pub const GraphFormat = enum {
@@ -18,8 +15,6 @@ pub const GraphFormat = enum {
     json,
     mermaid,
     html,
-    tui, // Interactive TUI mode
-    interactive, // Interactive HTML workflow visualizer (v1.58.0)
 
     pub fn fromString(s: []const u8) ?GraphFormat {
         if (std.mem.eql(u8, s, "ascii")) return .ascii;
@@ -27,11 +22,20 @@ pub const GraphFormat = enum {
         if (std.mem.eql(u8, s, "json")) return .json;
         if (std.mem.eql(u8, s, "mermaid")) return .mermaid;
         if (std.mem.eql(u8, s, "html")) return .html;
-        if (std.mem.eql(u8, s, "tui")) return .tui;
-        if (std.mem.eql(u8, s, "interactive")) return .interactive;
         return null;
     }
 };
+
+/// Null when zr had the format up to 1.114.0. Any other name that is not known means ascii.
+fn parseFormat(name: []const u8, ew: *std.Io.Writer, use_color: bool) !?GraphFormat {
+    if (!std.mem.eql(u8, name, "tui") and !std.mem.eql(u8, name, "interactive")) {
+        return GraphFormat.fromString(name) orelse .ascii;
+    }
+    const text = "graph: the format '{s}' was removed in 2.0.0\n\n" ++
+        "  Hint: --format=mermaid and --format=dot can be drawn by other programs\n";
+    try color.printError(ew, use_color, text, .{name});
+    return null;
+}
 
 /// Graph type to visualize
 pub const GraphType = enum {
@@ -79,7 +83,7 @@ pub fn buildDependencyGraph(
 
     const ws = root_config.workspace orelse {
         // No [workspace] section — treat the project root as a trivial
-        // single-member workspace so workspace-only rendering (html/tui) and
+        // single-member workspace so workspace-only rendering (html) and
         // --affected's git-repo error path still work outside a monorepo.
         const nodes = try allocator.alloc(GraphNode, 1);
         nodes[0] = GraphNode{
@@ -951,8 +955,6 @@ pub fn graphCommand(
     var config_path: []const u8 = common.CONFIG_FILE;
     var affected_base: ?[]const u8 = null;
     var focus_path: ?[]const u8 = null;
-    var interactive_flag: bool = false;
-    var watch_flag: bool = false;
     var group_filter: ?[]const u8 = null;
     var from_task: ?[]const u8 = null;
     var to_task: ?[]const u8 = null;
@@ -964,9 +966,7 @@ pub fn graphCommand(
         const arg = args[i];
         if (std.mem.startsWith(u8, arg, "--format=")) {
             const fmt_str = arg["--format=".len..];
-            // Unknown format values fall back to the default (ascii) rather
-            // than erroring, matching --type's tolerant sibling behavior.
-            format = GraphFormat.fromString(fmt_str) orelse .ascii;
+            format = (try parseFormat(fmt_str, ew, use_color)) orelse return 1;
         } else if (std.mem.eql(u8, arg, "--format")) {
             // Handle bare --format token (value is next argument)
             if (i + 1 >= args.len) {
@@ -975,7 +975,7 @@ pub fn graphCommand(
             }
             i += 1;
             const fmt_str = args[i];
-            format = GraphFormat.fromString(fmt_str) orelse .ascii;
+            format = (try parseFormat(fmt_str, ew, use_color)) orelse return 1;
         } else if (std.mem.startsWith(u8, arg, "--type=")) {
             const type_str = arg["--type=".len..];
             graph_type = GraphType.fromString(type_str) orelse {
@@ -1006,12 +1006,6 @@ pub fn graphCommand(
                 return 1;
             };
             type_explicit = true;
-        } else if (std.mem.eql(u8, arg, "--interactive")) {
-            interactive_flag = true;
-            format = .interactive;
-            graph_type = .tasks; // --interactive implies tasks graph
-        } else if (std.mem.eql(u8, arg, "--watch")) {
-            watch_flag = true;
         } else if (std.mem.startsWith(u8, arg, "--config=")) {
             config_path = arg["--config=".len..];
         } else if (std.mem.eql(u8, arg, "--affected")) {
@@ -1056,9 +1050,9 @@ pub fn graphCommand(
     // Backward compatibility: when --type wasn't given explicitly and the
     // config has no [workspace] section, render as a task graph instead of
     // erroring — unless the requested format/flag only makes sense for a
-    // workspace graph (html/tui rendering, --affected highlighting).
+    // workspace graph (html rendering, --affected highlighting).
     if (!type_explicit and graph_type == .workspace and affected_base == null and
-        format != .html and format != .tui)
+        format != .html)
     {
         var peek_config = loader.loadFromFile(io, allocator, config_path) catch null;
         if (peek_config) |*pc| {
@@ -1143,48 +1137,14 @@ pub fn graphCommand(
 
         const filter_ptr: ?*const std.StringHashMap(void) = if (filter_owned) |*f| f else null;
 
-        // Load execution history if showing status
-        var store: ?history_store.Store = null;
-        defer if (store) |s| s.deinit();
-
-        var records = std.ArrayList(history_store.Record).empty;
-        defer {
-            for (records.items) |r| r.deinit(allocator);
-            records.deinit(allocator);
-        }
-
-        if (format == .interactive) {
-            // Try to load history (optional - may not exist)
-            store = history_store.Store.init(allocator, ".zr_history") catch null;
-            if (store) |s| {
-                records = s.loadLast(io, allocator, 1000) catch std.ArrayList(history_store.Record).empty;
-            }
-        }
-
-        // Render task graph in interactive format
-        if (format == .interactive) {
-            try graph_interactive.renderInteractive(allocator, w, &config, records.items, .{
-                .show_critical_path = true,
-                .show_status = (records.items.len > 0),
-                .enable_filters = true,
-                .enable_export = true,
-            });
-            return 0;
-        }
-
         // Render task graph in requested format
         switch (format) {
             .ascii => try renderTasksAscii(w, &config, filter_ptr, use_color),
             .dot => try renderTasksDot(w, &config, filter_ptr, use_color),
             .json => try renderTasksJson(w, &config, filter_ptr, use_color),
             .mermaid => try renderTasksMermaid(w, &config, filter_ptr),
-            .interactive => unreachable, // Already handled above
             .html => {
-                try color.printError(ew, use_color, "✗ [graph]: HTML format is only for workspace graphs\n\n  Hint: Use --format=interactive for task graphs, or run from a workspace\n", .{});
-                return 1;
-            },
-            .tui => {
-                try color.printError(ew, use_color, "✗ [graph]: TUI format is only for workspace graphs\n\n  Hint: Use --format=interactive for task graphs, or run from a workspace\n", .{});
+                try color.printError(ew, use_color, "✗ [graph]: HTML format is only for workspace graphs\n\n  Hint: Use --format=mermaid for task graphs, or run from a workspace\n", .{});
                 return 1;
             },
         }
@@ -1192,10 +1152,6 @@ pub fn graphCommand(
     }
 
     // Legacy workspace graph handling (unchanged)
-    if (watch_flag) {
-        try color.printError(ew, use_color, "graph: --watch is only supported for task graphs (use --type=tasks)\n", .{});
-        return 1;
-    }
 
     const nodes = buildDependencyGraph(io, allocator, config_path, ew) catch |err| {
         if (err == error.NoWorkspace) {
@@ -1247,19 +1203,8 @@ pub fn graphCommand(
         .dot => try renderDot(w, nodes, use_color),
         .json => try renderJson(w, nodes, use_color),
         .html => try renderHtml(w, nodes, use_color),
-        .tui => {
-            // Re-enabled: sailor#8 fixed in v1.0.3 (Tree widget ArrayList.init compatibility)
-            graph_tui.graphTui(io, allocator, nodes, w, use_color) catch |err| {
-                try color.printError(ew, use_color, "graph: TUI mode failed: {s}\n\n  Hint: TUI mode requires a terminal (not supported on Windows)\n", .{@errorName(err)});
-                return 1;
-            };
-        },
         .mermaid => {
             try color.printError(ew, use_color, "graph: mermaid format is only for task graphs (use --type=tasks)\n", .{});
-            return 1;
-        },
-        .interactive => {
-            try color.printError(ew, use_color, "graph: interactive format is only for task graphs (use --type=tasks or --interactive)\n", .{});
             return 1;
         },
     }
@@ -1275,9 +1220,7 @@ fn printGraphHelp(w: *std.Io.Writer) !void {
         \\
         \\Options:
         \\  --type=<type>       Graph type: workspace (default), tasks
-        \\  --format=<fmt>      Output format: ascii (default), dot, json, mermaid, html, tui, interactive
-        \\  --interactive       Interactive HTML workflow visualizer (implies --type=tasks)
-        \\  --watch             Live-update graph during workflow execution (requires --type=tasks)
+        \\  --format=<fmt>      Output format: ascii (default), dot, json, mermaid, html
         \\  --affected <ref>    Highlight affected projects (git base reference, workspace only)
         \\  --focus=<path>      Focus on specific project (workspace only)
         \\  --group=<name>      Filter task graph to namespace group (e.g., build, test)
@@ -1291,17 +1234,12 @@ fn printGraphHelp(w: *std.Io.Writer) !void {
         \\Examples:
         \\  # Workspace dependency graphs
         \\  zr graph                          # ASCII tree view (workspace)
-        \\  zr graph --format=tui             # Interactive TUI (arrow keys, q to quit)
         \\  zr graph --format=dot             # Graphviz DOT format
         \\  zr graph --format=json            # JSON for programmatic use
         \\  zr graph --format=html > graph.html  # Interactive HTML
         \\  zr graph --affected origin/main   # Highlight changed projects
         \\
         \\  # Task workflow visualizer (v1.58.0+)
-        \\  zr graph --interactive            # Interactive HTML task graph (opens in browser)
-        \\  zr graph --type=tasks --interactive  # Explicit task graph
-        \\  zr graph --interactive --watch    # Live-update during execution
-        \\  zr graph --interactive > workflow.html  # Save to file
         \\
         \\  # Task graph filters (v1.95.0+)
         \\  zr graph --type=tasks --format=mermaid   # Mermaid diagram syntax
@@ -1329,7 +1267,6 @@ test "GraphFormat.fromString" {
     try std.testing.expectEqual(GraphFormat.json, GraphFormat.fromString("json").?);
     try std.testing.expectEqual(GraphFormat.mermaid, GraphFormat.fromString("mermaid").?);
     try std.testing.expectEqual(GraphFormat.html, GraphFormat.fromString("html").?);
-    try std.testing.expectEqual(GraphFormat.tui, GraphFormat.fromString("tui").?);
     try std.testing.expect(GraphFormat.fromString("invalid") == null);
 }
 

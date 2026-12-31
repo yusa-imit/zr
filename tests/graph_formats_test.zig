@@ -265,26 +265,3 @@ test "3925: graph --type=tasks --format=html error message" {
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "HTML format is only for workspace graphs") != null);
 }
-
-test "3926: graph --type=tasks --format=tui error message" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--type=tasks", "--format=tui" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "TUI format is only for workspace graphs") != null);
-}

@@ -6,10 +6,11 @@ const helpers = @import("helpers.zig");
 test "a command that was removed says so" {
     const allocator = std.testing.allocator;
     for ([_][]const u8{
-        "analytics",   "artifacts", "bench",    "ci",      "codeowners",
-        "conformance", "context",   "estimate", "lint",    "lsp",
-        "mcp",         "monitor",   "plugin",   "publish", "registry",
-        "schedule",    "secrets",   "template",
+        "add", "analytics", "artifacts", "bench", "ci",
+        "codeowners", "conformance", "context", "edit", "estimate",
+        "interactive", "interactive-run", "irun", "lint", "live",
+        "lsp", "mcp", "monitor", "plugin", "publish",
+        "registry", "schedule", "secrets", "template",
     }) |command| {
         var result = try helpers.runZr(allocator, &.{ command, "--help" }, null);
         defer result.deinit();
@@ -101,4 +102,35 @@ test "names of things that were removed can be used in a script and as variables
     errdefer std.debug.print("{s}\n", .{result.stderr});
     try std.testing.expectEqual(0, result.exit_code);
     try std.testing.expect(std.mem.find(u8, result.stdout, "built") != null);
+}
+
+test "zr run without a task says where to find one" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const config = try helpers.writeTmpConfig(allocator, tmp.dir, "[tasks.a]\ncmd = \"true\"\n");
+    defer allocator.free(config);
+    var result = try helpers.runZr(allocator, &.{ "--config", config, "run" }, null);
+    defer result.deinit();
+    errdefer std.debug.print("{s}\n", .{result.stderr});
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr list") != null);
+}
+
+test "zr graph refuses the views that were removed" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const config = try helpers.writeTmpConfig(allocator, tmp.dir, "[tasks.a]\ncmd = \"true\"\n");
+    defer allocator.free(config);
+    const removed = [_][]const u8{
+        "--interactive", "--watch", "--format=tui", "--format=interactive",
+    };
+    for (removed) |arg| {
+        var result = try helpers.runZr(allocator, &.{ "--config", config, "graph", arg }, null);
+        defer result.deinit();
+        errdefer std.debug.print("{s}: {s}\n", .{ arg, result.stdout });
+        try std.testing.expectEqual(1, result.exit_code);
+        try std.testing.expectEqualStrings("", result.stdout);
+    }
 }

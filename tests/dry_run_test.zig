@@ -332,8 +332,6 @@ test "dry-run: a command without a preview refuses and changes nothing" {
         &.{ "history", "clear", "--dry-run" },
         &.{ "workspace", "sync", "--dry-run" },
         &.{ "repo", "sync", "--dry-run" },
-        &.{ "irun", "build", "--dry-run" },
-        &.{ "--dry-run", "irun", "build" },
         &.{ "watch", "build", "--dry-run" },
         &.{ "upgrade", "--dry-run" },
         &.{ "setup", "--dry-run" },

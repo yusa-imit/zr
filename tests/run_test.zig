@@ -557,23 +557,6 @@ test "118: task with deps_serial runs dependencies sequentially" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "dep1") != null or std.mem.indexOf(u8, result.stdout, "dep2") != null);
 }
 
-test "119: run with --monitor flag displays resource usage" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "hello", "--monitor" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Monitor flag should work without errors
-}
-
 test "133: task with condition, retry, and timeout" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -714,27 +697,6 @@ test "198: run with nonexistent --profile errors gracefully" {
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "profile") != null or
         std.mem.indexOf(u8, result.stderr, "nonexistent") != null);
-}
-
-test "204: run with --monitor flag displays resource usage" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    // Run with --monitor flag
-    var result = try runZr(allocator, &.{ "run", "hello", "--monitor" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Monitor output should show task output (echo hello)
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "hello") != null);
 }
 
 test "208: run with deps_serial executes dependencies sequentially" {
@@ -1146,30 +1108,6 @@ test "265: run with empty command string is now supported (v1.19.0)" {
     defer result.deinit();
     // Should succeed (empty cmd is treated as dependency-only task)
     try std.testing.expect(result.exit_code == 0);
-}
-
-test "270: run with conflicting flags --dry-run and --monitor reports error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const simple_toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, simple_toml);
-
-    var result = try runZr(allocator, &.{ "run", "test", "--dry-run", "--monitor" }, tmp_path);
-    defer result.deinit();
-    // Should either reject conflicting flags or ignore --monitor in dry-run mode
-    try std.testing.expect(result.exit_code <= 1);
 }
 
 test "272: complex flag combination run --jobs=1 --profile=prod --dry-run --verbose" {
@@ -1733,26 +1671,6 @@ test "347: run with task that uses matrix and env together expands correctly" {
     try std.testing.expect(std.mem.indexOf(u8, output, "test") != null);
 }
 
-test "356: run with --monitor flag completes successfully and shows task output" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, HELLO_TOML);
-
-    var result = try runZr(allocator, &.{ "run", "hello", "--monitor" }, tmp_path);
-    defer result.deinit();
-    // --monitor should not break task execution
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Task should still print its output (monitor doesn't suppress task stdout)
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "hello") != null);
-}
-
 test "367: run --affected with base ref filters to changed workspace members" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -1916,32 +1834,6 @@ test "387: run same task multiple times concurrently (via different invocations)
     var result2 = try runZr(allocator, &.{ "run", "task1" }, tmp_path);
     defer result2.deinit();
     try std.testing.expectEqual(@as(u8, 0), result2.exit_code);
-}
-
-test "395: run with --profile and --monitor flags combined" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io,
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-        \\[profiles.dev]
-        \\env = { MODE = "development" }
-        \\
-    );
-
-    // Run with both profile and monitor flags
-    var result = try runZr(allocator, &.{ "run", "test", "--profile", "dev", "--monitor" }, tmp_path);
-    defer result.deinit();
-    // Should execute successfully (monitor flag shows resource usage)
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
 test "404: run with invalid --jobs value shows error" {
@@ -2763,50 +2655,6 @@ test "551: run with circular task dependencies detects cycle and shows path" {
     try std.testing.expect(std.mem.indexOf(u8, output, "cycle") != null or std.mem.indexOf(u8, output, "circular") != null or std.mem.indexOf(u8, output, "Cycle") != null);
 }
 
-test "557: run with --monitor and --format json combines resource tracking with structured output" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.quick]
-        \\cmd = "echo done"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "--format", "json", "--monitor", "run", "quick" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should output JSON with monitoring data
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "{") != null);
-}
-
-test "562: run with --monitor shows live resource usage during task execution" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.work]
-        \\cmd = "sleep 0.1"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "--monitor", "run", "work" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
 test "576: run with --jobs higher than available CPUs caps at system limit" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -3270,35 +3118,6 @@ test "668: run with --jobs and --parallel shows deprecation or redundancy handli
     // Should accept both flags (one may be ignored or they're equivalent)
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     try std.testing.expect(output.len > 0);
-}
-
-test "682: run with --dry-run and --monitor shows execution plan without resource tracking" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\deps = ["init"]
-        \\
-        \\[tasks.init]
-        \\cmd = "echo initializing"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "run", "build", "--dry-run", "--monitor" }, tmp_path);
-    defer result.deinit();
-
-    // Should show dry-run plan; --monitor should be ignored in dry-run mode
-    try std.testing.expect(result.exit_code == 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "build") != null or std.mem.indexOf(u8, output, "init") != null);
 }
 
 test "686: run with --affected and nonexistent base ref shows helpful error" {

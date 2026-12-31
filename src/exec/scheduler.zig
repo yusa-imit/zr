@@ -10,7 +10,6 @@ const process = @import("process.zig");
 const expr = @import("../config/expr.zig");
 const cache_store = @import("../cache/store.zig");
 const cache_remote = @import("../cache/remote.zig");
-const control = @import("control.zig");
 const toolchain_path = @import("../toolchain/path.zig");
 const toolchain_types = @import("../toolchain/types.zig");
 const toolchain_installer = @import("../toolchain/installer.zig");
@@ -67,12 +66,9 @@ pub const SchedulerConfig = struct {
     /// Each task appears in the result with skipped=true, success=true, duration_ms=0.
     dry_run: bool = false,
     /// If true, display live resource usage (CPU/memory) during execution.
-    monitor: bool = false,
     /// Whether to use color in output.
     use_color: bool = false,
-    /// Optional task control for pause/cancel/retry operations.
     /// If provided, allows interactive control of task execution.
-    task_control: ?*control.TaskControl = null,
     /// Optional workflow-level retry budget (v1.34.0).
     /// If set, limits the total number of retries across all tasks in the workflow.
     /// This is typically extracted from workflow.retry_budget when executing workflow stages.
@@ -620,12 +616,8 @@ const WorkerCtx = struct {
     cache_key: ?[]u8,
     /// Remote cache config from [cache.remote] section (Phase 7).
     cache_remote_config: ?*const loader.RemoteCacheConfig,
-    /// If true, display live resource monitoring.
-    monitor: bool,
-    /// Whether to use color in monitor output.
+    /// Whether to use color in what a task prints.
     use_color: bool,
-    /// Optional task control for pause/cancel/retry operations.
-    task_control: ?*control.TaskControl,
     /// CPU affinity: list of CPU IDs this task can run on (v1.13.0).
     cpu_affinity: ?[]const u32,
     /// NUMA node ID this task should run on (v1.13.0).
@@ -1615,11 +1607,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         .env = effective_env,
         .inherit_stdio = inherit_stdio_mode,
         .timeout_ms = ctx.timeout_ms,
-        .task_control = ctx.task_control,
-        .enable_monitor = ctx.monitor,
-        .monitor_task_name = if (ctx.monitor) ctx.task_name else null,
-        .monitor_use_color = ctx.use_color,
-        .monitor_allocator = if (ctx.monitor) task_allocator else null,
         .output_callback = if (needs_callback) combinedOutputCallback else null,
         .output_ctx = if (needs_callback) @ptrCast(&combined_ctx) else null,
     }) catch process.ProcessResult{
@@ -1712,11 +1699,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                     .env = effective_env,
                     .inherit_stdio = inherit_stdio_mode,
                     .timeout_ms = ctx.timeout_ms,
-                    .task_control = ctx.task_control,
-                    .enable_monitor = ctx.monitor,
-                    .monitor_task_name = if (ctx.monitor) ctx.task_name else null,
-                    .monitor_use_color = ctx.use_color,
-                    .monitor_allocator = if (ctx.monitor) task_allocator else null,
                     .output_callback = if (needs_callback) combinedOutputCallback else null,
                     .output_ctx = if (needs_callback) @ptrCast(&combined_ctx) else null,
                 }) catch process.ProcessResult{
@@ -1832,7 +1814,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
                     defer task_allocator.free(buffered_output);
                     if (buffered_output.len > 0) {
                         const stdout_f = std.Io.File.stdout();
-                        // Clear any in-progress spinner/monitor line before printing buffered output.
+                        // Clear any in-progress spinner line before printing buffered output.
                         if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(io, "\r\x1b[K") catch {};
                         stdout_f.writeStreamingAll(io, buffered_output) catch {};
                     }
@@ -3165,9 +3147,7 @@ pub fn run(
                 .cache = task.cache,
                 .cache_key = cache_key,
                 .cache_remote_config = if (config.cache.remote) |*r| r else null,
-                .monitor = sched_config.monitor,
                 .use_color = sched_config.use_color,
-                .task_control = sched_config.task_control,
                 .cpu_affinity = task.cpu_affinity,
                 .numa_node = task.numa_node,
                 .timeline_tracker = &timeline_tracker,

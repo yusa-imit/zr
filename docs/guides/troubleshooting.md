@@ -243,9 +243,6 @@ zr history --failures
 
 # View failure reports
 zr failures list
-
-# Live output
-zr live build
 ```
 
 ---
@@ -838,20 +835,14 @@ zr run build --verbose
 # 2. Dry-run (see execution plan)
 zr run deploy --dry-run
 
-# 3. Live logs
-zr live build
-
-# 4. History
+# 3. History
 zr history --failures
 
-# 5. Failure reports
+# 4. Failure reports
 zr failures list
 
-# 6. Environment inspection
+# 5. Environment inspection
 zr env --task build
-
-# 7. Interactive run (pause, retry, skip)
-zr interactive-run build
 ```
 
 ---
