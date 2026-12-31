@@ -58,8 +58,8 @@ test "env --export generates fish set statements" {
     defer result.deinit();
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "set -x NODE_ENV \"production\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "set -x DEBUG \"true\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "set -gx NODE_ENV \"production\"") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "set -gx DEBUG \"true\"") != null);
 }
 
 test "env --export auto-detects shell from SHELL env var" {
@@ -76,7 +76,7 @@ test "env --export auto-detects shell from SHELL env var" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Should contain either bash or fish format
-    const has_export = std.mem.indexOf(u8, result.stdout, "export") != null or std.mem.indexOf(u8, result.stdout, "set -x") != null;
+    const has_export = std.mem.indexOf(u8, result.stdout, "export") != null or std.mem.indexOf(u8, result.stdout, "set -gx") != null;
     try std.testing.expect(has_export);
 }
 

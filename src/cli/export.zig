@@ -1,10 +1,12 @@
+//! `zr export`: the variables of zr, or those of a task, as commands for a shell.
+
 const std = @import("std");
+const common = @import("common.zig");
+const env = @import("env.zig");
 const environ = @import("../util/environ.zig");
 const options = @import("options.zig");
-const color = @import("../output/color.zig");
-const platform = @import("../util/platform.zig");
-const loader = @import("../config/loader.zig");
-const types = @import("../config/types.zig");
+const shell_text = @import("shell_text.zig");
+const task_env = @import("../config/task_env.zig");
 
 pub const SYNTAX: options.Syntax = .{
     .command = "export",
@@ -24,170 +26,36 @@ pub const SYNTAX: options.Syntax = .{
     \\
     ,
     .flags = &.{ .{ .name = "task", .type = .string }, .{ .name = "shell", .type = .string } },
-    .choices = &.{.{ .flag = "shell", .names = std.meta.fieldNames(ShellFormat) }},
+    .choices = &.{.{ .flag = "shell", .names = std.meta.fieldNames(shell_text.Shell) }},
 };
 
-/// Export environment variables in shell-sourceable format
-pub fn cmdExport(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    args: []const []const u8,
-    config_path: []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
-    use_color: bool,
-) !u8 {
-    var given: options.Args(SYNTAX) = .init(allocator);
+pub fn cmdExport(command: env.Command, args: []const []const u8) !u8 {
+    var arena_state: std.heap.ArenaAllocator = .init(command.gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var given: options.Args(SYNTAX) = .init(command.gpa);
     defer given.deinit();
-    if (try given.read(args, w, ew, use_color)) |code| return code;
-    const task_name = given.text("task");
-    const shell_format = given.choice(ShellFormat, "shell") orelse .bash;
+    const use_color = command.use_color;
+    if (try given.read(args, command.w, command.ew, use_color)) |code| return code;
 
-    // Get system environment
-    var env_map = try environ.createMap(allocator);
-    defer env_map.deinit();
-
-    // If task specified, load config and merge task env
-    if (task_name) |task| {
-        var cfg = loader.loadFromFile(io, allocator, config_path) catch |err| {
-            try color.printError(ew, use_color, "✗ [export]: failed to load config: {}\n\n  Hint: Ensure a valid zr.toml exists or use --config <path>\n", .{err});
-            return 1;
-        };
-        defer cfg.deinit();
-
-        // Find task
-        const task_def = cfg.tasks.get(task) orelse {
-            try color.printError(ew, use_color, "✗ [export]: task '{s}' not found\n\n  Hint: Run 'zr list' to see available tasks\n", .{task});
-            return 1;
-        };
-
-        // Merge task env (env is [][2][]const u8)
-        for (task_def.env) |kv| {
-            try env_map.put(kv[0], kv[1]);
-        }
+    var all = try environ.createMap(arena);
+    if (given.text("task")) |name| {
+        var config = try common.loadConfig(
+            command.io,
+            command.gpa,
+            command.config_path,
+            command.profile,
+            command.ew,
+            use_color,
+        ) orelse return 1;
+        defer config.deinit();
+        const context = try env.contextOf(command, arena, &config, name) orelse return 1;
+        const variables = try env.variablesOf(command, arena, &context) orelse return 1;
+        for (try task_env.pairsOf(arena, &variables)) |pair| try all.put(pair[0], pair[1]);
     }
-
-    // Export in shell format
-    try exportShellFormat(allocator, &env_map, shell_format, w);
+    const names = try arena.dupe([]const u8, all.keys());
+    std.mem.sort([]const u8, names, {}, env.isBefore);
+    const shell = given.choice(shell_text.Shell, "shell") orelse .bash;
+    for (names) |name| try shell_text.writeVariable(command.w, shell, name, all.get(name).?);
     return 0;
-}
-
-const ShellFormat = enum {
-    bash,
-    zsh,
-    fish,
-    powershell,
-};
-
-fn exportShellFormat(
-    allocator: std.mem.Allocator,
-    env_map: *std.process.Environ.Map,
-    format: ShellFormat,
-    w: anytype,
-) !void {
-    // Collect and sort keys
-    var keys = std.ArrayList([]const u8).empty;
-    defer keys.deinit(allocator);
-
-    var it = env_map.iterator();
-    while (it.next()) |entry| {
-        try keys.append(allocator, entry.key_ptr.*);
-    }
-
-    std.mem.sort([]const u8, keys.items, {}, struct {
-        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
-        }
-    }.lessThan);
-
-    // Print in shell format
-    for (keys.items) |key| {
-        const value = env_map.get(key).?;
-        switch (format) {
-            .bash, .zsh => {
-                // bash/zsh: export KEY="value"
-                try w.print("export {s}=\"", .{key});
-                try writeEscaped(value, w, .bash);
-                try w.writeAll("\"\n");
-            },
-            .fish => {
-                // fish: set -gx KEY "value"
-                try w.print("set -gx {s} \"", .{key});
-                try writeEscaped(value, w, .fish);
-                try w.writeAll("\"\n");
-            },
-            .powershell => {
-                // PowerShell: $env:KEY = "value"
-                try w.print("$env:{s} = \"", .{key});
-                try writeEscaped(value, w, .powershell);
-                try w.writeAll("\"\n");
-            },
-        }
-    }
-}
-
-fn writeEscaped(value: []const u8, w: anytype, format: ShellFormat) !void {
-    for (value) |c| {
-        switch (format) {
-            .bash, .zsh => {
-                // Escape $ " \ and backticks
-                if (c == '$' or c == '"' or c == '\\' or c == '`') {
-                    try w.writeByte('\\');
-                }
-                try w.writeByte(c);
-            },
-            .fish => {
-                // Escape " \ and $
-                if (c == '"' or c == '\\' or c == '$') {
-                    try w.writeByte('\\');
-                }
-                try w.writeByte(c);
-            },
-            .powershell => {
-                // Escape " and `
-                if (c == '"') {
-                    try w.writeByte('`');
-                } else if (c == '`') {
-                    try w.writeByte('`');
-                }
-                try w.writeByte(c);
-            },
-        }
-    }
-}
-
-test "cmdExport: bash format escaping" {
-    const allocator = std.testing.allocator;
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    defer buf.deinit();
-
-    const test_value = "hello $USER \"world\" `cmd`";
-    try writeEscaped(test_value, &buf.writer, .bash);
-
-    const expected = "hello \\$USER \\\"world\\\" \\`cmd\\`";
-    try std.testing.expectEqualStrings(expected, buf.written());
-}
-
-test "cmdExport: fish format escaping" {
-    const allocator = std.testing.allocator;
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    defer buf.deinit();
-
-    const test_value = "value with \"quotes\" and $var";
-    try writeEscaped(test_value, &buf.writer, .fish);
-
-    const expected = "value with \\\"quotes\\\" and \\$var";
-    try std.testing.expectEqualStrings(expected, buf.written());
-}
-
-test "cmdExport: powershell format escaping" {
-    const allocator = std.testing.allocator;
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    defer buf.deinit();
-
-    const test_value = "value with \"quotes\" and `backticks`";
-    try writeEscaped(test_value, &buf.writer, .powershell);
-
-    const expected = "value with `\"quotes`\" and ``backticks``";
-    try std.testing.expectEqualStrings(expected, buf.written());
 }

@@ -6,6 +6,7 @@ const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const expr = @import("../config/expr.zig");
 const loader = @import("../config/loader.zig");
+const placeholders = @import("../config/placeholders.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const task_graph = @import("../graph/task_graph.zig");
 const types = @import("../config/types.zig");
@@ -291,7 +292,7 @@ const Collector = struct {
     fn needsYes(self: *Collector, task: *const types.Task, values: *const Values) !bool {
         const condition = task.confirm_if orelse return task.confirm != null;
         if (std.mem.find(u8, condition, "{{") != null) {
-            return isTrue(try fill(self.arena, condition, values));
+            return isTrue(try placeholders.fill(self.arena, condition, .{ .params = values }));
         }
         var pairs: std.ArrayList([2][]const u8) = .empty;
         var each = values.iterator();
@@ -319,22 +320,6 @@ fn isOfType(name: []const u8, value: []const u8) bool {
         if (std.mem.eql(u8, value, word)) return true;
     }
     return false;
-}
-
-/// `text` with the value for each `{{name}}` that has one.
-fn fill(arena: Allocator, text: []const u8, values: *const Values) error{OutOfMemory}![]const u8 {
-    var result: std.ArrayList(u8) = .empty;
-    var rest = text;
-    while (std.mem.find(u8, rest, "{{")) |start| {
-        const length = std.mem.find(u8, rest[start..], "}}") orelse break;
-        const end = start + length + 2;
-        try result.appendSlice(arena, rest[0..start]);
-        const name = rest[start + 2 .. end - 2];
-        try result.appendSlice(arena, values.get(name) orelse rest[start..end]);
-        rest = rest[end..];
-    }
-    try result.appendSlice(arena, rest);
-    return result.items;
 }
 
 /// What a condition says that has only words in it: `live == live`. If it says nothing, true.

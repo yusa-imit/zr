@@ -121,6 +121,18 @@ has all that is gone.
   with a quote or a `;` in it became a part of the command. The shell does it now. A kept result of a task
   with `cache` counts for the values of the variables that its `cmd` names.
 - With a profile, `${NAME}` in `env` was replaced twice, and `env_file` won over the `env` of the profile.
+- `PATH = "bin:${PATH}"` in the `env` of a task was `bin:bin:${PATH}`. A value that names a variable which
+  names another one had `${NAME}` left in it, and the name of a variable in an `env_file` was empty. In an
+  `env_file`, `PATH=bin:${PATH}` stopped the task, and `${HOME}` stayed as it is. In the `env` of a task
+  with an `env_file`, `$$` became `$`, and `$NAME` was replaced. Now `env` has only `${NAME}`, always.
+- `zr env --task`, `zr export --task`, `zr run --show-env` and `zr list --show-env` each worked out the
+  variables of a task in another way, and none of them as `zr run` does. They left out `env_file` or
+  `--env`, looked for it in another folder, showed `{{name}}`, or variables `ZR_PARAM_NAME` that no task
+  gets. All of them show what the task gets now, and `***` for its secrets, except for `--resolve`,
+  `--export` and `zr export`. `zr env` and `zr export` know `--profile` and `ZR_PROFILE`.
+- In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
+- `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.
+- `zr list --show-cache` did not find the results of a task with `secrets`, `{{name}}` or `$NAME` in it.
 - A dependency with a parameter got the text `{{name}}` and not its default, and `name=value` was refused.
 - `max_concurrent` limited nothing. It counts the tasks that a `matrix` makes now.
 - `zr run --dry-run` showed the questions and secrets of tasks that would not run, and the answer to a secret

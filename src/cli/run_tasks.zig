@@ -4,7 +4,8 @@
 const std = @import("std");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
-const env_loader = @import("../config/env_loader.zig");
+const env_cmd = @import("env.zig");
+const env_file = @import("../config/env_file.zig");
 const history = @import("../history/store.zig");
 const junit = @import("junit.zig");
 const last_failures = @import("last_failures.zig");
@@ -15,6 +16,7 @@ const run_cmd = @import("run.zig");
 const run_preview = @import("run_preview.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
+const TaskContext = @import("../exec/task_context.zig");
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -57,7 +59,7 @@ pub fn run(
         .w = w,
         .ew = ew,
     };
-    if (options.show_env) try one.printEnv();
+    if (options.show_env) if (!try one.printEnv()) return 1;
     if (options.is_dry) {
         run_preview.print(io, arena, config, &answers, options, w) catch |err|
             return one.explain(err);
@@ -180,15 +182,18 @@ const Run = struct {
     fn readEnv(self: *Run) !?[][2][]const u8 {
         var env: std.ArrayList([2][]const u8) = .empty;
         for (self.options.env_files.items) |path| {
-            Io.Dir.cwd().access(self.io, path, .{}) catch {
-                try self.ew.print("Warning: env file not found: {s}\n", .{path});
-                continue;
+            const pairs = env_file.read(self.io, self.arena, path) catch |err| switch (err) {
+                error.OutOfMemory => |e| return e,
+                error.FileNotFound => {
+                    try self.ew.print("Warning: env file not found: {s}\n", .{path});
+                    continue;
+                },
+                else => {
+                    try self.ew.print("Warning: env file {s}: {t}\n", .{ path, err });
+                    continue;
+                },
             };
-            const file = try env_loader.loadEnvFile(self.io, self.arena, path);
-            var variables = file.iterator();
-            while (variables.next()) |variable| {
-                try env.append(self.arena, .{ variable.key_ptr.*, variable.value_ptr.* });
-            }
+            try env.appendSlice(self.arena, pairs);
         }
         var variables = self.options.env.iterator();
         while (variables.next()) |variable| {
@@ -197,25 +202,24 @@ const Run = struct {
         return if (env.items.len > 0) env.items else null;
     }
 
-    fn printEnv(self: *Run) !void {
+    /// Shows the variables of each task. False if one can't run with them.
+    fn printEnv(self: *Run) !bool {
+        const config = self.config;
+        const command: env_cmd.Command =
+            .of(self.io, self.gpa, self.options, self.w, self.ew);
+        const run_env = try self.readEnv() orelse &.{};
         for (self.answers.steps) |step| for (step.names) |name| {
-            const task = self.config.tasks.getPtr(name).?;
-            const use_color = self.options.use_color;
-            const params = step.params.?;
-            const config = self.config;
-            try run_cmd.printTaskEnvironment(
-                self.io,
-                self.gpa,
-                self.w,
-                self.ew,
-                use_color,
-                config,
-                task,
-                name,
-                params,
-            );
+            const context: TaskContext = .{
+                .config = config,
+                .task = config.tasks.getPtr(name).?,
+                .root = std.fs.path.dirname(self.options.config_path) orelse ".",
+                .values = .{ .params = step.params, .vars = &config.vars },
+                .run_env = run_env,
+            };
+            if (!try env_cmd.printTask(command, self.arena, &context, false)) return false;
             if (!self.options.is_dry) try self.w.writeByte('\n');
         };
+        return true;
     }
 
     fn report(

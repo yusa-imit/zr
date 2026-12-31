@@ -89,20 +89,8 @@ pub const TaskOutput = struct {
     /// `given` and a line feed, without the secrets. The next call overwrites the result.
     fn hide(self: *TaskOutput, given: []const u8) error{OutOfMemory}![]const u8 {
         self.line.clearRetainingCapacity();
-        if (self.options.secrets.len == 0) try self.line.appendSlice(self.gpa, given);
-        var rest = if (self.options.secrets.len == 0) "" else given;
-        while (rest.len > 0) {
-            const secret = for (self.options.secrets) |secret| {
-                if (std.mem.startsWith(u8, rest, secret)) break secret;
-            } else {
-                try self.line.append(self.gpa, rest[0]);
-                rest = rest[1..];
-                continue;
-            };
-            self.has_hidden = true;
-            try self.line.appendSlice(self.gpa, "***");
-            rest = rest[secret.len..];
-        }
+        const has_secret = try appendHidden(self.gpa, &self.line, given, self.options.secrets);
+        if (has_secret) self.has_hidden = true;
         try self.line.append(self.gpa, '\n');
         return self.line.items;
     }
@@ -185,6 +173,45 @@ pub const TaskOutput = struct {
         }
     }
 };
+
+/// `text` with `***` in place of each of `secrets`, which are from `secretsOf`.
+pub fn hidden(
+    arena: Allocator,
+    text: []const u8,
+    secrets: []const []const u8,
+) error{OutOfMemory}![]const u8 {
+    var result: std.ArrayList(u8) = .empty;
+    _ = try appendHidden(arena, &result, text, secrets);
+    return result.items;
+}
+
+/// Says whether there was a secret in `text`.
+fn appendHidden(
+    gpa: Allocator,
+    result: *std.ArrayList(u8),
+    text: []const u8,
+    secrets: []const []const u8,
+) error{OutOfMemory}!bool {
+    if (secrets.len == 0) {
+        try result.appendSlice(gpa, text);
+        return false;
+    }
+    var has_secret = false;
+    var rest = text;
+    while (rest.len > 0) {
+        const secret = for (secrets) |secret| {
+            if (std.mem.startsWith(u8, rest, secret)) break secret;
+        } else {
+            try result.append(gpa, rest[0]);
+            rest = rest[1..];
+            continue;
+        };
+        has_secret = true;
+        try result.appendSlice(gpa, "***");
+        rest = rest[secret.len..];
+    }
+    return has_secret;
+}
 
 /// A shorter line of a value with several, such as `}`, tells nothing and stands everywhere.
 const line_size_min = 4;

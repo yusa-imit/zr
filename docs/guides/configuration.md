@@ -85,7 +85,7 @@ secrets = ["API_KEY"]
 
 | Setting | What it is |
 |---|---|
-| `env` | Variables for the command. `${HOME}` in a value stands for the one of zr, or for nothing if there is none. A backslash before the `$` keeps it as it is. The same holds in `cwd`. In `cmd` the shell puts the values in, also those of variables that the command sets itself |
+| `env` | Variables for the command |
 | `env_file` | A file with `NAME=value` lines, or several. The later one wins |
 | `required_env` | The task fails before it starts if one of these is not set |
 | `secrets` | As `required_env`, and their values are `***` in all that zr shows or keeps of the output |
@@ -94,7 +94,25 @@ secrets = ["API_KEY"]
 If a variable is in several places, the first of these wins: the `env` of the
 [profile](#profiles) that counts, the one of the task, `env_file`, the file `.env` beside `zr.toml`,
 the one of the [workspace](#workspaces), and the environment of zr. `load_dotenv = false` on top of the
-file leaves `.env` out. `zr env --task server` shows what a task gets.
+file leaves `.env` out. `zr env --task server` shows what a task gets, and from where.
+
+A value can name another variable:
+
+```toml
+[tasks.lint]
+cmd = "eslint ."
+env_file = ".env.lint"
+env = { PATH = "node_modules/.bin:${PATH}", REPORT = "http://${LINT_HOST}/report" }
+```
+
+`${NAME}` is the value that the task gets for `NAME`, or nothing if it gets none. In the value of the
+same variable it is the one that the task would get otherwise, so `PATH` keeps what it has. A backslash
+before the `$` keeps the text. In `cwd` it can name what is in `env`, in `.env` and in the environment
+of zr.
+
+In an `env_file`, `$NAME` does the same, `$$` is a `$`, and the text stays if there is no such variable.
+In `cmd` zr changes nothing: the shell puts the values in, also those of variables that the command sets
+itself.
 
 ### When it runs
 
