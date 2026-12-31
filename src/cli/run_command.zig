@@ -12,7 +12,6 @@ const history = @import("../history/store.zig");
 const common = @import("common.zig");
 const explain = @import("explain.zig");
 const last_failures = @import("last_failures.zig");
-const run_cmd = @import("run.zig");
 const run_options = @import("run_options.zig");
 const RunOptions = run_options.RunOptions;
 const run_tasks = @import("run_tasks.zig");
@@ -254,6 +253,33 @@ fn hasTag(task: *const types.Task, tag: []const u8) bool {
     return false;
 }
 
+/// The task that has `word` as its name or as an alias.
+fn nameOf(config: *const loader.Config, word: []const u8) ?[]const u8 {
+    if (config.tasks.getKey(word)) |name| return name;
+    var tasks = config.tasks.valueIterator();
+    while (tasks.next()) |task| for (task.aliases) |alias| {
+        if (std.mem.eql(u8, alias, word)) return task.name;
+    };
+    return null;
+}
+
+/// The tasks whose names, or an alias of them, start with `prefix`.
+fn startingWith(
+    arena: Allocator,
+    config: *const loader.Config,
+    prefix: []const u8,
+) error{OutOfMemory}![][]const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    var tasks = config.tasks.valueIterator();
+    while (tasks.next()) |task| {
+        const fits = std.mem.startsWith(u8, task.name, prefix) or for (task.aliases) |alias| {
+            if (std.mem.startsWith(u8, alias, prefix)) break true;
+        } else false;
+        if (fits) try names.append(arena, task.name);
+    }
+    return names.items;
+}
+
 /// The name of the task that `word` stands for: its name, an alias, or how only one task starts. If
 /// there is none, says so and returns null.
 pub fn findOne(
@@ -264,9 +290,8 @@ pub fn findOne(
     use_color: bool,
     ew: *Io.Writer,
 ) !?[]const u8 {
-    const match = try run_cmd.findTasksByPrefix(arena, word, &config.tasks);
-    if (match.exact) |name| return name;
-    const names = match.prefix_matches;
+    if (nameOf(config, word)) |name| return name;
+    const names = try startingWith(arena, config, word);
     if (names.len == 1) {
         const text = "Resolved '{s}' → '{s}'\n";
         try color.printDim(ew, use_color, text, .{ word, names[0] });

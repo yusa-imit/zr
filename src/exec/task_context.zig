@@ -9,6 +9,7 @@ const task_env = @import("../config/task_env.zig");
 const task_graph = @import("../graph/task_graph.zig");
 const task_output = @import("task_output.zig");
 const types = @import("../config/types.zig");
+const uptodate = @import("uptodate.zig");
 
 const Allocator = std.mem.Allocator;
 const Names = []const []const u8;
@@ -40,8 +41,7 @@ pub fn withDefaults(
 }
 
 pub fn command(self: *const TaskContext, arena: Allocator) error{OutOfMemory}![]const u8 {
-    const text = try placeholders.fill(arena, self.task.cmd, self.values);
-    return placeholders.fillMatrix(arena, text, self.run_env);
+    return placeholders.fill(arena, self.task.cmd, self.values);
 }
 
 /// Where the task runs.
@@ -56,6 +56,14 @@ fn folderOf(
 ) error{OutOfMemory}![]const u8 {
     const given = task.cwd orelse return self.root;
     return self.path(arena, try placeholders.fill(arena, given, self.values));
+}
+
+/// Whether what the task makes is newer than its sources, or null if it does not say what it makes.
+pub fn isUpToDate(self: *const TaskContext, io: std.Io, arena: Allocator) !?bool {
+    const task = self.task;
+    if (task.generates.len == 0) return null;
+    const place = try self.folder(arena);
+    return try uptodate.isUpToDate(io, arena, task.sources, task.generates, place);
 }
 
 /// `given`, a path in the settings, as one that can be opened.

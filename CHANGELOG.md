@@ -45,6 +45,8 @@ has all that is gone.
   `std.debug.print` outside the CLI/bench/test surface, `std.time.*`/`std.crypto.random` in
   library code, `anyerror` on a `pub fn`). File-length is a warning only (24 files over 800
   lines recorded, not gated).
+- `--yes`, `--non-interactive` and `--input NAME=VALUE` for `zr workflow`, as `zr run` has them. `--yes` also
+  counts for the `approval` of a stage.
 
 ### Changed
 - `zr init --dry-run` prints the new file and nothing else on stdout. What there is to say about it goes to
@@ -82,12 +84,23 @@ has all that is gone.
 - `zr list --recent` shows the task that ran last first, and does not count internal ones and others that it
   leaves out. `--status` shows one sign and not two, and `--group-by-tags` shows as much of a task as the
   plain list.
+- `zr workflow --matrix-show` prints to stdout, as all previews do. The variables of a combination are in
+  the order of their names. `zr run --dry-run` looks for what a task makes in the folder of the task.
 - `zr history --json` has the `tags` of each run. `zr history stats` has the tasks in the order of their names,
   and obeys `--json`, `--tag` and `--limit`.
 
 ### Fixed
 - **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they
   wrote their line. Every version from 1.97.0 to 1.114.0 does. They keep what stands there now.
+- **`zr workflow` ran a task with `confirm` without asking.** Every version from 1.90.0 to 1.114.0 does. It
+  asks now, also for `input_prompt`, before the stage starts.
+- **`params` of a task in a stage of a workflow went to the other tasks of that stage too**, so of two
+  tasks with a different `target` both got the last one. 1.113.1 and 1.114.0 do that. Each task has its own
+  now, and the defaults of its parameters, which were not filled in.
+- `parallel = false` of a stage was ignored. A stage gave no output of `share_output` to the stages after it,
+  `retry_budget` began anew in each stage, and the line `done` stood under a stage that failed.
+- `${matrix.NAME}` of a workflow stood as it is in the `env`, `cwd` and hooks of its tasks. A matrix that
+  leaves out every combination ran the workflow once, without values. It is an error now.
 - A comment after a value was part of the value: `deps = ["build"] # first` meant no dependency at all.
 - The lines of a command in `"""` were joined to one line, and a command in `'''` was lost.
 - `[tasks.NAME.env]` after `[tasks.NAME]` was lost, and `[tasks.NAME.watch]` before it was an error.

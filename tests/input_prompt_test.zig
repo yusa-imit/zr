@@ -624,10 +624,6 @@ test "18020: zr run --dry-run shows [HIDDEN] for secret input default" {
 // Tests for the interactive prompt code path: when zr run <task> is invoked
 // WITHOUT --non-interactive and WITHOUT --input/--param flags, the task's
 // input_prompt should read user input from stdin (in non-TTY test context).
-//
-// These tests are the Red phase (TDD) — they exercise stdin prompting which
-// is currently NOT implemented (line ~651-665 in src/cli/run.zig).
-//
 
 test "18021: interactive input_prompt reads stdin value when not using --non-interactive" {
     const allocator = std.testing.allocator;

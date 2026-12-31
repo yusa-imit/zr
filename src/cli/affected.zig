@@ -6,7 +6,6 @@ const common = @import("common.zig");
 const members_run = @import("members_run.zig");
 const options = @import("options.zig");
 const color = @import("../output/color.zig");
-const run_cmd = @import("run.zig");
 const workspace_mod = @import("workspace.zig");
 const affected_util = @import("../util/affected.zig");
 

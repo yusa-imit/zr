@@ -36,6 +36,38 @@ pub const Folder = struct {
         try std.testing.expectEqual(code, result.exit_code);
     }
 
+    /// `expect` with `input` as the answers of the user, and `Nms` for each time in what zr prints.
+    pub fn expectAsking(
+        self: *Folder,
+        args: Texts,
+        input: Text,
+        code: u8,
+        stdout: Text,
+        stderr: Text,
+    ) !void {
+        var result = try helpers.runZrWithStdin(gpa, self.tmp.dir, args, input);
+        defer result.deinit();
+        errdefer std.debug.print("zr {f}\n", .{std.json.fmt(args, .{})});
+        errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
+        try expectWithoutTimes(stdout, result.stdout);
+        try expectWithoutTimes(stderr, result.stderr);
+        try std.testing.expectEqual(code, result.exit_code);
+    }
+
+    fn expectWithoutTimes(expected: Text, found: Text) !void {
+        var text: std.ArrayList(u8) = .empty;
+        defer text.deinit(gpa);
+        var parts = std.mem.splitSequence(u8, found, "ms");
+        var part = parts.first();
+        while (parts.next()) |next| : (part = next) {
+            const without = std.mem.trimEnd(u8, part, "0123456789");
+            const has_time = without.len < part.len;
+            try text.print(gpa, "{s}{s}ms", .{ without, if (has_time) "N" else "" });
+        }
+        try text.appendSlice(gpa, part);
+        try std.testing.expectEqualStrings(expected, text.items);
+    }
+
     /// Runs `args` and compares what the tasks print.
     pub fn expectOutput(self: *Folder, args: Texts, output: Text) !void {
         var result = try helpers.runZr(gpa, args, self.path);
