@@ -306,7 +306,7 @@ test "the members of a workspace" {
         .{ "p/web/zr.toml", "[workspace]\ndependencies = [\"p/app\"]\n" },
     });
     defer folder.deinit();
-    try folder.commit();
+    try folder.commit(".");
     try folder.write("p/app/new.c", "x");
     const nodes = "{{\"nodes\":[" ++
         "{{\"path\":\"p/app\",\"dependencies\":[\"p/core\",\"p/gone\"],\"affected\":{}}}," ++

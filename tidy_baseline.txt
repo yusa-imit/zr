@@ -33,14 +33,11 @@ src/output/progress.zig:doc-header:1
 src/upgrade/installer.zig:ban-list:8
 src/upgrade/installer.zig:doc-header:1
 src/util/glob.zig:line-length:5
-tests/26000_completion_install_test.zig:ban-list:4
-tests/26000_completion_install_test.zig:line-length:8
 tests/fuzz_toml.zig:ban-list:1
 tests/fuzz_toml.zig:generateFuzzInput:72
 tests/graph_test.zig:line-length:1
 tests/helpers.zig:line-length:2
 tests/repo_test.zig:line-length:3
-tests/shell_ergonomics_test.zig:line-length:1
 tests/shell_hook_test.zig:line-length:2
 tests/upgrade_test.zig:line-length:1
 tests/watch_test.zig:line-length:1

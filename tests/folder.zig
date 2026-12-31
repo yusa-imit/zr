@@ -15,6 +15,7 @@ pub const Case = struct {
     /// Where, as a path in the folder of the test.
     folder: Text = ".",
     /// All variables of zr, apart from a plain `PATH`. Without them it has those of the tests.
+    /// Here `FOLDER` has to stand alone.
     env: ?[]const [2]Text = null,
     /// The answers of the user.
     input: Text = "",
@@ -74,7 +75,8 @@ pub const Folder = struct {
 
     pub fn expectAll(self: *Folder, cases: []const Case) !void {
         for (cases) |case| {
-            var env = if (case.env) |pairs| try environOf(pairs) else try helpers.testEnviron(gpa);
+            var env =
+                if (case.env) |pairs| try self.environOf(pairs) else try helpers.testEnviron(gpa);
             defer env.deinit();
             const place = try std.fs.path.join(gpa, &.{ self.path, case.folder });
             defer gpa.free(place);
@@ -88,11 +90,14 @@ pub const Folder = struct {
         }
     }
 
-    fn environOf(pairs: []const [2]Text) !std.process.Environ.Map {
+    fn environOf(self: *const Folder, pairs: []const [2]Text) !std.process.Environ.Map {
         var env: std.process.Environ.Map = .init(gpa);
         errdefer env.deinit();
         try env.put("PATH", "/usr/bin:/bin");
-        for (pairs) |pair| try env.put(pair[0], pair[1]);
+        for (pairs) |pair| {
+            const is_folder = std.mem.eql(u8, pair[1], "FOLDER");
+            try env.put(pair[0], if (is_folder) self.path else pair[1]);
+        }
         return env;
     }
 
@@ -148,15 +153,17 @@ pub const Folder = struct {
         try self.tmp.dir.writeFile(io, .{ .sub_path = name, .data = content });
     }
 
-    /// Makes the folder a repository of git, and commits all that is in it.
-    pub fn commit(self: *Folder) !void {
+    /// Makes the folder `name` a repository of git, and commits all that is in it.
+    pub fn commit(self: *Folder, name: Text) !void {
+        const path = try std.fs.path.join(gpa, &.{ self.path, name });
+        defer gpa.free(path);
         for ([_]Texts{
-            &.{ "git", "init", "-q", "." },
+            &.{ "git", "init", "-qb", "main" },
             &.{ "git", "add", "." },
             &.{ "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "all" },
         }) |argv| {
             const result =
-                try std.process.run(gpa, io, .{ .argv = argv, .cwd = .{ .path = self.path } });
+                try std.process.run(gpa, io, .{ .argv = argv, .cwd = .{ .path = path } });
             defer gpa.free(result.stdout);
             defer gpa.free(result.stderr);
             try std.testing.expectEqual(0, result.term.exited);
