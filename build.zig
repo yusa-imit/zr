@@ -5,10 +5,9 @@ const std = @import("std");
 //   zig build -Doptimize=ReleaseFast    # Fast release (2.3MB)
 //   zig build -Doptimize=ReleaseSafe    # Safe release (1.9MB)
 //   zig build -Doptimize=ReleaseSmall   # Small release (1.2MB)
-//   zig build release                   # Optimized release (1.2MB, stripped)
 //
 // Test targets:
-//   zig build test                      # Run unit tests (1252 tests in src/)
+//   zig build test                      # Run unit tests
 //   zig build integration-test          # Run integration tests (black-box CLI tests)
 //   zig build test-all                  # Run all tests (unit + integration)
 //
@@ -128,60 +127,6 @@ pub fn build(b: *std.Build) void {
 
     const integration_step = b.step("integration-test", "Run integration tests");
     integration_step.dependOn(&run_int_tests.step);
-
-    // --- zuda WorkStealingDeque API Compatibility Tests ---
-    const zuda_ws_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/zuda_workstealing_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    zuda_ws_tests.root_module.addImport("zuda", zuda_dep.module("zuda"));
-
-    const run_zuda_ws_tests = std.Build.Step.Run.create(b, "run zuda workstealing tests");
-    run_zuda_ws_tests.addArtifactArg(zuda_ws_tests);
-    run_zuda_ws_tests.has_side_effects = true;
-
-    const zuda_ws_step = b.step("test-zuda-ws", "Run zuda WorkStealingDeque API compatibility tests");
-    zuda_ws_step.dependOn(&run_zuda_ws_tests.step);
-
-    // --- zuda DAG Compatibility Tests ---
-    const zuda_compat_tests = b.addTest(.{
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("tests/zuda_compat_test.zig"),
-            .target = target,
-            .optimize = optimize,
-        }),
-    });
-    zuda_compat_tests.root_module.addImport("zuda", zuda_dep.module("zuda"));
-
-    const run_zuda_compat_tests = std.Build.Step.Run.create(b, "run zuda compat tests");
-    run_zuda_compat_tests.addArtifactArg(zuda_compat_tests);
-    run_zuda_compat_tests.has_side_effects = true;
-
-    const zuda_compat_step = b.step("test-zuda-compat", "Run zuda DAG compatibility tests");
-    zuda_compat_step.dependOn(&run_zuda_compat_tests.step);
-
-    // --- Release Build ---
-    // Optimized release build with ReleaseSmall + strip for minimal binary size
-    const release_exe = b.addExecutable(.{
-        .name = "zr",
-        .root_module = b.createModule(.{
-            .root_source_file = b.path("src/main.zig"),
-            .target = target,
-            .optimize = .small,
-            .link_libc = if (target.result.os.tag != .windows) true else null,
-        }),
-    });
-    release_exe.root_module.strip = true;
-    release_exe.root_module.addImport("sailor", sailor_dep.module("sailor"));
-    release_exe.root_module.addImport("sigil", sigil_dep.module("sigil"));
-    release_exe.root_module.addOptions("build_options", version_opts);
-
-    const install_release = b.addInstallArtifact(release_exe, .{});
-    const release_step = b.step("release", "Build optimized release binary (ReleaseSmall + strip)");
-    release_step.dependOn(&install_release.step);
 
     // --- Fuzz Tests ---
     // Create zr module for fuzz tests to import

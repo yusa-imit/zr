@@ -227,7 +227,6 @@ test "formatManPage: basic task" {
         .hooks = &[_]config_types.TaskHook{},
         .template = null,
         .params = &[_][2][]const u8{},
-        .circuit_breaker = null,
         .output_file = null,
         .output_mode = null,
         .concurrency_group = null,

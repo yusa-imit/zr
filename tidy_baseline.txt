@@ -12,8 +12,8 @@
 # is debt inherited by plan 001 (zero prior `zig build test`-time linting in this realm),
 # not new debt from this change: `zig build tidy` fails on any *new* violation from here on.
 
-build.zig:build:197
-build.zig:line-length:2
+build.zig:build:143
+build.zig:line-length:1
 src/cli/affected.zig:cmdAffected:172
 src/cli/affected.zig:doc-header:1
 src/cli/affected.zig:line-length:10
@@ -68,10 +68,10 @@ src/cli/run.zig:ban-list:13
 src/cli/run.zig:cmdHistory:138
 src/cli/run.zig:cmdHistoryStats:75
 src/cli/run.zig:cmdRun:959
-src/cli/run.zig:cmdWatch:208
+src/cli/run.zig:cmdWatch:177
 src/cli/run.zig:cmdWorkflow:376
 src/cli/run.zig:doc-header:1
-src/cli/run.zig:line-length:115
+src/cli/run.zig:line-length:113
 src/cli/run.zig:printDryRunPlan:122
 src/cli/run.zig:printRunSummaryTable:105
 src/cli/run.zig:printTaskEnvironment:133
@@ -81,7 +81,6 @@ src/cli/show.zig:ban-list:2
 src/cli/show.zig:cmdShow:289
 src/cli/show.zig:doc-header:1
 src/cli/show.zig:line-length:5
-src/cli/show.zig:processOutput:71
 src/cli/show.zig:streamDecompressedOutput:76
 src/cli/show.zig:streamProcessOutput:84
 src/cli/status.zig:doc-header:1
@@ -107,9 +106,6 @@ src/config/env_loader.zig:doc-header:1
 src/config/env_loader.zig:interpolateEnvValueRecursive:128
 src/config/env_loader.zig:line-length:4
 src/config/env_loader.zig:loadEnvFile:73
-src/config/error_display.zig:doc-header:1
-src/config/error_display.zig:line-length:3
-src/config/error_display.zig:showErrorSnippet:97
 src/config/expr.zig:ban-list:2
 src/config/expr.zig:doc-header:1
 src/config/expr.zig:evalPrimary:95
@@ -118,13 +114,9 @@ src/config/expr.zig:line-length:14
 src/config/expr_diagnostics.zig:doc-header:1
 src/config/loader.zig:ban-list:2
 src/config/loader.zig:line-length:6
-src/config/toml_highlight.zig:doc-header:1
-src/config/toml_highlight.zig:line-length:12
-src/config/toml_highlight.zig:scanNumber:89
-src/config/toml_highlight.zig:tokenize:104
 src/config/types.zig:applyProfile:94
 src/config/types.zig:doc-header:1
-src/config/types.zig:line-length:13
+src/config/types.zig:line-length:11
 src/config/varsubst.zig:doc-header:1
 src/config/varsubst.zig:line-length:3
 src/exec/hooks.zig:ban-list:4
@@ -140,10 +132,10 @@ src/exec/retry_strategy.zig:line-length:4
 src/exec/scheduler.zig:ban-list:37
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:interpolateParams:83
-src/exec/scheduler.zig:line-length:43
+src/exec/scheduler.zig:line-length:42
 src/exec/scheduler.zig:loadAndMergeEnvFiles:168
-src/exec/scheduler.zig:run:354
-src/exec/scheduler.zig:workerFn:489
+src/exec/scheduler.zig:run:337
+src/exec/scheduler.zig:workerFn:458
 src/graph/ascii.zig:doc-header:1
 src/graph/ascii.zig:line-length:1
 src/graph/ascii.zig:renderGraph:74
@@ -215,12 +207,6 @@ src/output/man.zig:doc-header:1
 src/output/man.zig:formatManPage:182
 src/output/man.zig:line-length:1
 src/output/progress.zig:doc-header:1
-src/output/progress.zig:line-length:3
-# stdx.zig's `assert_always` is the one place tiger-style.md sanctions an unconditional
-# @panic in library code (an invariant that must hold in every build mode, ReleaseFast
-# included) — not inherited debt, a deliberate, singular exception.
-src/stdx.zig:ban-list:1
-src/upgrade/checker.zig:line-length:1
 src/upgrade/installer.zig:ban-list:8
 src/upgrade/installer.zig:doc-header:1
 src/util/affected.zig:doc-header:1
@@ -230,8 +216,6 @@ src/util/error_codes.zig:line-length:1
 src/util/glob.zig:line-length:5
 src/util/levenshtein.zig:line-length:3
 src/util/pager.zig:doc-header:1
-src/watch/debounce.zig:ban-list:9
-src/watch/debounce.zig:doc-header:1
 src/watch/native.zig:ban-list:2
 src/watch/native.zig:doc-header:1
 src/watch/native.zig:line-length:11

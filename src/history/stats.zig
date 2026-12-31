@@ -96,12 +96,6 @@ fn calculatePercentile(sorted: []const u64, percentile: f64) u64 {
     return @as(u64, @intFromFloat(@round(interpolated)));
 }
 
-/// Detect if a duration is anomalous compared to historical statistics.
-/// Returns true if duration >= 2x p90 threshold.
-pub fn isAnomaly(duration_ms: u64, stats: DurationStats) bool {
-    return duration_ms >= 2 * stats.p90_ms;
-}
-
 /// Format statistics as a human-readable estimation string.
 /// Example: "~1.2s (avg), 0.8-3.5s range"
 /// Caller must free returned string.
@@ -575,86 +569,6 @@ test "calculateStats: zero variance dataset" {
 
     // Standard deviation should be 0 (no variance)
     try std.testing.expectEqual(@as(f64, 0.0), stats.std_dev_ms);
-}
-
-test "isAnomaly: normal duration not anomalous" {
-    const stats = DurationStats{
-        .min_ms = 100,
-        .max_ms = 500,
-        .avg_ms = 300,
-        .p50_ms = 300,
-        .p90_ms = 450,
-        .p99_ms = 490,
-        .std_dev_ms = 100.0,
-        .sample_count = 10,
-    };
-
-    // 400ms is normal (< 2x p90 = 900ms)
-    try std.testing.expect(!isAnomaly(400, stats));
-}
-
-test "isAnomaly: exactly 2x p90 is anomalous" {
-    const stats = DurationStats{
-        .min_ms = 100,
-        .max_ms = 500,
-        .avg_ms = 300,
-        .p50_ms = 300,
-        .p90_ms = 450,
-        .p99_ms = 490,
-        .std_dev_ms = 100.0,
-        .sample_count = 10,
-    };
-
-    // 900ms = 2 * 450ms (p90) → anomalous
-    try std.testing.expect(isAnomaly(900, stats));
-}
-
-test "isAnomaly: greater than 2x p90 is anomalous" {
-    const stats = DurationStats{
-        .min_ms = 100,
-        .max_ms = 500,
-        .avg_ms = 300,
-        .p50_ms = 300,
-        .p90_ms = 450,
-        .p99_ms = 490,
-        .std_dev_ms = 100.0,
-        .sample_count = 10,
-    };
-
-    // 1000ms > 2 * 450ms → anomalous
-    try std.testing.expect(isAnomaly(1000, stats));
-}
-
-test "isAnomaly: just below 2x p90 threshold not anomalous" {
-    const stats = DurationStats{
-        .min_ms = 100,
-        .max_ms = 500,
-        .avg_ms = 300,
-        .p50_ms = 300,
-        .p90_ms = 450,
-        .p99_ms = 490,
-        .std_dev_ms = 100.0,
-        .sample_count = 10,
-    };
-
-    // 899ms < 2 * 450ms = 900ms → not anomalous
-    try std.testing.expect(!isAnomaly(899, stats));
-}
-
-test "isAnomaly: 3x p90 is anomalous" {
-    const stats = DurationStats{
-        .min_ms = 100,
-        .max_ms = 500,
-        .avg_ms = 300,
-        .p50_ms = 300,
-        .p90_ms = 450,
-        .p99_ms = 490,
-        .std_dev_ms = 100.0,
-        .sample_count = 10,
-    };
-
-    // 1350ms = 3 * 450ms → highly anomalous
-    try std.testing.expect(isAnomaly(1350, stats));
 }
 
 test "formatEstimate: basic formatting" {
