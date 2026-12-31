@@ -399,6 +399,8 @@ pub fn cmdValidate(
         }
     }
 
+    error_count += try reportStageConditions(io, allocator, &config, err_writer, use_color);
+
     // Performance warnings: check for excessive task count
     const task_count = config.tasks.count();
     if (task_count > 100) {
@@ -554,6 +556,40 @@ pub fn cmdValidate(
         try color.printDim(w, use_color, "  Hint: Fix the errors above and run 'zr validate' again\n", .{});
         return 1;
     }
+}
+
+/// Prints each condition of a workflow's stage that cannot be read, and returns how many there are.
+/// At run time such a condition holds, so the stage would always run.
+fn reportStageConditions(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    config: *const loader.Config,
+    err_writer: *std.Io.Writer,
+    use_color: bool,
+) !u32 {
+    var count: u32 = 0;
+    var workflows = config.workflows.valueIterator();
+    while (workflows.next()) |workflow| {
+        for (workflow.stages) |stage| {
+            const condition = stage.condition orelse continue;
+            var diag = expr.DiagContext.init(gpa);
+            defer diag.deinit();
+            expr.checkExpressionSyntax(io, gpa, condition, &diag) catch |err| {
+                try color.printError(
+                    err_writer,
+                    use_color,
+                    "✗ Workflow '{s}', stage '{s}': invalid expression syntax in 'condition'\n",
+                    .{ workflow.name, stage.name },
+                );
+                try err_writer.print("  Expression: {s}\n", .{condition});
+                try err_writer.print("  Error: {s}\n", .{@errorName(err)});
+                try diag.formatStackTrace(err_writer);
+                try err_writer.writeAll("\n");
+                count += 1;
+            };
+        }
+    }
+    return count;
 }
 
 /// Calculate the maximum dependency chain depth for a task.

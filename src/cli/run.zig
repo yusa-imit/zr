@@ -16,6 +16,7 @@ const filter_mod = @import("../output/filter.zig");
 const uptodate = @import("../exec/uptodate.zig");
 const env_loader = @import("../config/env_loader.zig");
 const types = @import("../config/types.zig");
+const expr = @import("../config/expr.zig");
 const input_prompt_mod = @import("input_prompt.zig");
 const junit = @import("junit.zig");
 
@@ -1494,6 +1495,50 @@ pub fn cmdWatch(
     }
 }
 
+/// Whether a stage may run: its condition holds, or it has none. A condition that cannot be read
+/// holds, as for a task; `zr validate` names it.
+fn stageMayRun(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    stage: types.Stage,
+    extra_env: ?[]const [2][]const u8,
+    ran_before: *const expr.RuntimeState,
+) error{OutOfMemory}!bool {
+    const condition = stage.condition orelse return true;
+    return expr.evalConditionWithState(io, gpa, condition, extra_env, ran_before) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.InvalidExpression => true,
+    };
+}
+
+/// Asks whether a stage may run. Only `y` says yes; without an answer the stage is skipped.
+fn askApproval(io: std.Io, stage_name: []const u8, w: *std.Io.Writer, use_color: bool) !bool {
+    try color.printWarning(w, use_color, "  Manual approval required. Continue? (y/N): ", .{});
+    var buf: [128]u8 = undefined;
+    const n = fs_util.read(io, std.Io.File.stdin(), &buf) catch 0;
+    const answer = std.mem.trim(u8, buf[0..n], " \t\r\n");
+    if (std.ascii.eqlIgnoreCase(answer, "y")) return true;
+    const reason = if (n > 0) "by user" else "(no input)";
+    try color.printDim(w, use_color, "  Stage '{s}' skipped {s}\n", .{ stage_name, reason });
+    return false;
+}
+
+/// Notes the tasks of a stage for the conditions after it. The names are those of the settings,
+/// because the results are freed with their stage.
+fn noteTasks(
+    ran_before: *expr.RuntimeState,
+    config: *const loader.Config,
+    results: []const scheduler.TaskResult,
+) error{OutOfMemory}!void {
+    for (results) |result| {
+        const name = config.tasks.getKey(result.task_name) orelse continue;
+        try ran_before.tasks.put(name, .{
+            .success = result.success,
+            .duration_ms = result.duration_ms,
+        });
+    }
+}
+
 pub fn cmdWorkflow(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -1651,6 +1696,9 @@ pub fn cmdWorkflow(
 
             for (wf.stages) |stage| {
                 try color.printInfo(w, use_color, "\nStage: {s}\n", .{stage.name});
+                if (stage.condition) |condition| {
+                    try color.printDim(w, use_color, "  only if: {s}\n", .{condition});
+                }
                 if (stage.tasks.len == 0) {
                     try color.printDim(w, use_color, "  (no tasks)\n", .{});
                     continue;
@@ -1734,32 +1782,24 @@ pub fn cmdWorkflow(
 
         const extra_env_slice: ?[][2][]const u8 = if (extra_env_list.items.len > 0) extra_env_list.items else null;
 
+        // What the conditions of the stages and their tasks see. Each combination has its own.
+        var ran_before = expr.RuntimeState.init(allocator);
+        defer ran_before.deinit();
+
         // Inner loop: execute all stages for this matrix combination
         for (wf.stages) |stage| {
             try color.printInfo(w, use_color, "\nStage: {s}\n", .{stage.name});
 
             if (stage.tasks.len == 0) continue;
 
-            // Manual approval prompt if required
-            if (stage.approval) {
-                try color.printWarning(w, use_color, "  Manual approval required. Continue? (y/N): ", .{});
-                const stdin = std.Io.File.stdin();
-                var buf: [128]u8 = undefined;
-                const n = fs_util.read(io, stdin, &buf) catch 0;
-                if (n > 0) {
-                    const input = buf[0..n];
-                    const trimmed = std.mem.trim(u8, input, " \t\r\n");
-                    if (std.mem.eql(u8, trimmed, "y") or std.mem.eql(u8, trimmed, "Y")) {
-                        // Approved, continue
-                    } else {
-                        try color.printDim(w, use_color, "  Stage '{s}' skipped by user\n", .{stage.name});
-                        continue;
-                    }
-                } else {
-                    try color.printDim(w, use_color, "  Stage '{s}' skipped (no input)\n", .{stage.name});
-                    continue;
-                }
+            // A stage that is skipped or fails to start has not succeeded.
+            try ran_before.stages.put(stage.name, .{ .success = false });
+            if (!try stageMayRun(io, allocator, stage, extra_env_slice, &ran_before)) {
+                try color.printDim(w, use_color, "  Stage '{s}' skipped (condition)\n", .{stage.name});
+                continue;
             }
+
+            if (stage.approval and !try askApproval(io, stage.name, w, use_color)) continue;
 
             const stage_start_ns = std.Io.Timestamp.now(io, .real).toNanoseconds();
 
@@ -1787,6 +1827,7 @@ pub fn cmdWorkflow(
                 .default_timeout_ms = wf_default_timeout_ms,
                 .project_root = std.fs.path.dirname(config_path),
                 .runtime_params = &stage_runtime_params,
+                .ran_before = &ran_before,
             }) catch |err| {
             switch (err) {
                 error.TaskNotFound => {
@@ -1808,6 +1849,8 @@ pub fn cmdWorkflow(
             continue;
         };
         defer sched_result.deinit(allocator);
+            try noteTasks(&ran_before, &config, sched_result.results.items);
+            try ran_before.stages.put(stage.name, .{ .success = sched_result.total_success });
 
             const stage_elapsed_ms: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - stage_start_ns, std.time.ns_per_ms));
 
@@ -1851,6 +1894,7 @@ pub fn cmdWorkflow(
                         .skip_tasks = skip_tasks,
                         .default_timeout_ms = wf_default_timeout_ms,
                         .project_root = std.fs.path.dirname(config_path),
+                        .ran_before = &ran_before,
                     }) catch |err| {
                         try color.printError(err_writer, use_color, "workflow: on_failure task '{s}' failed: {s}\n", .{ failure_task, @errorName(err) });
                         if (stage.fail_fast) return 1;

@@ -84,6 +84,10 @@ has all that is gone.
 - `zr init` writes names and texts with special characters in a way that zr can read. A `Makefile` or a
   `justfile` with variables in its commands became a file with the same table twice.
 - A `PATH` in the `env` of a task was ignored: the one of zr came after it.
+- The `condition` of a workflow's stage was never looked at, so a stage meant for one branch or one
+  machine always ran. A stage that is skipped has not succeeded for the conditions after it.
+- `stages['NAME'].success` and `tasks['NAME'].duration` were always true. They see the stages and tasks
+  that ran before in the same workflow or run. `zr validate` refuses a stage's condition that it can't read.
 - **`--dry-run` did the real work in many commands**: the global parser used the flag up, so the
   command never saw it. `zr clean --all --dry-run` deleted toolchains and plugins, `zr publish
   --dry-run` changed `package.json` and created the git tag, `zr codeowners generate --dry-run`
