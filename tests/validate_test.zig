@@ -1396,3 +1396,26 @@ test "which --help: exits 0 and shows focused which usage" {
     // Must not show task-not-found error
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "not found") == null);
 }
+
+test "validate refuses a stage whose condition cannot be read" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings =
+        \\[tasks.build]
+        \\cmd = "echo build"
+        \\[[workflows.ci.stages]]
+        \\name = "build"
+        \\tasks = ["build"]
+        \\condition = "platform.is_bogus"
+        \\
+    ;
+    const config = try writeTmpConfig(allocator, tmp.dir, settings);
+    defer allocator.free(config);
+    const path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(path);
+    var result = try runZr(allocator, &.{"validate"}, path);
+    defer result.deinit();
+    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "Workflow 'ci', stage 'build'") != null);
+}

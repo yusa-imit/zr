@@ -1115,3 +1115,188 @@ test "workflow --help: exits 0 and shows focused workflow usage" {
     // Must not show unrelated command descriptions
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "cache clear") == null);
 }
+
+/// Writes `settings` as zr.toml of a folder of its own and runs zr there.
+fn runIn(
+    tmp: *std.testing.TmpDir,
+    settings: []const u8,
+    args: []const []const u8,
+) !helpers.ZrResult {
+    const allocator = std.testing.allocator;
+    const config = try writeTmpConfig(allocator, tmp.dir, settings);
+    defer allocator.free(config);
+    const path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(path);
+    return runZr(allocator, args, path);
+}
+
+fn expectOutput(
+    result: *const helpers.ZrResult,
+    has: []const []const u8,
+    lacks: []const []const u8,
+) !void {
+    errdefer std.debug.print("stdout: {s}\nstderr: {s}\n", .{ result.stdout, result.stderr });
+    for (has) |text| try std.testing.expect(std.mem.indexOf(u8, result.stdout, text) != null);
+    for (lacks) |text| try std.testing.expect(std.mem.indexOf(u8, result.stdout, text) == null);
+}
+
+const DEPLOY_ONLY_WHEN_ASKED =
+    \\[tasks.build]
+    \\cmd = "echo ran-build"
+    \\[tasks.deploy]
+    \\cmd = "echo ran-deploy"
+    \\[tasks.tell]
+    \\cmd = "echo ran-tell"
+    \\[tasks.clean]
+    \\cmd = "echo ran-clean"
+    \\[[workflows.release.stages]]
+    \\name = "build"
+    \\tasks = ["build"]
+    \\[[workflows.release.stages]]
+    \\name = "deploy"
+    \\tasks = ["deploy"]
+    \\condition = "env.ZR_TEST_DEPLOY == 'yes'"
+    \\approval = true
+    \\[[workflows.release.stages]]
+    \\name = "tell"
+    \\tasks = ["tell"]
+    \\condition = "stages['deploy'].success"
+    \\[[workflows.release.stages]]
+    \\name = "clean"
+    \\tasks = ["clean"]
+    \\
+;
+
+test "workflow: a stage whose condition is false does not run and asks for no approval" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var result = try runIn(&tmp, DEPLOY_ONLY_WHEN_ASKED, &.{ "workflow", "release" });
+    defer result.deinit();
+    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
+    // The stage "tell" needs "deploy" to have succeeded, and a stage that did not run has not.
+    try expectOutput(
+        &result,
+        &.{ "ran-build", "ran-clean", "Stage 'deploy' skipped (condition)" },
+        &.{ "ran-deploy", "ran-tell", "approval" },
+    );
+}
+
+test "workflow: a dry run shows the condition of a stage" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    var result = try runIn(&tmp, DEPLOY_ONLY_WHEN_ASKED, &.{ "workflow", "release", "--dry-run" });
+    defer result.deinit();
+    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
+    try expectOutput(&result, &.{"only if: stages['deploy'].success"}, &.{});
+}
+
+test "workflow: conditions see which stages before them succeeded" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings =
+        \\[tasks.good]
+        \\cmd = "echo ran-good"
+        \\[tasks.bad]
+        \\cmd = "exit 3"
+        \\[tasks.after_good]
+        \\cmd = "echo ran-after-good"
+        \\[tasks.after_bad]
+        \\cmd = "echo ran-after-bad"
+        \\[tasks.careful]
+        \\cmd = "echo ran-careful"
+        \\condition = "stages['bad'].success"
+        \\[tasks.lazy]
+        \\cmd = "echo ran-lazy"
+        \\skip_if = "stages['good'].success"
+        \\[[workflows.w.stages]]
+        \\name = "good"
+        \\tasks = ["good"]
+        \\[[workflows.w.stages]]
+        \\name = "bad"
+        \\tasks = ["bad"]
+        \\[[workflows.w.stages]]
+        \\name = "after good"
+        \\tasks = ["after_good", "careful", "lazy"]
+        \\condition = "stages['good'].success"
+        \\[[workflows.w.stages]]
+        \\name = "after bad"
+        \\tasks = ["after_bad"]
+        \\condition = "stages['bad'].success"
+        \\
+    ;
+    var result = try runIn(&tmp, settings, &.{ "workflow", "w" });
+    defer result.deinit();
+    try std.testing.expectEqual(@as(u8, 1), result.exit_code);
+    try expectOutput(
+        &result,
+        &.{ "ran-good", "ran-after-good" },
+        &.{ "ran-after-bad", "ran-careful", "ran-lazy" },
+    );
+}
+
+test "workflow: each matrix combination has its own results and variables" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings =
+        \\[tasks.check]
+        \\cmd = "test $MATRIX_os = b"
+        \\[tasks.ship]
+        \\cmd = "echo ship-$MATRIX_os"
+        \\[tasks.sign]
+        \\cmd = "echo sign-$MATRIX_os"
+        \\[workflows.w.matrix]
+        \\os = ["a", "b"]
+        \\[[workflows.w.stages]]
+        \\name = "check"
+        \\tasks = ["check"]
+        \\[[workflows.w.stages]]
+        \\name = "ship"
+        \\tasks = ["ship"]
+        \\condition = "stages['check'].success"
+        \\[[workflows.w.stages]]
+        \\name = "sign"
+        \\tasks = ["sign"]
+        \\condition = "env.MATRIX_os == 'a'"
+        \\
+    ;
+    var result = try runIn(&tmp, settings, &.{ "workflow", "w" });
+    defer result.deinit();
+    try expectOutput(&result, &.{ "ship-b", "sign-a" }, &.{ "ship-a", "sign-b" });
+}
+
+test "conditions see how long the tasks before them took" {
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const settings =
+        \\[tasks.quick]
+        \\cmd = "echo ran-quick"
+        \\[tasks.slow]
+        \\cmd = "sleep 1.1"
+        \\[tasks.complain_quick]
+        \\cmd = "echo ran-complain-quick"
+        \\deps = ["quick"]
+        \\condition = "tasks['quick'].duration >= 1"
+        \\[tasks.complain_slow]
+        \\cmd = "echo ran-complain-slow"
+        \\deps = ["slow"]
+        \\condition = "tasks['slow'].duration >= 1"
+        \\[[workflows.w.stages]]
+        \\name = "one"
+        \\tasks = ["quick", "slow"]
+        \\[[workflows.w.stages]]
+        \\name = "two"
+        \\tasks = ["complain_slow"]
+        \\condition = "tasks['quick'].duration >= 1"
+        \\
+    ;
+    var run = try runIn(&tmp, settings, &.{ "run", "complain_quick" });
+    defer run.deinit();
+    try std.testing.expectEqual(@as(u8, 0), run.exit_code);
+    try expectOutput(&run, &.{"ran-quick"}, &.{"ran-complain-quick"});
+    var slow = try runIn(&tmp, settings, &.{ "run", "complain_slow" });
+    defer slow.deinit();
+    try expectOutput(&slow, &.{"ran-complain-slow"}, &.{});
+    var workflow = try runIn(&tmp, settings, &.{ "workflow", "w" });
+    defer workflow.deinit();
+    try expectOutput(&workflow, &.{"ran-quick"}, &.{"ran-complain-slow"});
+}

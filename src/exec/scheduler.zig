@@ -99,7 +99,43 @@ pub const SchedulerConfig = struct {
     /// When true, buffer all task output and only display it (with header) for failed tasks.
     /// Successful tasks' output is discarded. Analogous to --output-on-failure in make/pytest (v1.108.0).
     output_on_failure: bool = false,
+    /// What ran before this call, for expressions like `stages['build'].success`: the stages and
+    /// tasks of the workflow so far. The tasks of this call are seen without it.
+    ran_before: ?*const expr.RuntimeState = null,
 };
+
+/// Evaluates a condition of a task. It sees what ran before this call and the tasks that this call
+/// has finished.
+fn evalTaskCondition(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    condition: []const u8,
+    env: ?[]const [2][]const u8,
+    ran_before: ?*const expr.RuntimeState,
+    results: *const std.ArrayList(TaskResult),
+    results_mutex: *std.Io.Mutex,
+) error{ OutOfMemory, InvalidExpression }!bool {
+    var state = expr.RuntimeState.init(gpa);
+    defer state.deinit();
+    if (ran_before) |before| {
+        var stages = before.stages.iterator();
+        while (stages.next()) |stage| try state.stages.put(stage.key_ptr.*, stage.value_ptr.*);
+        var tasks = before.tasks.iterator();
+        while (tasks.next()) |task| try state.tasks.put(task.key_ptr.*, task.value_ptr.*);
+    }
+    {
+        // The names stay where they are while the list grows, so the state can point at them.
+        results_mutex.lockUncancelable(io);
+        defer results_mutex.unlock(io);
+        for (results.items) |result| {
+            try state.tasks.put(result.task_name, .{
+                .success = result.success,
+                .duration_ms = result.duration_ms,
+            });
+        }
+    }
+    return expr.evalConditionWithState(io, gpa, condition, env, &state);
+}
 
 /// Interpolate runtime parameters in a string (v1.75.0).
 /// Replaces {{param_name}} with the corresponding value from runtime_params, falling back to config_vars.
@@ -563,6 +599,8 @@ const WorkerCtx = struct {
     redact_names: []const []const u8 = &[_][]const u8{},
     /// When true, buffer output and only show it if the task fails (v1.108.0).
     output_on_failure: bool = false,
+    /// See `SchedulerConfig.ran_before`.
+    ran_before: ?*const expr.RuntimeState = null,
 };
 
 /// The variables of the task and then `extra_env`, which wins. Null when there are none, or no memory.
@@ -1198,7 +1236,7 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     // Evaluate output_if condition to determine whether to show task output
     var should_show_output = ctx.inherit_stdio;
     if (ctx.output_if) |output_cond| {
-        const show_output = expr.evalCondition(io, task_allocator, output_cond, ctx.env) catch true;
+        const show_output = evalTaskCondition(io, task_allocator, output_cond, ctx.env, ctx.ran_before, ctx.results, ctx.results_mutex) catch true;
         if (!show_output) {
             should_show_output = false;
         }
@@ -2327,7 +2365,7 @@ pub fn run(
             // Evaluate condition expression — skip task if condition is false.
             if (task.condition) |cond| {
                 const task_env_for_cond: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
-                const should_run = expr.evalCondition(io, allocator, cond, task_env_for_cond) catch true;
+                const should_run = evalTaskCondition(io, allocator, cond, task_env_for_cond, sched_config.ran_before, &results, &results_mutex) catch true;
                 if (!should_run) {
                     const owned_name = try allocator.dupe(u8, task_name);
                     results_mutex.lockUncancelable(io);
@@ -2348,7 +2386,7 @@ pub fn run(
             // Evaluate skip_if expression — skip task if expression is true.
             if (task.skip_if) |skip_cond| {
                 const task_env_for_cond: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
-                const should_skip = expr.evalCondition(io, allocator, skip_cond, task_env_for_cond) catch false;
+                const should_skip = evalTaskCondition(io, allocator, skip_cond, task_env_for_cond, sched_config.ran_before, &results, &results_mutex) catch false;
                 if (should_skip) {
                     const owned_name = try allocator.dupe(u8, task_name);
                     results_mutex.lockUncancelable(io);
@@ -2545,6 +2583,7 @@ pub fn run(
                 .task_outputs = sched_config.task_outputs,
                 .redact_names = task.redact,
                 .output_on_failure = sched_config.output_on_failure,
+                .ran_before = sched_config.ran_before,
             };
 
             const thread = std.Thread.spawn(.{}, workerFn, .{ io, ctx }) catch {
