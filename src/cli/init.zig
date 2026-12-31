@@ -180,7 +180,7 @@ pub const MigrateMode = enum {
     taskfile,
 };
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "init",
     .help =
     \\Usage: zr init [options]

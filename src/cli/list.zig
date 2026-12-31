@@ -179,7 +179,7 @@ const List = struct {
     show_last_run_tags: bool = false,
 };
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "list",
     .help =
     \\Usage: zr list [pattern] [options]
@@ -236,7 +236,7 @@ const SYNTAX: options.Syntax = .{
         .{ .name = "last-run-tags", .type = .bool },
         .{ .name = "json", .type = .bool },
     },
-    .choices = &.{.{ .flag = "sort", .of = Sort }},
+    .choices = &.{.{ .flag = "sort", .names = std.meta.fieldNames(Sort) }},
     .short = &.{
         .{ "--recent", "--recent=10" },
         .{ "--frequent", "--frequent=10" },

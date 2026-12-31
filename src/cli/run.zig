@@ -1232,7 +1232,7 @@ pub fn appendLastFailureName(io: std.Io, allocator: std.mem.Allocator, config_pa
     file.writeStreamingAll(io, "\n") catch {};
 }
 
-const WATCH: Syntax = .{
+pub const WATCH: Syntax = .{
     .command = "watch",
     .help =
     \\Usage: zr watch <task> [path]... [options]
@@ -1251,7 +1251,8 @@ const WATCH: Syntax = .{
     \\  zr watch test src tests
     \\
     ,
-    .words = &.{"task name"},
+    .words = &.{ "task name", "path" },
+    .optional = 1,
     .takes_more = true,
 };
 
@@ -1476,7 +1477,7 @@ fn noteTasks(
     }
 }
 
-const WORKFLOW: Syntax = .{
+pub const WORKFLOW: Syntax = .{
     .command = "workflow",
     .help =
     \\Usage: zr workflow <name> [options]
@@ -1896,7 +1897,7 @@ pub fn formatRelativeTime(timestamp: i64, now: i64, buf: []u8) []const u8 {
     }
 }
 
-const HISTORY: Syntax = .{
+pub const HISTORY: Syntax = .{
     .command = "history",
     .help =
     \\Usage: zr history [stats|clear] [options]

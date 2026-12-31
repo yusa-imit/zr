@@ -10,7 +10,7 @@ const run_cmd = @import("run.zig");
 const workspace_mod = @import("workspace.zig");
 const affected_util = @import("../util/affected.zig");
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "affected",
     .help =
     \\Usage: zr affected <task> [options]

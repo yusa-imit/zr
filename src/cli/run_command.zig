@@ -287,7 +287,7 @@ fn printHelp(
     return 0;
 }
 
-const HELP =
+pub const HELP =
     \\Usage: zr run [TASK|PATTERN] [OPTIONS] [PARAMS...]
     \\
     \\Run a task and all its dependencies in topological order.

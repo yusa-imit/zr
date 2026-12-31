@@ -23,9 +23,6 @@ src/cli/cd.zig:line-length:11
 src/cli/common.zig:doc-header:1
 src/cli/common.zig:line-length:7
 src/cli/common.zig:loadConfig:87
-src/cli/completion.zig:ban-list:4
-src/cli/completion.zig:doc-header:1
-src/cli/completion.zig:line-length:26
 src/cli/env.zig:cmdEnv:89
 src/cli/env.zig:displayTaskEnv:137
 src/cli/env.zig:doc-header:1
@@ -185,7 +182,7 @@ src/lang/zig.zig:doc-header:1
 src/lang/zig.zig:line-length:1
 src/main.zig:doc-header:1
 src/main.zig:line-length:45
-src/main.zig:runAfter:400
+src/main.zig:runAfter:397
 src/migrate/justfile.zig:doc-header:1
 src/migrate/justfile.zig:line-length:6
 src/migrate/justfile.zig:parseToZrToml:95
@@ -242,7 +239,6 @@ tests/40000_env_file_test.zig:line-length:12
 tests/41000_status_test.zig:line-length:11
 tests/42000_task_args_test.zig:line-length:13
 tests/affected_test.zig:line-length:25
-tests/completion_test.zig:line-length:2
 tests/concurrency_groups_test.zig:line-length:5
 tests/conditional_deps_dryrun_test.zig:line-length:16
 tests/conditional_deps_test.zig:line-length:4

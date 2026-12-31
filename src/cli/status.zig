@@ -3,7 +3,7 @@ const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const options = @import("options.zig");
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "status",
     .help =
     \\Usage: zr status [options]

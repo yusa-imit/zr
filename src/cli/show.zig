@@ -420,7 +420,7 @@ fn followOutput(
     }
 }
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "show",
     .help =
     \\Usage: zr show <task> [options]

@@ -13,7 +13,7 @@ const affected_mod = @import("../util/affected.zig");
 const synthetic = @import("../multirepo/synthetic.zig");
 const options = @import("options.zig");
 
-const HELP =
+pub const HELP =
     \\Usage: zr workspace list
     \\       zr workspace run <task>
     \\       zr workspace sync [path]
@@ -28,10 +28,10 @@ const HELP =
     \\
 ;
 
-const LIST: options.Syntax = .{ .command = "workspace list", .help = HELP };
-const RUN: options.Syntax =
+pub const LIST: options.Syntax = .{ .command = "workspace list", .help = HELP };
+pub const RUN: options.Syntax =
     .{ .command = "workspace run", .help = HELP, .words = &.{"task name"} };
-const SYNC: options.Syntax =
+pub const SYNC: options.Syntax =
     .{ .command = "workspace sync", .help = HELP, .words = &.{"path"}, .optional = 1 };
 
 /// The options that zr reads for all commands.

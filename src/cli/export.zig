@@ -6,7 +6,7 @@ const platform = @import("../util/platform.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "export",
     .help =
     \\Usage: zr export [options]
@@ -24,7 +24,7 @@ const SYNTAX: options.Syntax = .{
     \\
     ,
     .flags = &.{ .{ .name = "task", .type = .string }, .{ .name = "shell", .type = .string } },
-    .choices = &.{.{ .flag = "shell", .of = ShellFormat }},
+    .choices = &.{.{ .flag = "shell", .names = std.meta.fieldNames(ShellFormat) }},
 };
 
 /// Export environment variables in shell-sourceable format

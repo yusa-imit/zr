@@ -6,10 +6,13 @@ const Io = std.Io;
 const aliases = @import("../config/aliases.zig");
 const Aliases = aliases.Aliases;
 const color = @import("../output/color.zig");
+const commands = @import("commands.zig");
 const options = @import("options.zig");
 
-const HELP =
+pub const HELP =
     \\Usage: zr alias <subcommand>
+    \\
+    \\Short names for commands of zr.
     \\
     \\Subcommands:
     \\  list, ls                     List all aliases
@@ -133,9 +136,9 @@ fn add(
     if (!is_plain) {
         return context.fail("a name has only letters, digits, - and _, not '{s}'", .{name});
     }
-    for (options.commands) |own| if (std.mem.eql(u8, own, name)) {
+    if (commands.find(name) != null) {
         return context.fail("'{s}' is a command of zr", .{name});
-    };
+    }
     if (all.written.contains(name)) return failWritten(context, name);
     _ = aliases.split(arena, command) catch |err| return switch (err) {
         error.OutOfMemory => |e| e,

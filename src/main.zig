@@ -30,6 +30,7 @@ const workspace = @import("cli/workspace.zig");
 const run_cmd = @import("cli/run.zig");
 const run_command = @import("cli/run_command.zig");
 const run_options = @import("cli/run_options.zig");
+const commands = @import("cli/commands.zig");
 const options = @import("cli/options.zig");
 const list_cmd = @import("cli/list.zig");
 const help_cmd = @import("cli/help.zig");
@@ -368,7 +369,7 @@ fn runAlias(
     // It has said itself what is wrong.
     const all = aliases.load(io, arena) catch return 1;
     const text = all.get(name) orelse {
-        try printUnknownCommandError(gpa, name, &options.commands, ew, use_color);
+        try printUnknownCommandError(gpa, name, &commands.names, ew, use_color);
         return 1;
     };
     const trail: Trail = .{ .name = name, .before = before };
@@ -378,17 +379,17 @@ fn runAlias(
         try ew.writeAll("\n");
         return 1;
     }
-    const commands = aliases.split(arena, text) catch |err| switch (err) {
+    const several = aliases.split(arena, text) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         error.EmptyCommand, error.UnclosedQuote => {
             try color.printError(ew, use_color, "alias: can't read '{s}': {s}\n", .{ name, text });
             return 1;
         },
     };
-    for (commands, 1..) |words, number| {
+    for (several, 1..) |words, number| {
         // Repeated in front, because `words` can hold a `--` that would hand it to the task.
         const dry: []const []const u8 = if (place.is_dry) &.{"--dry-run"} else &.{};
-        const after = if (number == commands.len) place.args[place.index + 1 ..] else &.{};
+        const after = if (number == several.len) place.args[place.index + 1 ..] else &.{};
         const parts = [_][]const []const u8{ place.args[0..place.index], dry, words, after };
         const args = try std.mem.concat(arena, []const u8, &parts);
         const code = try runAfter(io, gpa, args, &trail, w, ew, use_color);
@@ -746,10 +747,7 @@ fn runAfter(
         return run_command.runAgain(io, allocator, cmd, more, run_settings, effective_w, ew);
     }
 
-    const is_command = for (options.commands) |name| {
-        if (std.mem.eql(u8, cmd, name)) break true;
-    } else false;
-    if (!is_command) {
+    if (commands.find(cmd) == null) {
         const place: Place = .{ .args = args, .index = top_level_cmd_idx, .is_dry = dry_run };
         return runAlias(io, allocator, place, trail, w, ew, use_color);
     }

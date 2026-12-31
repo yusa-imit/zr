@@ -6,7 +6,7 @@ const options = @import("options.zig");
 
 const SortMode = enum { name, count };
 
-const SYNTAX: options.Syntax = .{
+pub const SYNTAX: options.Syntax = .{
     .command = "tags",
     .help =
     \\Usage: zr tags [tag] [options]
@@ -25,7 +25,7 @@ const SYNTAX: options.Syntax = .{
     \\
     ,
     .flags = &.{ .{ .name = "sort", .type = .string }, .{ .name = "json", .type = .bool } },
-    .choices = &.{.{ .flag = "sort", .of = SortMode }},
+    .choices = &.{.{ .flag = "sort", .names = std.meta.fieldNames(SortMode) }},
     .words = &.{"tag"},
     .optional = 1,
 };

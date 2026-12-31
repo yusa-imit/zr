@@ -1,10 +1,27 @@
+//! `zr completion`: the scripts with which shells complete the commands of zr.
+//!
+//! A script knows nothing about zr. It asks `zr completion --word=<typed> -- <words before>` what
+//! can stand there. The answer has a line for each word, with a tab and what the word means.
+
 const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const sailor = @import("sailor");
 const environ = @import("../util/environ.zig");
 const fs_util = @import("../util/fs_util.zig");
 const color = @import("../output/color.zig");
+const stdx = @import("../stdx.zig");
+const aliases = @import("../config/aliases.zig");
+const loader = @import("../config/loader.zig");
+const commands = @import("commands.zig");
+const common = @import("common.zig");
 const options = @import("options.zig");
+const project = @import("project.zig");
+const workspace = @import("workspace.zig");
 
-const SYNTAX: options.Syntax = .{
+const Shell = enum { bash, fish, powershell, zsh };
+
+pub const SYNTAX: options.Syntax = .{
     .command = "completion",
     .help =
     \\Usage: zr completion <bash|zsh|fish|powershell> [options]
@@ -24,559 +41,419 @@ const SYNTAX: options.Syntax = .{
     .words = &.{"shell"},
 };
 
+const BASH =
+    \\_zr_completion() {
+    \\    local line="${COMP_LINE:0:COMP_POINT}" words typed="" kept word
+    \\    read -ra words <<< "$line"
+    \\    if [[ "$line" != *[[:space:]] ]]; then
+    \\        typed="${words[${#words[@]}-1]}"
+    \\        unset "words[${#words[@]}-1]"
+    \\    fi
+    \\    # bash puts the answer in the place of what stands after the last of these.
+    \\    kept="${typed%"${typed##*[=:]}"}"
+    \\    COMPREPLY=()
+    \\    while IFS= read -r word; do
+    \\        word="${word%%$'\t'*}"
+    \\        COMPREPLY+=("${word#"$kept"}")
+    \\    done < <(zr completion --word="$typed" -- "${words[@]:1}" 2>/dev/null)
+    \\}
+    \\complete -o default -F _zr_completion zr
+    \\
+;
+
+const ZSH =
+    \\#compdef zr
+    \\_zr() {
+    \\    local line
+    \\    local -a names texts
+    \\    while IFS= read -r line; do
+    \\        names+=("${line%%$'\t'*}")
+    \\        texts+=("${line/$'\t'/  -- }")
+    \\    done < <(zr completion --word="$PREFIX" -- "${(@)words[2,CURRENT-1]}" 2>/dev/null)
+    \\    if (( $#names )); then compadd -l -d texts -a names; else _files; fi
+    \\}
+    \\if [[ "${funcstack[1]}" == "_zr" ]]; then
+    \\    _zr "$@"
+    \\else
+    \\    (( $+functions[compdef] )) || { autoload -Uz compinit && compinit; }
+    \\    compdef _zr zr
+    \\fi
+    \\
+;
+
+const FISH =
+    \\function __zr_words
+    \\    set -l typed (commandline -ct)
+    \\    set -l before (commandline -opc)
+    \\    set -e before[1]
+    \\    set -l found (zr completion "--word=$typed" -- $before 2>/dev/null)
+    \\    if set -q found[1]
+    \\        printf '%s\n' $found
+    \\    else
+    \\        __fish_complete_path $typed
+    \\    end
+    \\end
+    \\complete -c zr -f -a '(__zr_words)'
+    \\
+;
+
+const POWERSHELL =
+    \\Register-ArgumentCompleter -Native -CommandName zr -ScriptBlock {
+    \\    param($typed, $line, $cursor)
+    \\    $before = @($line.CommandElements | Select-Object -Skip 1 |
+    \\        Where-Object { $_.Extent.EndOffset -lt $cursor } | ForEach-Object { "$_" })
+    \\    zr completion "--word=$typed" -- @before 2>$null | ForEach-Object {
+    \\        $name, $text = $_ -split "`t", 2
+    \\        if (-not $text) { $text = $name }
+    \\        [Management.Automation.CompletionResult]::new($name, $name, 'ParameterValue', $text)
+    \\    }
+    \\}
+    \\
+;
+
 /// `zr completion`.
 pub fn run(
-    io: std.Io,
-    allocator: std.mem.Allocator,
+    io: Io,
+    gpa: Allocator,
     args: []const []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
+    w: *Io.Writer,
+    ew: *Io.Writer,
     use_color: bool,
 ) !u8 {
-    var given: options.Args(SYNTAX) = .init(allocator);
+    const question = "--word=";
+    if (args.len > 1 and std.mem.startsWith(u8, args[0], question)) {
+        var arena: std.heap.ArenaAllocator = .init(gpa);
+        defer arena.deinit();
+        const typed = args[0][question.len..];
+        try answer(io, arena.allocator(), args[2..], typed, w);
+        return 0;
+    }
+
+    var given: options.Args(SYNTAX) = .init(gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
-    const shell = given.word(0).?;
-    if (!given.has("install")) return cmdCompletion(shell, w, ew, use_color);
-    return installCompletion(io, allocator, shell, w, ew, use_color);
-}
-
-pub const BASH_COMPLETION =
-    \\_zr_completion() {
-    \\    local cur="${COMP_WORDS[COMP_CWORD]}"
-    \\    local prev="${COMP_WORDS[COMP_CWORD-1]}"
-    \\    local commands="run watch workflow list graph history workspace affected cache clean init validate completion repo version env export upgrade alias show ai"
-    \\    local options="--help --version --profile --dry-run --jobs --no-color --quiet --verbose --config --format --affected -h -p -n -j -q -v -f"
-    \\
-    \\    case "$prev" in
-    \\        run|watch|affected|show)
-    \\            # Complete task names from zr.toml
-    \\            local tasks
-    \\            tasks=$(zr list 2>/dev/null | awk 'NR>1 && /^  / {print $1}')
-    \\            COMPREPLY=($(compgen -W "$tasks" -- "$cur"))
-    \\            return ;;
-    \\        workflow)
-    \\            # Complete workflow names from zr list
-    \\            local workflows
-    \\            workflows=$(zr list 2>/dev/null | awk '/^Workflows:/,0 {if (/^  /) print $1}')
-    \\            COMPREPLY=($(compgen -W "$workflows" -- "$cur"))
-    \\            return ;;
-    \\        workspace)
-    \\            COMPREPLY=($(compgen -W "list run sync" -- "$cur"))
-    \\            return ;;
-    \\        repo)
-    \\            COMPREPLY=($(compgen -W "sync status graph run" -- "$cur"))
-    \\            return ;;
-    \\        cache)
-    \\            COMPREPLY=($(compgen -W "clear status" -- "$cur"))
-    \\            return ;;
-    \\        alias)
-    \\            COMPREPLY=($(compgen -W "add list remove show" -- "$cur"))
-    \\            return ;;
-    \\        completion)
-    \\            COMPREPLY=($(compgen -W "bash zsh fish powershell" -- "$cur"))
-    \\            return ;;
-    \\        --profile|-p)
-    \\            # Complete profile names from zr.toml
-    \\            local profiles
-    \\            profiles=$(zr list --profiles 2>/dev/null)
-    \\            COMPREPLY=($(compgen -W "$profiles" -- "$cur"))
-    \\            return ;;
-    \\        --jobs|-j)
-    \\            return ;;
-    \\        --config)
-    \\            COMPREPLY=($(compgen -f -- "$cur"))
-    \\            return ;;
-    \\        --format|-f)
-    \\            COMPREPLY=($(compgen -W "text json" -- "$cur"))
-    \\            return ;;
-    \\    esac
-    \\
-    \\    if [[ "$cur" == -* ]]; then
-    \\        COMPREPLY=($(compgen -W "$options" -- "$cur"))
-    \\    else
-    \\        COMPREPLY=($(compgen -W "$commands" -- "$cur"))
-    \\    fi
-    \\}
-    \\
-    \\complete -F _zr_completion zr
-    \\
-;
-
-pub const ZSH_COMPLETION =
-    \\#compdef zr
-    \\
-    \\_zr_profiles() {
-    \\    local -a profiles
-    \\    profiles=(${(f)"$(zr list --profiles 2>/dev/null)"})
-    \\    _describe 'profile' profiles
-    \\}
-    \\
-    \\_zr_members() {
-    \\    local -a members
-    \\    members=(${(f)"$(zr list --members 2>/dev/null)"})
-    \\    _describe 'member' members
-    \\}
-    \\
-    \\_zr() {
-    \\    local state
-    \\    local -a commands options
-    \\    commands=(
-    \\        'run:Run a task and its dependencies'
-    \\        'watch:Watch files and auto-run task on changes'
-    \\        'workflow:Run a workflow by name'
-    \\        'list:List all available tasks'
-    \\        'graph:Visualize workspace dependency graph'
-    \\        'history:Show recent run history'
-    \\        'workspace:Manage workspace members (list|run|sync)'
-    \\        'affected:Run task on affected workspace members'
-    \\        'cache:Manage task cache (clear|status)'
-    \\        'clean:Clean zr data (cache, history, toolchains, plugins)'
-    \\        'init:Scaffold a new zr.toml'
-    \\        'validate:Validate zr.toml configuration file'
-    \\        'completion:Print shell completion script'
-    \\        'repo:Multi-repo orchestration (sync|status|graph|run)'
-    \\        'version:Show or bump package version'
-    \\        'env:Display environment variables for tasks'
-    \\        'export:Export env vars in shell-sourceable format'
-    \\        'upgrade:Upgrade zr to the latest version'
-    \\        'alias:Manage command aliases (add|list|remove|show)'
-    \\        'show:Display detailed information about a task'
-    \\        'ai:Natural language interface for task execution'
-    \\    )
-    \\    options=(
-    \\        '--help[Show help]'
-    \\        '-h[Show help]'
-    \\        '--version[Show version information]'
-    \\        '--profile[Activate named profile]:profile:_zr_profiles'
-    \\        '-p[Activate named profile]:profile:_zr_profiles'
-    \\        '--dry-run[Show plan without executing]'
-    \\        '-n[Show plan without executing]'
-    \\        '--jobs[Max parallel tasks]:count'
-    \\        '-j[Max parallel tasks]:count'
-    \\        '--no-color[Disable color output]'
-    \\        '--quiet[Suppress non-error output]'
-    \\        '-q[Suppress non-error output]'
-    \\        '--verbose[Verbose output]'
-    \\        '-v[Verbose output]'
-    \\        '--config[Config file path]:file:_files'
-    \\        '--format[Output format]:format:(text json)'
-    \\        '-f[Output format]:format:(text json)'
-    \\        '--affected[Run only affected workspace members]:ref'
-    \\    )
-    \\    _arguments -C \
-    \\        $options \
-    \\        '1: :->command' \
-    \\        '*: :->args' && return
-    \\    case $state in
-    \\        command)
-    \\            _describe 'command' commands ;;
-    \\        args)
-    \\            case $words[2] in
-    \\                run|watch|affected)
-    \\                    local -a tasks
-    \\                    tasks=(${(f)"$(zr list 2>/dev/null | awk 'NR>1 && /^  / {print $1}')"})
-    \\                    _describe 'task' tasks ;;
-    \\                workflow)
-    \\                    local -a workflows
-    \\                    workflows=(${(f)"$(zr list 2>/dev/null | awk '/^Workflows:/,0 {if (/^  /) print $1}')"})
-    \\                    _describe 'workflow' workflows ;;
-    \\                completion)
-    \\                    _values 'shell' bash zsh fish powershell ;;
-    \\                workspace)
-    \\                    if [[ $words[3] == "run" ]]; then
-    \\                        local -a tasks
-    \\                        tasks=(${(f)"$(zr list 2>/dev/null | awk 'NR>1 && /^  / {print $1}')"})
-    \\                        _describe 'task' tasks
-    \\                    else
-    \\                        _values 'subcommand' list run sync
-    \\                    fi ;;
-    \\                repo)
-    \\                    _values 'subcommand' sync status graph run ;;
-    \\                cache)
-    \\                    _values 'subcommand' clear status ;;
-    \\                alias)
-    \\                    _values 'subcommand' add list remove show ;;
-    \\            esac ;;
-    \\    esac
-    \\}
-    \\
-    \\_zr "$@"
-    \\
-;
-
-pub const FISH_COMPLETION =
-    \\# Fish completion for zr
-    \\
-    \\function __zr_tasks
-    \\    zr list 2>/dev/null | awk 'NR>1 && /^  / {print $1}'
-    \\end
-    \\
-    \\function __zr_workflows
-    \\    zr list 2>/dev/null | awk '/^Workflows:/,0 {if (/^  /) print $1}'
-    \\end
-    \\
-    \\function __zr_profiles
-    \\    zr list --profiles 2>/dev/null
-    \\end
-    \\
-    \\function __zr_members
-    \\    zr list --members 2>/dev/null
-    \\end
-    \\
-    \\# Subcommands
-    \\complete -c zr -f -n '__fish_use_subcommand' -a run        -d 'Run a task and its dependencies'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a watch      -d 'Watch files and auto-run task'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a workflow   -d 'Run a workflow by name'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a list       -d 'List all available tasks'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a graph      -d 'Visualize workspace dependency graph'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a history    -d 'Show recent run history'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a workspace  -d 'Manage workspace members'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a affected   -d 'Run task on affected members'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a cache      -d 'Manage task cache'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a clean      -d 'Clean zr data'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a init       -d 'Scaffold a new zr.toml'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a validate   -d 'Validate zr.toml'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a completion -d 'Print shell completion script'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a repo       -d 'Multi-repo orchestration'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a version    -d 'Show the version of zr'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a env        -d 'Display environment variables'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a export     -d 'Export env in shell format'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a upgrade    -d 'Upgrade zr to latest version'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a alias      -d 'Manage command aliases'
-    \\complete -c zr -f -n '__fish_use_subcommand' -a show       -d 'Display detailed task information'
-    \\
-    \\# Subcommand arguments
-    \\complete -c zr -f -n '__fish_seen_subcommand_from workspace' -a 'list run sync'
-    \\complete -c zr -f -n '__fish_seen_subcommand_from repo' -a 'sync status graph run'
-    \\complete -c zr -f -n '__fish_seen_subcommand_from cache' -a 'clear status'
-    \\complete -c zr -f -n '__fish_seen_subcommand_from alias' -a 'add list remove show'
-    \\
-    \\# Task name completions for run/watch/affected/show
-    \\complete -c zr -f -n '__fish_seen_subcommand_from run watch affected show' -a '(__zr_tasks)'
-    \\
-    \\# Workflow name completions for workflow
-    \\complete -c zr -f -n '__fish_seen_subcommand_from workflow' -a '(__zr_workflows)'
-    \\
-    \\# Shell completions for completion
-    \\complete -c zr -f -n '__fish_seen_subcommand_from completion' -a 'bash zsh fish powershell'
-    \\
-    \\# Global options
-    \\complete -c zr -l help       -s h -d 'Show help'
-    \\complete -c zr -l version          -d 'Show version information'
-    \\complete -c zr -l profile    -s p -d 'Activate named profile' -r -a '(__zr_profiles)'
-    \\complete -c zr -l dry-run    -s n -d 'Show plan without executing'
-    \\complete -c zr -l jobs       -s j -d 'Max parallel tasks' -r
-    \\complete -c zr -l no-color         -d 'Disable color output'
-    \\complete -c zr -l quiet      -s q -d 'Suppress non-error output'
-    \\complete -c zr -l verbose    -s v -d 'Verbose output'
-    \\complete -c zr -l config           -d 'Config file path' -r -F
-    \\complete -c zr -l format     -s f -d 'Output format' -r -a 'text json'
-    \\complete -c zr -l affected         -d 'Run only affected members' -r
-    \\
-;
-
-pub const POWERSHELL_COMPLETION =
-    \\# PowerShell completion for zr
-    \\
-    \\# Helper function to get task names from zr list
-    \\function Get-ZrTasks {
-    \\    $output = zr list 2>$null
-    \\    if ($output) {
-    \\        $output | Where-Object { $_ -match '^\s\s[^\s]' } | ForEach-Object { $_.Trim().Split()[0] }
-    \\    }
-    \\}
-    \\
-    \\# Helper function to get workflow names
-    \\function Get-ZrWorkflows {
-    \\    $output = zr list 2>$null
-    \\    $inWorkflows = $false
-    \\    foreach ($line in $output) {
-    \\        if ($line -match '^Workflows:') {
-    \\            $inWorkflows = $true
-    \\            continue
-    \\        }
-    \\        if ($inWorkflows -and $line -match '^\s\s[^\s]') {
-    \\            $line.Trim().Split()[0]
-    \\        }
-    \\    }
-    \\}
-    \\
-    \\# Register argument completer for zr
-    \\Register-ArgumentCompleter -CommandName zr -ScriptBlock {
-    \\    param($commandName, $wordToComplete, $commandAst, $fakeBoundParameters)
-    \\
-    \\    $commands = @(
-    \\        'run', 'watch', 'workflow', 'list', 'graph', 'history', 'workspace', 'affected',
-    \\        'cache', 'clean',
-    \\        'init', 'validate', 'completion', 'repo',
-    \\        'version', 'env', 'export', 'upgrade', 'alias', 'show'
-    \\    )
-    \\
-    \\    $globalOptions = @(
-    \\        '--help', '-h', '--version', '--profile', '-p', '--dry-run', '-n',
-    \\        '--jobs', '-j', '--no-color', '--quiet', '-q', '--verbose', '-v',
-    \\        '--config', '--format', '-f', '--affected'
-    \\    )
-    \\
-    \\    # Get the position of the subcommand
-    \\    $tokens = $commandAst.ToString().Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
-    \\    $subcommand = $null
-    \\    if ($tokens.Count -ge 2) {
-    \\        $subcommand = $tokens[1]
-    \\    }
-    \\
-    \\    # Complete main command if we're at position 1
-    \\    if (-not $subcommand -or $wordToComplete.StartsWith('-')) {
-    \\        $commands + $globalOptions | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
-    \\            [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-    \\        }
-    \\        return
-    \\    }
-    \\
-    \\    # Complete subcommand-specific arguments
-    \\    switch ($subcommand) {
-    \\        { $_ -in 'run', 'watch', 'affected', 'show' } {
-    \\            Get-ZrTasks | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
-    \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', "Task: $_")
-    \\            }
-    \\        }
-    \\        'workflow' {
-    \\            Get-ZrWorkflows | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
-    \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', "Workflow: $_")
-    \\            }
-    \\        }
-    \\        'workspace' {
-    \\            @('list', 'run', 'sync') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
-    \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-    \\            }
-    \\        }
-    \\        'repo' {
-    \\            @('sync', 'status', 'graph', 'run') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
-    \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-    \\            }
-    \\        }
-    \\        'cache' {
-    \\            @('clear', 'status') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
-    \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-    \\            }
-    \\        }
-    \\        'alias' {
-    \\            @('add', 'list', 'remove', 'show') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
-    \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-    \\            }
-    \\        }
-    \\        'completion' {
-    \\            @('bash', 'zsh', 'fish', 'powershell') | Where-Object { $_ -like "$wordToComplete*" } | ForEach-Object {
-    \\                [System.Management.Automation.CompletionResult]::new($_, $_, 'ParameterValue', $_)
-    \\            }
-    \\        }
-    \\    }
-    \\}
-    \\
-;
-
-fn cmdCompletion(
-    shell: []const u8,
-    w: *std.Io.Writer,
-    err_writer: *std.Io.Writer,
-    use_color: bool,
-) !u8 {
-    if (std.mem.eql(u8, shell, "bash")) {
-        try w.writeAll(BASH_COMPLETION);
-        return 0;
-    } else if (std.mem.eql(u8, shell, "zsh")) {
-        try w.writeAll(ZSH_COMPLETION);
-        return 0;
-    } else if (std.mem.eql(u8, shell, "fish")) {
-        try w.writeAll(FISH_COMPLETION);
-        return 0;
-    } else if (std.mem.eql(u8, shell, "powershell") or std.mem.eql(u8, shell, "pwsh")) {
-        try w.writeAll(POWERSHELL_COMPLETION);
-        return 0;
-    } else {
-        try color.printError(err_writer, use_color, "completion: unknown shell '{s}'\n\n  Hint: supported shells: bash, zsh, fish, powershell\n", .{shell});
+    const name = given.word(0).?;
+    const is_other_name = std.mem.eql(u8, name, "pwsh");
+    const known = if (is_other_name) .powershell else std.meta.stringToEnum(Shell, name);
+    const shell = known orelse {
+        const text = "completion: unknown shell '{s}'\n\n  Hint: bash, zsh, fish or powershell\n";
+        try color.printError(ew, use_color, text, .{name});
         return 1;
-    }
-}
-
-fn installCompletion(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    shell: []const u8,
-    w: *std.Io.Writer,
-    err_writer: *std.Io.Writer,
-    use_color: bool,
-) !u8 {
-    // Get HOME from environment
-    const home = environ.getOwned(allocator, "HOME") catch |err| {
-        if (err == error.EnvironmentVariableNotFound) {
-            try color.printError(err_writer, use_color, "completion --install: HOME environment variable not set\n", .{});
-            return 1;
-        }
-        return err;
     };
-    defer allocator.free(home);
+    if (given.has("install")) return install(io, gpa, shell, w, ew, use_color);
+    try w.writeAll(switch (shell) {
+        .bash => BASH,
+        .zsh => ZSH,
+        .fish => FISH,
+        .powershell => POWERSHELL,
+    });
+    return 0;
+}
 
-    if (std.mem.eql(u8, shell, "bash")) {
-        return try installLine(io, allocator, home, "bash", ".bashrc", w);
-    } else if (std.mem.eql(u8, shell, "zsh")) {
-        return try installLine(io, allocator, home, "zsh", ".zshrc", w);
-    } else if (std.mem.eql(u8, shell, "fish")) {
-        return try installFishCompletion(io, allocator, home, w, err_writer, use_color);
-    } else {
-        try color.printError(err_writer, use_color, "completion --install: unknown shell '{s}'\n\n  Hint: supported shells: bash, zsh, fish\n", .{shell});
-        return 1;
+/// Collects the words that can stand in one place.
+const Answer = struct {
+    arena: Allocator,
+    /// What they have to start with.
+    typed: []const u8,
+    /// Stands in front of each, such as `--sort=`.
+    front: []const u8 = "",
+    /// Each with what it means.
+    words: std.array_hash_map.String([]const u8) = .empty,
+
+    fn add(self: *Answer, word: []const u8, meaning: []const u8) error{OutOfMemory}!void {
+        const all = try std.mem.concat(self.arena, u8, &.{ self.front, word });
+        if (!std.mem.startsWith(u8, all, self.typed)) return;
+        const end = std.mem.findAny(u8, meaning, "\r\n\t") orelse meaning.len;
+        const entry = try self.words.getOrPut(self.arena, all);
+        if (!entry.found_existing) entry.value_ptr.* = meaning[0..end];
     }
+
+    fn write(self: *Answer, w: *Io.Writer) !void {
+        self.words.sortUnstable(struct {
+            names: []const []const u8,
+
+            pub fn lessThan(context: @This(), a: usize, b: usize) bool {
+                return stdx.isBefore({}, context.names[a], context.names[b]);
+            }
+        }{ .names = self.words.keys() });
+        for (self.words.keys(), self.words.values()) |word, meaning| {
+            const tab = if (meaning.len > 0) "\t" else "";
+            try w.print("{s}{s}{s}\n", .{ word, tab, meaning });
+        }
+    }
+};
+
+/// Writes the words that can stand after `before`, which is the line without `zr`.
+fn answer(
+    io: Io,
+    arena: Allocator,
+    before: []const []const u8,
+    typed: []const u8,
+    w: *Io.Writer,
+) !void {
+    const place = try findPlace(arena, before) orelse return;
+    var found: Answer = .{ .arena = arena, .typed = typed };
+    const equals = std.mem.findScalar(u8, typed, '=');
+    var kind: ?Kind = null;
+    if (place.flag) |flag| {
+        kind = try addValues(&found, place.syntax, flag);
+    } else if (std.mem.startsWith(u8, typed, "--") and equals != null) {
+        const flag = findFlag(place.syntax, typed[0..equals.?]) orelse return;
+        found.front = typed[0 .. equals.? + 1];
+        kind = try addValues(&found, place.syntax, flag);
+    } else if (std.mem.startsWith(u8, typed, "-")) {
+        try addFlags(&found, place.syntax);
+    } else if (place.syntax) |syntax| {
+        if (place.count == 0) try addCommands(&found, syntax.command);
+        kind = kindOfWord(syntax, place.count);
+    } else if (std.mem.startsWith(u8, typed, "w/")) {
+        found.front = "w/";
+        kind = .@"workflow name";
+    } else {
+        try addCommands(&found, "");
+        kind = .alias;
+    }
+    if (kind) |one| try addNames(io, &found, one, place.config);
+    try found.write(w);
+}
+
+/// Where the line has got to.
+const Place = struct {
+    /// Null as long as there is no command.
+    syntax: ?*const options.Syntax = null,
+    /// How many words the command has.
+    count: usize = 0,
+    /// The option at the end that still needs its value.
+    flag: ?sailor.arg.FlagDef = null,
+    /// The value of `--config`.
+    config: ?[]const u8 = null,
+};
+
+/// Null where zr does not know what can follow: after an alias, or in what goes to the task.
+fn findPlace(arena: Allocator, before: []const []const u8) error{OutOfMemory}!?Place {
+    var place: Place = .{};
+    var waiting: ?sailor.arg.FlagDef = null;
+    for (before) |word| {
+        if (waiting) |flag| {
+            if (std.mem.eql(u8, flag.name, "config")) place.config = word;
+            waiting = null;
+        } else if (std.mem.eql(u8, word, "--")) {
+            return null;
+        } else if (std.mem.startsWith(u8, word, "-")) {
+            const end = std.mem.findScalar(u8, word, '=') orelse word.len;
+            const flag = findFlag(place.syntax, word[0..end]) orelse continue;
+            if (end == word.len) {
+                if (flag.type != .bool) waiting = flag;
+            } else if (std.mem.eql(u8, flag.name, "config")) {
+                place.config = word[end + 1 ..];
+            }
+        } else if (place.syntax) |syntax| {
+            const longer = try std.mem.join(arena, " ", &.{ syntax.command, word });
+            const next = if (place.count == 0) commands.find(longer) else null;
+            if (next) |one| place.syntax = one else place.count += 1;
+        } else {
+            place.syntax = commands.find(word) orelse return null;
+        }
+    }
+    place.flag = waiting;
+    return place;
+}
+
+/// `given` has its dashes.
+fn findFlag(syntax: ?*const options.Syntax, given: []const u8) ?sailor.arg.FlagDef {
+    const own = if (syntax) |one| one.flags else &.{};
+    for ([_][]const sailor.arg.FlagDef{ own, &options.global_flags }) |flags| {
+        for (flags) |flag| {
+            const is_long = std.mem.startsWith(u8, given, "--");
+            if (is_long and std.mem.eql(u8, given[2..], flag.name)) return flag;
+            if (given.len == 2 and flag.short == given[1]) return flag;
+        }
+    }
+    return null;
+}
+
+/// Adds the words that can follow `command`, or the first ones if it is empty.
+fn addCommands(found: *Answer, command: []const u8) !void {
+    for (&commands.all) |*one| {
+        const start = std.mem.findScalarLast(u8, one.command, ' ') orelse 0;
+        if (!std.mem.eql(u8, one.command[0..start], command)) continue;
+        const word = std.mem.trimStart(u8, one.command[start..], " ");
+        const own = if (start > 0) commands.describe(one, word) else null;
+        try found.add(word, own orelse commands.summarize(one));
+    }
+}
+
+fn addFlags(found: *Answer, syntax: ?*const options.Syntax) !void {
+    const own = if (syntax) |one| one.flags else &.{};
+    for ([_][]const sailor.arg.FlagDef{ own, &options.global_flags }) |flags| {
+        for (flags) |flag| {
+            const name = try std.mem.concat(found.arena, u8, &.{ "--", flag.name });
+            const meaning = if (syntax) |one| commands.describe(one, name) else null;
+            try found.add(name, meaning orelse flag.help);
+        }
+    }
+    try found.add("--help", "Show the help");
+}
+
+/// What the settings, or the files of zr, have the names of.
+const Kind = enum {
+    alias,
+    member,
+    pattern,
+    profile,
+    shell,
+    tag,
+    @"task name",
+    @"workflow name",
+    @"workspace member",
+};
+
+fn kindOfWord(syntax: *const options.Syntax, index: usize) ?Kind {
+    if (syntax.words.len == 0) {
+        // Those of `cache clear` are the only ones without a name.
+        return if (syntax.takes_more) .@"task name" else null;
+    }
+    const is_named = index < syntax.words.len;
+    if (!is_named and !syntax.takes_more) return null;
+    return std.meta.stringToEnum(Kind, syntax.words[@min(index, syntax.words.len - 1)]);
+}
+
+/// Adds the values that `flag` can have, or returns what they are.
+fn addValues(found: *Answer, syntax: ?*const options.Syntax, flag: sailor.arg.FlagDef) !?Kind {
+    if (syntax) |one| for (one.choices) |choice| {
+        if (!std.mem.eql(u8, choice.flag, flag.name)) continue;
+        for (choice.names) |name| try found.add(name, "");
+        return null;
+    };
+    if (std.mem.eql(u8, flag.name, "format")) {
+        for ([_][]const u8{ "json", "text" }) |name| try found.add(name, "");
+        return null;
+    }
+    const kinds = [_]struct { Kind, []const []const u8 }{
+        .{ .member, &.{"member"} },
+        .{ .profile, &.{"profile"} },
+        .{ .tag, &.{ "exclude-tag", "exclude-tags", "tag", "tags" } },
+        .{ .@"task name", &.{ "from", "skip", "task", "to" } },
+    };
+    for (kinds) |one| {
+        const kind, const flags = one;
+        for (flags) |name| if (std.mem.eql(u8, name, flag.name)) return kind;
+    }
+    return null;
+}
+
+/// Adds the names of this kind. Without settings that zr can read there are none.
+fn addNames(io: Io, found: *Answer, kind: Kind, given_config: ?[]const u8) !void {
+    const arena = found.arena;
+    if (kind == .shell) {
+        for (std.meta.fieldNames(Shell)) |name| try found.add(name, "");
+        return;
+    }
+    if (kind == .alias) {
+        const all = aliases.load(io, arena) catch return;
+        for ([_]aliases.Table{ all.written, all.added }) |table| {
+            for (table.keys(), table.values()) |name, command| try found.add(name, command);
+        }
+        return;
+    }
+    const path = try project.enter(io, arena, given_config, common.CONFIG_FILE);
+    const config = loader.loadFromFile(io, arena, path) catch return;
+    switch (kind) {
+        .alias, .shell => unreachable,
+        .@"task name", .pattern => {
+            var tasks = config.tasks.valueIterator();
+            while (tasks.next()) |task| {
+                if (task.internal) continue;
+                try found.add(task.name, if (task.description) |text| text.getShort() else "");
+            }
+        },
+        .tag => {
+            var tasks = config.tasks.valueIterator();
+            while (tasks.next()) |task| for (task.tags) |tag| try found.add(tag, "");
+        },
+        .@"workflow name" => {
+            var names = config.workflows.keyIterator();
+            while (names.next()) |name| try found.add(name.*, "");
+        },
+        .profile => {
+            var names = config.profiles.keyIterator();
+            while (names.next()) |name| try found.add(name.*, "");
+        },
+        .member, .@"workspace member" => {
+            const all = config.workspace orelse return;
+            const file = common.CONFIG_FILE;
+            const folders = workspace.resolveWorkspaceMembers(io, arena, all, file) catch return;
+            for (folders) |folder| {
+                const is_path = kind == .member;
+                try found.add(if (is_path) folder else std.fs.path.basename(folder), "");
+            }
+        },
+    }
+}
+
+/// Puts the script into the settings of `shell`, which are in the home folder.
+fn install(
+    io: Io,
+    gpa: Allocator,
+    shell: Shell,
+    w: *Io.Writer,
+    ew: *Io.Writer,
+    use_color: bool,
+) !u8 {
+    const home = environ.getOwned(gpa, "HOME") catch |err| switch (err) {
+        error.EnvironmentVariableNotFound => {
+            const text = "completion --install: HOME environment variable not set\n";
+            try color.printError(ew, use_color, text, .{});
+            return 1;
+        },
+        else => |e| return e,
+    };
+    defer gpa.free(home);
+    var dir = try Io.Dir.cwd().openDir(io, home, .{});
+    defer dir.close(io);
+    switch (shell) {
+        .bash => try installLine(io, gpa, dir, shell, ".bashrc", w),
+        .zsh => try installLine(io, gpa, dir, shell, ".zshrc", w),
+        .fish => {
+            const path = ".config/fish/completions/zr.fish";
+            try dir.createDirPath(io, std.fs.path.dirname(path).?);
+            try dir.writeFile(io, .{ .sub_path = path, .data = FISH });
+            try w.print("Installed fish completion to ~/{s}\n", .{path});
+        },
+        .powershell => {
+            const text = "completion --install: only for bash, zsh and fish\n\n" ++
+                "  Hint: zr completion powershell >> $PROFILE\n";
+            try color.printError(ew, use_color, text, .{});
+            return 1;
+        },
+    }
+    return 0;
 }
 
 /// Adds the line that loads the script to a file in the home folder, unless it is there already.
 fn installLine(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    home: []const u8,
-    comptime shell: []const u8,
-    comptime file_name: []const u8,
-    w: *std.Io.Writer,
-) !u8 {
-    var home_dir = try std.Io.Dir.cwd().openDir(io, home, .{});
-    defer home_dir.close(io);
+    io: Io,
+    gpa: Allocator,
+    home: Io.Dir,
+    shell: Shell,
+    file_name: []const u8,
+    w: *Io.Writer,
+) !void {
     // It belongs to the user, so what stands in it has to stay.
-    const file = try home_dir.createFile(io, file_name, .{ .read = true, .truncate = false });
+    const file = try home.createFile(io, file_name, .{ .read = true, .truncate = false });
     defer file.close(io);
-    const content = try fs_util.readToEndAlloc(io, file, allocator, std.math.maxInt(u32));
-    defer allocator.free(content);
+    const content = try fs_util.readToEndAlloc(io, file, gpa, std.math.maxInt(u32));
+    defer gpa.free(content);
 
-    const line = "eval \"$(zr completion " ++ shell ++ ")\"";
-    if (std.mem.find(u8, content, line) != null) {
-        try w.print("Already installed {s} completion to ~/{s}\n", .{ shell, file_name });
-        return 0;
+    const name = @tagName(shell);
+    var buffer: [64]u8 = undefined;
+    const line = try std.fmt.bufPrint(&buffer, "\neval \"$(zr completion {s})\"\n", .{name});
+    if (std.mem.find(u8, content, line[1 .. line.len - 1]) != null) {
+        try w.print("Already installed {s} completion to ~/{s}\n", .{ name, file_name });
+        return;
     }
     // Reading has moved the position to the end.
     const is_in_line = content.len > 0 and !std.mem.endsWith(u8, content, "\n");
-    try file.writeStreamingAll(io, if (is_in_line) "\n" ++ line ++ "\n" else line ++ "\n");
-    try w.print("Installed {s} completion to ~/{s}\n", .{ shell, file_name });
-    return 0;
-}
-
-fn installFishCompletion(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    home: []const u8,
-    w: *std.Io.Writer,
-    err_writer: *std.Io.Writer,
-    use_color: bool,
-) !u8 {
-    _ = err_writer;
-    _ = use_color;
-
-    // Create directory structure step by step
-    const config_dir = try std.fmt.allocPrint(allocator, "{s}/.config", .{home});
-    defer allocator.free(config_dir);
-
-    std.Io.Dir.createDirAbsolute(io, config_dir, .default_dir) catch |err| {
-        if (err != error.PathAlreadyExists) return err;
-    };
-
-    const fish_base_dir = try std.fmt.allocPrint(allocator, "{s}/.config/fish", .{home});
-    defer allocator.free(fish_base_dir);
-
-    std.Io.Dir.createDirAbsolute(io, fish_base_dir, .default_dir) catch |err| {
-        if (err != error.PathAlreadyExists) return err;
-    };
-
-    const fish_completions_dir = try std.fmt.allocPrint(allocator, "{s}/.config/fish/completions", .{home});
-    defer allocator.free(fish_completions_dir);
-
-    std.Io.Dir.createDirAbsolute(io, fish_completions_dir, .default_dir) catch |err| {
-        if (err != error.PathAlreadyExists) return err;
-    };
-
-    const fish_file_path = try std.fmt.allocPrint(allocator, "{s}/zr.fish", .{fish_completions_dir});
-    defer allocator.free(fish_file_path);
-
-    // Create or overwrite the completion file
-    const file = try std.Io.Dir.createFileAbsolute(io, fish_file_path, .{});
-    defer file.close(io);
-
-    try file.writeStreamingAll(io, FISH_COMPLETION);
-
-    try w.print("Installed fish completion to ~/.config/fish/completions/zr.fish\n", .{});
-    return 0;
-}
-
-test "completion scripts are non-empty and contain key markers" {
-    try std.testing.expect(BASH_COMPLETION.len > 0);
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "_zr_completion") != null);
-    try std.testing.expect(ZSH_COMPLETION.len > 0);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "#compdef zr") != null);
-    try std.testing.expect(FISH_COMPLETION.len > 0);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "complete -c zr") != null);
-}
-
-test "the list of commands for PowerShell does not end in a comma" {
-    try std.testing.expect(std.mem.find(u8, POWERSHELL_COMPLETION, ",\n    )") == null);
-}
-
-test "completion scripts include new global flags" {
-    // BASH should list the new flags in the options variable.
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "--jobs") != null);
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "--no-color") != null);
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "--quiet") != null);
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "--verbose") != null);
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "--config") != null);
-    // ZSH should describe each new flag.
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "--jobs") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "--no-color") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "--quiet") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "--verbose") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "--config") != null);
-    // Fish should have complete entries for each new flag.
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "jobs") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "no-color") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "quiet") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "verbose") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "config") != null);
-}
-
-test "completion scripts include --format flag" {
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "--format") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "--format") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "format") != null);
-}
-
-test "completion scripts include workspace command" {
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "workspace") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "workspace") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "workspace") != null);
-}
-
-test "completion scripts include the commands for several projects" {
-    // Phase 6: monorepo intelligence
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "affected") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "affected") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "affected") != null);
-
-    // Phase 7: multi-repo
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "repo") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "repo") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "repo") != null);
-
-    // Utility commands
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "clean") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "clean") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "clean") != null);
-}
-
-test "completion scripts include the --affected flag" {
-
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "--affected") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "--affected") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "affected") != null);
-}
-
-test "completion scripts include --version flag" {
-    try std.testing.expect(std.mem.indexOf(u8, BASH_COMPLETION, "--version") != null);
-    try std.testing.expect(std.mem.indexOf(u8, ZSH_COMPLETION, "--version") != null);
-    try std.testing.expect(std.mem.indexOf(u8, FISH_COMPLETION, "version") != null);
+    try file.writeStreamingAll(io, if (is_in_line) line else line[1..]);
+    try w.print("Installed {s} completion to ~/{s}\n", .{ name, file_name });
 }
