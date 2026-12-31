@@ -88,6 +88,13 @@ has all that is gone.
   the one of the member now, and its `cwd`, `env_file`, `sources` and hooks count from there. The `.env` of
   the member comes first, then the one of the workspace. A member that names its `dependencies` could not use
   the templates and mixins of the workspace.
+- `zr repo run` never ended if a task printed more than 64 KB, showed nothing of what the tasks print, and
+  ran only the command of the task itself: no `deps`, hooks, `cwd`, parameters or `--jobs`. It runs a task
+  as `zr run` does now, in one repository after the other. A repository that does not have the task is
+  left out. `--affected` left out new files, and repositories that do not know the base.
+- The commands of `zr repo` take options in all forms, such as `--tags=zig`, name an option or a
+  repository that they don't know, read `--format json` and find `zr-repos.toml` in a folder above. The
+  paths in it count from its folder. A name in `[deps]` that is no repository is an error.
 - `zr --affected REF workspace run` ended with an error if there was a member to run. `zr affected
   --exclude-self` named nobody. New files that git does not know yet count as a change, and
   `--include-dependencies` takes what the dependencies need too.

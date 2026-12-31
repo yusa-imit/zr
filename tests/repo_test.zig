@@ -104,9 +104,6 @@ test "171: repo sync clones and updates repositories" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
@@ -116,7 +113,7 @@ test "171: repo sync clones and updates repositories" {
     defer repos_file.close(io);
     try repos_file.writeStreamingAll(io, repos_toml);
 
-    var result = try runZr(allocator, &.{ "--config", config, "repo", "sync" }, tmp_path);
+    var result = try runZr(allocator, &.{ "repo", "sync" }, tmp_path);
     defer result.deinit();
 
     // Should succeed with empty repos file
@@ -128,9 +125,6 @@ test "172: repo status shows git status of all repositories" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
@@ -140,7 +134,7 @@ test "172: repo status shows git status of all repositories" {
     defer repos_file.close(io);
     try repos_file.writeStreamingAll(io, repos_toml);
 
-    var result = try runZr(allocator, &.{ "--config", config, "repo", "status" }, tmp_path);
+    var result = try runZr(allocator, &.{ "repo", "status" }, tmp_path);
     defer result.deinit();
 
     // Should succeed with empty repos file
@@ -381,6 +375,13 @@ test "571: repo run with --tags flag filters repositories by tags" {
     defer repos_file.close(io);
     try repos_file.writeStreamingAll(io, repos_toml);
 
+    for ([_][]const u8{ "backend", "frontend" }) |folder| {
+        try tmp.dir.createDirPath(io, folder);
+        const file = try std.fs.path.join(allocator, &.{ folder, "zr.toml" });
+        defer allocator.free(file);
+        try tmp.dir.writeFile(io, .{ .sub_path = file, .data = "[tasks.build]\ncmd = \"true\"\n" });
+    }
+
     var result = try runZr(allocator, &.{ "repo", "run", "build", "--tags", "backend", "--dry-run" }, tmp_path);
     defer result.deinit();
     try std.testing.expect(std.mem.find(u8, result.stdout, "backend") != null);
@@ -394,12 +395,6 @@ test "617: repo sync with --dry-run shows what would be synced without syncing" 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
-    const toml =
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
     const repos_toml =
         \\[repos.example]
         \\url = "https://github.com/example/repo.git"
@@ -407,50 +402,14 @@ test "617: repo sync with --dry-run shows what would be synced without syncing" 
         \\
     ;
 
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
     const repos_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr-repos.toml" });
     defer allocator.free(repos_path);
     try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = repos_path, .data = repos_toml });
 
-    var result = try runZr(allocator, &.{ "--config", config, "repo", "sync", "--dry-run" }, tmp_path);
+    var result = try runZr(allocator, &.{ "repo", "sync", "--dry-run" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(1, result.exit_code);
     try std.testing.expect(std.mem.find(u8, result.stderr, "no preview") != null);
-}
-
-test "656: repo run with --affected and --tags combined filter" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create zr-repos.toml for multi-repo (minimal)
-    const repos_toml =
-        \\[repos.frontend]
-        \\url = "https://github.com/example/frontend"
-        \\path = "frontend"
-        \\tags = ["web", "ui"]
-        \\
-    ;
-    const repos_file = try tmp.dir.createFile(io, "zr-repos.toml", .{});
-    defer repos_file.close(io);
-    try repos_file.writeStreamingAll(io, repos_toml);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "repo", "run", "build", "--tags", "web", "--dry-run" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expect(std.mem.find(u8, result.stdout, "frontend") != null);
 }
 
 test "674: repo graph with --format json and circular dependencies shows cycle info" {
@@ -482,7 +441,7 @@ test "674: repo graph with --format json and circular dependencies shows cycle i
     defer result.deinit();
 
     try std.testing.expectEqual(1, result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stderr, "Cycle detected") != null);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "A → B → A") != null);
     try std.testing.expect(std.mem.find(u8, result.stderr, "panic") == null);
     try std.testing.expect(std.mem.find(u8, result.stderr, "free") == null);
 }
@@ -502,5 +461,5 @@ test "repo run says that the repositories depend on each other in a circle" {
     defer result.deinit();
     errdefer std.debug.print("{s}\n", .{result.stderr});
     try std.testing.expectEqual(1, result.exit_code);
-    try std.testing.expect(std.mem.find(u8, result.stderr, "CycleDetected") != null);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "A → B → A") != null);
 }

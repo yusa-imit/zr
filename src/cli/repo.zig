@@ -1,108 +1,134 @@
+//! `zr repo`: several repositories, which a zr-repos.toml names.
+
 const std = @import("std");
+const Allocator = std.mem.Allocator;
+const Io = std.Io;
+const Parser = @import("sailor").arg.Parser;
 const color = @import("../output/color.zig");
 const repos_parser = @import("../config/repos.zig");
+const types = @import("../config/types.zig");
+const affected = @import("../util/affected.zig");
+const order = @import("../multirepo/order.zig");
 const sync = @import("../multirepo/sync.zig");
 const status = @import("../multirepo/status.zig");
-const repo_graph = @import("../multirepo/graph.zig");
-const run = @import("../multirepo/run.zig");
-const common = @import("common.zig");
+const members_run = @import("members_run.zig");
+const options = @import("options.zig");
+const project = @import("project.zig");
+const Repo = types.RepoConfig;
 
-/// Main entry point for `zr repo` command.
+const REPOS_FILE = "zr-repos.toml";
+
+/// The options that zr reads for all commands.
+pub const Globals = struct {
+    config: ?[]const u8 = null,
+    max_jobs: u32 = 0,
+    is_verbose: bool = false,
+    as_json: bool = false,
+    use_color: bool,
+};
+
+/// `args` begins with the subcommand.
 pub fn cmdRepo(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    sub: []const u8,
+    io: Io,
+    gpa: Allocator,
     args: []const []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
-    use_color: bool,
+    globals: Globals,
+    w: *Io.Writer,
+    ew: *Io.Writer,
 ) !u8 {
-    if (std.mem.eql(u8, sub, "sync")) {
-        return cmdRepoSync(io, allocator, args, w, ew, use_color);
-    } else if (std.mem.eql(u8, sub, "status")) {
-        return cmdRepoStatus(io, allocator, args, w, ew, use_color);
-    } else if (std.mem.eql(u8, sub, "graph")) {
-        return cmdRepoGraph(io, allocator, args, w, ew, use_color);
-    } else if (std.mem.eql(u8, sub, "run")) {
-        return cmdRepoRun(io, allocator, args, w, ew, use_color);
-    } else if (std.mem.eql(u8, sub, "help") or std.mem.eql(u8, sub, "--help") or std.mem.eql(u8, sub, "-h") or sub.len == 0) {
-        try printHelp(w, use_color);
-        return 0;
-    } else {
-        try color.printError(ew, use_color,
-            "repo: unknown subcommand '{s}'\n\n  Hint: zr repo sync | zr repo status | zr repo graph | zr repo run\n", .{sub});
-        return 1;
+    const sub = if (args.len == 0) "" else args[0];
+    const rest = if (args.len == 0) args else args[1..];
+    for (rest) |arg| {
+        if (!std.mem.eql(u8, arg, "--help") and !std.mem.eql(u8, arg, "-h")) continue;
+        return cmdRepo(io, gpa, &.{ "help", sub }, globals, w, ew);
     }
-}
-
-/// `zr repo sync` - sync all repositories (clone missing, pull updates)
-fn cmdRepoSync(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    args: []const []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
-    use_color: bool,
-) !u8 {
-    // Parse options
-    var options = sync.SyncOptions{};
-    var repos_file: []const u8 = "zr-repos.toml";
-
-    // Skip first arg (it's "repo") and second arg (it's "sync")
-    var i: usize = 3; // args[0] = zr, args[1] = repo, args[2] = sync
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (std.mem.eql(u8, arg, "--clone-missing")) {
-            options.clone_missing = true;
-        } else if (std.mem.eql(u8, arg, "--no-pull")) {
-            options.pull = false;
-        } else if (std.mem.eql(u8, arg, "--verbose") or std.mem.eql(u8, arg, "-v")) {
-            options.verbose = true;
-        } else if (std.mem.eql(u8, arg, "--config") or std.mem.eql(u8, arg, "-c")) {
-            if (i + 1 < args.len) {
-                repos_file = args[i + 1];
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "--config: missing file path\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try printSyncHelp(w, use_color);
+    const commands = .{
+        .{ "sync", cmdRepoSync, printSyncHelp },
+        .{ "status", cmdRepoStatus, printStatusHelp },
+        .{ "graph", cmdRepoGraph, printGraphHelp },
+        .{ "run", cmdRepoRun, printRunHelp },
+    };
+    inline for (commands) |command| {
+        const name, const run, const printHelpOf = command;
+        if (std.mem.eql(u8, sub, name)) return run(io, gpa, rest, globals, w, ew);
+        const is_help = std.mem.eql(u8, sub, "help") and rest.len > 0;
+        if (is_help and std.mem.eql(u8, rest[0], name)) {
+            try printHelpOf(w, globals.use_color);
             return 0;
-        } else {
-            try color.printError(ew, use_color, "Unknown option: {s}\n", .{arg});
-            return 1;
         }
     }
-
-    // Load zr-repos.toml
-    var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n", .{ repos_file, @errorName(err) });
-        return 1;
-    };
-    defer config.deinit(allocator);
-
-    if (config.repos.len == 0) {
-        if (use_color) try w.writeAll(color.Code.yellow);
-        try w.print("No repositories defined in {s}\n", .{repos_file});
-        if (use_color) try w.writeAll(color.Code.reset);
+    for ([_][]const u8{ "", "help", "--help", "-h" }) |name| {
+        if (!std.mem.eql(u8, sub, name)) continue;
+        try printHelp(w, globals.use_color);
         return 0;
     }
+    try color.printError(
+        ew,
+        globals.use_color,
+        "repo: unknown subcommand '{s}'\n\n" ++
+            "  Hint: zr repo sync | zr repo status | zr repo graph | zr repo run\n",
+        .{sub},
+    );
+    return 1;
+}
+
+/// Goes to the folder of the zr-repos.toml and loads it. Says what is wrong if it cannot.
+fn load(
+    io: Io,
+    gpa: Allocator,
+    given: ?[]const u8,
+    ew: *Io.Writer,
+    use_color: bool,
+) !?types.RepoWorkspaceConfig {
+    const path = try project.enter(io, gpa, given, REPOS_FILE);
+    defer gpa.free(path);
+    return repos_parser.loadRepoConfig(io, gpa, path) catch |err| {
+        const failed = "Failed to load {s}: {s}\n\n" ++
+            "  Hint: zr-repos.toml has a section [repos.NAME] for each repository\n";
+        try color.printError(ew, use_color, failed, .{ path, @errorName(err) });
+        return null;
+    };
+}
+
+/// `zr repo sync`: clones the repositories that are not there and pulls the others.
+fn cmdRepoSync(
+    io: Io,
+    gpa: Allocator,
+    args: []const []const u8,
+    globals: Globals,
+    w: *Io.Writer,
+    ew: *Io.Writer,
+) !u8 {
+    var parser: Parser(&.{
+        .{ .name = "clone-missing", .type = .bool },
+        .{ .name = "no-pull", .type = .bool },
+        .{ .name = "config", .short = 'c', .type = .string },
+    }) = .init(gpa);
+    defer parser.deinit();
+    if (!try options.read(&parser, args, "repo sync", ew, globals.use_color)) return 1;
+    const how: sync.SyncOptions = .{
+        .clone_missing = parser.getBool("clone-missing", false),
+        .pull = !parser.getBool("no-pull", false),
+        .verbose = globals.is_verbose,
+    };
+    const given = if (parser.get("config")) |value| try value.asString() else globals.config;
+    var config = try load(io, gpa, given, ew, globals.use_color) orelse return 1;
+    defer config.deinit(gpa);
 
     // Sync repos
-    const statuses = sync.syncRepos(io, allocator, &config, options) catch |err| {
-        try color.printError(ew, use_color, "Sync failed: {s}\n", .{@errorName(err)});
+    const statuses = sync.syncRepos(io, gpa, &config, how) catch |err| {
+        try color.printError(ew, globals.use_color, "Sync failed: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer {
         for (statuses) |*s| {
-            if (s.message) |msg| allocator.free(msg);
+            if (s.message) |msg| gpa.free(msg);
         }
-        allocator.free(statuses);
+        gpa.free(statuses);
     }
 
     // Print results
-    try color.printBold(w, use_color, "\nRepository Sync Results:\n", .{});
+    try color.printBold(w, globals.use_color, "\nRepository Sync Results:\n", .{});
     try w.print("\n", .{});
 
     var cloned: u32 = 0;
@@ -128,11 +154,11 @@ fn cmdRepoSync(
             .failed => color.Code.red,
         };
 
-        if (use_color) try w.writeAll(state_code);
+        if (globals.use_color) try w.writeAll(state_code);
         try w.print("  {s} ", .{icon});
-        if (use_color) try w.writeAll(color.Code.reset);
+        if (globals.use_color) try w.writeAll(color.Code.reset);
 
-        try color.printBold(w, use_color, "{s:<20}", .{s.name});
+        try color.printBold(w, globals.use_color, "{s:<20}", .{s.name});
 
         const state_str = switch (s.state) {
             .cloned => "cloned",
@@ -142,12 +168,12 @@ fn cmdRepoSync(
             .failed => "failed",
         };
 
-        if (use_color) try w.writeAll(state_code);
+        if (globals.use_color) try w.writeAll(state_code);
         try w.print(" {s}", .{state_str});
-        if (use_color) try w.writeAll(color.Code.reset);
+        if (globals.use_color) try w.writeAll(color.Code.reset);
 
         if (s.message) |msg| {
-            try color.printDim(w, use_color, " ({s})", .{msg});
+            try color.printDim(w, globals.use_color, " ({s})", .{msg});
         }
         try w.print("\n", .{});
 
@@ -161,106 +187,73 @@ fn cmdRepoSync(
     }
 
     try w.print("\n", .{});
-    try color.printDim(w, use_color, "Summary: ", .{});
+    try color.printDim(w, globals.use_color, "Summary: ", .{});
     if (cloned > 0) {
-        if (use_color) try w.writeAll(color.Code.green);
+        if (globals.use_color) try w.writeAll(color.Code.green);
         try w.print("{d} cloned  ", .{cloned});
-        if (use_color) try w.writeAll(color.Code.reset);
+        if (globals.use_color) try w.writeAll(color.Code.reset);
     }
     if (pulled > 0) {
-        if (use_color) try w.writeAll(color.Code.cyan);
+        if (globals.use_color) try w.writeAll(color.Code.cyan);
         try w.print("{d} pulled  ", .{pulled});
-        if (use_color) try w.writeAll(color.Code.reset);
+        if (globals.use_color) try w.writeAll(color.Code.reset);
     }
-    if (unchanged > 0) try color.printDim(w, use_color, "{d} unchanged  ", .{unchanged});
+    if (unchanged > 0) try color.printDim(w, globals.use_color, "{d} unchanged  ", .{unchanged});
     if (skipped > 0) {
-        if (use_color) try w.writeAll(color.Code.yellow);
+        if (globals.use_color) try w.writeAll(color.Code.yellow);
         try w.print("{d} skipped  ", .{skipped});
-        if (use_color) try w.writeAll(color.Code.reset);
+        if (globals.use_color) try w.writeAll(color.Code.reset);
     }
     if (failed > 0) {
-        if (use_color) try ew.writeAll(color.Code.red);
+        if (globals.use_color) try ew.writeAll(color.Code.red);
         try ew.print("{d} failed  ", .{failed});
-        if (use_color) try ew.writeAll(color.Code.reset);
+        if (globals.use_color) try ew.writeAll(color.Code.reset);
     }
     try w.print("\n", .{});
 
     return if (failed > 0) 1 else 0;
 }
 
-/// `zr repo status` - show git status of all repositories
+/// `zr repo status`: what git says of each repository.
 fn cmdRepoStatus(
-    io: std.Io,
-    allocator: std.mem.Allocator,
+    io: Io,
+    gpa: Allocator,
     args: []const []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
-    use_color: bool,
+    globals: Globals,
+    w: *Io.Writer,
+    ew: *Io.Writer,
 ) !u8 {
-    // Parse options
-    var repos_file: []const u8 = "zr-repos.toml";
-    var verbose = false;
-
-    var i: usize = 3; // args[0] = zr, args[1] = repo, args[2] = status
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (std.mem.eql(u8, arg, "--verbose") or std.mem.eql(u8, arg, "-v")) {
-            verbose = true;
-        } else if (std.mem.eql(u8, arg, "--config") or std.mem.eql(u8, arg, "-c")) {
-            if (i + 1 < args.len) {
-                repos_file = args[i + 1];
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "--config: missing file path\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try printStatusHelp(w, use_color);
-            return 0;
-        } else {
-            try color.printError(ew, use_color, "Unknown option: {s}\n", .{arg});
-            return 1;
-        }
-    }
-
-    // Load zr-repos.toml
-    var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n", .{ repos_file, @errorName(err) });
-        return 1;
-    };
-    defer config.deinit(allocator);
-
-    if (config.repos.len == 0) {
-        if (use_color) try w.writeAll(color.Code.yellow);
-        try w.print("No repositories defined in {s}\n", .{repos_file});
-        if (use_color) try w.writeAll(color.Code.reset);
-        return 0;
-    }
+    var parser: Parser(&.{.{ .name = "config", .short = 'c', .type = .string }}) = .init(gpa);
+    defer parser.deinit();
+    if (!try options.read(&parser, args, "repo status", ew, globals.use_color)) return 1;
+    const given = if (parser.get("config")) |value| try value.asString() else globals.config;
+    var config = try load(io, gpa, given, ew, globals.use_color) orelse return 1;
+    defer config.deinit(gpa);
 
     // Get statuses
-    const statuses = status.getRepoStatuses(io, allocator, &config) catch |err| {
-        try color.printError(ew, use_color, "Status check failed: {s}\n", .{@errorName(err)});
+    const statuses = status.getRepoStatuses(io, gpa, &config) catch |err| {
+        try color.printError(ew, globals.use_color, "Status check failed: {s}\n", .{@errorName(err)});
         return 1;
     };
     defer {
         for (statuses) |*s| {
             var s_mut = s.*;
-            s_mut.deinit(allocator);
+            s_mut.deinit(gpa);
         }
-        allocator.free(statuses);
+        gpa.free(statuses);
     }
 
     // Print results
-    try color.printBold(w, use_color, "\nRepository Status:\n", .{});
+    try color.printBold(w, globals.use_color, "\nRepository Status:\n", .{});
     try w.print("\n", .{});
 
     var has_issues = false;
 
     for (statuses) |s| {
         if (!s.exists) {
-            if (use_color) try w.writeAll(color.Code.red);
+            if (globals.use_color) try w.writeAll(color.Code.red);
             try w.print("  ✗ {s:<20} not found\n", .{s.name});
-            if (use_color) try w.writeAll(color.Code.reset);
+            if (globals.use_color) try w.writeAll(color.Code.reset);
             has_issues = true;
             continue;
         }
@@ -268,42 +261,42 @@ fn cmdRepoStatus(
         const icon: []const u8 = if (s.clean) "✓" else "⚠";
         const icon_code = if (s.clean) color.Code.green else color.Code.yellow;
 
-        if (use_color) try w.writeAll(icon_code);
+        if (globals.use_color) try w.writeAll(icon_code);
         try w.print("  {s} ", .{icon});
-        if (use_color) try w.writeAll(color.Code.reset);
+        if (globals.use_color) try w.writeAll(color.Code.reset);
 
-        try color.printBold(w, use_color, "{s:<20}", .{s.name});
+        try color.printBold(w, globals.use_color, "{s:<20}", .{s.name});
 
         if (s.branch) |branch| {
-            if (use_color) try w.writeAll(color.Code.cyan);
+            if (globals.use_color) try w.writeAll(color.Code.cyan);
             try w.print(" {s}", .{branch});
-            if (use_color) try w.writeAll(color.Code.reset);
+            if (globals.use_color) try w.writeAll(color.Code.reset);
         }
 
         if (s.ahead > 0 or s.behind > 0) {
             try w.print(" [", .{});
             if (s.ahead > 0) {
-                if (use_color) try w.writeAll(color.Code.green);
+                if (globals.use_color) try w.writeAll(color.Code.green);
                 try w.print("↑{d}", .{s.ahead});
-                if (use_color) try w.writeAll(color.Code.reset);
+                if (globals.use_color) try w.writeAll(color.Code.reset);
             }
             if (s.ahead > 0 and s.behind > 0) try w.print(" ", .{});
             if (s.behind > 0) {
-                if (use_color) try w.writeAll(color.Code.red);
+                if (globals.use_color) try w.writeAll(color.Code.red);
                 try w.print("↓{d}", .{s.behind});
-                if (use_color) try w.writeAll(color.Code.reset);
+                if (globals.use_color) try w.writeAll(color.Code.reset);
             }
             try w.print("]", .{});
         }
 
-        if (verbose or !s.clean) {
+        if (globals.is_verbose or !s.clean) {
             if (s.modified > 0) {
-                if (use_color) try w.writeAll(color.Code.yellow);
+                if (globals.use_color) try w.writeAll(color.Code.yellow);
                 try w.print(" {d} modified", .{s.modified});
-                if (use_color) try w.writeAll(color.Code.reset);
+                if (globals.use_color) try w.writeAll(color.Code.reset);
             }
             if (s.untracked > 0) {
-                try color.printDim(w, use_color, " {d} untracked", .{s.untracked});
+                try color.printDim(w, globals.use_color, " {d} untracked", .{s.untracked});
             }
         }
 
@@ -319,446 +312,260 @@ fn cmdRepoStatus(
     return if (has_issues) 1 else 0;
 }
 
-/// `zr repo graph` - show cross-repo dependency graph
+/// `zr repo graph`: which repository depends on which.
 fn cmdRepoGraph(
-    io: std.Io,
-    allocator: std.mem.Allocator,
+    io: Io,
+    gpa: Allocator,
     args: []const []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
-    use_color: bool,
+    globals: Globals,
+    w: *Io.Writer,
+    ew: *Io.Writer,
 ) !u8 {
-    // Parse options
-    var repos_file: []const u8 = "zr-repos.toml";
-    var format: []const u8 = "ascii";
-    var filter_tags = std.ArrayList([]const u8).empty;
-    defer filter_tags.deinit(allocator);
-
-    var i: usize = 3; // args[0] = zr, args[1] = repo, args[2] = graph
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (std.mem.eql(u8, arg, "--config") or std.mem.eql(u8, arg, "-c")) {
-            if (i + 1 < args.len) {
-                repos_file = args[i + 1];
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "--config: missing file path\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--format") or std.mem.eql(u8, arg, "-f")) {
-            if (i + 1 < args.len) {
-                format = args[i + 1];
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "--format: missing format (ascii, dot, json)\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--tags")) {
-            if (i + 1 < args.len) {
-                const tags_str = args[i + 1];
-                var tags_iter = std.mem.splitScalar(u8, tags_str, ',');
-                while (tags_iter.next()) |tag| {
-                    try filter_tags.append(allocator, tag);
-                }
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "--tags: missing tag list (comma-separated)\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try printGraphHelp(w, use_color);
-            return 0;
-        } else {
-            try color.printError(ew, use_color, "Unknown option: {s}\n", .{arg});
-            return 1;
-        }
-    }
-
-    // Validate format
-    if (!std.mem.eql(u8, format, "ascii") and !std.mem.eql(u8, format, "dot") and !std.mem.eql(u8, format, "json")) {
-        try color.printError(ew, use_color, "Unknown format: {s} (use ascii, dot, or json)\n", .{format});
-        return 1;
-    }
-
-    // Load zr-repos.toml
-    var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n", .{ repos_file, @errorName(err) });
+    var parser: Parser(&.{
+        .{ .name = "format", .short = 'f', .type = .string },
+        .{ .name = "tags", .type = .string },
+        .{ .name = "config", .short = 'c', .type = .string },
+    }) = .init(gpa);
+    defer parser.deinit();
+    if (!try options.read(&parser, args, "repo graph", ew, globals.use_color)) return 1;
+    const Format = enum { ascii, dot, json };
+    const name = parser.getString("format", if (globals.as_json) "json" else "ascii");
+    const format = std.meta.stringToEnum(Format, name) orelse {
+        const unknown = "Unknown format: {s} (use ascii, dot, or json)\n";
+        try color.printError(ew, globals.use_color, unknown, .{name});
         return 1;
     };
-    defer config.deinit(allocator);
+    const given = if (parser.get("config")) |value| try value.asString() else globals.config;
+    var config = try load(io, gpa, given, ew, globals.use_color) orelse return 1;
+    defer config.deinit(gpa);
 
-    if (config.repos.len == 0) {
-        if (use_color) try w.writeAll(color.Code.yellow);
-        try w.print("No repositories defined in {s}\n", .{repos_file});
-        if (use_color) try w.writeAll(color.Code.reset);
-        return 0;
-    }
-
-    // Build graph
-    var graph = repo_graph.buildRepoGraph(allocator, &config) catch |err| {
-        try color.printError(ew, use_color, "✗ [repo]: Failed to build graph: {s}\n", .{@errorName(err)});
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const filter: Filter = .{ .tags = parser.getString("tags", "") };
+    const repos = try choose(arena.allocator(), &config, filter, ew, globals.use_color) orelse
         return 1;
-    };
-    defer graph.deinit();
-
-    // Check for cycles
-    const cycle = try repo_graph.detectCycles(&graph, allocator);
-    if (cycle) |cycle_path| {
-        defer allocator.free(cycle_path); // The names are of the graph.
-        try color.printError(ew, use_color, "[repo]: Cycle detected in dependency graph:\n\n", .{});
-        for (cycle_path) |name| {
-            try ew.print("  → {s}\n", .{name});
-        }
-        try ew.print("\n  Hint: Remove circular dependencies between repositories\n", .{});
-        return 1;
+    switch (format) {
+        .ascii => try printAsciiGraph(w, &config, repos, globals.use_color),
+        .dot => try printDotGraph(w, &config, repos),
+        .json => try printJsonGraph(arena.allocator(), w, &config, repos),
     }
-
-    // Apply tag filter if specified
-    var filtered_repos: ?[][]const u8 = null;
-    defer {
-        if (filtered_repos) |repos| {
-            for (repos) |name| allocator.free(name);
-            allocator.free(repos);
-        }
-    }
-
-    if (filter_tags.items.len > 0) {
-        filtered_repos = try repo_graph.filterByTags(&graph, filter_tags.items, allocator);
-        if (filtered_repos.?.len == 0) {
-            try color.printError(ew, use_color, "No repositories match the specified tags\n", .{});
-            return 1;
-        }
-    }
-
-    // Output graph in requested format
-    if (std.mem.eql(u8, format, "ascii")) {
-        try printAsciiGraph(w, &graph, filtered_repos, use_color);
-    } else if (std.mem.eql(u8, format, "dot")) {
-        try printDotGraph(w, &graph, filtered_repos);
-    } else if (std.mem.eql(u8, format, "json")) {
-        try printJsonGraph(w, &graph, filtered_repos);
-    }
-
     return 0;
 }
 
-/// `zr repo run <task>` - run a task across multiple repositories
+/// `zr repo run <task>`: a task in one repository after the other.
 fn cmdRepoRun(
-    io: std.Io,
-    allocator: std.mem.Allocator,
+    io: Io,
+    gpa: Allocator,
     args: []const []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
-    use_color: bool,
+    globals: Globals,
+    w: *Io.Writer,
+    ew: *Io.Writer,
 ) !u8 {
-    // Parse task name and options
-    var task_name: ?[]const u8 = null;
-    var repos_file: []const u8 = "zr-repos.toml";
-    var options = run.RunOptions{ .no_color = !use_color };
-
-    var i: usize = 3; // args[0] = zr, args[1] = repo, args[2] = run
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (std.mem.eql(u8, arg, "--affected")) {
-            options.affected = true;
-            if (i + 1 < args.len and !std.mem.startsWith(u8, args[i + 1], "--")) {
-                options.affected_base = args[i + 1];
-                i += 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--repos")) {
-            if (i + 1 < args.len) {
-                options.repos = args[i + 1];
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "--repos: missing repository list\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--tags")) {
-            if (i + 1 < args.len) {
-                options.tags = args[i + 1];
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "--tags: missing tag list\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--verbose") or std.mem.eql(u8, arg, "-v")) {
-            options.verbose = true;
-        } else if (std.mem.eql(u8, arg, "--jobs") or std.mem.eql(u8, arg, "-j")) {
-            if (i + 1 < args.len) {
-                options.jobs = std.fmt.parseInt(usize, args[i + 1], 10) catch {
-                    try color.printError(ew, use_color, "--jobs: invalid number\n", .{});
-                    return 1;
-                };
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "--jobs: missing number\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--dry-run") or std.mem.eql(u8, arg, "-n")) {
-            options.dry_run = true;
-        } else if (std.mem.eql(u8, arg, "--config") or std.mem.eql(u8, arg, "-c")) {
-            if (i + 1 < args.len) {
-                repos_file = args[i + 1];
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "--config: missing file path\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try printRunHelp(w, use_color);
-            return 0;
-        } else if (!std.mem.startsWith(u8, arg, "--")) {
-            // First non-option argument is the task name
-            if (task_name == null) {
-                task_name = arg;
-            } else {
-                try color.printError(ew, use_color, "Unknown argument: {s}\n", .{arg});
-                return 1;
-            }
-        } else {
-            try color.printError(ew, use_color, "Unknown option: {s}\n", .{arg});
-            return 1;
-        }
-    }
-
-    if (task_name == null) {
-        try color.printError(ew, use_color, "Missing task name\n\n", .{});
-        try printRunHelp(ew, use_color);
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var parser: Parser(&.{
+        .{ .name = "affected", .type = .string },
+        .{ .name = "repos", .type = .string },
+        .{ .name = "tags", .type = .string },
+        .{ .name = "dry-run", .short = 'n', .type = .bool },
+        .{ .name = "config", .short = 'c', .type = .string },
+    }) = .init(gpa);
+    defer parser.deinit();
+    const all = try withBase(arena.allocator(), args);
+    if (!try options.read(&parser, all, "repo run", ew, globals.use_color)) return 1;
+    if (parser.positional.items.len != 1) {
+        const usage = "repo run: one task is needed\n\n  Hint: zr repo run <task> [options]\n";
+        try color.printError(ew, globals.use_color, usage, .{});
         return 1;
     }
+    const given = if (parser.get("config")) |value| try value.asString() else globals.config;
+    var config = try load(io, gpa, given, ew, globals.use_color) orelse return 1;
+    defer config.deinit(gpa);
 
-    // Load zr-repos.toml
-    var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n", .{ repos_file, @errorName(err) });
-        return 1;
+    const filter: Filter = .{
+        .repos = parser.getString("repos", ""),
+        .tags = parser.getString("tags", ""),
     };
-    defer config.deinit(allocator);
-
-    if (config.repos.len == 0) {
-        if (use_color) try w.writeAll(color.Code.yellow);
-        try w.print("No repositories defined in {s}\n", .{repos_file});
-        if (use_color) try w.writeAll(color.Code.reset);
+    const chosen = try choose(arena.allocator(), &config, filter, ew, globals.use_color) orelse
+        return 1;
+    var folders: std.ArrayList([]const u8) = .empty;
+    var names: std.ArrayList([]const u8) = .empty;
+    for (chosen) |repo| {
+        // The run says it if there is no such folder.
+        const is_there = if (Io.Dir.cwd().access(io, repo.path, .{})) true else |_| false;
+        if (is_there) if (parser.get("affected")) |value| {
+            const base = try value.asString();
+            const has_changed = affected.hasChanged(io, gpa, base, repo.path) catch |err| {
+                const failed = "{s}: cannot compare with {s}: {s}\n";
+                const words = .{ repo.name, base, @errorName(err) };
+                try color.printError(ew, globals.use_color, failed, words);
+                return 1;
+            };
+            if (!has_changed) continue;
+        };
+        try folders.append(arena.allocator(), repo.path);
+        try names.append(arena.allocator(), repo.name);
+    }
+    if (chosen.len > 0 and folders.items.len == 0) {
+        try w.writeAll("No repository has changed\n");
         return 0;
     }
-
-    // Run task across repos
-    const results = run.runTaskAcrossRepos(
-        io,
-        allocator,
-        &config,
-        task_name.?,
-        options,
-        w,
-        ew,
-    ) catch |err| {
-        try color.printError(ew, use_color, "Task execution failed: {s}\n", .{@errorName(err)});
-        return 1;
-    };
-    defer {
-        for (results) |*r| {
-            var r_mut = r.*;
-            r_mut.deinit(allocator);
-        }
-        allocator.free(results);
-    }
-
-    // Print summary
-    if (results.len > 0 and !options.dry_run) {
-        try w.print("\n", .{});
-        try color.printBold(w, use_color, "Summary:\n", .{});
-
-        var success_count: usize = 0;
-        var failure_count: usize = 0;
-        var total_duration: u64 = 0;
-
-        for (results) |r| {
-            if (r.success) {
-                success_count += 1;
-            } else {
-                failure_count += 1;
-            }
-            total_duration += r.duration_ms;
-        }
-
-        if (success_count > 0) {
-            if (use_color) try w.writeAll(color.Code.green);
-            try w.print("  ✓ {d} succeeded", .{success_count});
-            if (use_color) try w.writeAll(color.Code.reset);
-            try w.print("\n", .{});
-        }
-
-        if (failure_count > 0) {
-            if (use_color) try w.writeAll(color.Code.red);
-            try w.print("  ✗ {d} failed", .{failure_count});
-            if (use_color) try w.writeAll(color.Code.reset);
-            try w.print("\n", .{});
-        }
-
-        try color.printDim(w, use_color, "  Total: {d}ms\n", .{total_duration});
-    }
-
-    // Return non-zero if any failures
-    for (results) |r| {
-        if (!r.success) return 1;
-    }
-
-    return 0;
+    return members_run.run(io, gpa, .{
+        .task = parser.positional.items[0],
+        .members = folders.items,
+        .names = names.items,
+        .noun = "repositories",
+        .hint = "\n  Hint: zr repo sync --clone-missing\n",
+        .max_jobs = globals.max_jobs,
+        .is_dry = parser.getBool("dry-run", false),
+        .as_json = globals.as_json,
+        .use_color = globals.use_color,
+    }, w, ew);
 }
 
-fn printAsciiGraph(w: *std.Io.Writer, graph: *const repo_graph.RepoGraph, filter: ?[][]const u8, use_color: bool) !void {
-    const allocator = graph.allocator;
-
-    // Get topological sort for ordering
-    const sorted = try repo_graph.topologicalSort(graph, allocator);
-    defer {
-        for (sorted) |name| allocator.free(name);
-        allocator.free(sorted);
+/// `args` with a base for an `--affected` that has none.
+fn withBase(arena: Allocator, args: []const []const u8) error{OutOfMemory}![]const []const u8 {
+    var all: std.ArrayList([]const u8) = .empty;
+    for (args, 0..) |arg, index| {
+        try all.append(arena, arg);
+        if (!std.mem.eql(u8, arg, "--affected")) continue;
+        const has_base = index + 1 < args.len and !std.mem.startsWith(u8, args[index + 1], "-");
+        if (!has_base) try all.append(arena, "origin/main");
     }
+    return all.items;
+}
 
+/// Names with commas between them. An empty text stands for all.
+const Filter = struct { repos: []const u8 = "", tags: []const u8 = "" };
+
+/// The repositories that `filter` lets through, each after those that it depends on. Says what is
+/// wrong and returns null if there are none.
+fn choose(
+    arena: Allocator,
+    config: *const types.RepoWorkspaceConfig,
+    filter: Filter,
+    ew: *Io.Writer,
+    use_color: bool,
+) !?[]const *const Repo {
+    var circle: []const []const u8 = &.{};
+    const sorted = order.sort(arena, config, &circle) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        error.Circle => {
+            try color.printError(ew, use_color, "Repositories depend on each other: ", .{});
+            for (circle) |name| try ew.print("{s} → ", .{name});
+            try ew.print("{s}\n", .{circle[0]});
+            return null;
+        },
+    };
+    const names = try split(arena, filter.repos);
+    for (names) |name| if (config.find(name) == null) {
+        try color.printError(ew, use_color, "There is no repository called \"{s}\"\n", .{name});
+        return null;
+    };
+    const tags = try split(arena, filter.tags);
+    var chosen: std.ArrayList(*const Repo) = .empty;
+    for (sorted) |repo| {
+        const has_tag = for (repo.tags) |tag| {
+            if (order.contains(tags, tag)) break true;
+        } else false;
+        if (tags.len > 0 and !has_tag) continue;
+        if (names.len > 0 and !order.contains(names, repo.name)) continue;
+        try chosen.append(arena, repo);
+    }
+    if (tags.len == 0 or chosen.items.len > 0) return chosen.items;
+    try color.printError(ew, use_color, "No repository has the tags \"{s}\"\n", .{filter.tags});
+    return null;
+}
+
+fn split(arena: Allocator, list: []const u8) error{OutOfMemory}![]const []const u8 {
+    var names: std.ArrayList([]const u8) = .empty;
+    var parts = std.mem.tokenizeAny(u8, list, ", ");
+    while (parts.next()) |name| try names.append(arena, name);
+    return names.items;
+}
+
+fn printAsciiGraph(
+    w: *Io.Writer,
+    config: *const types.RepoWorkspaceConfig,
+    repos: []const *const Repo,
+    use_color: bool,
+) !void {
     try color.printBold(w, use_color, "\nRepository Dependency Graph:\n\n", .{});
-
-    for (sorted) |repo_name| {
-        // Skip if filtered
-        if (filter) |f| {
-            var should_include = false;
-            for (f) |fname| {
-                if (std.mem.eql(u8, repo_name, fname)) {
-                    should_include = true;
-                    break;
-                }
-            }
-            if (!should_include) continue;
-        }
-
-        const node = graph.nodes.get(repo_name) orelse continue;
-
+    for (repos) |repo| {
         if (use_color) try w.writeAll(color.Code.cyan);
-        try w.print("  {s}", .{repo_name});
+        try w.print("  {s}", .{repo.name});
         if (use_color) try w.writeAll(color.Code.reset);
-
-        if (node.tags.len > 0) {
+        if (repo.tags.len > 0) {
             try color.printDim(w, use_color, " [", .{});
-            for (node.tags, 0..) |tag, i| {
-                if (i > 0) try w.print(", ", .{});
+            for (repo.tags, 0..) |tag, index| {
+                if (index > 0) try w.writeAll(", ");
                 try color.printDim(w, use_color, "{s}", .{tag});
             }
             try color.printDim(w, use_color, "]", .{});
         }
+        try w.writeByte('\n');
 
-        try w.print("\n", .{});
-
-        if (node.dependencies.len > 0) {
-            for (node.dependencies, 0..) |dep, i| {
-                const is_last = i == node.dependencies.len - 1;
-                const prefix = if (is_last) "    └─ " else "    ├─ ";
-                try color.printDim(w, use_color, "{s}", .{prefix});
-                try w.print("{s}\n", .{dep});
-            }
-        } else {
-            try color.printDim(w, use_color, "    (no dependencies)\n", .{});
+        const wanted = order.dependencies(config, repo.name);
+        if (wanted.len == 0) try color.printDim(w, use_color, "    (no dependencies)\n", .{});
+        for (wanted, 1..) |name, number| {
+            const branch = if (number == wanted.len) "    └─ " else "    ├─ ";
+            try color.printDim(w, use_color, "{s}", .{branch});
+            try w.print("{s}\n", .{name});
         }
     }
-
-    try w.print("\n", .{});
+    try w.writeByte('\n');
 }
 
-fn printDotGraph(w: *std.Io.Writer, graph: *const repo_graph.RepoGraph, filter: ?[][]const u8) !void {
-    try w.print("digraph repos {{\n", .{});
-    try w.print("  rankdir=LR;\n", .{});
-    try w.print("  node [shape=box];\n\n", .{});
-
-    var it = graph.nodes.iterator();
-    while (it.next()) |entry| {
-        const repo_name = entry.key_ptr.*;
-        const node = entry.value_ptr;
-
-        // Skip if filtered
-        if (filter) |f| {
-            var should_include = false;
-            for (f) |fname| {
-                if (std.mem.eql(u8, repo_name, fname)) {
-                    should_include = true;
-                    break;
-                }
+fn printDotGraph(
+    w: *Io.Writer,
+    config: *const types.RepoWorkspaceConfig,
+    repos: []const *const Repo,
+) !void {
+    try w.writeAll("digraph repos {\n  rankdir=LR;\n  node [shape=box];\n\n");
+    for (repos) |repo| {
+        try w.print("  \"{s}\"", .{repo.name});
+        if (repo.tags.len > 0) {
+            try w.print(" [label=\"{s}\\n[", .{repo.name});
+            for (repo.tags, 0..) |tag, index| {
+                if (index > 0) try w.writeAll(", ");
+                try w.writeAll(tag);
             }
-            if (!should_include) continue;
+            try w.writeAll("]\"]");
         }
-
-        // Node declaration
-        try w.print("  \"{s}\"", .{repo_name});
-        if (node.tags.len > 0) {
-            try w.print(" [label=\"{s}\\n[", .{repo_name});
-            for (node.tags, 0..) |tag, i| {
-                if (i > 0) try w.print(", ", .{});
-                try w.print("{s}", .{tag});
-            }
-            try w.print("]\"]", .{});
-        }
-        try w.print(";\n", .{});
-
-        // Edges
-        for (node.dependencies) |dep| {
-            try w.print("  \"{s}\" -> \"{s}\";\n", .{ repo_name, dep });
+        try w.writeAll(";\n");
+        for (order.dependencies(config, repo.name)) |name| {
+            try w.print("  \"{s}\" -> \"{s}\";\n", .{ repo.name, name });
         }
     }
-
-    try w.print("}}\n", .{});
+    try w.writeAll("}\n");
 }
 
-fn printJsonGraph(w: *std.Io.Writer, graph: *const repo_graph.RepoGraph, filter: ?[][]const u8) !void {
-    try w.print("{{\n", .{});
-    try w.print("  \"repositories\": [\n", .{});
-
-    var it = graph.nodes.iterator();
-    var first = true;
-    while (it.next()) |entry| {
-        const repo_name = entry.key_ptr.*;
-        const node = entry.value_ptr;
-
-        // Skip if filtered
-        if (filter) |f| {
-            var should_include = false;
-            for (f) |fname| {
-                if (std.mem.eql(u8, repo_name, fname)) {
-                    should_include = true;
-                    break;
-                }
-            }
-            if (!should_include) continue;
-        }
-
-        if (!first) try w.print(",\n", .{});
-        first = false;
-
-        try w.print("    {{\n", .{});
-        try w.print("      \"name\": \"{s}\",\n", .{repo_name});
-        try w.print("      \"path\": \"{s}\",\n", .{node.path});
-        try w.print("      \"tags\": [", .{});
-        for (node.tags, 0..) |tag, i| {
-            if (i > 0) try w.print(", ", .{});
-            try w.print("\"{s}\"", .{tag});
-        }
-        try w.print("],\n", .{});
-        try w.print("      \"dependencies\": [", .{});
-        for (node.dependencies, 0..) |dep, i| {
-            if (i > 0) try w.print(", ", .{});
-            try w.print("\"{s}\"", .{dep});
-        }
-        try w.print("],\n", .{});
-        try w.print("      \"dependents\": [", .{});
-        for (node.dependents, 0..) |dep, i| {
-            if (i > 0) try w.print(", ", .{});
-            try w.print("\"{s}\"", .{dep});
-        }
-        try w.print("]\n", .{});
-        try w.print("    }}", .{});
-    }
-
-    try w.print("\n  ]\n", .{});
-    try w.print("}}\n", .{});
+fn printJsonGraph(
+    arena: Allocator,
+    w: *Io.Writer,
+    config: *const types.RepoWorkspaceConfig,
+    repos: []const *const Repo,
+) !void {
+    const Node = struct {
+        name: []const u8,
+        path: []const u8,
+        tags: []const []const u8,
+        dependencies: []const []const u8,
+        dependents: []const []const u8,
+    };
+    const nodes = try arena.alloc(Node, repos.len);
+    for (nodes, repos) |*node, repo| node.* = .{
+        .name = repo.name,
+        .path = repo.path,
+        .tags = repo.tags,
+        .dependencies = order.dependencies(config, repo.name),
+        .dependents = try order.dependents(arena, config, repo.name),
+    };
+    const json = std.json.fmt(.{ .repositories = nodes }, .{ .whitespace = .indent_2 });
+    try w.print("{f}\n", .{json});
 }
 
-fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
+fn printHelp(w: *Io.Writer, use_color: bool) !void {
     try color.printBold(w, use_color, "zr repo", .{});
     try w.print(" - Multi-repository management\n\n", .{});
     try color.printBold(w, use_color, "Usage:\n", .{});
@@ -772,7 +579,7 @@ fn printHelp(w: *std.Io.Writer, use_color: bool) !void {
     try color.printDim(w, use_color, "For more help on a command: zr repo <command> --help\n", .{});
 }
 
-fn printSyncHelp(w: *std.Io.Writer, use_color: bool) !void {
+fn printSyncHelp(w: *Io.Writer, use_color: bool) !void {
     try color.printBold(w, use_color, "zr repo sync", .{});
     try w.print(" - Sync all repositories\n\n", .{});
     try color.printBold(w, use_color, "Usage:\n", .{});
@@ -785,7 +592,7 @@ fn printSyncHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  --help, -h          Show this help message\n", .{});
 }
 
-fn printStatusHelp(w: *std.Io.Writer, use_color: bool) !void {
+fn printStatusHelp(w: *Io.Writer, use_color: bool) !void {
     try color.printBold(w, use_color, "zr repo status", .{});
     try w.print(" - Show git status of all repositories\n\n", .{});
     try color.printBold(w, use_color, "Usage:\n", .{});
@@ -796,7 +603,7 @@ fn printStatusHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  --help, -h          Show this help message\n", .{});
 }
 
-fn printGraphHelp(w: *std.Io.Writer, use_color: bool) !void {
+fn printGraphHelp(w: *Io.Writer, use_color: bool) !void {
     try color.printBold(w, use_color, "zr repo graph", .{});
     try w.print(" - Show cross-repo dependency graph\n\n", .{});
     try color.printBold(w, use_color, "Usage:\n", .{});
@@ -814,7 +621,7 @@ fn printGraphHelp(w: *std.Io.Writer, use_color: bool) !void {
     try w.print("  zr repo graph --tags=api   # Only repos tagged 'api'\n", .{});
 }
 
-fn printRunHelp(w: *std.Io.Writer, use_color: bool) !void {
+fn printRunHelp(w: *Io.Writer, use_color: bool) !void {
     try color.printBold(w, use_color, "zr repo run", .{});
     try w.print(" - Run a task across multiple repositories\n\n", .{});
     try color.printBold(w, use_color, "Usage:\n", .{});
@@ -854,7 +661,7 @@ test "repo command help returns success" {
     var err_buf: [1024]u8 = undefined;
     var err_writer = null_file.writer(io, &err_buf);
 
-    const result = try cmdRepo(io, t.allocator, "help", &[_][]const u8{}, &writer.interface, &err_writer.interface, false);
+    const result = try cmdRepo(io, t.allocator, &.{"help"}, .{ .use_color = false }, &writer.interface, &err_writer.interface);
 
     // Verify successful exit (exit code 0 means help was printed)
     try t.expectEqual(@as(u8, 0), result);

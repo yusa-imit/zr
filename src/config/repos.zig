@@ -33,13 +33,24 @@ pub fn loadRepoConfig(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !Rep
     const text = try fs_util.readToEndAlloc(io, file, gpa, file_size_max);
     defer gpa.free(text);
     var problem: sigil.core.Diagnostics = undefined;
-    return parse(gpa, text, &problem) catch |err| switch (err) {
+    var config = parse(gpa, text, &problem) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => {
             std.log.err("{s}:{f}", .{ path, problem });
             return err;
         },
     };
+    errdefer config.deinit(gpa);
+    var dependencies = config.dependencies.iterator();
+    while (dependencies.next()) |entry| {
+        for (entry.value_ptr.*) |wanted| {
+            if (config.find(entry.key_ptr.*) != null and config.find(wanted) != null) continue;
+            const text_wrong = "{s}: deps: {s} = [\"{s}\"]: both have to be in repos";
+            std.log.err(text_wrong, .{ path, entry.key_ptr.*, wanted });
+            return error.UnknownRepository;
+        }
+    }
+    return config;
 }
 
 pub fn parseRepoConfig(gpa: std.mem.Allocator, text: []const u8) !RepoWorkspaceConfig {

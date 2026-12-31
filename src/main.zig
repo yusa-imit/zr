@@ -59,8 +59,7 @@ const error_codes = @import("util/error_codes.zig");
 const repos = @import("config/repos.zig");
 const multirepo_sync = @import("multirepo/sync.zig");
 const multirepo_status = @import("multirepo/status.zig");
-const multirepo_graph = @import("multirepo/graph.zig");
-const multirepo_run = @import("multirepo/run.zig");
+const multirepo_order = @import("multirepo/order.zig");
 const multirepo_synthetic = @import("multirepo/synthetic.zig");
 const aliases = @import("config/aliases.zig");
 const levenshtein = @import("util/levenshtein.zig");
@@ -125,8 +124,7 @@ comptime {
     _ = repos;
     _ = multirepo_sync;
     _ = multirepo_status;
-    _ = multirepo_graph;
-    _ = multirepo_run;
+    _ = multirepo_order;
     _ = multirepo_synthetic;
     _ = explain_cmd;
     _ = env_cmd;
@@ -331,6 +329,22 @@ fn isCommandFlag(command: []const u8, flag: []const u8) bool {
     return false;
 }
 
+/// Whether `command` reads `flag` itself, because of its value or of its place.
+fn isCommandValue(
+    command: []const u8,
+    flag: []const u8,
+    value: []const u8,
+    is_after_command: bool,
+) bool {
+    const eql = std.mem.eql;
+    if (eql(u8, command, "graph") and eql(u8, flag, "--affected")) return true;
+    if (eql(u8, command, "doctor") and eql(u8, flag, "--config")) return is_after_command;
+    if (!eql(u8, flag, "--format")) return false;
+    // Some commands have more formats than all others, such as csv.
+    if (eql(u8, command, "graph")) return true;
+    return !eql(u8, value, "text") and !eql(u8, value, "json");
+}
+
 /// What a command does with the global --dry-run.
 const DryRunSupport = enum {
     /// It shows a preview, or it only reads.
@@ -429,7 +443,7 @@ fn run(
         // 3. If multiple tasks → show help
         // 4. Otherwise → show help
 
-        const config_path = try project.enter(io, allocator, null);
+        const config_path = try project.enter(io, allocator, null, common.CONFIG_FILE);
         defer allocator.free(config_path);
         std.Io.Dir.cwd().access(io, config_path, .{}) catch {
             // No config → show help
@@ -536,51 +550,23 @@ fn run(
                     try remaining_args.append(allocator, flag);
                     if (flag_info.inline_value) |value| try remaining_args.append(allocator, value);
                 } else if (flag_info.takes_value) {
-                    if (flag_info.inline_value) |value| {
-                        // `--flag=value` form — value is embedded in this single token.
-                        if ((std.mem.eql(u8, flag_info.long_name, "--format") and
-                            (!std.mem.eql(u8, value, "text") and !std.mem.eql(u8, value, "json") or
-                            std.mem.eql(u8, top_level_cmd, "graph"))) or
-                            (std.mem.eql(u8, flag_info.long_name, "--affected") and
-                            std.mem.eql(u8, top_level_cmd, "graph")) or
-                            (std.mem.eql(u8, flag_info.long_name, "--config") and
-                            std.mem.eql(u8, top_level_cmd, "doctor") and
-                            i > top_level_cmd_idx))
-                        {
-                            try remaining_args.append(allocator, arg);
-                        } else {
-                            try global_flag_tokens.append(allocator, flag_info.long_name);
-                            try global_flag_tokens.append(allocator, value);
-                        }
-                    } else if (i + 1 < args.len) {
-                        const value = args[i + 1];
-                        // --format is a global flag but subcommands (graph, etc.) have their
-                        // own extended format support (csv, xml, ...). Only consume it globally
-                        // when the value is a known global format; otherwise let the subcommand handle it.
-                        if ((std.mem.eql(u8, flag_info.long_name, "--format") and
-                            (!std.mem.eql(u8, value, "text") and !std.mem.eql(u8, value, "json") or
-                            std.mem.eql(u8, top_level_cmd, "graph"))) or
-                            (std.mem.eql(u8, flag_info.long_name, "--affected") and
-                            std.mem.eql(u8, top_level_cmd, "graph")) or
-                            (std.mem.eql(u8, flag_info.long_name, "--config") and
-                            std.mem.eql(u8, top_level_cmd, "doctor") and
-                            i > top_level_cmd_idx))
-                        {
-                            try remaining_args.append(allocator, arg);
-                            try remaining_args.append(allocator, value);
-                            i += 1;
-                        } else {
-                            // Emit long form for sailor (normalize short to long)
-                            try global_flag_tokens.append(allocator, flag_info.long_name);
-                            try global_flag_tokens.append(allocator, value);
-                            i += 1;
-                        }
-                    } else {
-                        // Missing value — use custom error messages
+                    const is_apart = flag_info.inline_value == null;
+                    if (is_apart and i + 1 == args.len) {
                         const hints = globalFlagHint(flag_info.long_name);
                         try color.printError(ew, use_color, "{s}\n", .{hints});
                         return 1;
                     }
+                    const value = flag_info.inline_value orelse args[i + 1];
+                    const is_after = i > top_level_cmd_idx;
+                    if (isCommandValue(top_level_cmd, flag_info.long_name, value, is_after)) {
+                        try remaining_args.append(allocator, arg);
+                        if (is_apart) try remaining_args.append(allocator, value);
+                    } else {
+                        // Emit long form for sailor (normalize short to long)
+                        try global_flag_tokens.append(allocator, flag_info.long_name);
+                        try global_flag_tokens.append(allocator, value);
+                    }
+                    if (is_apart) i += 1;
                 } else {
                     try global_flag_tokens.append(allocator, flag_info.long_name);
                 }
@@ -622,7 +608,7 @@ fn run(
     // `init` makes a project here, and `repo` has settings of its own.
     const is_in_project = !std.mem.eql(u8, command, "init") and !std.mem.eql(u8, command, "repo");
     const config_path = if (is_in_project)
-        try project.enter(io, arena.allocator(), given_config)
+        try project.enter(io, arena.allocator(), given_config, common.CONFIG_FILE)
     else
         given_config orelse common.CONFIG_FILE;
     const affected_base: ?[]const u8 = if (flag_parser.get("affected")) |v| (v.asString() catch null) else null;
@@ -2011,8 +1997,13 @@ fn run(
         const graph_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
         return graph_cmd.graphCommand(io, allocator, graph_args, effective_w, ew, effective_color);
     } else if (std.mem.eql(u8, cmd, "repo")) {
-        const sub = if (effective_args.len >= 3) effective_args[2] else "";
-        return repo_cmd.cmdRepo(io, allocator, sub, effective_args, effective_w, ew, effective_color);
+        return repo_cmd.cmdRepo(io, allocator, effective_args[2..], .{
+            .config = given_config,
+            .max_jobs = max_jobs,
+            .is_verbose = verbose,
+            .as_json = json_output,
+            .use_color = effective_color,
+        }, effective_w, ew);
     } else if (std.mem.eql(u8, cmd, "version")) {
         if (effective_args.len > 2 and !isHelp(effective_args[2])) {
             const text = "version: '{s}': it only shows the version of zr since 2.0.0\n\n" ++
