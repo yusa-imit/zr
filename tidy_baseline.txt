@@ -14,8 +14,6 @@
 
 build.zig:build:197
 build.zig:line-length:2
-src/cache/store.zig:doc-header:1
-src/cache/store.zig:line-length:8
 src/cli/abbreviations.zig:ban-list:1
 src/cli/abbreviations.zig:doc-header:1
 src/cli/abbreviations.zig:line-length:1
@@ -27,9 +25,9 @@ src/cli/alias.zig:line-length:11
 src/cli/cd.zig:cmdCd:135
 src/cli/cd.zig:doc-header:1
 src/cli/cd.zig:line-length:11
-src/cli/clean.zig:cmdClean:264
+src/cli/clean.zig:cmdClean:232
 src/cli/clean.zig:doc-header:1
-src/cli/clean.zig:line-length:15
+src/cli/clean.zig:line-length:13
 src/cli/common.zig:doc-header:1
 src/cli/common.zig:line-length:7
 src/cli/common.zig:loadConfig:87
@@ -69,12 +67,10 @@ src/cli/input_prompt.zig:line-length:1
 src/cli/junit.zig:doc-header:1
 src/cli/junit.zig:line-length:6
 src/cli/junit.zig:writeJunitXml:80
-src/cli/list.zig:ban-list:4
-src/cli/list.zig:cmdCache:176
 src/cli/list.zig:cmdGraph:110
 src/cli/list.zig:cmdList:957
 src/cli/list.zig:doc-header:1
-src/cli/list.zig:line-length:44
+src/cli/list.zig:line-length:26
 src/cli/list.zig:printVerboseMetadata:84
 src/cli/repo.zig:line-length:4
 src/cli/run.zig:ban-list:13
@@ -143,9 +139,6 @@ src/config/types.zig:doc-header:1
 src/config/types.zig:line-length:13
 src/config/varsubst.zig:doc-header:1
 src/config/varsubst.zig:line-length:3
-src/exec/cache_store.zig:ban-list:3
-src/exec/cache_store.zig:doc-header:1
-src/exec/cache_store.zig:line-length:2
 src/exec/hooks.zig:ban-list:4
 src/exec/hooks.zig:doc-header:1
 src/exec/hooks.zig:execute:86
@@ -159,10 +152,10 @@ src/exec/retry_strategy.zig:line-length:4
 src/exec/scheduler.zig:ban-list:37
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:interpolateParams:83
-src/exec/scheduler.zig:line-length:45
+src/exec/scheduler.zig:line-length:43
 src/exec/scheduler.zig:loadAndMergeEnvFiles:168
-src/exec/scheduler.zig:run:367
-src/exec/scheduler.zig:workerFn:560
+src/exec/scheduler.zig:run:354
+src/exec/scheduler.zig:workerFn:489
 src/graph/ascii.zig:doc-header:1
 src/graph/ascii.zig:line-length:1
 src/graph/ascii.zig:renderGraph:74
@@ -280,9 +273,6 @@ tests/42000_task_args_test.zig:line-length:13
 tests/abbreviations_test.zig:ban-list:4
 tests/affected_test.zig:line-length:25
 tests/alias_test.zig:line-length:11
-tests/cache_storage_test.zig:line-length:9
-tests/cache_test.zig:ban-list:1
-tests/cache_test.zig:line-length:10
 tests/clean_test.zig:ban-list:2
 tests/clean_test.zig:line-length:3
 tests/completion_test.zig:line-length:2

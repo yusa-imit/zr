@@ -4,8 +4,8 @@ const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const project = @import("project.zig");
 const topo_sort = @import("../graph/topo_sort.zig");
-const cache_store = @import("../cache/store.zig");
-const exec_cache_store = @import("../exec/cache_store.zig");
+const task_graph = @import("../graph/task_graph.zig");
+const cache = @import("../exec/cache.zig");
 const graph_ascii = @import("../graph/ascii.zig");
 const loader = @import("../config/loader.zig");
 const workspace_cmd = @import("workspace.zig");
@@ -29,48 +29,37 @@ fn getTaskStatus(
     return if (is_uptodate) "✓" else "✗";
 }
 
-/// Check if cache exists for a task. Returns "cached" or null.
-/// Note: This is a simplified check (just checks if manifest exists).
-/// In the future, could show hit rate, timestamp, etc.
+/// "cached" if there is a result of the task for its sources as they are now, else null.
 fn getCacheStatus(
     io: std.Io,
     allocator: std.mem.Allocator,
     task: *const types.Task,
-    _: []const u8,
+    config: *const loader.Config,
 ) !?[]const u8 {
-    // Must match the key algorithm the scheduler actually uses when writing
-    // the cache (see scheduler.zig's computeKey/computeKeyWithSources call),
-    // not exec/cache_key.zig's CacheKeyGenerator — that's a separate, unrelated
-    // scheme and never matches what's on disk.
-    const task_env_slice: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
-    const cache_key = if (task.sources.len > 0)
-        cache_store.CacheStore.computeKeyWithSources(
-            io,
-            allocator,
-            task.cmd,
-            task_env_slice,
-            task.sources,
-            ".",
-        ) catch return null
-    else
-        cache_store.CacheStore.computeKey(allocator, task.cmd, task_env_slice) catch return null;
-    defer allocator.free(cache_key);
-
-    // Check if manifest exists at .zr/cache/<cache_key>/manifest.json
-    const manifest_path = try std.fmt.allocPrint(
-        allocator,
-        ".zr/cache/{s}/manifest.json",
-        .{cache_key},
-    );
-    defer allocator.free(manifest_path);
-
-    // Try to access the manifest file
-    const file = std.Io.Dir.cwd().openFile(io, manifest_path, .{}) catch {
-        return null; // Manifest doesn't exist, no cache
+    if (!task.cache or !config.cache.enabled) return null;
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const a = arena.allocator();
+    const direct = try task_graph.dependencies(io, a, config, task);
+    const tasks = try task_graph.withDependencies(io, a, config, direct);
+    const before = try a.alloc(cache.Files, tasks.len);
+    for (before, tasks) |*files, one| {
+        files.* = .{ .folder = one.cwd orelse ".", .patterns = one.generates };
+    }
+    const has_result = cache.hasResult(io, a, .{
+        .project = ".",
+        .task = task.name,
+        .folder = task.cwd orelse ".",
+        .cmd = task.cmd,
+        .env = task.env,
+        .sources = task.sources,
+        .generates = task.generates,
+        .before = before,
+    }) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        else => return null,
     };
-    file.close(io);
-
-    return "cached";
+    return if (has_result) "cached" else null;
 }
 
 /// Print verbose metadata for a task (examples, params, deps, outputs)
@@ -841,7 +830,7 @@ pub fn cmdList(
 
                 // Show cache status if --show-cache flag is enabled
                 if (show_cache) {
-                    if (try getCacheStatus(io, allocator, &task, name)) |_| {
+                    if (try getCacheStatus(io, allocator, &task, &config)) |_| {
                         try color.printDim(w, use_color, "  [cached]", .{});
                     }
                 }
@@ -917,7 +906,7 @@ pub fn cmdList(
 
                 // Show cache status if --show-cache flag is enabled
                 if (show_cache) {
-                    if (try getCacheStatus(io, allocator, &task, name)) |_| {
+                    if (try getCacheStatus(io, allocator, &task, &config)) |_| {
                         try color.printDim(w, use_color, "  [cached]", .{});
                     }
                 }
@@ -1027,7 +1016,7 @@ pub fn cmdList(
 
             // Show cache status if --show-cache flag is enabled
             if (show_cache) {
-                if (try getCacheStatus(io, allocator, &task, name)) |_| {
+                if (try getCacheStatus(io, allocator, &task, &config)) |_| {
                     try color.printDim(w, use_color, "  [cached]", .{});
                 }
             }
@@ -1228,183 +1217,6 @@ pub fn cmdGraph(
     return 0;
 }
 
-pub fn cmdCache(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    args: []const []const u8,
-    config_path: []const u8,
-    w: *std.Io.Writer,
-    ew: *std.Io.Writer,
-    use_color: bool,
-) !u8 {
-    const sub = if (args.len >= 3) args[2] else "";
-
-    if (std.mem.eql(u8, sub, "--help") or std.mem.eql(u8, sub, "-h") or std.mem.eql(u8, sub, "help")) {
-        try color.printBold(w, use_color, "zr cache - Task result cache management\n\n", .{});
-        try w.writeAll("Usage:\n");
-        try w.writeAll("  zr cache clear [--workspace] [--member <path>]   Clear cached task results\n");
-        try w.writeAll("  zr cache status                                   Show cache statistics\n");
-        try w.writeAll("\nOptions:\n");
-        try w.writeAll("  --workspace        Clear cache for all workspace members\n");
-        try w.writeAll("  --member <path>    Clear cache for specific workspace member\n");
-        return 0;
-    } else if (std.mem.eql(u8, sub, "clear")) {
-        var workspace_mode = false;
-        var target_member_path: ?[]const u8 = null;
-
-        var i: usize = 3;
-        while (i < args.len) : (i += 1) {
-            const arg = args[i];
-            if (std.mem.eql(u8, arg, "--workspace")) {
-                workspace_mode = true;
-            } else if (std.mem.eql(u8, arg, "--member")) {
-                if (i + 1 < args.len) {
-                    target_member_path = args[i + 1];
-                    i += 1; // Skip the next argument (the path)
-                } else {
-                    try color.printError(ew, use_color,
-                        "cache: --member requires a path argument\n\n  Hint: zr cache clear --member <path>\n", .{});
-                    return 1;
-                }
-            }
-        }
-
-        if (target_member_path) |path| {
-            const folder = try project.pathOfArgument(allocator, path);
-            defer allocator.free(folder);
-            const member_config_path = try std.fs.path.join(allocator, &.{ folder, "zr.toml" });
-            defer allocator.free(member_config_path);
-
-            var member_config = loader.loadFromFile(io, allocator, member_config_path) catch |err| {
-                try color.printError(ew, use_color, "cache: failed to load member config at {s}: {}\n", .{ member_config_path, err });
-                return 1;
-            };
-            defer member_config.deinit();
-
-            var store = cache_store.CacheStore.init(io, allocator) catch |err| {
-                try color.printError(ew, use_color, "cache: failed to open cache directory: {}\n\n  Hint: Check permissions on ~/.zr/cache/\n", .{err});
-                return 1;
-            };
-            defer store.deinit();
-
-            const removed = store.clearForMember(io, path, member_config) catch |err| {
-                try color.printError(ew, use_color, "cache: error clearing cache for member: {}\n", .{err});
-                return 1;
-            };
-
-            try color.printSuccess(w, use_color, "Cleared {d} cached task result(s) from member: {s}\n", .{ removed, path });
-            return 0;
-        }
-
-        if (workspace_mode) {
-            // Load workspace configuration
-            var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
-                try color.printError(ew, use_color, "cache: failed to load config: {}\n", .{err});
-                return 1;
-            };
-            defer config.deinit();
-
-            if (config.workspace == null) {
-                try color.printError(ew, use_color,
-                    "cache: no workspace defined in configuration\n\n  Hint: This command requires a workspace configuration\n", .{});
-                return 1;
-            }
-
-            var store = cache_store.CacheStore.init(io, allocator) catch |err| {
-                try color.printError(ew, use_color, "cache: failed to open cache directory: {}\n\n  Hint: Check permissions on ~/.zr/cache/\n", .{err});
-                return 1;
-            };
-            defer store.deinit();
-
-            // Clear cache for all workspace members
-            var total_removed: usize = 0;
-
-            const members = workspace_cmd.resolveWorkspaceMembers(
-                io,
-                allocator,
-                config.workspace.?,
-                "zr.toml",
-            ) catch |err| {
-                try color.printError(ew, use_color,
-                    "cache: failed to resolve workspace members: {}\n", .{err});
-                return 1;
-            };
-            defer {
-                for (members) |m| allocator.free(m);
-                allocator.free(members);
-            }
-
-            for (members) |member_path| {
-                // Load member config
-                const member_config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{member_path});
-                defer allocator.free(member_config_path);
-
-                var member_config = loader.loadFromFile(io, allocator, member_config_path) catch continue;
-                defer member_config.deinit();
-
-                // Clear cache for this member
-                const removed = store.clearForMember(io, member_path, member_config) catch continue;
-                total_removed += removed;
-            }
-
-            try color.printSuccess(w, use_color, "Cleared {d} cached task result(s) from {d} workspace member(s)\n", .{ total_removed, members.len });
-            return 0;
-        }
-        var local_store = exec_cache_store.CacheStore.init(allocator);
-        defer local_store.deinit();
-
-        const removed = local_store.clearAll(io) catch |err| {
-            try color.printError(ew, use_color, "cache: error while clearing cache: {}\n", .{err});
-            return 1;
-        };
-        if (removed == 0) {
-            try color.printDim(w, use_color, "No cached entries found.\n", .{});
-        } else {
-            try color.printSuccess(w, use_color, "Cleared {d} cached task result(s)\n", .{removed});
-        }
-        return 0;
-    } else if (std.mem.eql(u8, sub, "status")) {
-        var local_store = exec_cache_store.CacheStore.init(allocator);
-        defer local_store.deinit();
-
-        const stats = local_store.getLocalStats(io) catch |err| {
-            try color.printError(ew, use_color, "cache: error reading cache statistics: {}\n", .{err});
-            return 1;
-        };
-        defer stats.deinit();
-
-        try color.printBold(w, use_color, "Cache Statistics\n", .{});
-        try w.writeAll("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━\n\n");
-
-        try color.printDim(w, use_color, "  Location:     ", .{});
-        try w.print("{s}\n", .{stats.cache_dir});
-
-        try color.printDim(w, use_color, "  Entries:      ", .{});
-        try w.print("{d}\n", .{stats.total_entries});
-
-        try color.printDim(w, use_color, "  Total Size:   ", .{});
-        const size_str = formatBytes(stats.total_size_bytes);
-        try w.print("{s}\n", .{std.mem.sliceTo(&size_str, 0)});
-
-        if (stats.total_entries > 0) {
-            const avg_size = stats.total_size_bytes / stats.total_entries;
-            try color.printDim(w, use_color, "  Avg per entry: ", .{});
-            const avg_str = formatBytes(avg_size);
-            try w.print("{s}\n", .{std.mem.sliceTo(&avg_str, 0)});
-        }
-
-        return 0;
-    } else if (sub.len == 0) {
-        try color.printError(ew, use_color,
-            "cache: missing subcommand\n\n  Hint: zr cache clear | zr cache status\n", .{});
-        return 1;
-    } else {
-        try color.printError(ew, use_color,
-            "cache: unknown subcommand '{s}'\n\n  Hint: zr cache clear | zr cache status\n", .{sub});
-        return 1;
-    }
-}
-
 /// Print task aliases in dimmed color if present
 fn printAliases(
     w: *std.Io.Writer,
@@ -1421,75 +1233,7 @@ fn printAliases(
     try color.printDim(w, use_color, "]", .{});
 }
 
-fn formatBytes(bytes: u64) [64]u8 {
-    var buf: [64]u8 = undefined;
-    @memset(&buf, 0);
-    if (bytes < 1024) {
-        // Longest output here is "1023 B" (6 bytes) into a 64-byte buffer: never overflows.
-        _ = std.fmt.bufPrint(&buf, "{d} B", .{bytes}) catch unreachable;
-    } else if (bytes < 1024 * 1024) {
-        const kb = @as(f64, @floatFromInt(bytes)) / 1024.0;
-        // kb < 1024 here, so "{d:.2} KB" is at most "1023.99 KB" (11 bytes): never overflows.
-        _ = std.fmt.bufPrint(&buf, "{d:.2} KB", .{kb}) catch unreachable;
-    } else if (bytes < 1024 * 1024 * 1024) {
-        const mb = @as(f64, @floatFromInt(bytes)) / (1024.0 * 1024.0);
-        // mb < 1024 here, so "{d:.2} MB" is at most "1023.99 MB" (11 bytes): never overflows.
-        _ = std.fmt.bufPrint(&buf, "{d:.2} MB", .{mb}) catch unreachable;
-    } else {
-        const gb = @as(f64, @floatFromInt(bytes)) / (1024.0 * 1024.0 * 1024.0);
-        // gb <= maxInt(u64)/1024^3 (~1.7e10), so "{d:.2} GB" is at most ~20 bytes: never
-        // overflows a 64-byte buffer. Proven by the maxInt(u64) boundary test below.
-        _ = std.fmt.bufPrint(&buf, "{d:.2} GB", .{gb}) catch unreachable;
-    }
-    return buf;
-}
-
 // --- Tests ---
-
-test "formatBytes: formats various byte sizes correctly" {
-    const bytes_512 = formatBytes(512);
-    const str_512 = std.mem.sliceTo(&bytes_512, 0);
-    try std.testing.expectEqualStrings("512 B", str_512);
-
-    const kb_1_5 = formatBytes(1536);
-    const str_kb = std.mem.sliceTo(&kb_1_5, 0);
-    try std.testing.expectEqualStrings("1.50 KB", str_kb);
-
-    const mb_2 = formatBytes(2 * 1024 * 1024);
-    const str_mb = std.mem.sliceTo(&mb_2, 0);
-    try std.testing.expectEqualStrings("2.00 MB", str_mb);
-
-    const gb_10 = formatBytes(10 * 1024 * 1024 * 1024);
-    const str_gb = std.mem.sliceTo(&gb_10, 0);
-    try std.testing.expectEqualStrings("10.00 GB", str_gb);
-
-    const zero = formatBytes(0);
-    const str_zero = std.mem.sliceTo(&zero, 0);
-    try std.testing.expectEqualStrings("0 B", str_zero);
-}
-
-test "formatBytes: handles boundary cases" {
-    // Test exactly 1 KB boundary
-    const kb_1 = formatBytes(1024);
-    const str_kb_1 = std.mem.sliceTo(&kb_1, 0);
-    try std.testing.expectEqualStrings("1.00 KB", str_kb_1);
-
-    // Test exactly 1 MB boundary
-    const mb_1 = formatBytes(1024 * 1024);
-    const str_mb_1 = std.mem.sliceTo(&mb_1, 0);
-    try std.testing.expectEqualStrings("1.00 MB", str_mb_1);
-
-    // Test exactly 1 GB boundary
-    const gb_1 = formatBytes(1024 * 1024 * 1024);
-    const str_gb_1 = std.mem.sliceTo(&gb_1, 0);
-    try std.testing.expectEqualStrings("1.00 GB", str_gb_1);
-
-    // Test max u64 value (should not overflow buffer)
-    const max = formatBytes(std.math.maxInt(u64));
-    const str_max = std.mem.sliceTo(&max, 0);
-    // Should format as GB without crashing
-    try std.testing.expect(std.mem.endsWith(u8, str_max, " GB"));
-}
 
 test "cmdList: text output lists tasks alphabetically" {
     const io = std.testing.io;
@@ -1631,54 +1375,6 @@ test "cmdGraph: json output contains levels array" {
 
     const written = out_buf[0..out_w.end];
     try std.testing.expect(std.mem.indexOf(u8, written, "\"levels\"") != null);
-}
-
-test "cmdCache: missing subcommand returns error" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var out_buf: [4096]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const args = [_][]const u8{ "zr", "cache" };
-    const code = try cmdCache(io, allocator, &args, "zr.toml", &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 1), code);
-}
-
-test "cmdCache: unknown subcommand returns error" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var out_buf: [4096]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const args = [_][]const u8{ "zr", "cache", "unknown" };
-    const code = try cmdCache(io, allocator, &args, "zr.toml", &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 1), code);
-}
-
-test "cmdCache: clear subcommand succeeds" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var out_buf: [4096]u8 = undefined;
-    const stdout = std.Io.File.stdout();
-    var out_w = stdout.writer(io, &out_buf);
-    var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    const args = [_][]const u8{ "zr", "cache", "clear" };
-    const code = try cmdCache(io, allocator, &args, "zr.toml", &out_w.interface, &err_w.interface, false);
-    try std.testing.expectEqual(@as(u8, 0), code);
 }
 
 test "cmdList: tree mode renders dependency graph" {

@@ -110,6 +110,17 @@ has all that is gone.
 - `on_patterns` of `retry` never found anything, so the task was not run again. What `share_output` hands
   on is what the last try printed, and all of it, also with `--grep`.
 - A task whose `output_file` can't be written fails and says so.
+- `cache = true` gave the result of another command: the parameters of a task did not count, so after
+  `zr run hello who=ann`, `zr run hello who=bob` printed the name of Ann. The files that a task makes were
+  not kept either. A result now fits the command with its parameters, its variables, the contents of
+  `sources` and what the tasks before it make, and comes back with the files of `generates` and with what
+  `share_output` hands on. zr keeps the last ten results of a task, in `.zr/cache` of the project only, and
+  none that is not complete. A task without `sources` runs always and zr says why, since nothing tells
+  whether its result still fits.
+- `[cache] enabled = false` turns the cache off. It had no effect, and neither had `local_dir`, which is an
+  error now.
+- `zr cache clear build` deletes the results of that task. It deleted all, as with any word that it did
+  not know. `zr cache status --format json` prints JSON.
 - `zr --affected REF workspace run` ended with an error if there was a member to run. `zr affected
   --exclude-self` named nobody. New files that git does not know yet count as a change, and
   `--include-dependencies` takes what the dependencies need too.

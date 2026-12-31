@@ -7,7 +7,6 @@ comptime {
     _ = @import("affected_test.zig");
     _ = @import("alias_test.zig");
     _ = @import("cache_test.zig");
-    _ = @import("cache_storage_test.zig");
     _ = @import("cd_test.zig");
     _ = @import("clean_test.zig");
     _ = @import("completion_test.zig");

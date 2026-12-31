@@ -114,7 +114,7 @@ const Builder = struct {
         const config = self.config;
         const first = own[0].file;
         config.load_dotenv = first.load_dotenv;
-        config.cache = try owned.copy(self.gpa, first.cache.table);
+        config.cache = first.cache.table;
         const imports = [_][]const Text{ first.include, first.imports.files };
         config.imports = try owned.copy(self.gpa, try std.mem.concat(self.arena, Text, &imports));
         try self.addSettings(own);

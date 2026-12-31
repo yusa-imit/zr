@@ -36,6 +36,8 @@ pub const TaskOutput = struct {
     kept: std.ArrayList(u8) = .empty,
     /// Whether something of `kept` is gone.
     is_cut: bool = false,
+    /// Whether there was a secret in it.
+    has_hidden: bool = false,
     /// The line that is written.
     line: std.ArrayList(u8) = .empty,
     shown: Io.Writer.Allocating,
@@ -97,6 +99,7 @@ pub const TaskOutput = struct {
                 rest = rest[1..];
                 continue;
             };
+            self.has_hidden = true;
             try self.line.appendSlice(self.gpa, "***");
             rest = rest[secret.len..];
         }
@@ -136,25 +139,40 @@ pub const TaskOutput = struct {
         self.is_cut = false;
     }
 
-    /// What the task has printed, on one stream or on both. The caller frees it.
-    pub fn text(
-        self: *TaskOutput,
-        only: ?Stream,
-        secrets: enum { visible, hidden },
-    ) error{OutOfMemory}![]u8 {
+    /// What the task has printed, on one stream or on both. The secrets are in it. The caller
+    /// frees it.
+    pub fn text(self: *TaskOutput, only: ?Stream) error{OutOfMemory}![]u8 {
         var all: std.ArrayList(u8) = .empty;
         errdefer all.deinit(self.gpa);
         var lines = std.mem.tokenizeScalar(u8, self.kept.items, '\n');
         while (lines.next()) |line| {
             if (only) |stream| if (line[0] != @backingInt(stream)) continue;
-            if (secrets == .hidden) {
-                try all.appendSlice(self.gpa, try self.hide(line[1..]));
-            } else {
-                try all.appendSlice(self.gpa, line[1..]);
-                try all.append(self.gpa, '\n');
-            }
+            try all.appendSlice(self.gpa, line[1..]);
+            try all.append(self.gpa, '\n');
         }
         return all.toOwnedSlice(self.gpa);
+    }
+
+    /// All that the task has printed, for `replay`, without the secrets. Null if it was too much to
+    /// keep.
+    pub fn saved(self: *TaskOutput, arena: Allocator) error{OutOfMemory}!?[]const u8 {
+        if (self.is_cut) return null;
+        var all: std.ArrayList(u8) = .empty;
+        var lines = std.mem.tokenizeScalar(u8, self.kept.items, '\n');
+        while (lines.next()) |line| {
+            try all.append(arena, line[0]);
+            try all.appendSlice(arena, try self.hide(line[1..]));
+        }
+        return all.items;
+    }
+
+    /// Treats what `saved` returned as if the task had just printed it.
+    pub fn replay(self: *TaskOutput, all: []const u8) void {
+        var lines = std.mem.tokenizeScalar(u8, all, '\n');
+        while (lines.next()) |line| {
+            const is_stderr = line[0] == @backingInt(Stream.err);
+            callback(line[1..], is_stderr, self);
+        }
     }
 
     /// Shows what is kept, for a task that failed without a word.
@@ -214,7 +232,7 @@ test "TaskOutput: keeps the end, and hides the longest secret" {
     TaskOutput.callback("first", false, &output);
     TaskOutput.callback("", true, &output);
     TaskOutput.callback("last", false, &output);
-    const both = try output.text(null, .visible);
+    const both = try output.text(null);
     defer std.testing.allocator.free(both);
     try std.testing.expectEqualStrings("first\n\nlast\n", both);
 
