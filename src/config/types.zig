@@ -567,19 +567,12 @@ pub const TaskParam = struct {
 
 /// The section `[tasks.NAME.watch]`.
 pub const WatchConfig = struct {
-    /// Debounce delay in milliseconds before triggering task execution.
-    /// Multiple rapid changes within this window are coalesced into one execution.
-    /// Default: 300ms
+    /// How long nothing may change before the task runs again.
     debounce_ms: u64 = 300,
-    /// Glob patterns for file inclusion (e.g., ["**/*.zig", "*.toml"]).
-    /// Empty list means watch all files in the paths.
+    /// Which files count, from the folder of the task. All files of the project if there are none.
     patterns: []const []const u8 = &.{},
-    /// Glob patterns for file exclusion (e.g., ["**/*.test.zig", "node_modules/**"]).
-    /// Takes precedence over include patterns.
+    /// Which of them do not count.
     exclude_patterns: []const []const u8 = &.{},
-    /// Watch mode: "native" (inotify/kqueue/ReadDirectoryChangesW) or "polling"
-    /// If null, auto-selects native if available, fallback to polling.
-    mode: ?[]const u8 = null,
 
     pub fn deinit(self: *WatchConfig, allocator: std.mem.Allocator) void {
         owned.free(allocator, self.*);

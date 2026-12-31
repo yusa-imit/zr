@@ -1,6 +1,8 @@
 const std = @import("std");
+const builtin = @import("builtin");
 const io = std.testing.io;
 const helpers = @import("helpers.zig");
+const Session = @import("session.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
 
@@ -65,193 +67,32 @@ test "watch: no config file shows error" {
         std.mem.indexOf(u8, result.stderr, "FileNotFound") != null);
 }
 
-test "watch: valid task name with custom paths" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    // Create a dummy file to watch
-    try tmp.dir.writeFile(io, .{ .sub_path = "test.txt", .data = "test" });
-
-    // Get the path to test.txt for passing as argument
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-    const test_file = try std.fmt.allocPrint(allocator, "{s}/test.txt", .{tmp_path});
-    defer allocator.free(test_file);
-
-    // Note: We can't easily test the actual watch behavior in an integration test
-    // without triggering file changes and waiting. We verify it accepts the arguments.
-    // The watch command will run the task once immediately, then start watching.
-    // For a minimal test, we just ensure it doesn't error on valid arguments.
-
-    // This test is primarily structural - real watch functionality is tested in unit tests
-    // We're just verifying the CLI accepts the arguments without crashing
-}
-
-test "watch: parse WatchConfig with debounce_ms" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-        \\[tasks.build.watch]
-        \\debounce_ms = 500
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    // Use validate to verify parsing
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, null);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "watch: parse WatchConfig with patterns" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-        \\[tasks.build.watch]
-        \\patterns = ["*.zig", "*.toml"]
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, null);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "watch: parse WatchConfig with exclude_patterns" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-        \\[tasks.build.watch]
-        \\exclude_patterns = ["*.tmp", "*.log"]
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, null);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "watch: parse WatchConfig with mode" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-        \\[tasks.build.watch]
-        \\mode = "restart"
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, null);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "watch: parse WatchConfig with all fields" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-        \\[tasks.build.watch]
-        \\debounce_ms = 300
-        \\patterns = ["src/**/*.zig", "build.zig"]
-        \\exclude_patterns = ["**/.zig-cache/**", "**/zig-out/**"]
-        \\mode = "restart"
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, null);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "watch: the section may stand before its task" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.build.watch]
-        \\debounce_ms = 500
-        \\
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, null);
-    defer result.deinit();
-
-    try std.testing.expectEqual(0, result.exit_code);
-}
-
-test "watch: WatchConfig defaults" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_content =
-        \\[tasks.build]
-        \\cmd = "echo test"
-        \\
-        \\[tasks.build.watch]
-        \\debounce_ms = 500
-        \\
-    ;
-    const config = try writeTmpConfig(allocator, tmp.dir, config_content);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "validate" }, null);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
+test "watch: its settings" {
+    const gpa = std.testing.allocator;
+    const cases = [_]struct { []const u8, u8, []const u8 }{
+        .{ "debounce_ms = 500", 0, "" },
+        .{ "debounce = \"1s\"", 0, "" },
+        .{ "patterns = [\"src/**/*.zig\"]\nexclude_patterns = [\"src/b\"]", 0, "" },
+        .{ "mode = \"native\"", 1, "\"mode\" never had an effect. Take it out" },
+    };
+    // The section may stand before its task.
+    const task = "[tasks.build]\ncmd = \"make\"\n";
+    for (cases) |case| for ([_][2][]const u8{ .{ task, "" }, .{ "", task } }) |around| {
+        var tmp = std.testing.tmpDir(.{});
+        defer tmp.cleanup();
+        const settings = try std.mem.concat(gpa, u8, &.{
+            around[0], "[tasks.build.watch]\n", case[0], "\n", around[1],
+        });
+        defer gpa.free(settings);
+        try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = settings });
+        const path = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+        defer gpa.free(path);
+        var result = try runZr(gpa, &.{"validate"}, path);
+        defer result.deinit();
+        errdefer std.debug.print("{s}{s}\n", .{ settings, result.stderr });
+        try std.testing.expectEqual(case[1], result.exit_code);
+        try std.testing.expect(std.mem.find(u8, result.stderr, case[2]) != null);
+    };
 }
 
 test "watch --help: exits 0 and shows focused watch usage" {
@@ -270,4 +111,175 @@ test "watch --help: exits 0 and shows focused watch usage" {
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Usage: zr watch <task>") != null);
     // Must not show unrelated command descriptions
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr run <task>") == null);
+}
+
+/// A project with a file in `src`, whose task writes `out.txt` and prints `ran` and the file.
+const Project = struct {
+    tmp: std.testing.TmpDir,
+
+    const SETTINGS =
+        \\[tasks.copy]
+        \\cmd = "echo ran-$(cat src/a.txt).; cp src/a.txt out.txt; echo x >> runs.txt"
+        \\
+        \\[tasks.some]
+        \\cmd = "echo ran-$(cat src/a.txt).; echo x >> runs.txt"
+        \\watch = { patterns = ["src/*.txt"], exclude_patterns = ["src/b*"], debounce = "50ms" }
+        \\
+        \\[tasks.slow]
+        \\cmd = "x=$(cat src/a.txt); echo start-$x.; sleep 0.7; echo ran-$x."
+        \\
+        \\[tasks.made]
+        \\cmd = "echo ran-$(cat src/a.txt).; cp src/a.txt out.txt; echo x >> runs.txt"
+        \\sources = ["src"]
+        \\generates = ["out.txt", "runs.txt"]
+        \\deps = ["before"]
+        \\
+        \\[tasks.before]
+        \\cmd = "date > made.txt"
+        \\sources = ["src"]
+        \\generates = ["made.txt"]
+        \\
+    ;
+
+    fn init() !Project {
+        const tmp = std.testing.tmpDir(.{});
+        try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SETTINGS });
+        try tmp.dir.createDir(io, "src", .default_dir);
+        try tmp.dir.writeFile(io, .{ .sub_path = "src/a.txt", .data = "one" });
+        return .{ .tmp = tmp };
+    }
+
+    fn write(self: *Project, path: []const u8, text: []const u8) !void {
+        try self.tmp.dir.writeFile(io, .{ .sub_path = path, .data = text });
+    }
+
+    /// Fails if the task does not run `count` times, and no more in the second after that.
+    fn expectRuns(self: *Project, count: usize) !void {
+        for (0..200) |_| {
+            if (try self.countRuns() >= count) break;
+            try io.sleep(.fromMilliseconds(100), .awake);
+        }
+        try io.sleep(.fromMilliseconds(1000), .awake);
+        try std.testing.expectEqual(count, try self.countRuns());
+    }
+
+    /// Each run adds a line to `runs.txt`.
+    fn countRuns(self: *Project) !usize {
+        const gpa = std.testing.allocator;
+        const runs = try self.tmp.dir.readFileAlloc(io, "runs.txt", gpa, .limited(1 << 16));
+        defer gpa.free(runs);
+        return runs.len / 2;
+    }
+};
+
+test "watch: a task runs again when a file changes, and not because of what it writes" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var project: Project = try .init();
+    defer project.tmp.cleanup();
+    var watch = try Session.start(project.tmp.dir, &.{ "watch", "copy" });
+    defer watch.deinit();
+    try watch.expect("ran-one.");
+    try project.expectRuns(1);
+    try project.write("src/a.txt", "two");
+    try watch.expect("Change detected: src/a.txt");
+    try watch.expect("ran-two.");
+    try project.expectRuns(2);
+    // Many editors write a new file and give it the name of the old one.
+    try project.write("src/new", "three");
+    try project.tmp.dir.rename("src/new", project.tmp.dir, "src/a.txt", io);
+    try watch.expect("ran-three.");
+    try project.expectRuns(3);
+}
+
+test "watch: only the files that patterns names" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var project: Project = try .init();
+    defer project.tmp.cleanup();
+    var watch = try Session.start(project.tmp.dir, &.{ "watch", "some" });
+    defer watch.deinit();
+    try watch.expect("ran-one.");
+    try project.write("other.txt", "1");
+    try project.write("src/b.txt", "1");
+    try project.write("src/c.md", "1");
+    try project.expectRuns(1);
+    try project.write("src/c.txt", "1");
+    try watch.expect("Change detected: src/c.txt");
+    try project.write("src/a.txt", "two");
+    try watch.expect("ran-two.");
+}
+
+test "watch: only what is in the folders that are given" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var project: Project = try .init();
+    defer project.tmp.cleanup();
+    var watch = try Session.start(project.tmp.dir, &.{ "watch", "copy", "src" });
+    defer watch.deinit();
+    try watch.expect("ran-one.");
+    try project.write("other.txt", "1");
+    try project.expectRuns(1);
+    try project.write("src/a.txt", "two");
+    try watch.expect("ran-two.");
+
+    const gpa = std.testing.allocator;
+    const path = try project.tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(path);
+    var result = try runZr(gpa, &.{ "watch", "copy", "nowhere" }, path);
+    defer result.deinit();
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expectEqualStrings("✗ watch: nowhere: FileNotFound\n", result.stderr);
+}
+
+test "watch: a change while the task runs is not lost" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var project: Project = try .init();
+    defer project.tmp.cleanup();
+    var watch = try Session.start(project.tmp.dir, &.{ "watch", "slow" });
+    defer watch.deinit();
+    try watch.expect("start-one.");
+    try project.write("src/a.txt", "two");
+    try watch.expect("ran-one.");
+    try watch.expect("start-two.");
+    try project.write("src/a.txt", "three");
+    try watch.expect("ran-three.");
+}
+
+test "watch: files that were there before and that the task writes" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var project: Project = try .init();
+    defer project.tmp.cleanup();
+    try project.write("out.txt", "old");
+    try project.write("runs.txt", "");
+    try project.write("made.txt", "old");
+    try io.sleep(.fromMilliseconds(20), .awake);
+    try project.write("src/a.txt", "one");
+    {
+        // `generates` of all the tasks says which they are.
+        var watch = try Session.start(project.tmp.dir, &.{ "watch", "made" });
+        defer watch.deinit();
+        try watch.expect("ran-one.");
+        try project.expectRuns(1);
+    }
+    // Without it, zr finds out: `out.txt` is the same after the second run, and `runs.txt` is
+    // another one after each of three.
+    var watch = try Session.start(project.tmp.dir, &.{ "watch", "copy" });
+    defer watch.deinit();
+    try watch.expect("ran-one.");
+    try project.expectRuns(4);
+    try project.write("src/a.txt", "two");
+    try watch.expect("ran-two.");
+    try project.expectRuns(5);
+}
+
+test "watch: settings that can't be read, and then can" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var project: Project = try .init();
+    defer project.tmp.cleanup();
+    var watch = try Session.start(project.tmp.dir, &.{ "watch", "some" });
+    defer watch.deinit();
+    try watch.expect("ran-one.");
+    try project.write("zr.toml", "[tasks");
+    try watch.expect("Change detected: zr.toml");
+    try io.sleep(.fromMilliseconds(300), .awake);
+    try project.write("zr.toml", "[tasks.some]\ncmd = \"echo new-settings\"\n");
+    try watch.expect("new-settings");
 }

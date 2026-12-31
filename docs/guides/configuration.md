@@ -304,7 +304,7 @@ with `--non-interactive` the default counts.
 
 ### Watch
 
-`zr watch TASK` runs a task again whenever a file changes.
+`zr watch TASK` runs a task again whenever a file of the project changes.
 
 ```toml
 [tasks.test]
@@ -316,8 +316,15 @@ patterns = ["**/*.zig"]
 exclude_patterns = ["zig-out/**"]
 ```
 
-`debounce` is how long nothing may change before the task runs, 300 ms if there is none. `mode` is
-`"native"` or `"polling"`.
+`debounce` is how long nothing may change before the task runs, 300 ms if there is none. `patterns` names
+the files that count, and `exclude_patterns` those that do not. Both work as in `sources`, from the folder of
+the task. Hidden folders, `node_modules` and `zig-out` never count, except for a hidden folder that a pattern
+names, and `zr.toml` always does.
+
+What the task writes is no reason to run it again: the files in `generates`, new ones, and those with the
+same content as after the run before. One that is there before zr starts and is another one after each run is
+better in `generates` or `exclude_patterns`. Without that, zr runs the task three times and then says that it
+looks at the file no more. Whatever else changes during a run starts the next one.
 
 ## Values that change
 

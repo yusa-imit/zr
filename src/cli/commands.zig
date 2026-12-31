@@ -55,7 +55,7 @@ pub const all = [_]Syntax{
     @import("upgrade.zig").SYNTAX,
     @import("validate.zig").SYNTAX,
     .{ .command = "version", .help = "Usage: zr version\n\nShows the version of zr.\n" },
-    run.WATCH,
+    @import("watch.zig").SYNTAX,
     @import("which.zig").SYNTAX,
     run.WORKFLOW,
     .{ .command = "workspace", .help = workspace.HELP },
