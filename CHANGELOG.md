@@ -169,6 +169,9 @@ has all that is gone.
   `zr list` left a `"` in a command, tag or alias as it was, which is not JSON.
 - `--format json` is an error for a command that prints none, such as `show`, `env` or `workflow`, and for
   `zr run --dry-run`. They printed text as if nothing had been said.
+- The page of `zr man` had a date such as `2026-+13-+25`. It has none now: zr doesn't know when a task was
+  last changed. A backslash or a line that starts with a dot, in a command for example, was lost or changed
+  the page, and `deps_if` was missing.
 - In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
 - `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.
 - `zr list --show-cache` did not find the results of a task with `secrets`, `{{name}}` or `$NAME` in it.
