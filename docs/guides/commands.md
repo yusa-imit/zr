@@ -401,7 +401,9 @@ Usage: zr run <task> [parameter]... [options]
 Runs a task and all that it depends on, side by side where it can.
 
 Instead of one task it can be several with commas between them, `build,lint`, or a pattern,
-`test-*`. Parameters are `name=value`, or values in the order in which the task has them.
+`test-*`. They run one after the other, and what they share runs once. All tasks of a group,
+`db.*`, start together. Parameters are `name=value`, or values in the order in which the task
+has them.
 
 Which tasks:
   --tag=<tag>             Those with this tag. With several, those that have all of them

@@ -5,7 +5,7 @@ const fs_util = @import("../util/fs_util.zig");
 pub const Record = struct {
     /// Unix timestamp (seconds since epoch) of when the run started.
     timestamp: i64,
-    /// Name of the task that was requested (not necessarily all deps).
+    /// The tasks that were asked for, with commas between them, without what they need.
     task_name: []const u8,
     /// Whether all tasks in the run succeeded.
     success: bool,
@@ -19,6 +19,11 @@ pub const Record = struct {
     runtime_tags: ?[]const u8 = null,
     /// The values of the parameters, from `joinParams` (owned if non-null).
     params: ?[]const u8 = null,
+
+    /// The names in `task_name`, the last one first.
+    pub fn tasks(self: *const Record) std.mem.SplitBackwardsIterator(u8, .scalar) {
+        return std.mem.splitBackwardsScalar(u8, self.task_name, ',');
+    }
 
     pub fn deinit(self: Record, allocator: std.mem.Allocator) void {
         allocator.free(self.task_name);

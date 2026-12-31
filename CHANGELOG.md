@@ -107,6 +107,19 @@ has all that is gone.
 - `zr graph` read `./zr.toml` and not the file of `--config` when it had `--type` or `--format`.
   `zr list --verbose` was the same as `zr list`. `--format json` before `tags`, `status` or `explain`
   printed text.
+- `zr run` with several tasks, `a,b`, a pattern or a tag, was a run for each of them. What they share ran
+  again and again, `--json` printed a document for each, `--junit` refused, and `!!` repeated only the last
+  one. It is one run now. It checks parameters and asks its questions before the first task starts, runs
+  the hooks of `[settings]` once, and is one line in the history. After a failure the others still run, but
+  not what needs the task that failed, which it says. A value without a name needs a single task.
+- A group, `zr run db.*`, ignored `confirm`, `input_prompt`, defaults of parameters, `--env`,
+  `--output-on-failure`, the hooks of `[settings]` and the history.
+- `confirm_if = "env.STAGE == 'live'"`, as the guide has it, never asked. Only `{{name}}` worked. Without it
+  holding, `confirm` asked anyway.
+- A dependency with a parameter got the text `{{name}}` and not its default, and `name=value` was refused.
+- `max_concurrent` limited nothing. It counts the tasks that a `matrix` makes now.
+- `zr run --dry-run` showed the questions and secrets of tasks that would not run, and the answer to a secret
+  question.
 - `zr run` ignored an option that it does not know, so `zr run build --dryrun` ran the task. It also ignored
   a word that no parameter takes, so `zr run lint build` ran only `lint`. Both are an error now, and
   nothing runs. With `--tag`, `--exclude-tag` or `--dir` it ran all tasks that fit, whatever task was

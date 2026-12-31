@@ -286,6 +286,20 @@ pub fn run(
     }, w, ew, use_color);
 }
 
+/// How often each task has run.
+fn countRuns(
+    gpa: std.mem.Allocator,
+    records: []const history_store.Record,
+) error{OutOfMemory}!std.StringHashMap(usize) {
+    var counts: std.StringHashMap(usize) = .init(gpa);
+    errdefer counts.deinit();
+    for (records) |record| {
+        var tasks = record.tasks();
+        while (tasks.next()) |name| try counts.put(name, (counts.get(name) orelse 0) + 1);
+    }
+    return counts;
+}
+
 fn cmdList(
     io: std.Io,
     allocator: std.mem.Allocator,
@@ -648,9 +662,11 @@ fn cmdList(
         while (idx > 0) {
             idx -= 1;
             const rec = records_list.items[idx];
-            if (!last_run_tags_map.contains(rec.task_name)) {
+            var tasks = rec.tasks();
+            while (tasks.next()) |name| {
+                if (last_run_tags_map.contains(name)) continue;
                 const tags_dup = if (rec.runtime_tags) |t| try allocator.dupe(u8, t) else null;
-                try last_run_tags_map.put(rec.task_name, tags_dup);
+                try last_run_tags_map.put(name, tags_dup);
             }
         }
     }
@@ -665,10 +681,12 @@ fn cmdList(
         var i: usize = records_list.items.len;
         while (i > 0 and added < count) {
             i -= 1;
-            const rec = records_list.items[i];
-            if (recent_tasks.contains(rec.task_name)) continue;
-            try recent_tasks.put(rec.task_name, {});
-            added += 1;
+            var tasks = records_list.items[i].tasks();
+            while (tasks.next()) |name| {
+                if (added == count or recent_tasks.contains(name)) continue;
+                try recent_tasks.put(name, {});
+                added += 1;
+            }
         }
 
         // Filter names to only include recent tasks
@@ -691,13 +709,8 @@ fn cmdList(
         };
 
         // Count executions per task
-        var exec_counts = std.StringHashMap(usize).init(allocator);
+        var exec_counts = try countRuns(allocator, records_list.items);
         defer exec_counts.deinit();
-
-        for (records_list.items) |rec| {
-            const current_count = exec_counts.get(rec.task_name) orelse 0;
-            try exec_counts.put(rec.task_name, current_count + 1);
-        }
 
         // Build list of task counts for tasks in our current filtered list
         var task_counts = std.ArrayList(TaskExecCount).empty;
@@ -770,12 +783,8 @@ fn cmdList(
     // "time" (slowest first), "recent" (last-run first), "priority" (highest priority first, v1.105.0).
     if (list.sort_by) |key| {
         if (key == .freq) {
-            var exec_counts = std.StringHashMap(usize).init(allocator);
+            var exec_counts = try countRuns(allocator, records_list.items);
             defer exec_counts.deinit();
-            for (records_list.items) |rec| {
-                const c = exec_counts.get(rec.task_name) orelse 0;
-                try exec_counts.put(rec.task_name, c + 1);
-            }
             const NC = struct { name: []const u8, count: usize };
             var nc_list = std.ArrayList(NC).empty;
             defer nc_list.deinit(allocator);
@@ -816,7 +825,8 @@ fn cmdList(
             var last_run = std.StringHashMap(usize).init(allocator);
             defer last_run.deinit();
             for (records_list.items, 0..) |rec, idx| {
-                try last_run.put(rec.task_name, idx);
+                var tasks = rec.tasks();
+                while (tasks.next()) |name| try last_run.put(name, idx);
             }
             const NT = struct { name: []const u8, has_run: bool, idx: usize };
             var nt_list = std.ArrayList(NT).empty;

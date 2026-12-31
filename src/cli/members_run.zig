@@ -159,8 +159,10 @@ fn printPlan(
     task: []const u8,
     w: *Io.Writer,
 ) !void {
-    var plan = try scheduler.planDryRun(io, gpa, config, &.{task}, false);
-    defer plan.deinit();
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const step: scheduler.Step = .{ .names = &.{task} };
+    const plan = try scheduler.planDryRun(io, arena.allocator(), config, &.{step}, false);
     for (plan.levels, 0..) |level, number| {
         try w.print("  Level {d}: ", .{number});
         for (level.tasks, 0..) |name, index| {

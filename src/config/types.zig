@@ -720,6 +720,8 @@ pub const Task = struct {
     output_if: ?[]const u8 = null,
     /// Maximum number of concurrent instances of this task (0 = unlimited).
     max_concurrent: u32 = 0,
+    /// The task with a matrix that this one is a variant of.
+    variant_of: ?[]const u8 = null,
     /// If true, cache successful runs and skip on subsequent runs with same cmd+env.
     cache: bool = false,
     /// Task categorization tags (e.g., ["build", "test", "ci"]).

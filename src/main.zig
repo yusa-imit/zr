@@ -486,7 +486,7 @@ fn runAfter(
             // Run default task
             const settings: run_options.RunOptions =
                 .{ .config_path = config_path, .use_color = use_color };
-            return run_cmd.cmdRun(io, allocator, "default", &settings, true, w, ew);
+            return run_command.runTask(io, allocator, &config, "default", &settings, w, ew);
         }
 
         // Count tasks
@@ -502,7 +502,7 @@ fn runAfter(
             const settings: run_options.RunOptions =
                 .{ .config_path = config_path, .use_color = use_color };
             const name = single_task.key_ptr.*;
-            return run_cmd.cmdRun(io, allocator, name, &settings, true, w, ew);
+            return run_command.runTask(io, allocator, &config, name, &settings, w, ew);
         } else {
             try printHelp(w, use_color);
             return 0;

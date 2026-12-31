@@ -300,6 +300,8 @@ params = [{ name = "name", default = "world", description = "Whom to greet" }]
 - A parameter has a `name`, and may have a `default`, a `description` and a `type` (`"string"`,
   `"number"`, `"bool"`). Without a default it has to be given: `zr run greet name=you`, or
   `--param name=you`.
+- What a task needs gets the values of the task too. A dependency of several tasks runs once, or once
+  for each value that they have for its parameters.
 - What comes after `--` is in the variable `ZR_ARGS`: `zr run test -- --verbose`.
 
 ### Matrix
