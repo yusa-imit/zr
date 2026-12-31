@@ -1,234 +1,91 @@
-const std = @import("std");
-const subprocess = @import("../util/subprocess.zig");
-const fs_util = @import("../util/fs_util.zig");
-const types = @import("../config/types.zig");
-const RepoConfig = types.RepoConfig;
-const RepoWorkspaceConfig = types.RepoWorkspaceConfig;
+//! What git says of a repository.
 
-/// Git status for a single repository.
-pub const GitStatus = struct {
+const std = @import("std");
+const Allocator = std.mem.Allocator;
+const types = @import("../config/types.zig");
+const git = @import("git.zig");
+
+pub const Status = struct {
     name: []const u8,
-    exists: bool,
+    path: []const u8,
+    state: enum { unknown, clean, changed } = .unknown,
+    /// Why the state is unknown.
+    problem: ?[]const u8 = null,
+    /// Null if a commit is checked out and no branch.
     branch: ?[]const u8 = null,
+    /// How many commits only this copy has, and how many only the one that it follows.
     ahead: u32 = 0,
     behind: u32 = 0,
     modified: u32 = 0,
     untracked: u32 = 0,
-    clean: bool = true,
-
-    pub fn deinit(self: *GitStatus, allocator: std.mem.Allocator) void {
-        if (self.branch) |b| allocator.free(b);
-    }
 };
 
-/// Get git status for all repositories in the workspace.
-pub fn getRepoStatuses(io: std.Io, allocator: std.mem.Allocator, config: *const RepoWorkspaceConfig) ![]GitStatus {
-    var statuses = std.ArrayList(GitStatus).empty;
-    errdefer {
-        for (statuses.items) |*status| {
-            var status_mut = status.*;
-            status_mut.deinit(allocator);
-        }
-        statuses.deinit(allocator);
-    }
-
-    for (config.repos) |repo| {
-        const status = try getRepoStatus(io, allocator, &repo);
-        try statuses.append(allocator, status);
-    }
-
-    return try statuses.toOwnedSlice(allocator);
-}
-
-/// Get git status for a single repository.
-fn getRepoStatus(io: std.Io, allocator: std.mem.Allocator, repo: *const RepoConfig) !GitStatus {
-    var status = GitStatus{
-        .name = repo.name,
-        .exists = false,
-    };
-
-    // Check if repo exists
+/// Everything in the result belongs to `arena` or to `repo`.
+pub fn read(io: std.Io, arena: Allocator, repo: *const types.RepoConfig) !Status {
+    var status: Status = .{ .name = repo.name, .path = repo.path };
     std.Io.Dir.cwd().access(io, repo.path, .{}) catch {
+        status.problem = "not found";
         return status;
     };
-    status.exists = true;
-
-    // Get current branch
-    status.branch = getCurrentBranch(io, allocator, repo.path) catch null;
-
-    // Get ahead/behind status
-    const tracking = getTrackingStatus(io, allocator, repo.path) catch return status;
-    status.ahead = tracking.ahead;
-    status.behind = tracking.behind;
-
-    // Get working tree status
-    const tree_status = getWorkingTreeStatus(io, allocator, repo.path) catch return status;
-    status.modified = tree_status.modified;
-    status.untracked = tree_status.untracked;
-    status.clean = tree_status.modified == 0 and tree_status.untracked == 0;
-
+    if (!git.isRepository(io, repo.path)) {
+        status.problem = "no git repository";
+        return status;
+    }
+    const args = [_][]const u8{ "status", "--porcelain=v2", "--branch" };
+    switch (try git.run(io, arena, repo.path, &args)) {
+        .problem => |problem| status.problem = problem,
+        .output => |output| parse(output, &status),
+    }
     return status;
 }
 
-fn getCurrentBranch(io: std.Io, allocator: std.mem.Allocator, path: []const u8) ![]const u8 {
-    var argv = [_][]const u8{ "git", "-C", path, "branch", "--show-current" };
-
-    var child = try subprocess.spawn(io, allocator, .{
-        .argv = &argv,
-        .stdin = .ignore,
-        .stdout = .pipe,
-        .stderr = .ignore,
-    });
-
-    const stdout = try fs_util.readToEndAlloc(io, child.stdout.?, allocator, 1024);
-    errdefer allocator.free(stdout);
-
-    const term = try child.wait(io);
-
-    switch (term) {
-        .exited => |code| {
-            if (code != 0) {
-                allocator.free(stdout);
-                return error.GitBranchFailed;
-            }
-        },
-        else => {
-            allocator.free(stdout);
-            return error.GitBranchFailed;
-        },
-    }
-
-    const branch = std.mem.trim(u8, stdout, " \t\r\n");
-    if (branch.len == 0) {
-        allocator.free(stdout);
-        return error.NoBranch;
-    }
-
-    // Trim and return owned slice
-    const trimmed = try allocator.dupe(u8, branch);
-    allocator.free(stdout);
-    return trimmed;
-}
-
-const TrackingStatus = struct {
-    ahead: u32,
-    behind: u32,
-};
-
-fn getTrackingStatus(io: std.Io, allocator: std.mem.Allocator, path: []const u8) !TrackingStatus {
-    var argv = [_][]const u8{ "git", "-C", path, "rev-list", "--left-right", "--count", "@{u}...HEAD" };
-
-    var child = try subprocess.spawn(io, allocator, .{
-        .argv = &argv,
-        .stdin = .ignore,
-        .stdout = .pipe,
-        .stderr = .ignore,
-    });
-
-    const stdout = try fs_util.readToEndAlloc(io, child.stdout.?, allocator, 1024);
-    defer allocator.free(stdout);
-
-    _ = try child.wait(io);
-
-    // Parse output: "behind\tahead\n"
-    var it = std.mem.splitScalar(u8, std.mem.trim(u8, stdout, " \t\r\n"), '\t');
-    const behind_str = it.next() orelse return TrackingStatus{ .ahead = 0, .behind = 0 };
-    const ahead_str = it.next() orelse return TrackingStatus{ .ahead = 0, .behind = 0 };
-
-    const behind = std.fmt.parseInt(u32, behind_str, 10) catch 0;
-    const ahead = std.fmt.parseInt(u32, ahead_str, 10) catch 0;
-
-    return TrackingStatus{ .ahead = ahead, .behind = behind };
-}
-
-const WorkingTreeStatus = struct {
-    modified: u32,
-    untracked: u32,
-};
-
-fn getWorkingTreeStatus(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    path: []const u8,
-) !WorkingTreeStatus {
-    var argv = [_][]const u8{ "git", "-C", path, "status", "--porcelain" };
-
-    var child = try subprocess.spawn(io, allocator, .{
-        .argv = &argv,
-        .stdin = .ignore,
-        .stdout = .pipe,
-        .stderr = .ignore,
-    });
-
-    const stdout = try fs_util.readToEndAlloc(io, child.stdout.?, allocator, 1024 * 1024);
-    defer allocator.free(stdout);
-
-    const term = try child.wait(io);
-
-    switch (term) {
-        .exited => |code| {
-            if (code != 0) return error.GitStatusFailed;
-        },
-        else => return error.GitStatusFailed,
-    }
-
-    var modified: u32 = 0;
-    var untracked: u32 = 0;
-
-    var lines = std.mem.splitScalar(u8, stdout, '\n');
+fn parse(output: []const u8, status: *Status) void {
+    var lines = std.mem.tokenizeScalar(u8, output, '\n');
     while (lines.next()) |line| {
-        if (line.len < 2) continue;
-        const status_code = line[0..2];
-
-        if (std.mem.eql(u8, status_code, "??")) {
-            untracked += 1;
-        } else if (status_code[0] != ' ' or status_code[1] != ' ') {
-            modified += 1;
+        if (after(line, "# branch.head ")) |branch| {
+            if (!std.mem.eql(u8, branch, "(detached)")) status.branch = branch;
+        } else if (after(line, "# branch.ab +")) |counts| {
+            const ahead, const behind = std.mem.cutScalar(u8, counts, ' ') orelse continue;
+            status.ahead = std.fmt.parseInt(u32, ahead, 10) catch 0;
+            status.behind = std.fmt.parseInt(u32, behind[1..], 10) catch 0;
+        } else if (line[0] == '?') {
+            status.untracked += 1;
+        } else if (line[0] != '#') {
+            status.modified += 1;
         }
     }
-
-    return WorkingTreeStatus{ .modified = modified, .untracked = untracked };
+    const is_clean = status.modified == 0 and status.untracked == 0;
+    status.state = if (is_clean) .clean else .changed;
 }
 
-// ========== TESTS ==========
-
-test "getRepoStatus: current repo" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const repo = RepoConfig{
-        .name = "zr",
-        .url = "git@github.com:yusa-imit/zr.git",
-        .path = ".",
-        .branch = "main",
-        .tags = &.{},
-    };
-
-    var status = try getRepoStatus(io, allocator, &repo);
-    defer status.deinit(allocator);
-
-    try std.testing.expect(status.exists);
-    // CI checks out pull requests as a detached HEAD, so `branch` is legitimately null there.
-    // The property under test is that the current repository resolves; a branch name is a
-    // bonus that only holds on a real branch checkout.
-    if (status.branch) |branch| try std.testing.expect(branch.len > 0);
+fn after(line: []const u8, start: []const u8) ?[]const u8 {
+    return if (std.mem.startsWith(u8, line, start)) line[start.len..] else null;
 }
 
-test "getRepoStatus: non-existent repo" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    const repo = RepoConfig{
-        .name = "fake",
-        .url = "git@github.com:fake/fake.git",
-        .path = "/this/does/not/exist",
+test "parse" {
+    var status: Status = .{ .name = "lib", .path = "lib" };
+    parse(
+        \\# branch.oid 0123
+        \\# branch.head main
+        \\# branch.upstream origin/main
+        \\# branch.ab +2 -13
+        \\1 .M N... 100644 100644 100644 0123 4567 a
+        \\u UU N... 100644 100644 100644 100644 0 1 2 b
+        \\? c
+    , &status);
+    try std.testing.expectEqualDeep(Status{
+        .name = "lib",
+        .path = "lib",
+        .state = .changed,
         .branch = "main",
-        .tags = &.{},
-    };
+        .ahead = 2,
+        .behind = 13,
+        .modified = 2,
+        .untracked = 1,
+    }, status);
 
-    var status = try getRepoStatus(io, allocator, &repo);
-    defer status.deinit(allocator);
-
-    try std.testing.expect(!status.exists);
-    try std.testing.expect(status.branch == null);
+    var detached: Status = .{ .name = "lib", .path = "lib" };
+    parse("# branch.oid 0123\n# branch.head (detached)", &detached);
+    try std.testing.expectEqual(null, detached.branch);
+    try std.testing.expectEqual(.clean, detached.state);
 }

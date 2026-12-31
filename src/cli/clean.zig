@@ -247,13 +247,13 @@ pub fn cmdClean(
         try color.printBold(w, use_color, "Cleaning synthetic workspace...\n", .{});
 
         if (opts.dry_run) {
-            if (try multirepo_synthetic.isSyntheticWorkspaceActive(io, allocator)) {
+            if (try multirepo_synthetic.hasMetadata(io, allocator)) {
                 try color.printDim(w, use_color, "  Would clear synthetic workspace metadata\n", .{});
             } else {
                 try color.printDim(w, use_color, "  No synthetic workspace active\n", .{});
             }
         } else {
-            if (try multirepo_synthetic.isSyntheticWorkspaceActive(io, allocator)) {
+            if (try multirepo_synthetic.hasMetadata(io, allocator)) {
                 multirepo_synthetic.clearSyntheticWorkspace(io, allocator) catch |err| {
                     try color.printError(ew, use_color, "clean: Failed to clear synthetic workspace: {}\n", .{err});
                     return 1;

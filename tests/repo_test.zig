@@ -314,7 +314,7 @@ test "493: repo status with --format json outputs structured git status" {
     defer result.deinit();
     try std.testing.expectEqual(1, result.exit_code);
     try std.testing.expect(std.mem.find(u8, result.stdout, "main") != null);
-    try std.testing.expect(std.mem.find(u8, result.stdout, "1 untracked") != null);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "\"untracked\": 1") != null);
 }
 
 test "533: repo graph with --format json shows structured dependency graph" {
