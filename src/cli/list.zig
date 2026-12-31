@@ -2,6 +2,7 @@ const std = @import("std");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
+const project = @import("project.zig");
 const topo_sort = @import("../graph/topo_sort.zig");
 const cache_store = @import("../cache/store.zig");
 const exec_cache_store = @import("../exec/cache_store.zig");
@@ -1248,7 +1249,6 @@ pub fn cmdCache(
         try w.writeAll("  --member <path>    Clear cache for specific workspace member\n");
         return 0;
     } else if (std.mem.eql(u8, sub, "clear")) {
-        // Check for --workspace or --member flags
         var workspace_mode = false;
         var target_member_path: ?[]const u8 = null;
 
@@ -1269,9 +1269,10 @@ pub fn cmdCache(
             }
         }
 
-        // Handle --member flag
         if (target_member_path) |path| {
-            const member_config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{path});
+            const folder = try project.pathOfArgument(allocator, path);
+            defer allocator.free(folder);
+            const member_config_path = try std.fs.path.join(allocator, &.{ folder, "zr.toml" });
             defer allocator.free(member_config_path);
 
             var member_config = loader.loadFromFile(io, allocator, member_config_path) catch |err| {

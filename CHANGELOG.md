@@ -84,6 +84,11 @@ has all that is gone.
 - `zr init` writes names and texts with special characters in a way that zr can read. A `Makefile` or a
   `justfile` with variables in its commands became a file with the same table twice.
 - A `PATH` in the `env` of a task was ignored: the one of zr came after it.
+- zr started in a folder below the one of `zr.toml` did other things than in that folder. A `cwd` such as
+  `web` was looked for below, so the task failed. `.env` and `env_file` were not found, `zr list --status`
+  ended with an error, the workspace had no members, and the history was a different one. zr goes to the
+  folder of `zr.toml` first now, also with `--config`. Paths in arguments, such as `--junit report.xml`,
+  still count from where zr was started.
 - A task did not run again after a change of some of its `sources`. `src/**/*.zig` stood for files just one
   folder below `src`, so neither `src/main.zig` nor `src/a/b.zig` counted. `**` stands for any number of
   folders now, also for the members of a workspace. A pattern that names a folder, such as `src`, means all

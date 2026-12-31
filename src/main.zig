@@ -25,6 +25,7 @@ const cache_store = @import("cache/store.zig");
 const types = @import("config/types.zig");
 const toml_highlight = @import("config/toml_highlight.zig");
 const error_display = @import("config/error_display.zig");
+const project = @import("cli/project.zig");
 const common = @import("cli/common.zig");
 const completion = @import("cli/completion.zig");
 const init = @import("cli/init.zig");
@@ -428,13 +429,13 @@ fn run(
         // 3. If multiple tasks → show help
         // 4. Otherwise → show help
 
-        // Try to find config file
-        const config_path = (try common.findConfigPath(io, allocator)) orelse {
+        const config_path = try project.enter(io, allocator, null);
+        defer allocator.free(config_path);
+        std.Io.Dir.cwd().access(io, config_path, .{}) catch {
             // No config → show help
             try printHelp(w, use_color);
             return 0;
         };
-        defer allocator.free(config_path);
 
         // Load config
         var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse {
@@ -614,22 +615,16 @@ fn run(
     const silent = flag_parser.getBool("silent", false);
     const show_env = flag_parser.getBool("show-env", false);
     const show_outputs = flag_parser.getBool("show-outputs", false);
-    // Resolve config path: explicit --config flag, or search parent directories for zr.toml
-    var config_path_owned: ?[]const u8 = null;
-    defer if (config_path_owned) |path| allocator.free(path);
-
-    const config_path = if (flag_parser.get("config")) |config_val|
-        try config_val.asString()
-    else blk: {
-        // Search current directory and parents for zr.toml
-        if (try common.findConfigPath(io, allocator)) |found_path| {
-            config_path_owned = found_path;
-            break :blk found_path;
-        } else {
-            // Fall back to "./zr.toml" (will fail with clear error message)
-            break :blk common.CONFIG_FILE;
-        }
-    };
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const given_config = if (flag_parser.get("config")) |value| try value.asString() else null;
+    const command = if (remaining_args.items.len < 2) "" else remaining_args.items[1];
+    // `init` makes a project here, and `repo` has settings of its own.
+    const is_in_project = !std.mem.eql(u8, command, "init") and !std.mem.eql(u8, command, "repo");
+    const config_path = if (is_in_project)
+        try project.enter(io, arena.allocator(), given_config)
+    else
+        given_config orelse common.CONFIG_FILE;
     const affected_base: ?[]const u8 = if (flag_parser.get("affected")) |v| (v.asString() catch null) else null;
 
     const dry_run_support =
@@ -1123,10 +1118,7 @@ fn run(
         }
         // v1.111.0: CLI env files (--env-file <path>)
         var cli_env_files = std.ArrayList([]const u8).empty;
-        defer {
-            for (cli_env_files.items) |f| allocator.free(f);
-            cli_env_files.deinit(allocator);
-        }
+        defer cli_env_files.deinit(allocator);
         // v1.102.0: Runtime tags (--add-tag TAG)
         var runtime_tags = std.ArrayList([]const u8).empty;
         defer {
@@ -1246,11 +1238,13 @@ fn run(
                     try color.printError(ew, effective_color, "run: --env-file requires a file path argument\n\n  Hint: zr run build --env-file .env.local\n", .{});
                     return 1;
                 }
-                try cli_env_files.append(allocator, try allocator.dupe(u8, effective_args[i]));
+                const path = try project.pathOfArgument(arena.allocator(), effective_args[i]);
+                try cli_env_files.append(allocator, path);
             } else if (std.mem.startsWith(u8, arg, "--env-file=")) {
                 // v1.111.0: --env-file=<path> syntax
-                const path = arg["--env-file=".len..];
-                try cli_env_files.append(allocator, try allocator.dupe(u8, path));
+                const given = arg["--env-file=".len..];
+                const path = try project.pathOfArgument(arena.allocator(), given);
+                try cli_env_files.append(allocator, path);
             } else if (std.mem.eql(u8, arg, "--add-tag")) {
                 // v1.102.0: --add-tag TAG syntax (repeatable, for runtime tag injection)
                 i += 1;
@@ -1340,9 +1334,10 @@ fn run(
                     try color.printError(ew, effective_color, "run: --junit requires a file path argument\n\n  Hint: zr run build --junit results.xml\n", .{});
                     return 1;
                 }
-                junit_path = effective_args[i];
+                junit_path = try project.pathOfArgument(arena.allocator(), effective_args[i]);
             } else if (std.mem.startsWith(u8, arg, "--junit=")) {
-                junit_path = arg["--junit=".len..];
+                const path = arg["--junit=".len..];
+                junit_path = try project.pathOfArgument(arena.allocator(), path);
             } else if (std.mem.eql(u8, arg, "--output-on-failure")) {
                 output_on_failure = true;
             } else if (std.mem.eql(u8, arg, "--summary")) {
@@ -1588,8 +1583,13 @@ fn run(
             return 1;
         }
         const task_name = effective_args[2];
-        const watch_paths: []const []const u8 = if (effective_args.len > 3) effective_args[3..] else &[_][]const u8{"."};
-        return run_cmd.cmdWatch(io, allocator, task_name, watch_paths, profile_name, max_jobs, config_path, effective_w, ew, effective_color, filter_options, silent, &.{}, &.{});
+        var watch_paths: std.ArrayList([]const u8) = .empty;
+        for (effective_args[3..]) |path| {
+            const from_start = try project.pathOfArgument(arena.allocator(), path);
+            try watch_paths.append(arena.allocator(), from_start);
+        }
+        if (watch_paths.items.len == 0) try watch_paths.append(arena.allocator(), ".");
+        return run_cmd.cmdWatch(io, allocator, task_name, watch_paths.items, profile_name, max_jobs, config_path, effective_w, ew, effective_color, filter_options, silent, &.{}, &.{});
     } else if (std.mem.eql(u8, cmd, "workflow")) {
         if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
             try color.printInfo(effective_w, effective_color,

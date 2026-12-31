@@ -9,6 +9,7 @@ test "26: cache status shows cache info" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
@@ -51,6 +52,7 @@ test "111: cache status command shows cache statistics" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
@@ -926,6 +928,7 @@ test "874: cache clear removes all cache entries" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
@@ -957,6 +960,7 @@ test "875: cache status shows empty cache when no entries exist" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
@@ -978,6 +982,7 @@ test "876: cache status shows statistics with existing entries" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
     // Create cache directory with dummy entries
     try tmp.dir.createDirPath(io, ".zr/cache/abc123");
     try tmp.dir.createDirPath(io, ".zr/cache/def456");
@@ -1020,6 +1025,7 @@ test "877: cache clear <task> removes entries for specific task" {
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
     // Create cache entries for different tasks
     try tmp.dir.createDirPath(io, ".zr/cache/build-key-1");
     try tmp.dir.createDirPath(io, ".zr/cache/test-key-1");
@@ -1047,6 +1053,7 @@ test "878: cache clear with non-existent task shows helpful message" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = "" });
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
     defer allocator.free(tmp_path);
 
