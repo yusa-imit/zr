@@ -7,6 +7,7 @@ const types = @import("../config/types.zig");
 const dag_mod = @import("../graph/dag.zig");
 const task_graph = @import("../graph/task_graph.zig");
 const color = @import("../output/color.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 pub const CONFIG_FILE = "zr.toml";
 
@@ -50,57 +51,44 @@ pub fn profileOf(arena: std.mem.Allocator, given: ?[]const u8) ?[]const u8 {
     return if (from_shell.len > 0) from_shell else null;
 }
 
-/// Load config from file, applying profile overrides if requested.
-/// Returns null and prints an error message if loading fails.
+/// Reads the settings of the project, with those of the profile. If that fails, says why and
+/// returns null.
 pub fn loadConfig(
     io: std.Io,
-    allocator: std.mem.Allocator,
-    config_path: []const u8,
-    profile_name_opt: ?[]const u8,
-    err_writer: *std.Io.Writer,
-    use_color: bool,
+    gpa: std.mem.Allocator,
+    options: *const RunOptions,
+    ew: *std.Io.Writer,
 ) !?loader.Config {
-    var arena_state: std.heap.ArenaAllocator = .init(allocator);
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
-    const given = profileOf(arena_state.allocator(), profile_name_opt);
+    const path = options.config_path;
+    const use_color = options.use_color;
+    const given = profileOf(arena_state.allocator(), options.profile);
     const choice: loader.ProfileChoice = if (given) |name| .{ .name = name } else .default;
-    return loader.load(io, allocator, config_path, choice) catch |err| {
+    return loader.load(io, gpa, path, choice) catch |err| {
         switch (err) {
             error.ProfileNotFound => {
                 // `load` has read the file, so it can be read.
-                var config = try loader.loadFromFile(io, allocator, config_path);
+                var config = try loader.loadFromFile(io, gpa, path);
                 defer config.deinit();
                 const name = given orelse config.settings.default_profile.?;
-                try color.printError(
-                    err_writer,
-                    use_color,
-                    "profile: '{s}' not found in {s}\n\n  Hint: Add [profiles.{s}] to your zr.toml\n",
-                    .{ name, config_path, name },
-                );
+                const text = "profile: '{s}' not found in {s}\n\n" ++
+                    "  Hint: Add [profiles.{s}] to your zr.toml\n";
+                try color.printError(ew, use_color, text, .{ name, path, name });
             },
             error.FileNotFound => {
-                try color.printError(
-                    err_writer,
-                    use_color,
-                    "Config: {s} not found\n\n  Hint: Run 'zr init' to create a new configuration file\n",
-                    .{config_path},
-                );
+                const text = "Config: {s} not found\n\n" ++
+                    "  Hint: Run 'zr init' to create a new configuration file\n";
+                try color.printError(ew, use_color, text, .{path});
             },
             error.CircularImport => {
-                try color.printError(
-                    err_writer,
-                    use_color,
-                    "Config: circular import detected while loading {s}\n\n  Hint: Check the [imports] chains for a cycle\n",
-                    .{config_path},
-                );
+                const text = "Config: circular import detected while loading {s}\n\n" ++
+                    "  Hint: Check the [imports] chains for a cycle\n";
+                try color.printError(ew, use_color, text, .{path});
             },
             else => {
-                try color.printError(
-                    err_writer,
-                    use_color,
-                    "Config: Failed to load {s}: {s}\n",
-                    .{ config_path, @errorName(err) },
-                );
+                const text = "Config: Failed to load {s}: {t}\n";
+                try color.printError(ew, use_color, text, .{ path, err });
             },
         }
         return null;

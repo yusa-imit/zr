@@ -6,6 +6,7 @@ const common = @import("common.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const options = @import("options.zig");
 const workspace_members = @import("members.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 pub const SYNTAX: options.Syntax = .{
     .command = "cd",
@@ -29,11 +30,12 @@ pub fn run(
     io: std.Io,
     gpa: std.mem.Allocator,
     args: []const []const u8,
-    config_path: []const u8,
+    settings: *const RunOptions,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const config_path = settings.config_path;
+    const use_color = settings.use_color;
     var given: options.Args(SYNTAX) = .init(gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
@@ -42,7 +44,7 @@ pub fn run(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var config = try common.loadConfig(io, gpa, config_path, null, ew, use_color) orelse return 1;
+    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
     defer config.deinit();
     const members = if (config.workspace) |own|
         try workspace_members.foldersOf(io, arena, own)
@@ -80,9 +82,7 @@ pub fn run(
     try color.printError(ew, use_color, "cd: no member '{s}'\n", .{wanted});
     const names = try arena.alloc([]const u8, members.len);
     for (names, members) |*name, member| name.* = std.fs.path.basename(member);
-    const like = try levenshtein.findClosestMatches(arena, wanted, names, 3, 3);
-    if (like.len > 0) try ew.writeAll("\n  Did you mean?\n");
-    for (like) |name| try ew.print("    {s}\n", .{name.name});
+    _ = try levenshtein.suggest(arena, ew, wanted, names, "");
     try ew.writeAll("\n  Members:\n");
     for (members) |member| try ew.print("    {s}\n", .{member});
     return 1;

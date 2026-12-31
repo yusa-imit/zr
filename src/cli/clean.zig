@@ -10,6 +10,7 @@ const environ = @import("../util/environ.zig");
 const history = @import("../history/store.zig");
 const options = @import("options.zig");
 const synthetic = @import("../multirepo/synthetic.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 /// Each is an option too.
 const Kind = enum { cache, history, toolchains, plugins, synthetic };
@@ -61,14 +62,15 @@ pub const SYNTAX: options.Syntax = .{
     },
 };
 
-pub fn cmdClean(
+pub fn run(
     io: Io,
     gpa: Allocator,
     args: []const []const u8,
+    settings: *const RunOptions,
     w: *Io.Writer,
     ew: *Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const use_color = settings.use_color;
     var given: options.Args(SYNTAX) = .init(gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
@@ -86,7 +88,7 @@ pub fn cmdClean(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const home = try environ.home(arena);
-    const is_dry = given.has("dry-run");
+    const is_dry = settings.is_dry or given.has("dry-run");
     var count: usize = 0;
     for (PLACES) |place| if (kinds.contains(place.kind)) {
         // zr has kept nothing in a home that is not there.

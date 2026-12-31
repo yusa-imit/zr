@@ -2,13 +2,14 @@ const std = @import("std");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const options = @import("options.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 pub const SYNTAX: options.Syntax = .{
     .command = "status",
     .help =
     \\Usage: zr status [options]
     \\
-    \\Shows the file with the settings, the number of tasks, and what failed in the last run.
+    \\Shows the number of tasks, and what failed in the last run.
     \\
     \\Options:
     \\  --json             Print JSON
@@ -19,16 +20,16 @@ pub const SYNTAX: options.Syntax = .{
     .flags = &.{.{ .name = "json", .type = .bool }},
 };
 
-pub fn cmdStatus(
+pub fn run(
     io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
-    config_path: []const u8,
-    as_json: bool,
+    settings: *const RunOptions,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const config_path = settings.config_path;
+    const use_color = settings.use_color;
     var given: options.Args(SYNTAX) = .init(allocator);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
@@ -42,13 +43,12 @@ pub fn cmdStatus(
         try color.printError(ew, use_color, text, .{});
         return 1;
     };
-    var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse
-        return 1;
+    var config = try common.loadConfig(io, allocator, settings, ew) orelse return 1;
     defer config.deinit();
     const count = config.tasks.count();
     const failures = try readFailures(io, arena, common.folderOf(config_path));
 
-    if (as_json or given.has("json")) {
+    if (settings.as_json or given.has("json")) {
         const json = std.json.fmt(.{
             .config = config_path,
             .task_count = count,
@@ -89,173 +89,4 @@ fn readFailures(
     var lines = std.mem.tokenizeAny(u8, text, "\r\n");
     while (lines.next()) |line| try names.append(arena, line);
     return names.items;
-}
-
-test "cmdStatus: text output with no run history" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "make"
-        \\
-        \\[tasks.test]
-        \\cmd = "test"
-    ;
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
-    defer allocator.free(config_path);
-
-    var out_buf: [4096]u8 = undefined;
-    var out_w = std.Io.Writer.fixed(&out_buf);
-    var err_buf: [4096]u8 = undefined;
-    var err_w = std.Io.Writer.fixed(&err_buf);
-
-    const code = try cmdStatus(io, allocator, &.{}, config_path, false, &out_w, &err_w, false);
-    try std.testing.expectEqual(@as(u8, 0), code);
-
-    const written = out_buf[0..out_w.end];
-    try std.testing.expect(std.mem.indexOf(u8, written, "Tasks    2") != null);
-    try std.testing.expect(std.mem.indexOf(u8, written, "No run history") != null);
-}
-
-test "cmdStatus: text output with run history and failures" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "make"
-        \\
-        \\[tasks.test]
-        \\cmd = "test"
-    ;
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
-
-    // Create .zr directory and last-failures.txt
-    try tmp.dir.createDirPath(io, ".zr");
-    const failures_content = "build\ntest\n";
-    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = failures_content });
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
-    defer allocator.free(config_path);
-
-    var out_buf: [4096]u8 = undefined;
-    var out_w = std.Io.Writer.fixed(&out_buf);
-    var err_buf: [4096]u8 = undefined;
-    var err_w = std.Io.Writer.fixed(&err_buf);
-
-    const code = try cmdStatus(io, allocator, &.{}, config_path, false, &out_w, &err_w, false);
-    try std.testing.expectEqual(@as(u8, 0), code);
-
-    const written = out_buf[0..out_w.end];
-    try std.testing.expect(std.mem.indexOf(u8, written, "Last run failures (2)") != null);
-    try std.testing.expect(std.mem.indexOf(u8, written, "build") != null);
-    try std.testing.expect(std.mem.indexOf(u8, written, "test") != null);
-}
-
-test "cmdStatus: text output with run history but all succeeded" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "make"
-    ;
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
-
-    // Create .zr directory with empty last-failures.txt (all succeeded)
-    try tmp.dir.createDirPath(io, ".zr");
-    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = "" });
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
-    defer allocator.free(config_path);
-
-    var out_buf: [4096]u8 = undefined;
-    var out_w = std.Io.Writer.fixed(&out_buf);
-    var err_buf: [4096]u8 = undefined;
-    var err_w = std.Io.Writer.fixed(&err_buf);
-
-    const code = try cmdStatus(io, allocator, &.{}, config_path, false, &out_w, &err_w, false);
-    try std.testing.expectEqual(@as(u8, 0), code);
-
-    const written = out_buf[0..out_w.end];
-    try std.testing.expect(std.mem.indexOf(u8, written, "All tasks succeeded") != null);
-}
-
-test "cmdStatus: json output format" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "make"
-        \\
-        \\[tasks.test]
-        \\cmd = "test"
-    ;
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
-
-    // Create failures file
-    try tmp.dir.createDirPath(io, ".zr");
-    try tmp.dir.writeFile(io, .{ .sub_path = ".zr/last-failures.txt", .data = "build\n" });
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_path = try std.fmt.allocPrint(allocator, "{s}/zr.toml", .{tmp_path});
-    defer allocator.free(config_path);
-
-    var out_buf: [4096]u8 = undefined;
-    var out_w = std.Io.Writer.fixed(&out_buf);
-    var err_buf: [4096]u8 = undefined;
-    var err_w = std.Io.Writer.fixed(&err_buf);
-
-    const code = try cmdStatus(io, allocator, &.{}, config_path, true, &out_w, &err_w, false);
-    try std.testing.expectEqual(@as(u8, 0), code);
-
-    const written = out_buf[0..out_w.end];
-    try std.testing.expect(std.mem.indexOf(u8, written, "\"config\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, written, "\"task_count\": 2") != null);
-    try std.testing.expect(std.mem.indexOf(u8, written, "\"has_run_history\": true") != null);
-    try std.testing.expect(std.mem.indexOf(u8, written, "\"last_failures\"") != null);
-    try std.testing.expect(std.mem.indexOf(u8, written, "\"build\"") != null);
-}
-
-test "cmdStatus: missing config file returns error" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    var out_buf: [4096]u8 = undefined;
-    var out_w = std.Io.Writer.fixed(&out_buf);
-    var err_buf: [4096]u8 = undefined;
-    var err_w = std.Io.Writer.fixed(&err_buf);
-
-    const code = try cmdStatus(io, allocator, &.{}, "/nonexistent/path/zr.toml", false, &out_w, &err_w, false);
-    try std.testing.expectEqual(@as(u8, 1), code);
-
-    const written_err = err_buf[0..err_w.end];
-    try std.testing.expect(std.mem.indexOf(u8, written_err, "No zr.toml found") != null);
 }

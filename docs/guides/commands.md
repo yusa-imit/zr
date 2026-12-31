@@ -32,6 +32,12 @@ The variable `ZR_PROFILE` stands for `--profile`. A command that cannot show wha
 `--dry-run`, and one that prints no JSON refuses `--format=json`. With it, only the JSON is on stdout, and
 what the tasks print is on stderr.
 
+## zr without a command
+
+`zr` alone runs the task `default`, or the only task that there is. With several tasks and no `default` it
+prints all commands. `zr w/<name>` is short for `zr workflow <name>`, `zr !!` runs the last task again, and
+`zr !-2` the one before it.
+
 ## zr affected
 
 ```text
@@ -142,7 +148,7 @@ Examples:
 ```text
 Usage: zr completion <bash|zsh|fish|powershell> [options]
 
-Prints the script with which a shell completes the commands of zr.
+Prints what a shell needs to complete the words of zr.
 
 Options:
   --install     Put it into the settings of bash, zsh or fish
@@ -183,7 +189,7 @@ Examples:
 ```text
 Usage: zr explain <task>... [options]
 
-Shows what would run for these tasks, with all that they need, in the order of the runs.
+Shows what would run for these tasks, and in which order.
 
 Options:
   --tree        Show only the names, each above those that it needs
@@ -213,7 +219,7 @@ Examples:
 ```text
 Usage: zr graph [options]
 
-Shows what needs what: the members of a workspace, or the tasks.
+Shows what needs what: members of a workspace, or tasks.
 
 Without options it shows them level by level. Those of one level can run at the same time.
 
@@ -240,7 +246,7 @@ Examples:
 ```text
 Usage: zr help <task>
 
-Shows what a task does, with its parameters and examples.
+Shows what a task does, with parameters and examples.
 ```
 
 ## zr history
@@ -319,7 +325,7 @@ Instead of tasks:
 ```text
 Usage: zr man <task>
 
-Prints a man page for a task, with its parameters and examples.
+Prints a man page for a task, with parameters and examples.
 ```
 
 ## zr repo
@@ -356,7 +362,7 @@ Options:
 ```text
 Usage: zr repo run <task> [options]
 
-Runs a task in the repositories, in the order of their dependencies.
+Runs a task in all repositories, those that others need first.
 
 Options:
   --affected [<ref>]     Only those that have changed since this commit or branch
@@ -389,7 +395,7 @@ Options:
 ```text
 Usage: zr repo sync [options]
 
-Clones the repositories that are missing, and pulls the others.
+Clones repositories that are missing, and pulls the others.
 
 Options:
   --clone-missing        Leave those alone that are there
@@ -404,7 +410,7 @@ Options:
 Usage: zr run <task> [parameter]... [options]
        zr run --tag=<tag> [options]
 
-Runs a task and all that it depends on, side by side where it can.
+Runs a task and what it depends on, side by side if possible.
 
 Instead of one task it can be several with commas between them, `build,lint`, or a pattern,
 `test-*`. They run one after the other, and what they share runs once. All tasks of a group,
@@ -458,7 +464,7 @@ Examples:
 ```text
 Usage: zr shell-hook <bash|zsh|fish>
 
-Prints the code that loads the environment of a project when the shell enters its folder.
+Prints what a shell needs to load a project's environment.
 
 Options:
   -h, --help    Show this help
@@ -472,7 +478,7 @@ Examples:
 ```text
 Usage: zr show <task> [options]
 
-Shows all settings of a task, or what it has written into its `output_file`.
+Shows the settings of a task, or what is in its `output_file`.
 
 The settings have the form of a zr.toml, with those from a template or a mixin.
 
@@ -494,7 +500,7 @@ Options for --output:
 ```text
 Usage: zr status [options]
 
-Shows the file with the settings, the number of tasks, and what failed in the last run.
+Shows the number of tasks, and what failed in the last run.
 
 Options:
   --json             Print JSON
@@ -612,7 +618,7 @@ Usage: zr workspace list
        zr workspace run <task>
        zr workspace sync [path]
 
-Several projects in one folder, which are the members of a workspace.
+Several projects in one folder, the members of a workspace.
 
   list    Show the folders of the members
   run     Run a task in every member that has it

@@ -15,6 +15,7 @@ const installer = @import("../upgrade/installer.zig");
 const types = @import("../upgrade/types.zig");
 const Args = @import("options.zig").Args;
 const Syntax = @import("options.zig").Syntax;
+const RunOptions = @import("run_options.zig").RunOptions;
 
 pub const SYNTAX: Syntax = .{
     .command = "upgrade",
@@ -37,15 +38,15 @@ pub const SYNTAX: Syntax = .{
     },
 };
 
-pub fn cmdUpgrade(
+pub fn run(
     io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
-    verbose: bool,
+    settings: *const RunOptions,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const use_color = settings.use_color;
     var given: Args(SYNTAX) = .init(allocator);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
@@ -53,7 +54,7 @@ pub fn cmdUpgrade(
         .check_only = given.has("check"),
         .version = given.text("version"),
         .include_prerelease = given.has("prerelease"),
-        .verbose = verbose,
+        .verbose = settings.is_verbose,
     }, w, ew);
 }
 

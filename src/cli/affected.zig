@@ -58,7 +58,7 @@ pub const Wanted = struct {
 };
 
 /// `zr affected`.
-pub fn cmdAffected(
+pub fn run(
     io: Io,
     gpa: Allocator,
     args: []const []const u8,
@@ -79,7 +79,7 @@ pub fn cmdAffected(
         try color.printError(ew, settings.use_color, text, .{});
         return 1;
     };
-    return run(io, gpa, arena, "affected", task, .{
+    return runTask(io, gpa, arena, "affected", task, .{
         .base = given.text("base") orelse "HEAD",
         .has_dependents = given.has("include-dependents") or given.has("exclude-self"),
         .has_needed = given.has("include-dependencies"),
@@ -88,7 +88,7 @@ pub fn cmdAffected(
 }
 
 /// Runs `task` in the members that are `wanted`. Without a task, lists them.
-pub fn run(
+pub fn runTask(
     io: Io,
     gpa: Allocator,
     arena: Allocator,

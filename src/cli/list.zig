@@ -97,7 +97,6 @@ pub fn run(
     gpa: Allocator,
     args: Texts,
     settings: *const RunOptions,
-    is_verbose: bool,
     w: *Io.Writer,
     ew: *Io.Writer,
 ) !u8 {
@@ -105,8 +104,7 @@ pub fn run(
     var given: Given = .init(gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
-    const path = settings.config_path;
-    var config = try common.loadConfig(io, gpa, path, null, ew, use_color) orelse return 1;
+    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
     defer config.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
@@ -115,9 +113,8 @@ pub fn run(
         .gpa = gpa,
         .arena = arena_state.allocator(),
         .config = &config,
-        .config_path = path,
+        .settings = settings,
         .given = &given,
-        .is_verbose = is_verbose,
         .w = w,
         .use_color = use_color,
     };
@@ -157,9 +154,8 @@ const List = struct {
     /// All that is found is in it.
     arena: Allocator,
     config: *const types.Config,
-    config_path: Text,
+    settings: *const RunOptions,
     given: *Given,
-    is_verbose: bool,
     w: *Io.Writer,
     use_color: bool,
 
@@ -181,7 +177,7 @@ const List = struct {
     }
 
     fn writeTree(self: *const List, ew: *Io.Writer) !u8 {
-        const folder = common.folderOf(self.config_path);
+        const folder = common.folderOf(self.settings.config_path);
         const graph = try graph_cmd.ofTasks(self.io, self.arena, self.config, folder);
         if (try graph.findCircle(self.arena)) |circle| {
             try common.printCircle(circle, "list", ew, self.use_color);
@@ -488,7 +484,7 @@ const List = struct {
             try self.dim("{s}", .{notes.written()});
         }
         try self.w.writeByte('\n');
-        if (self.is_verbose) try self.writeDetails(task);
+        if (self.settings.is_verbose) try self.writeDetails(task);
     }
 
     /// The shortest beginning of a name that `zr run` takes for it: no other task has it, nor one
@@ -624,7 +620,8 @@ const List = struct {
     }
 
     fn contextOf(self: *const List, task: *const types.Task) error{OutOfMemory}!TaskContext {
-        return .withDefaults(self.arena, self.config, task, common.folderOf(self.config_path));
+        const folder = common.folderOf(self.settings.config_path);
+        return .withDefaults(self.arena, self.config, task, folder);
     }
 
     /// The variables of the task, for `--show-env`.
@@ -641,15 +638,7 @@ const List = struct {
                 "'zr run <task> --show-env'\n", .{});
             return 0;
         }
-        const command: env_cmd.Command = .{
-            .io = self.io,
-            .gpa = self.gpa,
-            .config_path = self.config_path,
-            .profile = null,
-            .w = self.w,
-            .ew = ew,
-            .use_color = self.use_color,
-        };
+        const command: env_cmd.Command = .of(self.io, self.gpa, self.settings, self.w, ew);
         const context =
             try env_cmd.contextOf(command, self.arena, self.config, names[0]) orelse return 1;
         try self.w.writeByte('\n');

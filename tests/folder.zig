@@ -40,6 +40,20 @@ pub const Folder = struct {
         return .{ .tmp = tmp, .path = try tmp.dir.realPathFileAlloc(io, ".", gpa) };
     }
 
+    /// An empty one that is not in a project. From the others, zr finds its own zr.toml.
+    pub fn initAway() !Folder {
+        const parent = try std.Io.Dir.openDirAbsolute(io, "/tmp", .{});
+        errdefer parent.close(io);
+        var random: [12]u8 = undefined;
+        io.random(&random);
+        var tmp: std.testing.TmpDir = undefined;
+        tmp.parent_dir = parent;
+        _ = std.base64.url_safe.Encoder.encode(&tmp.sub_path, &random);
+        try parent.createDir(io, &tmp.sub_path, .default_dir);
+        tmp.dir = try parent.openDir(io, &tmp.sub_path, .{});
+        return .{ .tmp = tmp, .path = try tmp.dir.realPathFileAlloc(io, ".", gpa) };
+    }
+
     pub fn deinit(self: *Folder) void {
         gpa.free(self.path);
         self.tmp.cleanup();

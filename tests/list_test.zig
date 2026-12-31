@@ -223,7 +223,7 @@ test "what is shown of a task" {
     try expectList(&folder, &.{ "--last-run-tags", "--tags=ops" }, DOWN ++
         DEPLOY[0 .. DEPLOY.len - 1] ++ " +live +eu\n", WORKFLOWS);
     try expectList(&folder, &.{ "--last-run-tags", "test" }, TEST, "");
-    try folder.expect(&.{ "list", "--verbose", "--tags=ops" }, 0, "[verbose mode]\nTasks:\n" ++
+    try folder.expect(&.{ "list", "--verbose", "--tags=ops" }, 0, "Tasks:\n" ++
         DOWN ++ DEPLOY ++
         \\
         \\      Params: stage=dev, region

@@ -65,7 +65,7 @@ fn addTestRun(b: *std.Build, name: []const u8, tests: *std.Build.Step.Compile) *
 
 /// The tests in `tests/`, which run the installed `zr`.
 fn addIntegrationTests(b: *std.Build, options: TestOptions) *std.Build.Step.Run {
-    const paths = b.addOptions();
+    const paths = versionOptions(b);
     paths.addOption([]const u8, "zr_bin_path", "zig-out/bin/zr");
 
     const tests = b.addTest(.{

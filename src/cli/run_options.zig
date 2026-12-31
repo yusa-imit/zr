@@ -15,7 +15,12 @@ const Pairs = std.StringHashMapUnmanaged([]const u8);
 pub const RunOptions = struct {
     // Every command has these.
     config_path: []const u8,
+    /// The path after `--config`, for a command whose settings are not in a zr.toml.
+    given_config: ?[]const u8 = null,
     profile: ?[]const u8 = null,
+    /// Only the members that have changed since this commit or branch.
+    affected: ?[]const u8 = null,
+    is_verbose: bool = false,
     /// 0 stands for one on each processor.
     max_jobs: u32 = 0,
     is_dry: bool = false,
@@ -67,8 +72,7 @@ pub const RunOptions = struct {
     }
 };
 
-// The global ones never get here. They are for the hint after a typing error.
-pub const flags = options.global_flags ++ [_]sailor.arg.FlagDef{
+pub const flags = [_]sailor.arg.FlagDef{
     .{ .name = "tag", .type = .string },
     .{ .name = "exclude-tag", .type = .string },
     .{ .name = "add-tag", .type = .string },
@@ -95,7 +99,8 @@ pub const flags = options.global_flags ++ [_]sailor.arg.FlagDef{
 
 const Parser = parser: {
     @setEvalBranchQuota(10_000);
-    break :parser sailor.arg.Parser(&flags);
+    // The global ones never get here. They are for the hint after a typing error.
+    break :parser sailor.arg.Parser(&(options.global_flags ++ flags));
 };
 
 /// Reads `args` into `result`. If something is wrong, says what and returns false. All that is in

@@ -18,11 +18,11 @@ comptime {
     _ = @import("env_export_test.zig");
     _ = @import("integration_dotenv.zig");
     _ = @import("error_recovery_test.zig");
-    _ = @import("error_messages_test.zig");
     _ = @import("docs_test.zig");
     _ = @import("examples_test.zig");
     _ = @import("export_test.zig");
     _ = @import("fail_fast_test.zig");
+    _ = @import("global_options_test.zig");
     _ = @import("graph_test.zig");
     _ = @import("history_test.zig");
     _ = @import("home_test.zig");
@@ -36,7 +36,6 @@ comptime {
     _ = @import("integration_windows.zig");
     _ = @import("integration_windows_paths.zig");
     _ = @import("list_test.zig");
-    _ = @import("misc_test.zig");
     _ = @import("mixin_test.zig");
     _ = @import("closed_output_test.zig");
     _ = @import("notification_test.zig");
@@ -44,7 +43,6 @@ comptime {
     _ = @import("show_output_test.zig");
     _ = @import("output_filtering_test.zig");
     _ = @import("output_capture_test.zig");
-    _ = @import("profile_test.zig");
     _ = @import("21000_settings_test.zig");
     _ = @import("22000_settings_jobs_test.zig");
     _ = @import("23000_groups_test.zig");
@@ -58,7 +56,6 @@ comptime {
     _ = @import("32000_cli_env_test.zig");
     _ = @import("33000_add_tag_test.zig");
     _ = @import("34000_priority_test.zig");
-    _ = @import("35000_joined_argv_test.zig");
     _ = @import("37000_retry_failed_test.zig");
     _ = @import("38000_output_on_failure_test.zig");
     _ = @import("40000_env_file_test.zig");

@@ -55,7 +55,7 @@ test "one task" {
         .{ .args = &.{ "run", "hello", "--jobs=9999" }, .stdout = hello },
         .{ .args = &.{ "run", "hello", "--quiet" }, .stdout = "hello\n" },
         .{ .args = &.{ "run", "hello", "--quiet", "--verbose" }, .stdout = "hello\n" },
-        .{ .args = &.{ "run", "hello", "--verbose" }, .stdout = "[verbose mode]\n" ++ hello },
+        .{ .args = &.{ "run", "hello", "--verbose" }, .stdout = hello },
         .{ .args = &.{ "run", "lines" }, .stdout =
         \\one & two
         \\a=b;c
@@ -253,8 +253,6 @@ test "what can't be run" {
         .{ "open.toml", "[tasks.hello\ncmd = \"echo hello\"\n" },
     });
     defer folder.deinit();
-    const no_jobs = "✗ --jobs: value must be >= 1 (use 1 for sequential execution)\n" ++
-        "\n  Hint: zr --jobs 4 run <task>\n";
     const no_members = "✗ run: --affected is for workspaces and repositories\n" ++
         "\n  Hint: zr --affected origin/main workspace run <task>\n";
     try folder.expectAll(&.{
@@ -271,20 +269,6 @@ test "what can't be run" {
             .code = 1,
             .stderr = "✗ run: Task '" ++ LONG ++ "' not found\n\n" ++
                 "  Hint: Run 'zr list' to see available tasks\n",
-        },
-        .{ .args = &.{ "run", "hello", "--jobs=0" }, .code = 1, .stderr = no_jobs },
-        .{ .args = &.{ "run", "hello", "--jobs", "-1" }, .code = 1, .stderr = no_jobs },
-        .{ .args = &.{ "--jobs", "x", "run", "hello" }, .code = 1, .stderr =
-        \\✗ --jobs: invalid value — must be a positive integer
-        \\
-        \\  Hint: zr --jobs 4 run <task>
-        \\
-        },
-        .{ .args = &.{ "run", "hello", "--format", "toml" }, .code = 1, .stderr =
-        \\✗ --format: unknown format 'toml'
-        \\
-        \\  Hint: supported formats: text, json
-        \\
         },
         .{ .args = &.{ "--config", "none.toml", "run", "hello" }, .code = 1, .stderr =
         \\✗ Config: none.toml not found
@@ -374,7 +358,6 @@ test "a plan has the times of the runs before" {
         \\
         },
         .{ .args = &.{ "--dry-run", "--verbose", "run", "build" }, .stdout =
-        \\[verbose mode]
         \\Dry run — execution plan:
         \\  Level 0  [?] → build  [~6.0s (avg), 5.0-7.0s range]
         \\

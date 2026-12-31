@@ -51,15 +51,13 @@ pub const SYNTAX: options.Syntax = .{
     .optional = 1,
 };
 
-/// What `cmdEnv` and `cmdExport` work with.
+/// What `zr env` and `zr export` work with.
 pub const Command = struct {
     io: Io,
     gpa: Allocator,
-    config_path: []const u8,
-    profile: ?[]const u8,
+    settings: *const RunOptions,
     w: *Io.Writer,
     ew: *Io.Writer,
-    use_color: bool,
 
     pub fn of(
         io: Io,
@@ -68,25 +66,32 @@ pub const Command = struct {
         w: *Io.Writer,
         ew: *Io.Writer,
     ) Command {
-        return .{
-            .io = io,
-            .gpa = gpa,
-            .config_path = settings.config_path,
-            .profile = settings.profile,
-            .w = w,
-            .ew = ew,
-            .use_color = settings.use_color,
-        };
+        return .{ .io = io, .gpa = gpa, .settings = settings, .w = w, .ew = ew };
+    }
+
+    pub fn loadConfig(command: Command) !?loader.Config {
+        return common.loadConfig(command.io, command.gpa, command.settings, command.ew);
     }
 };
 
-pub fn cmdEnv(command: Command, args: []const []const u8) !u8 {
+pub fn run(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    args: []const []const u8,
+    settings: *const RunOptions,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !u8 {
+    return print(.of(io, gpa, settings, w, ew), args);
+}
+
+fn print(command: Command, args: []const []const u8) !u8 {
     var arena_state: std.heap.ArenaAllocator = .init(command.gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const w = command.w;
     const ew = command.ew;
-    const use_color = command.use_color;
+    const use_color = command.settings.use_color;
     var given: options.Args(SYNTAX) = .init(command.gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
@@ -115,14 +120,7 @@ pub fn cmdEnv(command: Command, args: []const []const u8) !u8 {
         return printShell(command, arena, given.text("resolve"));
     };
 
-    var config = try common.loadConfig(
-        command.io,
-        command.gpa,
-        command.config_path,
-        command.profile,
-        ew,
-        use_color,
-    ) orelse return 1;
+    var config = try command.loadConfig() orelse return 1;
     defer config.deinit();
     const context = try contextOf(command, arena, &config, name) orelse return 1;
     if (given.text("resolve")) |wanted| {
@@ -147,10 +145,10 @@ pub fn contextOf(
 ) !?TaskContext {
     const task = config.tasks.getPtr(name) orelse {
         const text = "task '{s}' not found\n\n  Hint: use 'zr list' to see available tasks\n";
-        try color.printError(command.ew, command.use_color, text, .{name});
+        try color.printError(command.ew, command.settings.use_color, text, .{name});
         return null;
     };
-    const root = common.folderOf(command.config_path);
+    const root = common.folderOf(command.settings.config_path);
     return try TaskContext.withDefaults(arena, config, task, root);
 }
 
@@ -179,7 +177,7 @@ pub fn printTask(
     is_by_place: bool,
 ) !bool {
     const w = command.w;
-    const use_color = command.use_color;
+    const use_color = command.settings.use_color;
     const variables = try variablesOf(command, arena, context) orelse return false;
     const secrets = try context.secrets(arena, &variables);
     const shell = try environ.createMap(arena);
@@ -235,13 +233,14 @@ fn printOne(
     const variable = variables.get(name);
     const value = if (variable) |one| one.value else shell.get(name) orelse {
         const text = "Variable '{s}' not found in task '{s}' environment\n";
-        try color.printError(command.ew, command.use_color, text, .{ name, context.task.name });
+        const use_color = command.settings.use_color;
+        try color.printError(command.ew, use_color, text, .{ name, context.task.name });
         return 1;
     };
     try command.w.print("{s}={s}\n", .{ name, value });
     if (with_place) {
         const label = labelOf(if (variable) |one| one.source else null);
-        try color.printDim(command.w, command.use_color, "  (from: {s})\n", .{label});
+        try color.printDim(command.w, command.settings.use_color, "  (from: {s})\n", .{label});
     }
     return 0;
 }
@@ -253,7 +252,7 @@ fn printShell(command: Command, arena: Allocator, wanted: ?[]const u8) !u8 {
     if (wanted) |name| {
         const value = shell.get(name) orelse {
             const text = "Variable '{s}' not found in environment\n";
-            try color.printError(command.ew, command.use_color, text, .{name});
+            try color.printError(command.ew, command.settings.use_color, text, .{name});
             return 1;
         };
         try w.print("{s}={s}\n", .{ name, value });
@@ -261,21 +260,14 @@ fn printShell(command: Command, arena: Allocator, wanted: ?[]const u8) !u8 {
     }
     const names = try arena.dupe([]const u8, shell.keys());
     std.mem.sort([]const u8, names, {}, isBefore);
-    try color.printBold(w, command.use_color, "Environment:\n\n", .{});
+    try color.printBold(w, command.settings.use_color, "Environment:\n\n", .{});
     for (names) |name| try w.print("  {s}={s}\n", .{ name, shell.get(name).? });
     return 0;
 }
 
 /// Prints a function `zr_NAME` for each task.
 fn printFunctions(command: Command, shell: shell_text.Shell) !u8 {
-    var config = try common.loadConfig(
-        command.io,
-        command.gpa,
-        command.config_path,
-        command.profile,
-        command.ew,
-        command.use_color,
-    ) orelse return 1;
+    var config = try command.loadConfig() orelse return 1;
     defer config.deinit();
     var tasks = config.tasks.keyIterator();
     while (tasks.next()) |name| switch (shell) {

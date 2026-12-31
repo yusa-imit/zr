@@ -75,10 +75,7 @@ pub fn open(
     if (try synthetic.loadSyntheticWorkspace(io, arena)) |made| {
         return .{ .workspace = .{ .config = null, .folders = made.members } };
     }
-    const path = settings.config_path;
-    const profile = settings.profile;
-    const loaded = try common.loadConfig(io, gpa, path, profile, ew, settings.use_color);
-    var config = loaded orelse return null;
+    var config = try common.loadConfig(io, gpa, settings, ew) orelse return null;
     errdefer config.deinit();
     const own = config.workspace orelse return .{ .alone = config };
     const folders = try foldersOf(io, arena, own);
