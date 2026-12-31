@@ -107,6 +107,8 @@ test "files that zr cannot use" {
         .{ &.{}, &.{"--from-task"}, "there is no Taskfile.yml in this folder" },
         .{ &.{}, &.{"--from-npm"}, "there is no package.json in this folder" },
         .{ &.{.{ "package.json", "{" }}, &.{"--from-npm"}, "package.json is no JSON with scripts" },
+        .{ &.{.{ "package.json", "{" }}, &.{"--detect"}, "package.json is no JSON with scripts" },
+        .{ &.{.{ "pyproject.toml", "[" }}, &.{"--detect"}, "pyproject.toml is no TOML" },
         .{
             &.{.{ "Taskfile.yml", "tasks:\n  a: &x b\n" }},
             &.{"--from-task"},
@@ -176,7 +178,8 @@ test "from make" {
 }
 
 test "from just" {
-    var folder: Folder = try .init(&.{.{ "justfile",
+    var folder: Folder = try .init(&.{.{
+        "justfile",
         \\name := "zr"
         \\
         \\# Says hello
@@ -203,23 +206,27 @@ test "from just" {
 }
 
 test "from Task" {
-    var folder: Folder = try .init(&.{ .{ "Taskfile.yml",
-        \\version: '3'
-        \\vars:
-        \\  WHO: world
-        \\  COUNT: { sh: echo 3 }
-        \\tasks:
-        \\  build:
-        \\    deps: [prepare]
-        \\    dir: sub
-        \\    env: { LEVEL: 'l{{.COUNT}}' }
-        \\    cmds:
-        \\      - cat file
-        \\      - 'echo "{{.WHO}} $LEVEL {{.TAG | default "none"}} {{.CLI_ARGS}}"'
-        \\  prepare: echo {{.TASK}}
-        \\  check: { cmds: [exit 0], status: ['true'] }
-        \\
-    }, .{ "sub/file", "in sub\n" } });
+    var folder: Folder = try .init(&.{
+        .{
+            "Taskfile.yml",
+            \\version: '3'
+            \\vars:
+            \\  WHO: world
+            \\  COUNT: { sh: echo 3 }
+            \\tasks:
+            \\  build:
+            \\    deps: [prepare]
+            \\    dir: sub
+            \\    env: { LEVEL: 'l{{.COUNT}}' }
+            \\    cmds:
+            \\      - cat file
+            \\      - 'echo "{{.WHO}} $LEVEL {{.TAG | default "none"}} {{.CLI_ARGS}}"'
+            \\  prepare: echo {{.TASK}}
+            \\  check: { cmds: [exit 0], status: ['true'] }
+            \\
+        },
+        .{ "sub/file", "in sub\n" },
+    });
     defer folder.deinit();
     try folder.expect(&.{ "init", "--from-task" }, 0,
         \\✓ Made zr.toml with 3 tasks from Taskfile.yml.
@@ -234,7 +241,8 @@ test "from Task" {
 }
 
 test "from npm" {
-    var folder: Folder = try .init(&.{.{ "package.json",
+    var folder: Folder = try .init(&.{.{
+        "package.json",
         \\{ "scripts": {
         \\  "prebuild": "echo before",
         \\  "build": "npm run compile && echo build",
@@ -291,7 +299,11 @@ test "--detect" {
     const cases = [_]struct { []const [2]Text, Text, Text }{
         .{ &.{}, "with an example, because zr knows nothing in this folder.\n" ++
             "  zr list         what is in it\n  zr run hello    the first task\n", "hello" },
-        .{ &.{.{ "package.json", "{ \"scripts\": { \"one\": \"echo 1\" } }" }}, "for node.\n", "one" },
+        .{
+            &.{.{ "package.json", "{ \"scripts\": { \"one\": \"echo 1\" } }" }},
+            "for node.\n",
+            "one",
+        },
         .{
             &.{ .{ "Cargo.toml", "" }, .{ "go.mod", "module x\n" } },
             "for go and rust.\n",
@@ -307,6 +319,113 @@ test "--detect" {
         var shown = try helpers.runZr(gpa, &.{ "show", case[2] }, folder.path);
         defer shown.deinit();
         try std.testing.expectEqual(0, shown.exit_code);
+    }
+}
+
+/// The names in `toml`, each with its command.
+fn commandsIn(arena: std.mem.Allocator, toml: Text) !Text {
+    var text: std.ArrayList(u8) = .empty;
+    var lines = std.mem.splitScalar(u8, toml, '\n');
+    while (lines.next()) |line| {
+        if (std.mem.cutPrefix(u8, line, "[tasks.")) |name| {
+            try text.print(arena, "{s}:", .{name[0 .. name.len - 1]});
+        } else if (std.mem.cutPrefix(u8, line, "cmd = \"")) |command| {
+            try text.print(arena, " {s}\n", .{command[0 .. command.len - 1]});
+        }
+    }
+    return text.items;
+}
+
+test "--detect finds the tasks that are usual in a language" {
+    const scripts =
+        \\{ "scripts": { "compile": "tsc", "build": "npm run compile && vite" } }
+    ;
+    const pyproject =
+        \\[project]
+        \\name = "x"
+        \\[project.scripts]
+        \\serve = "x.cli:main"
+        \\[tool.poetry.scripts]
+        \\work = { callable = "x.work:main" }
+        \\
+    ;
+    const gradle = "build: ./gradlew build\ntest: ./gradlew test\nclean: ./gradlew clean\n" ++
+        "assemble: ./gradlew assemble\ncheck: ./gradlew check\nrun: ./gradlew run\n";
+    const maven = "build: mvn clean package\ntest: mvn test\nclean: mvn clean\n" ++
+        "install: mvn install\nverify: mvn verify\nrun: mvn exec:java\n";
+    const dotnet = "build: dotnet build\ntest: dotnet test\nrun: dotnet run\n" ++
+        "clean: dotnet clean\nrestore: dotnet restore\npublish: dotnet publish -c Release\n";
+    const go = "build: go build ./...\ntest: go test ./...\ntest-verbose: go test -v ./...\n" ++
+        "test-coverage: go test -cover ./...\nvet: go vet ./...\nfmt: go fmt ./...\n" ++
+        "mod-tidy: go mod tidy\n";
+    const python = "test: python -m pytest\nlint: python -m ruff check .\n" ++
+        "format: python -m black .\n";
+    // The first files of a folder, then the languages, then the tasks.
+    const cases = [_]struct { []const [2]Text, Text, Text }{
+        .{ &.{.{ "package.json", scripts }}, "node", "compile: tsc\nbuild: vite\n" },
+        .{
+            &.{ .{ "package.json", scripts }, .{ "bun.lock", "" }, .{ "node_modules/a", "" } },
+            "bun",
+            "compile: tsc\nbuild: vite\n",
+        },
+        .{ &.{.{ "requirements.txt", "" }}, "python", python },
+        .{
+            &.{.{ "pyproject.toml", pyproject }},
+            "python",
+            "serve: serve\nwork: work\n" ++ python,
+        },
+        .{
+            &.{ .{ "pyproject.toml", pyproject }, .{ "uv.lock", "" } },
+            "python",
+            "serve: uv run serve\nwork: uv run work\ntest: uv run python -m pytest\n" ++
+                "lint: uv run python -m ruff check .\nformat: uv run python -m black .\n",
+        },
+        .{ &.{.{ "build.zig", "" }}, "zig", "build: zig build\ntest: zig build test\n" },
+        .{ &.{.{ "go.mod", "module x\n" }}, "go", go },
+        .{
+            &.{ .{ "go.mod", "module x\n" }, .{ "main.go", "package main\n" } },
+            "go",
+            go ++ "run: go run .\n",
+        },
+        .{
+            &.{.{ "Cargo.toml", "" }},
+            "rust",
+            "build: cargo build\nbuild-release: cargo build --release\ntest: cargo test\n" ++
+                "test-verbose: cargo test -- --nocapture\ncheck: cargo check\n" ++
+                "clippy: cargo clippy\nfmt: cargo fmt\nfmt-check: cargo fmt --check\n" ++
+                "doc: cargo doc --no-deps\nrun: cargo run\nclean: cargo clean\n",
+        },
+        .{ &.{.{ "deno.json", "{}" }}, "deno", "test: deno test\n" },
+        .{
+            &.{ .{ "deno.json", "{}" }, .{ "main.ts", "" } },
+            "deno",
+            "test: deno test\nrun: deno run main.ts\n",
+        },
+        .{ &.{.{ "pom.xml", "" }}, "java", maven },
+        // The folder of a project with parts has no build.gradle.
+        .{ &.{ .{ "settings.gradle.kts", "" }, .{ "gradlew", "" } }, "java", gradle },
+        .{ &.{.{ "App.csproj", "" }}, "csharp", dotnet },
+        .{ &.{ .{ "App.sln", "" }, .{ "App.csproj", "" } }, "csharp", dotnet },
+        .{
+            &.{ .{ "Gemfile", "" }, .{ "Rakefile", "" }, .{ "spec/a", "" }, .{ "bin/rails", "" } },
+            "ruby",
+            "install: bundle install\nupdate: bundle update\nrake: rake\ntest: rake test\n" ++
+                "spec: bundle exec rspec\nserver: bundle exec rails server\n" ++
+                "console: bundle exec rails console\ndb-migrate: bundle exec rails db:migrate\n",
+        },
+    };
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    for (cases) |case| {
+        errdefer std.debug.print("with {s}\n", .{case[0][0][0]});
+        var folder: Folder = try .init(case[0]);
+        defer folder.deinit();
+        var result = try helpers.runZr(gpa, &.{ "init", "--detect", "--dry-run" }, folder.path);
+        defer result.deinit();
+        const languages = try std.fmt.allocPrint(arena, "for {s}.\n", .{case[1]});
+        try std.testing.expectEqualStrings(languages, result.stderr);
+        try std.testing.expectEqualStrings(case[2], try commandsIn(arena, result.stdout));
     }
 }
 

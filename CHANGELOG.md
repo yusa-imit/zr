@@ -77,6 +77,8 @@ has all that is gone.
   and link in the documents now.
 - `zr <command> --help` has the same form for every command. `zr help` without a task is `zr --help`.
 - `--focus` of `zr graph` is gone. It never did anything.
+- `zr init --detect` takes the scripts of `package.json` over as `--from-npm` does. It made tasks that call
+  `npm run`. With a `uv.lock` or a `poetry.lock`, the tasks for Python begin with `uv run` or `poetry run`.
 
 ### Fixed
 - **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they
@@ -116,6 +118,9 @@ has all that is gone.
   not what needs the task that failed, which it says. A value without a name needs a single task.
 - A group, `zr run db.*`, ignored `confirm`, `input_prompt`, defaults of parameters, `--env`,
   `--output-on-failure`, the hooks of `[settings]` and the history.
+- `zr init --detect` made tasks that cannot work: `python -m` with the name of a function for the scripts of
+  `pyproject.toml`, `javac` for a Gradle project whose folder has only a `settings.gradle`, and `npm run` for
+  Bun once there was a `node_modules`.
 - `confirm_if = "env.STAGE == 'live'"`, as the guide has it, never asked. Only `{{name}}` worked. Without it
   holding, `confirm` asked anyway.
 - `${NAME}` in a `cmd` was replaced before the shell saw it, and by nothing if zr did not know the name. So
