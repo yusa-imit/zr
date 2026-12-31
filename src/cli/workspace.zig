@@ -11,6 +11,80 @@ const scheduler = @import("../exec/scheduler.zig");
 const glob = @import("../util/glob.zig");
 const affected_mod = @import("../util/affected.zig");
 const synthetic = @import("../multirepo/synthetic.zig");
+const options = @import("options.zig");
+
+const HELP =
+    \\Usage: zr workspace list
+    \\       zr workspace run <task>
+    \\       zr workspace sync [path]
+    \\
+    \\Several projects in one folder, which are the members of a workspace.
+    \\
+    \\  list    Show the folders of the members
+    \\  run     Run a task in every member that has it
+    \\  sync    Get the repositories of a zr-repos.toml, and make a workspace of them
+    \\
+    \\`zr --affected <ref> workspace run <task>` leaves out the members that have not changed.
+    \\
+;
+
+const LIST: options.Syntax = .{ .command = "workspace list", .help = HELP };
+const RUN: options.Syntax =
+    .{ .command = "workspace run", .help = HELP, .words = &.{"task name"} };
+const SYNC: options.Syntax =
+    .{ .command = "workspace sync", .help = HELP, .words = &.{"path"}, .optional = 1 };
+
+/// The options that zr reads for all commands.
+pub const Globals = struct {
+    config_path: []const u8,
+    profile: ?[]const u8 = null,
+    is_dry: bool = false,
+    max_jobs: u32 = 0,
+    as_json: bool = false,
+    affected_base: ?[]const u8 = null,
+    use_color: bool,
+};
+
+/// `zr workspace`. `all` begins with the subcommand.
+pub fn run(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    all: []const []const u8,
+    globals: Globals,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !u8 {
+    const use_color = globals.use_color;
+    const path = globals.config_path;
+    if (all.len == 0 or options.isHelp(all[0])) {
+        try w.writeAll(HELP);
+        return if (all.len == 0) 1 else 0;
+    }
+    const args = all[1..];
+    const Subcommand = enum { list, run, sync };
+    const subcommand = std.meta.stringToEnum(Subcommand, all[0]) orelse {
+        const text = "workspace: unknown subcommand '{s}'\n\n  Hint: list, run or sync\n";
+        try color.printError(ew, use_color, text, .{all[0]});
+        return 1;
+    };
+    switch (subcommand) {
+        inline else => |sub| {
+            const syntax = switch (sub) {
+                .list => LIST,
+                .run => RUN,
+                .sync => SYNC,
+            };
+            var given: options.Args(syntax) = .init(allocator);
+            defer given.deinit();
+            if (try given.read(args, w, ew, use_color)) |code| return code;
+            return switch (sub) {
+                .list => cmdWorkspaceList(io, allocator, path, globals.as_json, w, ew, use_color),
+                .run => cmdWorkspaceRun(io, allocator, given.word(0).?, &globals, w, ew),
+                .sync => cmdWorkspaceSync(io, allocator, given.word(0), w, ew, use_color),
+            };
+        },
+    }
+}
 
 /// The folders of the members, in order: those that a pattern of `ws` names and that have a file
 /// `config_filename`. The caller frees them.
@@ -50,7 +124,7 @@ pub fn resolveWorkspaceMembers(
     return found.toOwnedSlice(allocator);
 }
 
-pub fn cmdWorkspaceList(
+fn cmdWorkspaceList(
     io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
@@ -141,19 +215,13 @@ pub fn cmdWorkspaceList(
     return 0;
 }
 
-pub fn cmdWorkspaceRun(
+fn cmdWorkspaceRun(
     io: std.Io,
     allocator: std.mem.Allocator,
     task_name: []const u8,
-    profile_name: ?[]const u8,
-    dry_run: bool,
-    max_jobs: u32,
-    config_path: []const u8,
-    json_output: bool,
-    affected_base: ?[]const u8,
+    globals: *const Globals,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
     var synthetic_workspace = try synthetic.loadSyntheticWorkspace(io, allocator);
     defer if (synthetic_workspace) |*sw| sw.deinit(allocator);
@@ -166,17 +234,17 @@ pub fn cmdWorkspaceRun(
         root_config_opt = (try common.loadConfig(
             io,
             allocator,
-            config_path,
-            profile_name,
+            globals.config_path,
+            globals.profile,
             ew,
-            use_color,
+            globals.use_color,
         )) orelse return 1;
         const ws = root_config_opt.?.workspace orelse {
             try color.printError(
                 ew,
-                use_color,
+                globals.use_color,
                 "workspace: no [workspace] section in {s}\n\n  Hint: Add [workspace] members = [\"packages/*\"] to your zr.toml\n",
-                .{config_path},
+                .{globals.config_path},
             );
             return 1;
         };
@@ -187,7 +255,7 @@ pub fn cmdWorkspaceRun(
     if (members.len == 0) {
         try color.printError(
             ew,
-            use_color,
+            globals.use_color,
             "workspace: no member directories found\n\n  Hint: Check your [workspace] members patterns\n",
             .{},
         );
@@ -201,7 +269,7 @@ pub fn cmdWorkspaceRun(
     var affected_result_opt: ?affected_mod.AffectedResult = null;
     defer if (affected_result_opt) |*ar| ar.deinit(allocator);
 
-    if (affected_base) |base_ref| {
+    if (globals.affected_base) |base_ref| {
         const cwd = fs_util.realpathAlloc(io, std.Io.Dir.cwd(), allocator, ".") catch ".";
         defer allocator.free(cwd);
 
@@ -214,7 +282,7 @@ pub fn cmdWorkspaceRun(
         ) catch |err| {
             try color.printError(
                 ew,
-                use_color,
+                globals.use_color,
                 "workspace: affected detection failed: {s}\n\n  Hint: Ensure git is installed and {s} is a valid git reference\n",
                 .{ @errorName(err), base_ref },
             );
@@ -268,20 +336,20 @@ pub fn cmdWorkspaceRun(
         }
 
         if (filtered.items.len == 0) {
-            if (json_output) {
+            if (globals.as_json) {
                 try members_run.printOutcomes(task_name, &.{}, 0, true, w);
             } else {
-                try color.printDim(w, use_color, "No affected members found (base: {s})\n", .{base_ref});
+                try color.printDim(w, globals.use_color, "No affected members found (base: {s})\n", .{base_ref});
             }
             return 0;
         }
 
         filtered_members = filtered.items;
 
-        if (!json_output) {
-            try color.printBold(w, use_color, "Affected members ({d} of {d}, base: {s}):\n", .{ filtered_members.len, members.len, base_ref });
+        if (!globals.as_json) {
+            try color.printBold(w, globals.use_color, "Affected members ({d} of {d}, base: {s}):\n", .{ filtered_members.len, members.len, base_ref });
             for (filtered_members) |m| {
-                try color.printDim(w, use_color, "  {s}\n", .{m});
+                try color.printDim(w, globals.use_color, "  {s}\n", .{m});
             }
             try w.writeAll("\n");
         }
@@ -293,10 +361,10 @@ pub fn cmdWorkspaceRun(
         .task = task_name,
         .members = filtered_members,
         .workspace = if (root_config_opt) |*config| config else null,
-        .max_jobs = max_jobs,
-        .is_dry = dry_run,
-        .as_json = json_output,
-        .use_color = use_color,
+        .max_jobs = globals.max_jobs,
+        .is_dry = globals.is_dry,
+        .as_json = globals.as_json,
+        .use_color = globals.use_color,
     }, w, ew);
 }
 
@@ -494,7 +562,7 @@ test "cmdWorkspaceList: no workspace section returns error" {
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
-pub fn cmdWorkspaceSync(
+fn cmdWorkspaceSync(
     io: std.Io,
     allocator: std.mem.Allocator,
     repo_config_path: ?[]const u8,

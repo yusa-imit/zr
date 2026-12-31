@@ -7,8 +7,7 @@ test "shell-hook: requires shell argument" {
 
     // Should fail when no shell specified
     try std.testing.expect(result.exit_code != 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "shell type required") != null or
-        std.mem.indexOf(u8, result.stderr, "required") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "shell-hook: missing shell") != null);
 }
 
 test "shell-hook: bash generates valid bash hook code" {
@@ -331,13 +330,12 @@ test "shell-hook: different shells produce different output" {
     try std.testing.expect(!std.mem.eql(u8, zsh_result.stdout, fish_result.stdout));
 }
 
-test "shell-hook: help/version flags should not confuse shell argument" {
+test "shell-hook: --help shows the help" {
     var result = try helpers.runZr(std.testing.allocator, &.{ "shell-hook", "--help", "bash" }, null);
     defer result.deinit();
 
-    // Should still fail or complain about invalid shell "--help"
-    // (we're testing argument ordering, not that --help works here)
-    try std.testing.expect(result.exit_code != 0 or std.mem.indexOf(u8, result.stdout, "--help") == null);
+    try std.testing.expectEqual(0, result.exit_code);
+    try std.testing.expect(std.mem.startsWith(u8, result.stdout, "Usage: zr shell-hook"));
 }
 
 test "shell-hook: empty shell argument shows error" {

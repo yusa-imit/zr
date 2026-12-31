@@ -656,7 +656,7 @@ test "283: workspace members with conflicting task names use correct context" {
     try std.testing.expect(std.mem.indexOf(u8, output, "pkg2-build") != null);
 }
 
-test "294: workspace run with --parallel and mixed success/failure tasks" {
+test "294: workspace run with mixed success/failure tasks" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
@@ -697,7 +697,7 @@ test "294: workspace run with --parallel and mixed success/failure tasks" {
         \\
     );
 
-    var result = try runZr(allocator, &.{ "workspace", "run", "test", "--parallel" }, tmp_path);
+    var result = try runZr(allocator, &.{ "workspace", "run", "test" }, tmp_path);
     defer result.deinit();
     // Should complete even with one failure due to allow_failure
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
@@ -2127,43 +2127,6 @@ test "587: workspace list with --format csv shows unsupported format error" {
     defer result.deinit();
     // Should error or fallback to default format
     try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
-}
-
-test "591: workspace run with both --jobs and --parallel flags handles redundancy" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[workspace]
-        \\members = ["pkg1", "pkg2"]
-        \\
-        \\[tasks.build]
-        \\cmd = "echo root"
-        \\
-    ;
-
-    try tmp.dir.createDir(io, "pkg1", .default_dir);
-    try tmp.dir.createDir(io, "pkg2", .default_dir);
-    const root_config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(root_config);
-
-    const pkg_toml =
-        \\[tasks.build]
-        \\cmd = "echo pkg"
-        \\
-    ;
-    const pkg1_config = try writeTmpConfigPath(allocator, tmp.dir, pkg_toml, "pkg1/zr.toml");
-    defer allocator.free(pkg1_config);
-    const pkg2_config = try writeTmpConfigPath(allocator, tmp.dir, pkg_toml, "pkg2/zr.toml");
-    defer allocator.free(pkg2_config);
-
-    // Both --jobs and --parallel (redundant) - should handle gracefully
-    var result = try runZr(allocator, &.{ "--config", root_config, "workspace", "run", "build", "--jobs=2", "--parallel" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
 test "598: workspace affected with --exclude-self shows only dependents" {

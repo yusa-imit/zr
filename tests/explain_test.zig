@@ -62,7 +62,7 @@ test "15000: zr explain with no args prints error and returns 1" {
 
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
     // Must mention "required" — the exact phrase from the error message
-    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "required") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stderr, "missing task name") != null);
     // Must not print a successful plan
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Execution plan") == null);
 }

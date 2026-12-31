@@ -320,12 +320,12 @@ fn isCommandValue(
     is_after_command: bool,
 ) bool {
     const eql = std.mem.eql;
-    if (eql(u8, command, "graph") and eql(u8, flag, "--affected")) return true;
-    if (eql(u8, command, "doctor") and eql(u8, flag, "--config")) return is_after_command;
+    const is_graph = eql(u8, command, "graph");
+    if (is_graph and eql(u8, flag, "--affected")) return true;
     if (!eql(u8, flag, "--format") or !is_after_command) return false;
-    // Some commands have more formats than all others, such as csv.
-    if (eql(u8, command, "graph")) return true;
-    return !eql(u8, value, "text") and !eql(u8, value, "json");
+    // Both have more formats than other commands, such as dot.
+    return is_graph or
+        (eql(u8, command, "repo") and !eql(u8, value, "text") and !eql(u8, value, "json"));
 }
 
 /// What a command does with the global --dry-run.
@@ -754,18 +754,6 @@ fn runAfter(
         return 0;
     }
 
-    // Workflow shorthand: w/<workflow> → workflow <workflow>
-    // Must run before the is_builtin/alias gate below, since "w/foo" is neither
-    // a known command nor an alias and would otherwise hit the unknown-command error.
-    if (std.mem.startsWith(u8, cmd, "w/")) {
-        const workflow_name = cmd[2..]; // Skip "w/"
-        if (workflow_name.len == 0) {
-            try color.printError(ew, effective_color, "w/: missing workflow name\n\n  Hint: zr w/<workflow-name>\n", .{});
-            return 1;
-        }
-        return run_cmd.cmdWorkflow(io, allocator, workflow_name, profile_name, dry_run, max_jobs, config_path, false, effective_w, ew, effective_color, filter_options, silent, &.{});
-    }
-
     const run_settings: run_options.RunOptions = .{
         .config_path = config_path,
         .profile = profile_name,
@@ -780,7 +768,13 @@ fn runAfter(
         .show_outputs = show_outputs,
     };
 
-    // Before the names of commands and aliases, since `!!` is none of them.
+    // Neither `w/name` nor `!!` is a command or an alias.
+    if (std.mem.startsWith(u8, cmd, "w/")) {
+        const more = effective_args[2..];
+        const words = try std.mem.concat(arena.allocator(), []const u8, &.{ &.{cmd[2..]}, more });
+        const args_of_it = if (cmd.len == 2) more else words;
+        return run_cmd.cmdWorkflow(io, allocator, args_of_it, &run_settings, effective_w, ew);
+    }
     if (std.mem.startsWith(u8, cmd, "!")) {
         const more = effective_args[2..];
         return run_command.runAgain(io, allocator, cmd, more, run_settings, effective_w, ew);
@@ -801,677 +795,89 @@ fn runAfter(
         return 1;
     }
 
-    if (std.mem.eql(u8, cmd, "run")) {
-        const words = effective_args[2..];
+    const words = effective_args[2..];
+    const eql = std.mem.eql;
+    if (eql(u8, cmd, "help") and words.len == 0) {
+        try printHelp(effective_w, effective_color);
+        return 0;
+    }
+    if (eql(u8, cmd, "run")) {
         return run_command.run(io, allocator, words, run_settings, effective_w, ew);
-    } else if (std.mem.eql(u8, cmd, "watch")) {
-        if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(effective_w, effective_color,
-                "Usage: zr watch <TASK> [PATH...] [OPTIONS]\n\n" ++
-                "Watch files for changes and automatically re-run a task.\n\n" ++
-                "ARGUMENTS:\n" ++
-                "  <task>                Task to run on file changes (required)\n" ++
-                "  [path...]             Paths to watch for changes (default: \".\")\n\n" ++
-                "GLOBAL OPTIONS:\n" ++
-                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                "  --profile, -p NAME    Activate a named profile\n" ++
-                "  --quiet, -q           Suppress non-error output\n" ++
-                "  --verbose, -v         Verbose output\n" ++
-                "  -h, --help            Show this help\n\n" ++
-                "EXAMPLES:\n" ++
-                "  zr watch build                  # Watch \".\" and re-run build on changes\n" ++
-                "  zr watch test src/ tests/       # Watch specific directories\n" ++
-                "  zr watch lint src/              # Watch src/ and re-run lint\n",
-                .{},
-            );
-            return 0;
-        }
-        if (effective_args.len < 3) {
-            try color.printError(ew, effective_color, "watch: missing task name\n\n  Hint: zr watch <task-name> [path...]\n", .{});
-            return 1;
-        }
-        const task_name = effective_args[2];
-        var watch_paths: std.ArrayList([]const u8) = .empty;
-        for (effective_args[3..]) |path| {
-            const from_start = try project.pathOfArgument(arena.allocator(), path);
-            try watch_paths.append(arena.allocator(), from_start);
-        }
-        if (watch_paths.items.len == 0) try watch_paths.append(arena.allocator(), ".");
-        return run_cmd.cmdWatch(io, allocator, task_name, watch_paths.items, profile_name, max_jobs, config_path, effective_w, ew, effective_color, filter_options, silent, &.{}, &.{});
-    } else if (std.mem.eql(u8, cmd, "workflow")) {
-        if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-            try color.printInfo(effective_w, effective_color,
-                "Usage: zr workflow <NAME> [OPTIONS]\n\n" ++
-                "Run a named workflow defined in zr.toml.\n\n" ++
-                "ARGUMENTS:\n" ++
-                "  <name>                Workflow name to run (required)\n\n" ++
-                "OPTIONS:\n" ++
-                "  --matrix-show         Show matrix expansion steps before running\n\n" ++
-                "GLOBAL OPTIONS:\n" ++
-                "  --dry-run, -n         Preview what would run without executing\n" ++
-                "  --jobs, -j <N>        Max parallel tasks (default: CPU count)\n" ++
-                "  --profile, -p NAME    Activate a named profile\n" ++
-                "  --quiet, -q           Suppress non-error output\n" ++
-                "  --verbose, -v         Verbose output\n" ++
-                "  -h, --help            Show this help\n\n" ++
-                "EXAMPLES:\n" ++
-                "  zr workflow deploy             # Run the deploy workflow\n" ++
-                "  zr workflow build --dry-run    # Preview the build workflow\n" ++
-                "  zr workflow release --matrix-show  # Show matrix expansion\n",
-                .{},
-            );
-            return 0;
-        }
-        if (effective_args.len < 3) {
-            try color.printError(ew, effective_color, "workflow: missing workflow name\n\n  Hint: zr workflow <name>\n", .{});
-            return 1;
-        }
-        const wf_name = effective_args[2];
-
-        // Parse --matrix-show flag
-        var matrix_show = false;
-        var i: usize = 3;
-        while (i < effective_args.len) : (i += 1) {
-            if (std.mem.eql(u8, effective_args[i], "--matrix-show")) {
-                matrix_show = true;
-            }
-        }
-
-        return run_cmd.cmdWorkflow(io, allocator, wf_name, profile_name, dry_run, max_jobs, config_path, matrix_show, effective_w, ew, effective_color, filter_options, silent, &.{});
-    } else if (std.mem.eql(u8, cmd, "list")) {
-        // Parse list options
-        var tree_mode = false;
-        var filter_pattern: ?[]const u8 = null;
-        var filter_tags: ?[]const u8 = null;
-        var exclude_tags: ?[]const u8 = null;
-        var profiles_only = false;
-        var members_only = false;
-        var fuzzy_search = false;
-        var group_by_tags = false;
-        var recent_count: ?usize = null;
-        var frequent_count: ?usize = null;
-        var slow_threshold_ms: ?u64 = null;
-        var search_description: ?[]const u8 = null;
-        var show_status = false;
-        var show_cache = false;
-        var list_verbose = false;
-        var sort_by: ?[]const u8 = null;
-        var show_all = false;
-        var group_filter: ?[]const u8 = null;
-        var show_source = false;
-        var show_last_run_tags = false;
-        // Quick --help check before full arg parsing
-        for (effective_args[2..]) |a| {
-            if (std.mem.eql(u8, a, "--help") or std.mem.eql(u8, a, "-h")) {
-                try color.printInfo(effective_w, effective_color,
-                    "Usage: zr list [OPTIONS] [PATTERN]\n\n" ++
-                    "List all available tasks and workflows.\n\n" ++
-                    "OPTIONS:\n" ++
-                    "  --tree               Show dependency tree\n" ++
-                    "  --sort=<key>         Sort by: name (default), freq, time, recent\n" ++
-                    "  --group=<name>       Show only tasks in namespace group\n" ++
-                    "  --group-by-tags      Group tasks by their tags\n" ++
-                    "  --tags=<tags>        Filter tasks by tags (comma-separated)\n" ++
-                    "  --exclude-tags=<t>   Exclude tasks with these tags\n" ++
-                    "  --search=<text>      Full-text search in name, description, command\n" ++
-                    "  --fuzzy              Fuzzy-match PATTERN against task names\n" ++
-                    "  --recent[=N]         Show N most recently run tasks (default: 10)\n" ++
-                    "  --frequent[=N]       Show N most frequently run tasks (default: 10)\n" ++
-                    "  --slow[=MS]          Show tasks slower than threshold (default: 30s)\n" ++
-                    "  --status             Show up-to-date status for each task\n" ++
-                    "  --show-cache         Show cache status for each task\n" ++
-                    "  --show-env           Show effective environment variables\n" ++
-                    "  --source             Show source file for tasks from includes (v1.99.0)\n" ++
-                    "  --last-run-tags      Show runtime tags (+tag) from most recent run per task\n" ++
-                    "  --verbose            Show detailed task metadata\n" ++
-                    "  --format json        Output as JSON\n" ++
-                    "  --json               Shorthand for --format json\n" ++
-                    "  --members            List workspace members only\n" ++
-                    "  --all, -a            Show all tasks including internal ones\n" ++
-                    "  -h, --help           Show this help\n",
-                    .{},
-                );
-                return 0;
-            }
-        }
-        var i: usize = 2;
-        while (i < effective_args.len) : (i += 1) {
-            const arg = effective_args[i];
-            if (std.mem.eql(u8, arg, "--tree")) {
-                tree_mode = true;
-            } else if (std.mem.eql(u8, arg, "--profiles")) {
-                profiles_only = true;
-            } else if (std.mem.eql(u8, arg, "--members")) {
-                members_only = true;
-            } else if (std.mem.eql(u8, arg, "--fuzzy")) {
-                fuzzy_search = true;
-            } else if (std.mem.eql(u8, arg, "--group-by-tags")) {
-                group_by_tags = true;
-            } else if (std.mem.eql(u8, arg, "--status")) {
-                show_status = true;
-            } else if (std.mem.eql(u8, arg, "--show-cache")) {
-                show_cache = true;
-            } else if (std.mem.eql(u8, arg, "--verbose")) {
-                list_verbose = true;
-            } else if (std.mem.eql(u8, arg, "--all") or std.mem.eql(u8, arg, "-a")) {
-                show_all = true;
-            } else if (std.mem.startsWith(u8, arg, "--recent=")) {
-                const count_str = arg["--recent=".len..];
-                recent_count = std.fmt.parseInt(usize, count_str, 10) catch {
-                    try color.printError(ew, effective_color, "list: invalid --recent count: {s}\n", .{count_str});
-                    return 1;
-                };
-            } else if (std.mem.eql(u8, arg, "--recent")) {
-                // Default to 10 most recent tasks
-                recent_count = 10;
-            } else if (std.mem.startsWith(u8, arg, "--frequent=")) {
-                const count_str = arg["--frequent=".len..];
-                frequent_count = std.fmt.parseInt(usize, count_str, 10) catch {
-                    try color.printError(ew, effective_color, "list: invalid --frequent count: {s}\n", .{count_str});
-                    return 1;
-                };
-            } else if (std.mem.eql(u8, arg, "--frequent")) {
-                // Default to top 10 most frequent tasks
-                frequent_count = 10;
-            } else if (std.mem.startsWith(u8, arg, "--slow=")) {
-                const threshold_str = arg["--slow=".len..];
-                slow_threshold_ms = std.fmt.parseInt(u64, threshold_str, 10) catch {
-                    try color.printError(ew, effective_color, "list: invalid --slow threshold: {s}\n", .{threshold_str});
-                    return 1;
-                };
-            } else if (std.mem.eql(u8, arg, "--slow")) {
-                // Default to 30 seconds (30000 ms)
-                slow_threshold_ms = 30000;
-            } else if (std.mem.startsWith(u8, arg, "--search=")) {
-                search_description = arg["--search=".len..];
-            } else if (std.mem.eql(u8, arg, "--search")) {
-                if (i + 1 < effective_args.len) {
-                    i += 1;
-                    search_description = effective_args[i];
-                }
-            } else if (std.mem.startsWith(u8, arg, "--tags=")) {
-                filter_tags = arg["--tags=".len..];
-            } else if (std.mem.eql(u8, arg, "--tags")) {
-                if (i + 1 < effective_args.len) {
-                    i += 1;
-                    filter_tags = effective_args[i];
-                }
-            } else if (std.mem.startsWith(u8, arg, "--exclude-tags=")) {
-                exclude_tags = arg["--exclude-tags=".len..];
-            } else if (std.mem.eql(u8, arg, "--exclude-tags")) {
-                if (i + 1 < effective_args.len) {
-                    i += 1;
-                    exclude_tags = effective_args[i];
-                }
-            } else if (std.mem.startsWith(u8, arg, "--sort=")) {
-                sort_by = arg["--sort=".len..];
-            } else if (std.mem.eql(u8, arg, "--sort")) {
-                if (i + 1 < effective_args.len) {
-                    i += 1;
-                    sort_by = effective_args[i];
-                }
-            } else if (std.mem.startsWith(u8, arg, "--group=")) {
-                group_filter = arg["--group=".len..];
-            } else if (std.mem.eql(u8, arg, "--group")) {
-                if (i + 1 < effective_args.len) {
-                    i += 1;
-                    group_filter = effective_args[i];
-                }
-            } else if (std.mem.eql(u8, arg, "--source")) {
-                show_source = true;
-            } else if (std.mem.eql(u8, arg, "--last-run-tags")) {
-                show_last_run_tags = true;
-            } else if (std.mem.eql(u8, arg, "--json")) {
-                json_output = true;
-            } else if (std.mem.startsWith(u8, arg, "--format=") or std.mem.eql(u8, arg, "--format")) {
-                const format_value = if (std.mem.startsWith(u8, arg, "--format=")) blk: {
-                    break :blk arg["--format=".len..];
-                } else blk: {
-                    i += 1;
-                    if (i >= effective_args.len) {
-                        try color.printError(ew, effective_color, "list: --format requires a value\n\n  Hint: zr list --format <text|json>\n", .{});
-                        return 1;
-                    }
-                    break :blk effective_args[i];
-                };
-                if (std.mem.eql(u8, format_value, "json")) {
-                    json_output = true;
-                } else if (!std.mem.eql(u8, format_value, "text")) {
-                    try color.printError(ew, effective_color, "list: unknown format '{s}'\n\n  Hint: Supported formats: text, json\n", .{format_value});
-                    return 1;
-                }
-            } else if (!std.mem.startsWith(u8, arg, "--")) {
-                // First non-flag argument is the filter pattern
-                filter_pattern = arg;
-            }
-        }
-        return list_cmd.cmdList(io, allocator, config_path, json_output, tree_mode, filter_pattern, filter_tags, exclude_tags, profiles_only, members_only, fuzzy_search, group_by_tags, recent_count, frequent_count, slow_threshold_ms, search_description, show_status, show_cache, show_env, list_verbose, sort_by, show_all, group_filter, show_source, show_last_run_tags, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "help")) {
-        if (effective_args.len < 3) {
-            try color.printError(ew, effective_color, "help: missing task name\n\n  Usage: zr help <task-name>\n", .{});
-            return 1;
-        }
-        const task_name = effective_args[2];
-        var config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
-        defer config.deinit();
-        try help_cmd.cmdHelp(&config, task_name, effective_color, effective_w, ew);
-        return 0;
-    } else if (std.mem.eql(u8, cmd, "man")) {
-        if (effective_args.len < 3) {
-            try color.printError(ew, effective_color, "man: missing task name\n\n  Usage: zr man <task-name>\n", .{});
-            return 1;
-        }
-        const task_name = effective_args[2];
-        var config = (try common.loadConfig(io, allocator, config_path, profile_name, ew, effective_color)) orelse return 1;
-        defer config.deinit();
-        try help_cmd.cmdMan(io, allocator, &config, task_name, effective_w, ew);
-        return 0;
-    } else if (std.mem.eql(u8, cmd, "graph")) {
-        // Check if using new graph command flags (--type, --format, etc.)
-        // If so, delegate to the full graph_cmd handler
-        var use_new_graph = false;
-        for (effective_args[2..]) |arg| {
-            if (std.mem.startsWith(u8, arg, "--type=") or
-                std.mem.eql(u8, arg, "--type") or
-                std.mem.startsWith(u8, arg, "--format=") or
-                std.mem.eql(u8, arg, "--format") or
-                std.mem.eql(u8, arg, "--interactive") or
-                std.mem.eql(u8, arg, "--watch") or
-                std.mem.startsWith(u8, arg, "--affected") or
-                std.mem.startsWith(u8, arg, "--focus=") or
-                std.mem.startsWith(u8, arg, "--group=") or
-                std.mem.startsWith(u8, arg, "--from=") or
-                std.mem.startsWith(u8, arg, "--to=") or
-                std.mem.startsWith(u8, arg, "--depth=") or
-                std.mem.eql(u8, arg, "--cycles-only") or
-                std.mem.eql(u8, arg, "--help") or
-                std.mem.eql(u8, arg, "-h")) {
-                use_new_graph = true;
-                break;
-            }
-        }
-
-        if (use_new_graph) {
-            const graph_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-            return graph_cmd.graphCommand(io, allocator, graph_args, effective_w, ew, effective_color);
-        }
-
-        // Legacy graph command (only supports --ascii)
-        var ascii_mode = false;
-        for (effective_args[2..]) |arg| {
-            if (std.mem.eql(u8, arg, "--ascii")) {
-                ascii_mode = true;
-            } else if (std.mem.eql(u8, arg, "--format")) {
-                // A bare --format token here only carries a value that isn't
-                // "json"/"text" (those are consumed by the global flag parser
-                // above); the legacy graph path has no --format support, and
-                // extended formats require the `--format=<value>` spelling.
-                try color.printError(ew, effective_color, "graph: unknown format\n\n  Hint: Use --format=<fmt> for dot/mermaid/html formats\n", .{});
-                return 1;
-            }
-        }
-        return list_cmd.cmdGraph(io, allocator, config_path, json_output, ascii_mode, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "history")) {
-        const history_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return run_cmd.cmdHistory(io, allocator, history_args, json_output, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "init")) {
-        // Quick --help check before running init
-        for (effective_args[2..]) |arg| {
-            if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                try color.printInfo(effective_w, effective_color,
-                    "Usage: zr init [OPTIONS]\n\n" ++
-                    "Initialize a new zr.toml configuration file in the current directory.\n\n" ++
-                    "OPTIONS:\n" ++
-                    "  --detect              Auto-detect project type and generate tasks\n" ++
-                    "  --from-npm            Migrate scripts from package.json\n" ++
-                    "  --from-make           Migrate targets from Makefile\n" ++
-                    "  --from-just           Migrate recipes from Justfile\n" ++
-                    "  --from-task           Migrate tasks from Taskfile.yml\n" ++
-                    "  --dry-run             Preview what would be generated without creating files\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr init                    # Create a minimal zr.toml\n" ++
-                    "  zr init --detect           # Auto-detect project and generate tasks\n" ++
-                    "  zr init --from-make        # Convert Makefile to zr.toml\n" ++
-                    "  zr init --from-npm         # Convert package.json scripts to tasks\n" ++
-                    "  zr init --dry-run          # Preview without creating files\n",
-                    .{},
-                );
-                return 0;
-            }
-        }
-        // Parse init options
-        var detect_mode = false;
-        var migrate_mode = init.MigrateMode.none;
-        for (effective_args[2..]) |arg| {
-            if (std.mem.eql(u8, arg, "--detect")) {
-                detect_mode = true;
-            } else if (std.mem.eql(u8, arg, "--from-npm")) {
-                migrate_mode = .npm;
-            } else if (std.mem.eql(u8, arg, "--from-make")) {
-                migrate_mode = .makefile;
-            } else if (std.mem.eql(u8, arg, "--from-just")) {
-                migrate_mode = .justfile;
-            } else if (std.mem.eql(u8, arg, "--from-task")) {
-                migrate_mode = .taskfile;
-            }
-        }
-        return init.cmdInit(io, allocator, std.Io.Dir.cwd(), detect_mode, migrate_mode, dry_run, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "validate")) {
-        // Parse validate options
-        var strict = false;
-        var show_schema = false;
-        var show_includes = false;
-        for (effective_args[2..]) |arg| {
-            if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                try color.printInfo(effective_w, effective_color,
-                    "Usage: zr validate [OPTIONS]\n\n" ++
-                    "Validate the zr.toml configuration file for syntax and schema errors.\n\n" ++
-                    "OPTIONS:\n" ++
-                    "  --strict              Treat warnings as errors\n" ++
-                    "  --schema              Show the configuration schema\n" ++
-                    "  --show-includes       Show include tree with file paths and task counts (v1.99.0)\n" ++
-                    "  --config <path>       Config file path (default: zr.toml)\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr validate                     # Validate zr.toml in current directory\n" ++
-                    "  zr validate --strict            # Fail on warnings too\n" ++
-                    "  zr validate --config other.toml # Validate a specific file\n" ++
-                    "  zr validate --show-includes     # Show include tree\n",
-                    .{},
-                );
-                return 0;
-            } else if (std.mem.eql(u8, arg, "--strict")) {
-                strict = true;
-            } else if (std.mem.eql(u8, arg, "--schema")) {
-                show_schema = true;
-            } else if (std.mem.eql(u8, arg, "--show-includes")) {
-                show_includes = true;
-            }
-        }
-        return validate_cmd.cmdValidate(io, allocator, config_path, .{
-            .strict = strict,
-            .show_schema = show_schema,
-            .show_includes = show_includes,
-        }, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "completion")) {
-        // Check if --install flag is present
-        var install_mode = false;
-        var shell = if (effective_args.len >= 3) effective_args[2] else "";
-
-        if (effective_args.len >= 3 and std.mem.eql(u8, effective_args[2], "--install")) {
-            install_mode = true;
-            shell = if (effective_args.len >= 4) effective_args[3] else "";
-        }
-
-        if (std.mem.eql(u8, shell, "--help") or std.mem.eql(u8, shell, "-h")) {
-            try effective_w.writeAll("Usage: zr completion [--install] <shell>\n\n");
-            try effective_w.writeAll("Generate or install shell completion scripts.\n\n");
-            try effective_w.writeAll("Shells:\n");
-            try effective_w.writeAll("  bash        Generate/install bash completion script\n");
-            try effective_w.writeAll("  zsh         Generate/install zsh completion script\n");
-            try effective_w.writeAll("  fish        Generate/install fish completion script\n");
-            try effective_w.writeAll("  powershell  Generate PowerShell completion script\n\n");
-            try effective_w.writeAll("Flags:\n");
-            try effective_w.writeAll("  --install   Automatically install completion to shell config file\n\n");
-            try effective_w.writeAll("Examples:\n");
-            try effective_w.writeAll("  zr completion bash >> ~/.bashrc\n");
-            try effective_w.writeAll("  zr completion --install bash\n");
-            try effective_w.writeAll("  zr completion --install zsh\n");
-            return 0;
-        }
-
-        if (install_mode) {
-            return try completion.installCompletion(io, allocator, shell, effective_w, ew, effective_color);
-        } else {
-            return completion.cmdCompletion(shell, effective_w, ew, effective_color);
-        }
-    } else if (std.mem.eql(u8, cmd, "workspace")) {
-        const sub = if (effective_args.len >= 3) effective_args[2] else "";
-        if (std.mem.eql(u8, sub, "") or std.mem.eql(u8, sub, "--help") or std.mem.eql(u8, sub, "-h")) {
-            try color.printBold(effective_w, effective_color, "zr workspace - Monorepo and multi-repository management\n\n", .{});
-            try effective_w.writeAll("Usage:\n");
-            try effective_w.writeAll("  zr workspace list              List workspace member directories\n");
-            try effective_w.writeAll("  zr workspace run <task>        Run a task across all workspace members\n");
-            try effective_w.writeAll("  zr workspace sync [path]       Build synthetic workspace from multi-repo\n");
-            return if (std.mem.eql(u8, sub, "")) @as(u8, 1) else @as(u8, 0);
-        } else if (std.mem.eql(u8, sub, "list")) {
-            return workspace.cmdWorkspaceList(io, allocator, config_path, json_output, effective_w, ew, effective_color);
-        } else if (std.mem.eql(u8, sub, "run")) {
-            if (effective_args.len < 4) {
-                try color.printError(ew, effective_color,
-                    "workspace run: missing task name\n\n  Hint: zr workspace run <task-name>\n", .{});
-                return 1;
-            }
-            const task_name = effective_args[3];
-            return workspace.cmdWorkspaceRun(io, allocator, task_name, profile_name, dry_run, max_jobs, config_path, json_output, affected_base, effective_w, ew, effective_color);
-        } else if (std.mem.eql(u8, sub, "sync")) {
-            const repo_config_path: ?[]const u8 = if (effective_args.len >= 4) effective_args[3] else null;
-            return workspace.cmdWorkspaceSync(io, allocator, repo_config_path, effective_w, ew, effective_color);
-        } else {
-            try color.printError(ew, effective_color,
-                "workspace: unknown subcommand '{s}'\n\n  Hint: zr workspace list | zr workspace run <task> | zr workspace sync\n", .{sub});
-            return 1;
-        }
-    } else if (std.mem.eql(u8, cmd, "cache")) {
-        return cache_cmd.cmdCache(io, allocator, effective_args[2..], config_path, json_output, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "graph")) {
-        const graph_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return graph_cmd.graphCommand(io, allocator, graph_args, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "repo")) {
-        return repo_cmd.cmdRepo(io, allocator, effective_args[2..], .{
+    } else if (eql(u8, cmd, "watch")) {
+        return run_cmd.cmdWatch(io, allocator, words, &run_settings, effective_w, ew);
+    } else if (eql(u8, cmd, "workflow")) {
+        return run_cmd.cmdWorkflow(io, allocator, words, &run_settings, effective_w, ew);
+    } else if (eql(u8, cmd, "list")) {
+        return list_cmd.run(io, allocator, words, &run_settings, verbose, effective_w, ew);
+    } else if (eql(u8, cmd, "help")) {
+        return help_cmd.run(io, allocator, .help, words, config_path, profile_name, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "man")) {
+        return help_cmd.run(io, allocator, .man, words, config_path, profile_name, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "graph")) {
+        return graph_cmd.graphCommand(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "history")) {
+        return run_cmd.cmdHistory(io, allocator, words, json_output, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "init")) {
+        return init.run(io, allocator, words, dry_run, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "validate")) {
+        return validate_cmd.run(io, allocator, words, config_path, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "completion")) {
+        return completion.run(io, allocator, words, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "workspace")) {
+        return workspace.run(io, allocator, words, .{
+            .config_path = config_path,
+            .profile = profile_name,
+            .is_dry = dry_run,
+            .max_jobs = max_jobs,
+            .as_json = json_output,
+            .affected_base = affected_base,
+            .use_color = effective_color,
+        }, effective_w, ew);
+    } else if (eql(u8, cmd, "cache")) {
+        return cache_cmd.cmdCache(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "repo")) {
+        return repo_cmd.cmdRepo(io, allocator, words, .{
             .config = given_config,
             .max_jobs = max_jobs,
             .as_json = json_output,
             .use_color = effective_color,
         }, effective_w, ew);
-    } else if (std.mem.eql(u8, cmd, "version")) {
-        if (effective_args.len > 2 and !options.isHelp(effective_args[2])) {
+    } else if (eql(u8, cmd, "version")) {
+        if (words.len > 0 and !options.isHelp(words[0])) {
             const text = "version: '{s}': it only shows the version of zr since 2.0.0\n\n" ++
                 "  Hint: zr 1.114.0 is the last version that can raise the one of a package\n";
-            try color.printError(ew, effective_color, text, .{effective_args[2]});
+            try color.printError(ew, effective_color, text, .{words[0]});
             return 1;
         }
         try printVersion(effective_w, effective_color);
         return 0;
-    } else if (std.mem.eql(u8, cmd, "cd")) {
-        if (effective_args.len < 3 or std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h")) {
-            if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-                try effective_w.writeAll("Usage: zr cd <member-name>\n\n");
-                try effective_w.writeAll("Change directory to a workspace member project.\n\n");
-                try effective_w.writeAll("Arguments:\n");
-                try effective_w.writeAll("  <member-name>   Name of the workspace member to navigate to\n\n");
-                try effective_w.writeAll("Examples:\n");
-                try effective_w.writeAll("  zr cd frontend\n");
-                try effective_w.writeAll("  zr cd backend/api\n\n");
-                try effective_w.writeAll("Note: Use with eval: eval $(zr cd frontend)\n");
-                return 0;
-            }
-            try color.printError(ew, effective_color, "[CD]: missing workspace member name\n\n  Hint: zr cd <member-name>\n", .{});
-            return 1;
-        }
-        const member_name = effective_args[2];
-        return cd_cmd.cmdCd(io, allocator, std.Io.Dir.cwd(), member_name, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "shell-hook")) {
-        const shell_name = if (effective_args.len >= 3) effective_args[2] else "";
-        return shell_hook_cmd.cmdShellHook(allocator, shell_name, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "env")) {
-        const env_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return env_cmd.cmdEnv(io, allocator, env_args, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "export")) {
-        const export_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return export_cmd.cmdExport(io, allocator, export_args, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "affected")) {
-        const affected_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return affected_cmd.cmdAffected(io, allocator, affected_args, profile_name, dry_run, max_jobs, config_path, json_output, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "clean")) {
-        const clean_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return clean_cmd.cmdClean(io, allocator, clean_args, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "upgrade")) {
-        const upgrade_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return upgrade_cmd.cmdUpgrade(io, allocator, upgrade_args, effective_w, ew);
-    } else if (std.mem.eql(u8, cmd, "alias")) {
-        const alias_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return alias_cmd.cmdAlias(io, allocator, alias_args, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "show")) {
-        if (effective_args.len < 3) {
-            try color.printError(ew, effective_color, "Usage: zr show <task> [--output]\n", .{});
-            try effective_w.writeAll("\n");
-            try color.printBold(effective_w, effective_color, "Description:\n", .{});
-            try effective_w.writeAll("  Display detailed information about a task\n\n");
-            try color.printBold(effective_w, effective_color, "Options:\n", .{});
-            try effective_w.writeAll("  --help, -h           Show this help message\n");
-            try effective_w.writeAll("  --output             Display captured task output from previous execution\n");
-            try effective_w.writeAll("  --search <pattern>   Search for pattern in output (requires --output)\n");
-            try effective_w.writeAll("  --filter <pattern>   Filter output to lines matching pattern (requires --output)\n");
-            try effective_w.writeAll("  --head <N>           Show only first N lines (requires --output)\n");
-            try effective_w.writeAll("  --tail <N>           Show only last N lines (requires --output)\n");
-            try effective_w.writeAll("  --follow, -f         Follow output in real-time (tail -f style, requires --output)\n");
-            return 1;
-        }
-        // Parse flags for show command. Flags may appear before or after the
-        // task name (e.g. `zr show --no-pager mytask` and `zr show mytask --no-pager`
-        // are both valid), so scan generically instead of assuming a fixed position.
-        var output_flag = false;
-        var output_opts = show_cmd.ShowOutputOptions{};
-        var task_name: ?[]const u8 = null;
-        var format_value: ?[]const u8 = null;
-
-        var i: usize = 2;
-        while (i < effective_args.len) : (i += 1) {
-            const arg = effective_args[i];
-            if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                try effective_w.writeAll("Usage: zr show <task> [--output] [OPTIONS]\n\n");
-                try color.printBold(effective_w, effective_color, "Description:\n", .{});
-                try effective_w.writeAll("  Display detailed information about a task\n\n");
-                try color.printBold(effective_w, effective_color, "Options:\n", .{});
-                try effective_w.writeAll("  --help, -h           Show this help message\n");
-                try effective_w.writeAll("  --output             Display captured task output from previous execution\n");
-                try effective_w.writeAll("  --search <pattern>   Search for pattern in output (requires --output)\n");
-                try effective_w.writeAll("  --filter <pattern>   Filter output to lines matching pattern (requires --output)\n");
-                try effective_w.writeAll("  --head <N>           Show only first N lines (requires --output)\n");
-                try effective_w.writeAll("  --tail <N>           Show only last N lines (requires --output)\n");
-                try effective_w.writeAll("  --follow, -f         Follow output in real-time (tail -f style, requires --output)\n");
-                try effective_w.writeAll("  --no-pager           Disable automatic pager for large output (requires --output)\n");
-                return 0;
-            } else if (std.mem.eql(u8, arg, "--output")) {
-                output_flag = true;
-            } else if (std.mem.eql(u8, arg, "--search")) {
-                if (i + 1 < effective_args.len) {
-                    i += 1;
-                    output_opts.search_pattern = effective_args[i];
-                }
-            } else if (std.mem.eql(u8, arg, "--filter")) {
-                if (i + 1 < effective_args.len) {
-                    i += 1;
-                    output_opts.filter_regex = effective_args[i];
-                }
-            } else if (std.mem.eql(u8, arg, "--tail")) {
-                if (i + 1 < effective_args.len) {
-                    i += 1;
-                    output_opts.tail_lines = std.fmt.parseInt(usize, effective_args[i], 10) catch null;
-                }
-            } else if (std.mem.eql(u8, arg, "--head")) {
-                if (i + 1 < effective_args.len) {
-                    i += 1;
-                    output_opts.head_lines = std.fmt.parseInt(usize, effective_args[i], 10) catch null;
-                }
-            } else if (std.mem.eql(u8, arg, "--follow") or std.mem.eql(u8, arg, "-f")) {
-                output_opts.follow = true;
-            } else if (std.mem.eql(u8, arg, "--no-pager")) {
-                output_opts.no_pager = true;
-            } else if (std.mem.eql(u8, arg, "--format")) {
-                if (i + 1 < effective_args.len) {
-                    i += 1;
-                    format_value = effective_args[i];
-                }
-            } else if (std.mem.startsWith(u8, arg, "--format=")) {
-                format_value = arg["--format=".len..];
-            } else if (task_name == null) {
-                task_name = arg;
-            }
-        }
-
-        if (format_value) |fmt| {
-            if (!std.mem.eql(u8, fmt, "json") and !std.mem.eql(u8, fmt, "text")) {
-                try color.printError(ew, effective_color, "show: unsupported format '{s}'\n\n  Hint: supported formats: text, json\n", .{fmt});
-                return 1;
-            }
-        }
-
-        const resolved_task_name = task_name orelse {
-            try color.printError(ew, effective_color, "Usage: zr show <task> [--output]\n", .{});
-            try effective_w.writeAll("\n");
-            try color.printBold(effective_w, effective_color, "Description:\n", .{});
-            try effective_w.writeAll("  Display detailed information about a task\n\n");
-            try color.printBold(effective_w, effective_color, "Options:\n", .{});
-            try effective_w.writeAll("  --help, -h           Show this help message\n");
-            try effective_w.writeAll("  --output             Display captured task output from previous execution\n");
-            try effective_w.writeAll("  --search <pattern>   Search for pattern in output (requires --output)\n");
-            try effective_w.writeAll("  --filter <pattern>   Filter output to lines matching pattern (requires --output)\n");
-            try effective_w.writeAll("  --head <N>           Show only first N lines (requires --output)\n");
-            try effective_w.writeAll("  --tail <N>           Show only last N lines (requires --output)\n");
-            try effective_w.writeAll("  --follow, -f         Follow output in real-time (tail -f style, requires --output)\n");
-            return 1;
-        };
-
-        return show_cmd.cmdShow(io, allocator, resolved_task_name, config_path, effective_w, ew, effective_color, output_flag, output_opts);
-    } else if (std.mem.eql(u8, cmd, "explain")) {
-        const explain_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return explain_cmd.cmdExplain(io, allocator, explain_args, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "tags")) {
-        const tags_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        return tags_cmd.cmdTags(io, allocator, tags_args, config_path, effective_w, ew, effective_color);
-    } else if (std.mem.eql(u8, cmd, "status")) {
-        const status_args = if (effective_args.len >= 3) effective_args[2..] else &[_][]const u8{};
-        var status_opts = status_cmd.StatusOptions{
-            .use_color = effective_color,
-            .config_path = config_path,
-        };
-        for (status_args) |arg| {
-            if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-                try effective_w.writeAll(
-                    "Usage: zr status [OPTIONS]\n\n" ++
-                    "Show project status: config, task count, and last run failures.\n\n" ++
-                    "OPTIONS:\n" ++
-                    "  --json           Output JSON format\n" ++
-                    "  --config=<path>  Config file path (default: zr.toml)\n" ++
-                    "  -h, --help       Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr status          # Show status summary\n" ++
-                    "  zr status --json   # Output as JSON\n",
-                );
-                return 0;
-            } else if (std.mem.eql(u8, arg, "--json")) {
-                status_opts.json_output = true;
-            } else if (std.mem.startsWith(u8, arg, "--config=")) {
-                status_opts.config_path = arg["--config=".len..];
-            }
-        }
-        return status_cmd.cmdStatus(io, allocator, status_opts, effective_w, ew);
-    } else if (std.mem.eql(u8, cmd, "which")) {
-        if (effective_args.len < 3 or std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h")) {
-            if (effective_args.len >= 3 and (std.mem.eql(u8, effective_args[2], "--help") or std.mem.eql(u8, effective_args[2], "-h"))) {
-                try color.printInfo(effective_w, effective_color,
-                    "Usage: zr which <TASK>\n\n" ++
-                    "Show where a task is defined in the configuration.\n\n" ++
-                    "ARGUMENTS:\n" ++
-                    "  <task>                Task name to locate (required)\n\n" ++
-                    "GLOBAL OPTIONS:\n" ++
-                    "  --config <path>       Config file path (default: zr.toml)\n" ++
-                    "  -h, --help            Show this help\n\n" ++
-                    "EXAMPLES:\n" ++
-                    "  zr which build                  # Show where 'build' task is defined\n" ++
-                    "  zr which test                   # Show config file and line for 'test'\n",
-                    .{},
-                );
-                return 0;
-            }
-            try color.printError(ew, effective_color, "which: missing task name\n\n  Hint: zr which <task>\n", .{});
-            return 1;
-        }
-        const task_name = effective_args[2];
-        return which_cmd.cmdWhich(io, allocator, task_name, config_path, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "cd")) {
+        const dir = std.Io.Dir.cwd();
+        return cd_cmd.cmdCd(io, allocator, dir, words, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "shell-hook")) {
+        return shell_hook_cmd.cmdShellHook(allocator, words, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "env")) {
+        return env_cmd.cmdEnv(io, allocator, words, config_path, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "export")) {
+        return export_cmd.cmdExport(io, allocator, words, config_path, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "affected")) {
+        return affected_cmd.cmdAffected(io, allocator, words, profile_name, dry_run, max_jobs, config_path, json_output, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "clean")) {
+        return clean_cmd.cmdClean(io, allocator, words, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "upgrade")) {
+        return upgrade_cmd.cmdUpgrade(io, allocator, words, verbose, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "alias")) {
+        return alias_cmd.cmdAlias(io, allocator, words, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "show")) {
+        return show_cmd.run(io, allocator, words, config_path, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "explain")) {
+        return explain_cmd.cmdExplain(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "tags")) {
+        return tags_cmd.cmdTags(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "status")) {
+        return status_cmd.cmdStatus(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
+    } else if (eql(u8, cmd, "which")) {
+        return which_cmd.cmdWhich(io, allocator, words, config_path, effective_w, ew, effective_color);
     }
 
     // This should never be reached due to alias expansion logic above

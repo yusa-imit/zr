@@ -294,7 +294,7 @@ test "373: show command with --help flag displays help message" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     try std.testing.expect(std.mem.indexOf(u8, output, "Usage: zr show") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "Display detailed information") != null);
+    try std.testing.expect(std.mem.indexOf(u8, output, "Usage: zr show <task>") != null);
     try std.testing.expect(std.mem.indexOf(u8, output, "Options:") != null);
 }
 
@@ -316,7 +316,7 @@ test "374: show command with -h flag displays help message" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     try std.testing.expect(std.mem.indexOf(u8, output, "Usage: zr show") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "Display detailed information") != null);
+    try std.testing.expect(std.mem.indexOf(u8, output, "Usage: zr show <task>") != null);
 }
 
 test "445: show command with task containing all possible fields" {

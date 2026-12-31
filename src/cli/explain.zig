@@ -6,6 +6,25 @@ const types = @import("../config/types.zig");
 const history_store = @import("../history/store.zig");
 const stats_mod = @import("../history/stats.zig");
 const scheduler = @import("../exec/scheduler.zig");
+const options = @import("options.zig");
+
+const SYNTAX: options.Syntax = .{
+    .command = "explain",
+    .help =
+    \\Usage: zr explain <task>... [options]
+    \\
+    \\Shows what would run for these tasks, with all dependencies, in the order of the runs.
+    \\
+    \\Options:
+    \\  --tree        Show the dependencies as a tree
+    \\  --json        Print JSON
+    \\  -h, --help    Show this help
+    \\
+    ,
+    .flags = &.{ .{ .name = "tree", .type = .bool }, .{ .name = "json", .type = .bool } },
+    .words = &.{"task name"},
+    .takes_more = true,
+};
 
 const ExplainOutputFormat = enum {
     text,
@@ -389,41 +408,17 @@ pub fn cmdExplain(
     allocator: Allocator,
     args: []const []const u8,
     config_path: []const u8,
+    as_json: bool,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    // Parse arguments
-    var format = ExplainOutputFormat.text;
-    var task_names = std.ArrayList([]const u8).empty;
-    defer task_names.deinit(allocator);
-
-    for (args) |arg| {
-        if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try w.print("Usage: zr explain <task> [<task>...] [options]\n\n", .{});
-            try w.print("Show execution plan for one or more tasks, including all dependencies in topological order.\n\n", .{});
-            try w.print("Options:\n", .{});
-            try w.print("  --tree              Display dependencies as a tree\n", .{});
-            try w.print("  --json              Output in JSON format\n", .{});
-            try w.print("  --help              Show this help message\n", .{});
-            return 0;
-        } else if (std.mem.eql(u8, arg, "--tree")) {
-            format = .tree;
-        } else if (std.mem.eql(u8, arg, "--json")) {
-            format = .json;
-        } else if (!std.mem.startsWith(u8, arg, "--")) {
-            try task_names.append(allocator, arg);
-        }
-    }
-
-    // Require at least one task name
-    if (task_names.items.len == 0) {
-        try color.printError(err_writer, use_color,
-            "explain: A task name is required\n\n  Usage: zr explain <task> [--tree] [--json]\n",
-            .{},
-        );
-        return 1;
-    }
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, err_writer, use_color)) |code| return code;
+    const format: ExplainOutputFormat =
+        if (as_json or given.has("json")) .json else if (given.has("tree")) .tree else .text;
+    const task_names = given.parser.positional.items;
 
     // Load config
     var config = loader.loadFromFile(io, allocator, config_path) catch |err| {
@@ -433,7 +428,7 @@ pub fn cmdExplain(
     defer config.deinit();
 
     // Validate all task names exist
-    for (task_names.items) |task_name| {
+    for (task_names) |task_name| {
         if (config.tasks.get(task_name) == null) {
             try color.printError(err_writer, use_color,
                 "explain: Task '{s}' not found\n",
@@ -451,7 +446,7 @@ pub fn cmdExplain(
     var ordered_tasks = std.ArrayList([]const u8).empty;
     defer ordered_tasks.deinit(allocator);
 
-    for (task_names.items) |task_name| {
+    for (task_names) |task_name| {
         try collectTaskDeps(allocator, &config, task_name, &visited, &ordered_tasks);
     }
 
@@ -474,10 +469,10 @@ pub fn cmdExplain(
     // Output based on format
     switch (format) {
         .text => {
-            if (task_names.items.len == 1) {
-                try w.print("Execution plan for: {s}\n", .{task_names.items[0]});
+            if (task_names.len == 1) {
+                try w.print("Execution plan for: {s}\n", .{task_names[0]});
             } else {
-                try w.print("Execution plan for {d} tasks:\n", .{task_names.items.len});
+                try w.print("Execution plan for {d} tasks:\n", .{task_names.len});
             }
             try w.print("Tasks to run ({d}):\n", .{ordered_tasks.items.len});
 
@@ -519,8 +514,8 @@ pub fn cmdExplain(
         },
         .tree => {
             // For tree format with multiple tasks, print each task's tree
-            for (task_names.items) |task_name| {
-                if (task_names.items.len > 1) {
+            for (task_names) |task_name| {
+                if (task_names.len > 1) {
                     try w.print("\nDependency tree for: {s}\n", .{task_name});
                 }
                 try printDependencyTree(allocator, w, &config, task_name);

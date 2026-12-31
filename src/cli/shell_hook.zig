@@ -1,5 +1,6 @@
 const std = @import("std");
 const color = @import("../output/color.zig");
+const options = @import("options.zig");
 
 /// Shell type enumeration
 pub const ShellType = enum {
@@ -123,23 +124,34 @@ pub fn generateFishHook(_: std.mem.Allocator, w: anytype) !void {
 }
 
 /// Handle `zr shell-hook <shell>` command — output shell hook code
+const SYNTAX: options.Syntax = .{
+    .command = "shell-hook",
+    .help =
+    \\Usage: zr shell-hook <bash|zsh|fish>
+    \\
+    \\Prints the code that loads the environment of a project when the shell enters its folder.
+    \\
+    \\Options:
+    \\  -h, --help    Show this help
+    \\
+    \\Examples:
+    \\  eval "$(zr shell-hook bash)"
+    \\
+    ,
+    .words = &.{"shell"},
+};
+
 pub fn cmdShellHook(
     allocator: std.mem.Allocator,
-    shell_name: []const u8,
-    w: anytype,
-    err_writer: anytype,
+    args: []const []const u8,
+    w: *std.Io.Writer,
+    err_writer: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    if (shell_name.len == 0) {
-        try color.printError(
-            err_writer,
-            use_color,
-            "shell-hook: shell type required\n\n  Usage: zr shell-hook <shell>\n  Supported shells: bash, zsh, fish\n",
-            .{},
-        );
-        return 1;
-    }
-
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, err_writer, use_color)) |code| return code;
+    const shell_name = given.word(0).?;
     const shell_type = parseShellType(shell_name) orelse {
         try color.printError(err_writer, use_color,
             "shell-hook: unknown shell '{s}'\n\n  Supported shells: bash, zsh, fish\n",

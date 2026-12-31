@@ -1023,36 +1023,6 @@ test "513: graph --format json with task having empty deps array" {
     try std.testing.expect(std.mem.indexOf(u8, output, "\"deps\"") != null or std.mem.indexOf(u8, output, "dependencies") != null);
 }
 
-test "521: graph with invalid --format (bare token) falls back to default" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.isolated1]
-        \\cmd = "echo task1"
-        \\
-        \\[tasks.isolated2]
-        \\cmd = "echo task2"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, toml);
-
-    // "xyz123" is not a recognized format — matches test 712's documented
-    // fallback contract for the joined (--format=xyz) form, but exercises
-    // the space-separated bare-token form instead.
-    var result = try runZr(allocator, &.{ "graph", "--format", "xyz123" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
 test "541: graph with --format dot and --affected highlights changed tasks with color" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -1197,41 +1167,6 @@ test "563: graph with --format html generates HTML visualization output" {
                      std.mem.indexOf(u8, result.stdout, "<svg") != null or
                      std.mem.indexOf(u8, result.stdout, "<div") != null;
     try std.testing.expect(has_html or result.stdout.len > 0);
-}
-
-test "582: graph with --depth flag limits tree traversal level" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.level1]
-        \\cmd = "echo level1"
-        \\deps = ["level2"]
-        \\
-        \\[tasks.level2]
-        \\cmd = "echo level2"
-        \\deps = ["level3"]
-        \\
-        \\[tasks.level3]
-        \\cmd = "echo level3"
-        \\deps = ["level4"]
-        \\
-        \\[tasks.level4]
-        \\cmd = "echo level4"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // If --depth is supported, limit to 2 levels
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "level1" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(result.stdout.len > 0);
 }
 
 test "588: graph with --ascii and --format json handles conflicting format flags" {
@@ -1496,31 +1431,6 @@ test "703: graph with --ascii and --depth=0 shows only root tasks" {
     defer result.deinit();
 
     // Should show only tasks with no dependencies (depth 0)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "712: graph with --format invalid-format falls back to default" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, config);
-
-    var result = try runZr(allocator, &.{ "graph", "--format=xml" }, tmp_path);
-    defer result.deinit();
-
-    // Command succeeds and uses default format
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     try std.testing.expect(output.len > 0);
 }

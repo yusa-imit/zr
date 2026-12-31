@@ -3,7 +3,6 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
-const Parser = @import("sailor").arg.Parser;
 const color = @import("../output/color.zig");
 const cache = @import("../exec/cache.zig");
 const common = @import("common.zig");
@@ -11,7 +10,31 @@ const options = @import("options.zig");
 const project = @import("project.zig");
 const workspace = @import("workspace.zig");
 
-const HINT = "\n\n  Hint: zr cache clear | zr cache status\n";
+const HELP =
+    \\Usage: zr cache clear [task]... [options]
+    \\       zr cache status
+    \\
+    \\What is kept of the tasks with `cache = true`.
+    \\
+    \\  clear     Delete the results of these tasks, or of all
+    \\  status    Show how many results there are
+    \\
+    \\Options of clear:
+    \\  --workspace          The results of all workspace members
+    \\  --member <path>      The results of one workspace member
+    \\
+    \\  -h, --help           Show this help
+    \\
+;
+
+const CLEAR: options.Syntax = .{
+    .command = "cache clear",
+    .help = HELP,
+    .flags = &.{ .{ .name = "workspace", .type = .bool }, .{ .name = "member", .type = .string } },
+    .takes_more = true,
+};
+
+const STATUS: options.Syntax = .{ .command = "cache status", .help = HELP };
 
 /// `args` begins with the subcommand.
 pub fn cmdCache(
@@ -25,39 +48,23 @@ pub fn cmdCache(
     use_color: bool,
 ) !u8 {
     const sub = if (args.len == 0) "" else args[0];
-    for ([_][]const u8{ "--help", "-h", "help" }) |name| {
-        const last = if (args.len == 0) "" else args[args.len - 1];
-        if (!std.mem.eql(u8, last, name)) continue;
-        try printHelp(w, use_color);
-        return 0;
-    }
     if (std.mem.eql(u8, sub, "clear")) {
         return clear(io, gpa, args[1..], config_path, w, ew, use_color);
     }
     if (std.mem.eql(u8, sub, "status")) {
-        if (args.len == 1) return status(io, gpa, as_json, w, use_color);
-        try color.printError(ew, use_color, "cache status: '{s}'?" ++ HINT, .{args[1]});
-    } else if (sub.len == 0) {
-        try color.printError(ew, use_color, "cache: missing subcommand" ++ HINT, .{});
-    } else {
-        try color.printError(ew, use_color, "cache: unknown subcommand '{s}'" ++ HINT, .{sub});
+        var given: options.Args(STATUS) = .init(gpa);
+        defer given.deinit();
+        if (try given.read(args[1..], w, ew, use_color)) |code| return code;
+        return status(io, gpa, as_json, w, use_color);
     }
+    if (options.isHelp(sub) or std.mem.eql(u8, sub, "help")) {
+        try w.writeAll(HELP);
+        return 0;
+    }
+    const what = if (sub.len == 0) "missing subcommand" else "unknown subcommand";
+    const text = "cache: {s} '{s}'\n\n  Hint: clear or status\n";
+    try color.printError(ew, use_color, text, .{ what, sub });
     return 1;
-}
-
-fn printHelp(w: *Io.Writer, use_color: bool) !void {
-    const title = "zr cache - What is kept of tasks with `cache = true`\n\n";
-    try color.printBold(w, use_color, title, .{});
-    try w.writeAll(
-        \\Usage:
-        \\  zr cache clear [task]...    Delete the results of these tasks, or of all
-        \\  zr cache status             Show how many results there are
-        \\
-        \\Options of clear:
-        \\  --workspace        The results of all workspace members
-        \\  --member <path>    The results of one workspace member
-        \\
-    );
 }
 
 fn clear(
@@ -69,26 +76,23 @@ fn clear(
     ew: *Io.Writer,
     use_color: bool,
 ) !u8 {
-    var parser: Parser(&.{
-        .{ .name = "workspace", .type = .bool },
-        .{ .name = "member", .type = .string },
-    }) = .init(gpa);
-    defer parser.deinit();
-    if (!try options.read(&parser, args, "cache clear", ew, use_color)) return 1;
+    var given: options.Args(CLEAR) = .init(gpa);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
     const a = arena.allocator();
 
     var folders: []const []const u8 = &.{"."};
-    if (parser.get("member")) |value| {
-        const folder = try project.pathOfArgument(a, try value.asString());
+    if (given.text("member")) |path| {
+        const folder = try project.pathOfArgument(a, path);
         const settings = try std.fs.path.join(a, &.{ folder, common.CONFIG_FILE });
         Io.Dir.cwd().access(io, settings, .{}) catch {
             try color.printError(ew, use_color, "cache: there is no zr.toml in {s}\n", .{folder});
             return 1;
         };
         folders = try a.dupe([]const u8, &.{folder});
-    } else if (parser.getBool("workspace", false)) {
+    } else if (given.has("workspace")) {
         var config = try common.loadConfig(io, gpa, config_path, null, ew, use_color) orelse
             return 1;
         defer config.deinit();
@@ -99,15 +103,16 @@ fn clear(
         folders = try workspace.resolveWorkspaceMembers(io, a, settings, common.CONFIG_FILE);
     }
 
+    const tasks = given.parser.positional.items;
     var count: usize = 0;
-    for (parser.positional.items) |task| {
+    for (tasks) |task| {
         const before = count;
         for (folders) |folder| count += try cache.clear(io, gpa, folder, task);
         if (count > before) continue;
         try color.printError(ew, use_color, "cache: there is no result of '{s}'\n", .{task});
         return 1;
     }
-    if (parser.positional.items.len == 0) {
+    if (tasks.len == 0) {
         for (folders) |folder| count += try cache.clear(io, gpa, folder, null);
     }
     if (count == 0) {

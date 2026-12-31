@@ -7,6 +7,8 @@ const loader = @import("../config/loader.zig");
 const workspace = @import("workspace.zig");
 const affected_mod = @import("../util/affected.zig");
 const synthetic = @import("../multirepo/synthetic.zig");
+const list = @import("list.zig");
+const options = @import("options.zig");
 
 /// Output format for graph visualization
 pub const GraphFormat = enum {
@@ -15,38 +17,61 @@ pub const GraphFormat = enum {
     json,
     mermaid,
     html,
-
-    pub fn fromString(s: []const u8) ?GraphFormat {
-        if (std.mem.eql(u8, s, "ascii")) return .ascii;
-        if (std.mem.eql(u8, s, "dot")) return .dot;
-        if (std.mem.eql(u8, s, "json")) return .json;
-        if (std.mem.eql(u8, s, "mermaid")) return .mermaid;
-        if (std.mem.eql(u8, s, "html")) return .html;
-        return null;
-    }
 };
-
-/// Null when zr had the format up to 1.114.0. Any other name that is not known means ascii.
-fn parseFormat(name: []const u8, ew: *std.Io.Writer, use_color: bool) !?GraphFormat {
-    if (!std.mem.eql(u8, name, "tui") and !std.mem.eql(u8, name, "interactive")) {
-        return GraphFormat.fromString(name) orelse .ascii;
-    }
-    const text = "graph: the format '{s}' was removed in 2.0.0\n\n" ++
-        "  Hint: --format=mermaid and --format=dot can be drawn by other programs\n";
-    try color.printError(ew, use_color, text, .{name});
-    return null;
-}
 
 /// Graph type to visualize
 pub const GraphType = enum {
     workspace, // Workspace dependency graph (multi-repo)
     tasks, // Task dependency graph (workflow visualization)
+};
 
-    pub fn fromString(s: []const u8) ?GraphType {
-        if (std.mem.eql(u8, s, "workspace")) return .workspace;
-        if (std.mem.eql(u8, s, "tasks")) return .tasks;
-        return null;
-    }
+const SYNTAX: options.Syntax = .{
+    .command = "graph",
+    .help =
+    \\Usage: zr graph [options]
+    \\
+    \\Shows how the tasks depend on each other, or the members of a workspace.
+    \\
+    \\Without options it shows the tasks that can run at the same time, level by level.
+    \\
+    \\Options:
+    \\  --ascii              Show a tree of the tasks
+    \\  --type=<type>        workspace, which is the default if there is one, or tasks
+    \\  --format=<format>    ascii (default), dot, json, mermaid (tasks) or html (workspace)
+    \\  --json               Short for --format=json
+    \\  -h, --help           Show this help
+    \\
+    \\For the members of a workspace:
+    \\  --affected <ref>     Mark those that have changed since this commit or branch
+    \\
+    \\For tasks:
+    \\  --group=<name>       Only this group, as `build.debug` is in `build`
+    \\  --from=<task>        Only this task and those that depend on it
+    \\  --to=<task>          Only this task and its dependencies
+    \\  --depth=<n>          Go only n steps away with --from and --to
+    \\  --cycles-only        Only look for tasks that depend on themselves
+    \\
+    \\Examples:
+    \\  zr graph --format=html > graph.html
+    \\  zr graph --type=tasks --to=deploy --format=mermaid
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "ascii", .type = .bool },
+        .{ .name = "type", .type = .string },
+        .{ .name = "format", .short = 'f', .type = .string },
+        .{ .name = "affected", .type = .string },
+        .{ .name = "group", .type = .string },
+        .{ .name = "from", .type = .string },
+        .{ .name = "to", .type = .string },
+        .{ .name = "depth", .type = .int },
+        .{ .name = "cycles-only", .type = .bool },
+    },
+    .choices = &.{
+        .{ .flag = "type", .of = GraphType },
+        .{ .flag = "format", .of = GraphFormat },
+    },
+    .short = &.{.{ "--json", "--format=json" }},
 };
 
 /// Dependency graph node representing a workspace member
@@ -864,107 +889,29 @@ pub fn graphCommand(
     io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
+    config_path: []const u8,
+    as_json: bool,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    var format: GraphFormat = .ascii;
-    var graph_type: GraphType = .workspace; // Default to workspace for backward compatibility
-    var type_explicit: bool = false;
-    var config_path: []const u8 = common.CONFIG_FILE;
-    var affected_base: ?[]const u8 = null;
-    var focus_path: ?[]const u8 = null;
-    var group_filter: ?[]const u8 = null;
-    var from_task: ?[]const u8 = null;
-    var to_task: ?[]const u8 = null;
-    var max_depth: ?usize = null;
-    var cycles_only: bool = false;
-
-    var i: usize = 0;
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (std.mem.startsWith(u8, arg, "--format=")) {
-            const fmt_str = arg["--format=".len..];
-            format = (try parseFormat(fmt_str, ew, use_color)) orelse return 1;
-        } else if (std.mem.eql(u8, arg, "--format")) {
-            // Handle bare --format token (value is next argument)
-            if (i + 1 >= args.len) {
-                try color.printError(ew, use_color, "graph: --format requires a value\n\n  Hint: zr graph --format json\n", .{});
-                return 1;
-            }
-            i += 1;
-            const fmt_str = args[i];
-            format = (try parseFormat(fmt_str, ew, use_color)) orelse return 1;
-        } else if (std.mem.startsWith(u8, arg, "--type=")) {
-            const type_str = arg["--type=".len..];
-            graph_type = GraphType.fromString(type_str) orelse {
-                try color.printError(
-                    ew,
-                    use_color,
-                    "graph: invalid type '{s}'\n\n  Valid types: workspace, tasks\n",
-                    .{type_str},
-                );
-                return 1;
-            };
-            type_explicit = true;
-        } else if (std.mem.eql(u8, arg, "--type")) {
-            // Handle bare --type token (value is next argument)
-            if (i + 1 >= args.len) {
-                try color.printError(ew, use_color, "graph: --type requires a value\n\n  Hint: zr graph --type tasks\n", .{});
-                return 1;
-            }
-            i += 1;
-            const type_str = args[i];
-            graph_type = GraphType.fromString(type_str) orelse {
-                try color.printError(
-                    ew,
-                    use_color,
-                    "graph: invalid type '{s}'\n\n  Valid types: workspace, tasks\n",
-                    .{type_str},
-                );
-                return 1;
-            };
-            type_explicit = true;
-        } else if (std.mem.startsWith(u8, arg, "--config=")) {
-            config_path = arg["--config=".len..];
-        } else if (std.mem.eql(u8, arg, "--affected")) {
-            if (i + 1 >= args.len) {
-                try color.printError(ew, use_color, "✗ [graph]: --affected requires a git reference\n\n  Hint: zr graph --affected origin/main\n", .{});
-                return 1;
-            }
-            i += 1;
-            affected_base = args[i];
-        } else if (std.mem.startsWith(u8, arg, "--focus=")) {
-            focus_path = arg["--focus=".len..];
-        } else if (std.mem.startsWith(u8, arg, "--group=")) {
-            group_filter = arg["--group=".len..];
-        } else if (std.mem.startsWith(u8, arg, "--from=")) {
-            from_task = arg["--from=".len..];
-        } else if (std.mem.startsWith(u8, arg, "--to=")) {
-            to_task = arg["--to=".len..];
-        } else if (std.mem.startsWith(u8, arg, "--depth=")) {
-            const depth_str = arg["--depth=".len..];
-            max_depth = std.fmt.parseInt(usize, depth_str, 10) catch |err| {
-                try color.printError(ew, use_color,
-                    "graph: invalid depth '{s}': {s}\n\n  Hint: --depth must be a positive integer\n",
-                    .{ depth_str, @errorName(err) });
-                return 1;
-            };
-        } else if (std.mem.eql(u8, arg, "--cycles-only")) {
-            cycles_only = true;
-        } else if (std.mem.eql(u8, arg, "--ascii")) {
-            // Legacy flag from the pre-`--format` graph command. Kept for
-            // backward compatibility: forces ascii rendering regardless of
-            // any --format also passed (ascii takes precedence).
-            format = .ascii;
-        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try printGraphHelp(w);
-            return 0;
-        } else {
-            try color.printError(ew, use_color, "✗ [graph]: unknown argument '{s}'\n\n  Hint: Run 'zr graph --help' to see available options\n", .{arg});
-            return 1;
-        }
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    const is_ascii = given.has("ascii");
+    const count = given.parser.values.count();
+    if (count == @intFromBool(is_ascii)) {
+        return list.cmdGraph(io, allocator, config_path, as_json, is_ascii, w, ew, use_color);
     }
+    const format = if (is_ascii) .ascii else given.choice(GraphFormat, "format") orelse .ascii;
+    const type_explicit = given.has("type");
+    var graph_type = given.choice(GraphType, "type") orelse .workspace;
+    const affected_base = given.text("affected");
+    const group_filter = given.text("group");
+    const from_task = given.text("from");
+    const to_task = given.text("to");
+    const max_depth = given.number("depth");
+    const cycles_only = given.has("cycles-only");
 
     // Backward compatibility: when --type wasn't given explicitly and the
     // config has no [workspace] section, render as a task graph instead of
@@ -983,7 +930,7 @@ pub fn graphCommand(
     // Handle tasks graph (new in v1.58.0)
     if (graph_type == .tasks) {
         // Load task configuration
-        var config = (try common.loadConfig(io, allocator, config_path, null, ew, true)) orelse return error.NoConfig;
+        var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse return 1;
         defer config.deinit();
 
         // Compute task filter if any filters are requested
@@ -1103,12 +1050,6 @@ pub fn graphCommand(
         markAffectedNodes(nodes, &affected_result);
     }
 
-    // Apply focus filter if requested
-    if (focus_path) |focus| {
-        // For now, just mark the focused node (could filter graph later)
-        _ = focus;
-    }
-
     // Render workspace graph in requested format
     switch (format) {
         .ascii => try renderAscii(w, nodes, use_color),
@@ -1122,64 +1063,6 @@ pub fn graphCommand(
     }
 
     return 0;
-}
-
-fn printGraphHelp(w: *std.Io.Writer) !void {
-    try w.writeAll(
-        \\Usage: zr graph [options]
-        \\
-        \\Visualize dependency graphs (workspace or task workflows)
-        \\
-        \\Options:
-        \\  --type=<type>       Graph type: workspace (default), tasks
-        \\  --format=<fmt>      Output format: ascii (default), dot, json, mermaid, html
-        \\  --affected <ref>    Highlight affected projects (git base reference, workspace only)
-        \\  --focus=<path>      Focus on specific project (workspace only)
-        \\  --group=<name>      Filter task graph to namespace group (e.g., build, test)
-        \\  --from=<task>       Show subgraph downstream from task (task + all dependents)
-        \\  --to=<task>         Show subgraph upstream to task (task + all dependencies)
-        \\  --depth=<n>         Limit traversal depth for --from/--to filters
-        \\  --cycles-only       Show only cyclic tasks; "no cycles" if none found
-        \\  --config=<path>     Config file path (default: zr.toml)
-        \\  -h, --help          Show this help
-        \\
-        \\Examples:
-        \\  # Workspace dependency graphs
-        \\  zr graph                          # ASCII tree view (workspace)
-        \\  zr graph --format=dot             # Graphviz DOT format
-        \\  zr graph --format=json            # JSON for programmatic use
-        \\  zr graph --format=html > graph.html  # Interactive HTML
-        \\  zr graph --affected origin/main   # Highlight changed projects
-        \\
-        \\  # Task workflow visualizer (v1.58.0+)
-        \\
-        \\  # Task graph filters (v1.95.0+)
-        \\  zr graph --type=tasks --format=mermaid   # Mermaid diagram syntax
-        \\  zr graph --type=tasks --from=build       # Show build + all dependents
-        \\  zr graph --type=tasks --to=deploy        # Show deploy + all dependencies
-        \\  zr graph --type=tasks --group=build      # Show only build.* tasks
-        \\  zr graph --type=tasks --cycles-only      # Check for circular dependencies
-        \\  zr graph --type=tasks --from=a --depth=1 # Show only direct dependents of a
-        \\
-        \\Interactive Features:
-        \\  - Click task nodes to view details (cmd, deps, env, duration)
-        \\  - Color-coded status (success/failed/pending/unknown)
-        \\  - Critical path highlighting (longest dependency chain)
-        \\  - Filter by task name (regex), status, or tags
-        \\  - Export to SVG/PNG
-        \\  - Zoom, pan, drag nodes
-        \\  - Responsive design (mobile-friendly)
-        \\
-    );
-}
-
-test "GraphFormat.fromString" {
-    try std.testing.expectEqual(GraphFormat.ascii, GraphFormat.fromString("ascii").?);
-    try std.testing.expectEqual(GraphFormat.dot, GraphFormat.fromString("dot").?);
-    try std.testing.expectEqual(GraphFormat.json, GraphFormat.fromString("json").?);
-    try std.testing.expectEqual(GraphFormat.mermaid, GraphFormat.fromString("mermaid").?);
-    try std.testing.expectEqual(GraphFormat.html, GraphFormat.fromString("html").?);
-    try std.testing.expect(GraphFormat.fromString("invalid") == null);
 }
 
 test "markAffectedNodes" {

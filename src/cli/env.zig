@@ -1,10 +1,47 @@
 const std = @import("std");
 const environ = @import("../util/environ.zig");
+const options = @import("options.zig");
 const color = @import("../output/color.zig");
 const platform = @import("../util/platform.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
 const shell_hook = @import("shell_hook.zig");
+
+const SYNTAX: options.Syntax = .{
+    .command = "env",
+    .help =
+    \\Usage: zr env [options]
+    \\       zr env --export [bash|zsh|fish]
+    \\       zr env --functions [bash|zsh|fish]
+    \\
+    \\Shows the environment that a task gets.
+    \\
+    \\Options:
+    \\  --task <name>      With the variables of this task
+    \\  --layers           Show where each variable comes from, with --task
+    \\  --resolve <var>    Show the value of one variable
+    \\  --export           Print commands for a shell, which sets the variables with them
+    \\  --functions        Print a function zr_<task> for each task
+    \\  -h, --help         Show this help
+    \\
+    \\Without the name of a shell it takes the one of $SHELL.
+    \\
+    \\Examples:
+    \\  zr env --task test --resolve NODE_ENV
+    \\  eval "$(zr env --task build --export)"
+    \\  eval "$(zr env --functions)"
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "task", .type = .string },
+        .{ .name = "layers", .type = .bool },
+        .{ .name = "resolve", .type = .string },
+        .{ .name = "export", .type = .bool },
+        .{ .name = "functions", .type = .bool },
+    },
+    .words = &.{"shell"},
+    .optional = 1,
+};
 
 /// Display environment variables from the system
 pub fn cmdEnv(
@@ -12,68 +49,30 @@ pub fn cmdEnv(
     allocator: std.mem.Allocator,
     args: []const []const u8,
     config_path: []const u8,
-    w: anytype,
-    ew: anytype,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    // Parse arguments
-    var resolve_var: ?[]const u8 = null;
-    var task_name: ?[]const u8 = null;
-    var show_layers: bool = false;
-    var export_mode: bool = false;
-    var functions_mode: bool = false;
-    var shell_type: ?shell_hook.ShellType = null;
-    var i: usize = 0;
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (std.mem.eql(u8, arg, "--resolve")) {
-            if (i + 1 < args.len) {
-                resolve_var = args[i + 1];
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "[Env]: --resolve requires a variable name\n\n  Hint: zr env --resolve VAR_NAME\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--task")) {
-            if (i + 1 < args.len) {
-                task_name = args[i + 1];
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "[Env]: --task requires a task name\n\n  Hint: zr env --task TASK_NAME\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--layers")) {
-            show_layers = true;
-        } else if (std.mem.eql(u8, arg, "--export")) {
-            export_mode = true;
-            // Optional shell type argument
-            if (i + 1 < args.len and !std.mem.startsWith(u8, args[i + 1], "--")) {
-                shell_type = shell_hook.parseShellType(args[i + 1]);
-                if (shell_type == null) {
-                    try color.printError(ew, use_color, "[Env]: unknown shell type '{s}'\n\n  Hint: supported shells are bash, zsh, fish\n", .{args[i + 1]});
-                    return 1;
-                }
-                i += 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--functions")) {
-            functions_mode = true;
-            // Optional shell type argument
-            if (i + 1 < args.len and !std.mem.startsWith(u8, args[i + 1], "--")) {
-                shell_type = shell_hook.parseShellType(args[i + 1]);
-                if (shell_type == null) {
-                    try color.printError(ew, use_color, "[Env]: unknown shell type '{s}'\n\n  Hint: supported shells are bash, zsh, fish\n", .{args[i + 1]});
-                    return 1;
-                }
-                i += 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try printHelp(w, use_color);
-            return 0;
-        } else {
-            try color.printError(ew, use_color, "[Env]: unknown argument '{s}'\n\n  Hint: zr env --help\n", .{arg});
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    const resolve_var = given.text("resolve");
+    const task_name = given.text("task");
+    const show_layers = given.has("layers");
+    const export_mode = given.has("export");
+    const functions_mode = given.has("functions");
+    const shell_type: ?shell_hook.ShellType = if (given.word(0)) |word| shell: {
+        if (!export_mode and !functions_mode) {
+            const text = "env: unexpected argument '{s}'\n\n  Hint: zr env --help\n";
+            try color.printError(ew, use_color, text, .{word});
             return 1;
         }
-    }
+        break :shell shell_hook.parseShellType(word) orelse {
+            const text = "env: unknown shell '{s}'\n\n  Hint: bash, zsh or fish\n";
+            try color.printError(ew, use_color, text, .{word});
+            return 1;
+        };
+    } else null;
 
     // Handle --functions flag (generate shell functions)
     if (functions_mode) {
@@ -487,45 +486,6 @@ fn writeEscaped(value: []const u8, w: anytype, shell_type: shell_hook.ShellType)
             },
         }
     }
-}
-
-fn printHelp(w: anytype, use_color: bool) !void {
-    try color.printBold(w, use_color, "zr env - Display environment variables\n\n", .{});
-    try w.writeAll(
-        \\Usage:
-        \\  zr env [options]
-        \\
-        \\Options:
-        \\  --task <NAME>              Show environment for a specific task
-        \\  --layers                   Show environment layering (system → task)
-        \\  --resolve <VAR>            Show value of a specific variable
-        \\  --export [bash|zsh|fish]   Export env vars for shell sourcing (auto-detects shell)
-        \\  --functions [bash|zsh|fish] Generate shell functions for all tasks (auto-detects shell)
-        \\  --help, -h                 Show this help message
-        \\
-        \\Description:
-        \\  Shows environment variables with support for task-specific layering.
-        \\  Tasks can override system environment variables via [tasks.NAME].env.
-        \\  The --export flag generates shell-specific commands for sourcing.
-        \\  The --functions flag generates shell functions (zr_<task>) for quick task access.
-        \\
-        \\Examples:
-        \\  zr env                        # Show all system environment variables
-        \\  zr env --task build           # Show merged env for 'build' task
-        \\  zr env --task build --layers  # Show layered env (system + task)
-        \\  zr env --resolve PATH         # Show value of PATH variable
-        \\  zr env --task test --resolve NODE_ENV # Show NODE_ENV for 'test' task
-        \\  eval $(zr env --task build --export)  # Load build task env into shell
-        \\  eval $(zr env --task prod --export bash) # Explicitly use bash format
-        \\  eval $(zr env --functions)    # Generate zr_build(), zr_test() functions
-        \\  zr_build --verbose            # Run build task via generated function
-        \\
-    );
-}
-
-test "env command help" {
-    // Original test: just verify the test compiles
-    // (printHelp requires *std.Io.Writer which makes testing complex)
 }
 
 test "env task-specific display" {

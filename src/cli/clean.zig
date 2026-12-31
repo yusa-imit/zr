@@ -4,7 +4,6 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Dir = std.Io.Dir;
 const Io = std.Io;
-const Parser = @import("sailor").arg.Parser;
 const cache = @import("../exec/cache.zig");
 const color = @import("../output/color.zig");
 const environ = @import("../util/environ.zig");
@@ -29,7 +28,9 @@ const PLACES = [_]Place{
     .{ .kind = .plugins, .base = .home, .path = ".zr/plugins" },
 };
 
-const HELP =
+const SYNTAX: options.Syntax = .{
+    .command = "clean",
+    .help =
     \\Usage: zr clean [options]
     \\
     \\Deletes what zr has written down.
@@ -48,7 +49,17 @@ const HELP =
     \\  zr clean --all --dry-run
     \\  zr clean --cache --history
     \\
-;
+    ,
+    .flags = &.{
+        .{ .name = "cache", .type = .bool },
+        .{ .name = "history", .type = .bool },
+        .{ .name = "toolchains", .type = .bool },
+        .{ .name = "plugins", .type = .bool },
+        .{ .name = "synthetic", .type = .bool },
+        .{ .name = "all", .short = 'a', .type = .bool },
+        .{ .name = "dry-run", .short = 'n', .type = .bool },
+    },
+};
 
 pub fn cmdClean(
     io: Io,
@@ -58,30 +69,16 @@ pub fn cmdClean(
     ew: *Io.Writer,
     use_color: bool,
 ) !u8 {
-    var parser: Parser(&.{
-        .{ .name = "cache", .type = .bool },
-        .{ .name = "history", .type = .bool },
-        .{ .name = "toolchains", .type = .bool },
-        .{ .name = "plugins", .type = .bool },
-        .{ .name = "synthetic", .type = .bool },
-        .{ .name = "all", .short = 'a', .type = .bool },
-        .{ .name = "dry-run", .short = 'n', .type = .bool },
-        .{ .name = "help", .short = 'h', .type = .bool },
-    }) = .init(gpa);
-    defer parser.deinit();
-    if (!try options.read(&parser, args, "clean", ew, use_color)) return 1;
-    if (parser.positional.items.len > 0) {
-        const text = "clean: '{s}'?\n\n  Hint: zr clean --help\n";
-        try color.printError(ew, use_color, text, .{parser.positional.items[0]});
-        return 1;
-    }
+    var given: options.Args(SYNTAX) = .init(gpa);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
 
     var kinds: std.EnumSet(Kind) = .empty;
     inline for (comptime std.enums.values(Kind)) |kind| {
-        if (parser.getBool(@tagName(kind), parser.getBool("all", false))) kinds.insert(kind);
+        if (given.has(@tagName(kind)) or given.has("all")) kinds.insert(kind);
     }
-    if (parser.getBool("help", false) or kinds.count() == 0) {
-        try w.writeAll(HELP);
+    if (kinds.count() == 0) {
+        try w.writeAll(SYNTAX.help);
         return 0;
     }
 
@@ -89,7 +86,7 @@ pub fn cmdClean(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const home = environ.getOwned(arena, "HOME") catch try environ.getOwned(arena, "USERPROFILE");
-    const is_dry = parser.getBool("dry-run", false);
+    const is_dry = given.has("dry-run");
     var count: usize = 0;
     for (PLACES) |place| if (kinds.contains(place.kind)) {
         const base = if (place.base == .home) home else "";

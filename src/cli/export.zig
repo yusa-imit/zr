@@ -1,9 +1,31 @@
 const std = @import("std");
 const environ = @import("../util/environ.zig");
+const options = @import("options.zig");
 const color = @import("../output/color.zig");
 const platform = @import("../util/platform.zig");
 const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
+
+const SYNTAX: options.Syntax = .{
+    .command = "export",
+    .help =
+    \\Usage: zr export [options]
+    \\
+    \\Prints the environment as commands for a shell.
+    \\
+    \\Options:
+    \\  --task <name>     With the variables of this task
+    \\  --shell <name>    bash (default), zsh, fish or powershell
+    \\  -h, --help        Show this help
+    \\
+    \\Examples:
+    \\  zr export --task build > env.sh
+    \\  zr export --shell powershell > env.ps1
+    \\
+    ,
+    .flags = &.{ .{ .name = "task", .type = .string }, .{ .name = "shell", .type = .string } },
+    .choices = &.{.{ .flag = "shell", .of = ShellFormat }},
+};
 
 /// Export environment variables in shell-sourceable format
 pub fn cmdExport(
@@ -11,52 +33,15 @@ pub fn cmdExport(
     allocator: std.mem.Allocator,
     args: []const []const u8,
     config_path: []const u8,
-    w: anytype,
-    ew: anytype,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    // Parse arguments
-    var task_name: ?[]const u8 = null;
-    var shell_format: ShellFormat = .bash;
-    var i: usize = 0;
-    while (i < args.len) : (i += 1) {
-        const arg = args[i];
-        if (std.mem.eql(u8, arg, "--task")) {
-            if (i + 1 < args.len) {
-                task_name = args[i + 1];
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "[Export]: --task requires a task name\n\n  Hint: zr export --task TASK_NAME\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--shell")) {
-            if (i + 1 < args.len) {
-                const shell_str = args[i + 1];
-                if (std.mem.eql(u8, shell_str, "bash")) {
-                    shell_format = .bash;
-                } else if (std.mem.eql(u8, shell_str, "zsh")) {
-                    shell_format = .zsh;
-                } else if (std.mem.eql(u8, shell_str, "fish")) {
-                    shell_format = .fish;
-                } else if (std.mem.eql(u8, shell_str, "powershell")) {
-                    shell_format = .powershell;
-                } else {
-                    try color.printError(ew, use_color, "[Export]: unknown shell '{s}'\n\n  Hint: supported shells: bash, zsh, fish, powershell\n", .{shell_str});
-                    return 1;
-                }
-                i += 1;
-            } else {
-                try color.printError(ew, use_color, "export: --shell requires a shell name\n\n  Hint: zr export --shell bash\n", .{});
-                return 1;
-            }
-        } else if (std.mem.eql(u8, arg, "--help") or std.mem.eql(u8, arg, "-h")) {
-            try printHelp(w, use_color);
-            return 0;
-        } else {
-            try color.printError(ew, use_color, "export: unknown argument '{s}'\n\n  Hint: zr export --help\n", .{arg});
-            return 1;
-        }
-    }
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    const task_name = given.text("task");
+    const shell_format = given.choice(ShellFormat, "shell") orelse .bash;
 
     // Get system environment
     var env_map = try environ.createMap(allocator);
@@ -169,90 +154,6 @@ fn writeEscaped(value: []const u8, w: anytype, format: ShellFormat) !void {
             },
         }
     }
-}
-
-/// Write help text to writer (plain text without color functions to support generic writers)
-fn printHelp(w: anytype, use_color: bool) !void {
-    // Note: We don't call color.printBold() here to support generic writers (like ArrayList)
-    // which are used in tests. The output includes the content that would have been bolded.
-    _ = use_color; // Color formatting not applied in this simplified version
-
-    try w.writeAll("Usage: zr export [OPTIONS]\n\n");
-
-    try w.writeAll("Description:\n");
-    try w.writeAll("  Export environment variables in shell-sourceable format.\n");
-    try w.writeAll("  Useful for debugging or replicating zr's execution environment.\n\n");
-
-    try w.writeAll("Options:\n");
-    try w.writeAll("  --task <name>        Export environment for specific task (includes task env vars)\n");
-    try w.writeAll("  --shell <type>       Output format: bash, zsh, fish, powershell (default: bash)\n");
-    try w.writeAll("  -h, --help           Show this help message\n\n");
-
-    try w.writeAll("Examples:\n");
-    try w.writeAll("  # Export current environment for bash\n");
-    try w.writeAll("  zr export > env.sh\n");
-    try w.writeAll("  source env.sh\n\n");
-    try w.writeAll("  # Export environment for specific task\n");
-    try w.writeAll("  zr export --task build --shell bash\n\n");
-    try w.writeAll("  # Export for fish shell\n");
-    try w.writeAll("  zr export --task test --shell fish > env.fish\n");
-    try w.writeAll("  source env.fish\n\n");
-    try w.writeAll("  # Export for PowerShell\n");
-    try w.writeAll("  zr export --shell powershell > env.ps1\n");
-    try w.writeAll("  . .\\env.ps1\n");
-}
-
-test "cmdExport: help output" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    // Use ArrayList to capture stdout
-    var help_output: std.Io.Writer.Allocating = .init(allocator);
-    defer help_output.deinit();
-
-    // Use ArrayList writer (compatible with anytype in cmdExport)
-    var err_buf: [4096]u8 = undefined;
-    const stderr_f = std.Io.File.stderr();
-    var err_w = stderr_f.writer(io, &err_buf);
-
-    // Call cmdExport with --help flag
-    const result = try cmdExport(
-        io,
-        allocator,
-        &[_][]const u8{"--help"},
-        "zr.toml",
-        &help_output.writer,
-        &err_w.interface,
-        false,
-    );
-
-    // Verify exit code is 0
-    try std.testing.expectEqual(@as(u8, 0), result);
-
-    // Get the captured help text
-    const help_text = help_output.written();
-
-    // Verify help output is not empty
-    try std.testing.expect(help_text.len > 0);
-
-    // Verify key sections are present in help output
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "Usage") != null);
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "export") != null);
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "Description") != null);
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "Options") != null);
-
-    // Verify command-line option documentation
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "--task") != null);
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "--shell") != null);
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "--help") != null);
-
-    // Verify supported shell formats are documented
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "bash") != null);
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "fish") != null);
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "powershell") != null);
-
-    // Verify examples section exists
-    try std.testing.expect(std.mem.indexOf(u8, help_text, "Examples") != null);
 }
 
 test "cmdExport: bash format escaping" {

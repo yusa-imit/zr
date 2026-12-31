@@ -12,7 +12,7 @@ test "19: validate accepts valid config" {
     const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
     defer allocator.free(config);
 
-    var result = try runZr(allocator, &.{ "validate", config }, null);
+    var result = try runZr(allocator, &.{ "validate", "--config", config }, null);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
@@ -1379,7 +1379,7 @@ test "validate --help: exits 0 and shows focused validate usage" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Must show validate-specific usage, not run validation
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr validate [OPTIONS]") != null);
+    try std.testing.expect(std.mem.startsWith(u8, result.stdout, "Usage: zr validate [options]"));
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "--strict") != null);
     // Must not show "Configuration valid" (validation output)
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Configuration valid") == null);
@@ -1392,7 +1392,7 @@ test "which --help: exits 0 and shows focused which usage" {
 
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
     // Must show which-specific usage, not try to find a task named "--help"
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "zr which <TASK>") != null);
+    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Usage: zr which <task>") != null);
     // Must not show task-not-found error
     try std.testing.expect(std.mem.indexOf(u8, result.stderr, "not found") == null);
 }

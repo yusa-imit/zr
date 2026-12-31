@@ -423,32 +423,6 @@ test "619: upgrade with --dry-run shows available version without upgrading" {
     try std.testing.expect(output.len > 0);
 }
 
-test "627: watch with --debounce flag accepts numeric value" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Test that watch command with nonexistent task reports error (and accepts --debounce flag parsing)
-    // Using nonexistent task so it errors before starting the watcher (which would hang the test)
-    var result = try runZr(allocator, &.{ "--config", config, "watch", "nonexistent_task", "--debounce", "500" }, tmp_path);
-    defer result.deinit();
-
-    // Should error because task doesn't exist (before starting watcher)
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    try std.testing.expect(std.mem.indexOf(u8, output, "nonexistent_task") != null or std.mem.indexOf(u8, output, "not found") != null or std.mem.indexOf(u8, output, "error") != null);
-}
-
 test "628: completion with invalid shell shows supported shells in error" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});

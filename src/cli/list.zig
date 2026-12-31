@@ -1,4 +1,6 @@
 const std = @import("std");
+const options = @import("options.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
@@ -148,37 +150,152 @@ fn printVerboseMetadata(w: anytype, task: types.Task, use_color: bool) !void {
     }
 }
 
-pub fn cmdList(
+const Sort = enum { name, freq, time, recent, priority };
+
+/// What `zr list` shows.
+const List = struct {
+    json_output: bool = false,
+    tree_mode: bool = false,
+    filter_pattern: ?[]const u8 = null,
+    filter_tags: ?[]const u8 = null,
+    exclude_tags: ?[]const u8 = null,
+    profiles_only: bool = false,
+    members_only: bool = false,
+    fuzzy_search: bool = false,
+    group_by_tags: bool = false,
+    recent_count: ?usize = null,
+    frequent_count: ?usize = null,
+    slow_threshold_ms: ?u64 = null,
+    search_description: ?[]const u8 = null,
+    show_status: bool = false,
+    show_cache: bool = false,
+    show_env: bool = false,
+    /// With examples, parameters and dependencies.
+    verbose: bool = false,
+    sort_by: ?Sort = null,
+    show_all: bool = false,
+    group_filter: ?[]const u8 = null,
+    show_source: bool = false,
+    show_last_run_tags: bool = false,
+};
+
+const SYNTAX: options.Syntax = .{
+    .command = "list",
+    .help =
+    \\Usage: zr list [pattern] [options]
+    \\
+    \\Lists the tasks and workflows of the project.
+    \\
+    \\Which ones:
+    \\  --fuzzy                 Names that are like the pattern
+    \\  --search=<text>         With this text in the name, the description or the command
+    \\  --tags=<tags>           With all of these tags, which have commas between them
+    \\  --exclude-tags=<tags>   Without any of these tags
+    \\  --group=<name>          In this group, as `build.debug` is in `build`
+    \\  --recent[=<n>]          The n that ran last (default: 10)
+    \\  --frequent[=<n>]        The n that ran most often (default: 10)
+    \\  --slow[=<ms>]           Those that take longer than this (default: 30000)
+    \\  -a, --all               Internal ones too
+    \\
+    \\What is shown:
+    \\  --sort=<key>            By name (default), freq, time, recent or priority
+    \\  --tree                  The dependencies as a tree
+    \\  --group-by-tags         The tasks under each tag
+    \\  --status                Whether a task is up to date
+    \\  --show-cache            Whether there is a result in the cache
+    \\  --show-env              The variables of each task
+    \\  --source                The included file that a task comes from
+    \\  --last-run-tags         The tags of the last run
+    \\  -v, --verbose           Examples, parameters and dependencies
+    \\  --json                  Print JSON
+    \\
+    \\Instead of tasks:
+    \\  --profiles              The names of the profiles
+    \\  --members               The folders of the workspace members
+    \\  -h, --help              Show this help
+    \\
+    ,
+    .flags = &.{
+        .{ .name = "tree", .type = .bool },
+        .{ .name = "profiles", .type = .bool },
+        .{ .name = "members", .type = .bool },
+        .{ .name = "fuzzy", .type = .bool },
+        .{ .name = "group-by-tags", .type = .bool },
+        .{ .name = "status", .type = .bool },
+        .{ .name = "show-cache", .type = .bool },
+        .{ .name = "all", .short = 'a', .type = .bool },
+        .{ .name = "recent", .type = .int },
+        .{ .name = "frequent", .type = .int },
+        .{ .name = "slow", .type = .int },
+        .{ .name = "search", .type = .string },
+        .{ .name = "tags", .type = .string },
+        .{ .name = "exclude-tags", .type = .string },
+        .{ .name = "sort", .type = .string },
+        .{ .name = "group", .type = .string },
+        .{ .name = "source", .type = .bool },
+        .{ .name = "last-run-tags", .type = .bool },
+        .{ .name = "json", .type = .bool },
+    },
+    .choices = &.{.{ .flag = "sort", .of = Sort }},
+    .short = &.{
+        .{ "--recent", "--recent=10" },
+        .{ "--frequent", "--frequent=10" },
+        .{ "--slow", "--slow=30000" },
+    },
+    .words = &.{"pattern"},
+    .optional = 1,
+};
+
+/// `zr list`.
+pub fn run(
+    io: std.Io,
+    allocator: std.mem.Allocator,
+    args: []const []const u8,
+    settings: *const RunOptions,
+    is_verbose: bool,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !u8 {
+    const use_color = settings.use_color;
+    var given: options.Args(SYNTAX) = .init(allocator);
+    defer given.deinit();
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    return cmdList(io, allocator, settings.config_path, .{
+        .json_output = settings.as_json or given.has("json"),
+        .tree_mode = given.has("tree"),
+        .filter_pattern = given.word(0),
+        .filter_tags = given.text("tags"),
+        .exclude_tags = given.text("exclude-tags"),
+        .profiles_only = given.has("profiles"),
+        .members_only = given.has("members"),
+        .fuzzy_search = given.has("fuzzy"),
+        .group_by_tags = given.has("group-by-tags"),
+        .recent_count = given.number("recent"),
+        .frequent_count = given.number("frequent"),
+        .slow_threshold_ms = given.number("slow"),
+        .search_description = given.text("search"),
+        .show_status = given.has("status"),
+        .show_cache = given.has("show-cache"),
+        .show_env = settings.show_env,
+        .verbose = is_verbose,
+        .sort_by = given.choice(Sort, "sort"),
+        .show_all = given.has("all"),
+        .group_filter = given.text("group"),
+        .show_source = given.has("source"),
+        .show_last_run_tags = given.has("last-run-tags"),
+    }, w, ew, use_color);
+}
+
+fn cmdList(
     io: std.Io,
     allocator: std.mem.Allocator,
     config_path: []const u8,
-    json_output: bool,
-    tree_mode: bool,
-    filter_pattern: ?[]const u8,
-    filter_tags: ?[]const u8,
-    exclude_tags: ?[]const u8,
-    profiles_only: bool,
-    members_only: bool,
-    fuzzy_search: bool,
-    group_by_tags: bool,
-    recent_count: ?usize,
-    frequent_count: ?usize,
-    slow_threshold_ms: ?u64,
-    search_description: ?[]const u8,
-    show_status: bool,
-    show_cache: bool,
-    show_env: bool,
-    verbose: bool,
-    sort_by: ?[]const u8,
-    show_all: bool,
-    group_filter: ?[]const u8,
-    show_source: bool,
-    show_last_run_tags: bool,
+    list: List,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    // verbose flag: shows additional metadata (examples, params, deps) beyond short description
+    // list.verbose flag: shows additional metadata (examples, params, deps) beyond short description
     var config = (try common.loadConfig(
         io,
         allocator,
@@ -190,7 +307,7 @@ pub fn cmdList(
     defer config.deinit();
 
     // List profiles only (for shell completion)
-    if (profiles_only) {
+    if (list.profiles_only) {
         var profile_list = std.ArrayList(struct {
             name: []const u8,
             description: ?[]const u8,
@@ -229,7 +346,7 @@ pub fn cmdList(
     }
 
     // List workspace members only (for shell completion)
-    if (members_only) {
+    if (list.members_only) {
         if (config.workspace) |ws| {
             const members = try workspace_cmd.resolveWorkspaceMembers(
                 io,
@@ -257,7 +374,7 @@ pub fn cmdList(
     }
 
     // Tree mode: render dependency graph
-    if (tree_mode and !json_output) {
+    if (list.tree_mode and !list.json_output) {
         var dag = try common.buildDag(io, allocator, &config);
         defer dag.deinit();
 
@@ -284,7 +401,7 @@ pub fn cmdList(
         const task = config.tasks.get(key.*).?;
 
         // Apply tag filter if provided (comma-separated list, match ALL tags - AND logic)
-        if (filter_tags) |tags_str| {
+        if (list.filter_tags) |tags_str| {
             var all_matched = true;
             var tag_iter = std.mem.splitScalar(u8, tags_str, ',');
             while (tag_iter.next()) |filter_tag| {
@@ -305,7 +422,7 @@ pub fn cmdList(
         }
 
         // Apply exclude tag filter if provided (skip if task has ANY of these tags)
-        if (exclude_tags) |tags_str| {
+        if (list.exclude_tags) |tags_str| {
             var should_exclude = false;
             var tag_iter = std.mem.splitScalar(u8, tags_str, ',');
             while (tag_iter.next()) |exclude_tag| {
@@ -322,10 +439,10 @@ pub fn cmdList(
         }
 
         // Skip internal tasks unless --all flag is set (v1.91.0)
-        if (task.internal and !show_all) continue;
+        if (task.internal and !list.show_all) continue;
 
         // Apply group namespace filter if provided (v1.94.0)
-        if (group_filter) |gf| {
+        if (list.group_filter) |gf| {
             const prefix_with_dot = try std.fmt.allocPrint(allocator, "{s}.", .{gf});
             defer allocator.free(prefix_with_dot);
             if (!std.mem.startsWith(u8, key.*, prefix_with_dot)) {
@@ -334,8 +451,8 @@ pub fn cmdList(
         }
 
         // For fuzzy search, rank by distance
-        if (fuzzy_search and filter_pattern != null) {
-            const pattern = filter_pattern.?;
+        if (list.fuzzy_search and list.filter_pattern != null) {
+            const pattern = list.filter_pattern.?;
             const dist = try levenshtein.distance(allocator, pattern, key.*);
             // Include exact matches (0) and close matches (distance <= 3)
             if (dist <= 3) {
@@ -346,7 +463,7 @@ pub fn cmdList(
             }
         } else {
             // Apply substring pattern filter if provided
-            if (filter_pattern) |pattern| {
+            if (list.filter_pattern) |pattern| {
                 if (std.mem.indexOf(u8, key.*, pattern) == null) {
                     continue; // Skip tasks that don't match the pattern
                 }
@@ -356,7 +473,7 @@ pub fn cmdList(
     }
 
     // Sort fuzzy results by distance, then alphabetically
-    if (fuzzy_search and filter_pattern != null) {
+    if (list.fuzzy_search and list.filter_pattern != null) {
         const items = try fuzzy_candidates.toOwnedSlice(allocator);
         defer allocator.free(items);
         std.mem.sort(TaskWithScore, items, {}, struct {
@@ -379,7 +496,7 @@ pub fn cmdList(
         }.lessThan);
     }
 
-    if (json_output) {
+    if (list.json_output) {
         // Load history for duration estimates in JSON output
         const history_path = try history_store.defaultHistoryPath(allocator);
         defer allocator.free(history_path);
@@ -403,7 +520,7 @@ pub fn cmdList(
         var wit2 = config.workflows.keyIterator();
         while (wit2.next()) |key| {
             // Apply filter if provided
-            if (filter_pattern) |pattern| {
+            if (list.filter_pattern) |pattern| {
                 if (std.mem.indexOf(u8, key.*, pattern) == null) {
                     continue;
                 }
@@ -525,7 +642,7 @@ pub fn cmdList(
         }
         last_run_tags_map.deinit();
     }
-    if (show_last_run_tags and records_list.items.len > 0) {
+    if (list.show_last_run_tags and records_list.items.len > 0) {
         // Iterate newest-first so first entry per task_name wins
         var idx = records_list.items.len;
         while (idx > 0) {
@@ -539,7 +656,7 @@ pub fn cmdList(
     }
 
     // Apply recent tasks filter if requested
-    if (recent_count) |count| {
+    if (list.recent_count) |count| {
         var recent_tasks = std.StringHashMap(void).init(allocator);
         defer recent_tasks.deinit();
 
@@ -567,7 +684,7 @@ pub fn cmdList(
     }
 
     // Apply frequent tasks filter if requested (top N by execution count)
-    if (frequent_count) |count| {
+    if (list.frequent_count) |count| {
         const TaskExecCount = struct {
             name: []const u8,
             count: usize,
@@ -611,7 +728,7 @@ pub fn cmdList(
     }
 
     // Apply slow tasks filter if requested (tasks exceeding avg execution time)
-    if (slow_threshold_ms) |threshold| {
+    if (list.slow_threshold_ms) |threshold| {
         var slow_names = std.ArrayList([]const u8).empty;
         defer slow_names.deinit(allocator);
 
@@ -628,7 +745,7 @@ pub fn cmdList(
     }
 
     // Apply full-text search filter if provided (searches name, description, command)
-    if (search_description) |search_pattern| {
+    if (list.search_description) |search_pattern| {
         var matched_names = std.ArrayList([]const u8).empty;
         defer matched_names.deinit(allocator);
         for (names.items) |name| {
@@ -651,8 +768,8 @@ pub fn cmdList(
     // Apply --sort=<key> sort to the final task list (v1.85.0).
     // Supported keys: "name" (default, alphabetical), "freq" (most-run first),
     // "time" (slowest first), "recent" (last-run first), "priority" (highest priority first, v1.105.0).
-    if (sort_by) |key| {
-        if (std.mem.eql(u8, key, "freq")) {
+    if (list.sort_by) |key| {
+        if (key == .freq) {
             var exec_counts = std.StringHashMap(usize).init(allocator);
             defer exec_counts.deinit();
             for (records_list.items) |rec| {
@@ -673,7 +790,7 @@ pub fn cmdList(
             }.lessThan);
             names.clearRetainingCapacity();
             for (nc_list.items) |nc| try names.append(allocator, nc.name);
-        } else if (std.mem.eql(u8, key, "time")) {
+        } else if (key == .time) {
             const ND = struct { name: []const u8, avg_ms: u64 };
             var nd_list = std.ArrayList(ND).empty;
             defer nd_list.deinit(allocator);
@@ -692,7 +809,7 @@ pub fn cmdList(
             }.lessThan);
             names.clearRetainingCapacity();
             for (nd_list.items) |nd| try names.append(allocator, nd.name);
-        } else if (std.mem.eql(u8, key, "recent")) {
+        } else if (key == .recent) {
             // records_list is in chronological (oldest-first) file order, so the record's
             // position doubles as a tiebreaker finer-grained than the second-resolution
             // timestamp — two runs in the same second still sort by actual run order.
@@ -720,7 +837,7 @@ pub fn cmdList(
             }.lessThan);
             names.clearRetainingCapacity();
             for (nt_list.items) |nt| try names.append(allocator, nt.name);
-        } else if (std.mem.eql(u8, key, "priority")) {
+        } else if (key == .priority) {
             // Sort by scheduling priority descending (highest first) (v1.105.0)
             const NP = struct { name: []const u8, prio: i32 };
             var np_list = std.ArrayList(NP).empty;
@@ -742,7 +859,7 @@ pub fn cmdList(
     }
 
     // Group by tags if requested
-    if (group_by_tags) {
+    if (list.group_by_tags) {
         // Collect all unique tags first
         var tag_set = std.StringHashMap(void).init(allocator);
         defer tag_set.deinit();
@@ -785,7 +902,7 @@ pub fn cmdList(
                 try w.print("    ", .{});
 
                 // Show status if --status flag is enabled
-                if (show_status) {
+                if (list.show_status) {
                     const status = try getTaskStatus(io, allocator, task, null);
                     if (std.mem.eql(u8, status, "✓")) {
                         try color.printSuccess(w, use_color, "[{s}] ", .{status});
@@ -798,7 +915,7 @@ pub fn cmdList(
 
                 try color.printInfo(w, use_color, "{s:<18}", .{name});
                 // Show source file if --source flag is enabled (v1.99.0)
-                if (show_source and task.source_file != null) {
+                if (list.show_source and task.source_file != null) {
                     try color.printDim(w, use_color, " [{s}]", .{task.source_file.?});
                 }
                 if (task.description) |desc| {
@@ -829,7 +946,7 @@ pub fn cmdList(
                 }
 
                 // Show cache status if --show-cache flag is enabled
-                if (show_cache) {
+                if (list.show_cache) {
                     if (try getCacheStatus(io, allocator, &task, &config)) |_| {
                         try color.printDim(w, use_color, "  [cached]", .{});
                     }
@@ -837,8 +954,8 @@ pub fn cmdList(
 
                 try w.print("\n", .{});
 
-                // Show verbose metadata if --verbose flag is set
-                if (verbose) {
+                // Show list.verbose metadata if --list.verbose flag is set
+                if (list.verbose) {
                     try printVerboseMetadata(w, task, use_color);
                 }
             }
@@ -861,7 +978,7 @@ pub fn cmdList(
                 try w.print("    ", .{});
 
                 // Show status if --status flag is enabled
-                if (show_status) {
+                if (list.show_status) {
                     const status = try getTaskStatus(io, allocator, task, null);
                     if (std.mem.eql(u8, status, "✓")) {
                         try color.printSuccess(w, use_color, "[{s}] ", .{status});
@@ -874,7 +991,7 @@ pub fn cmdList(
 
                 try color.printInfo(w, use_color, "{s:<18}", .{name});
                 // Show source file if --source flag is enabled (v1.99.0)
-                if (show_source and task.source_file != null) {
+                if (list.show_source and task.source_file != null) {
                     try color.printDim(w, use_color, " [{s}]", .{task.source_file.?});
                 }
                 if (task.description) |desc| {
@@ -905,7 +1022,7 @@ pub fn cmdList(
                 }
 
                 // Show cache status if --show-cache flag is enabled
-                if (show_cache) {
+                if (list.show_cache) {
                     if (try getCacheStatus(io, allocator, &task, &config)) |_| {
                         try color.printDim(w, use_color, "  [cached]", .{});
                     }
@@ -913,8 +1030,8 @@ pub fn cmdList(
 
                 try w.print("\n", .{});
 
-                // Show verbose metadata if --verbose flag is set
-                if (verbose) {
+                // Show list.verbose metadata if --list.verbose flag is set
+                if (list.verbose) {
                     try printVerboseMetadata(w, task, use_color);
                 }
             }
@@ -924,7 +1041,7 @@ pub fn cmdList(
         try color.printHeader(w, use_color, "Tasks:", .{});
 
         // Show group config indicator when --group filter is active (v1.95.0)
-        if (group_filter) |gf| {
+        if (list.group_filter) |gf| {
             if (config.group_configs.get(gf)) |gc| {
                 try w.print("  ", .{});
                 try color.printInfo(w, use_color, "{s:<20}", .{gf});
@@ -952,7 +1069,7 @@ pub fn cmdList(
             try w.print("  ", .{});
 
             // Show status if --status flag is enabled
-            if (show_status) {
+            if (list.show_status) {
                 const status = try getTaskStatus(io, allocator, task, null);
                 if (std.mem.eql(u8, status, "✓")) {
                     try color.printSuccess(w, use_color, "[{s}] ", .{status});
@@ -972,7 +1089,7 @@ pub fn cmdList(
 
             try color.printInfo(w, use_color, "{s:<20}", .{name});
             // Show source file if --source flag is enabled (v1.99.0)
-            if (show_source and task.source_file != null) {
+            if (list.show_source and task.source_file != null) {
                 try color.printDim(w, use_color, " [{s}]", .{task.source_file.?});
             }
             // Show declared params as a compact hint, e.g. "(env=dev, region=us-east-1)"
@@ -1015,14 +1132,14 @@ pub fn cmdList(
             }
 
             // Show cache status if --show-cache flag is enabled
-            if (show_cache) {
+            if (list.show_cache) {
                 if (try getCacheStatus(io, allocator, &task, &config)) |_| {
                     try color.printDim(w, use_color, "  [cached]", .{});
                 }
             }
 
             // Show last-run runtime tags if --last-run-tags flag is enabled (v1.104.0)
-            if (show_last_run_tags) {
+            if (list.show_last_run_tags) {
                 if (last_run_tags_map.get(name)) |tags_opt| {
                     if (tags_opt) |tags| {
                         var tag_it2 = std.mem.splitScalar(u8, tags, ',');
@@ -1037,8 +1154,8 @@ pub fn cmdList(
 
             try w.print("\n", .{});
 
-            // Show verbose metadata if --verbose flag is set
-            if (verbose) {
+            // Show list.verbose metadata if --list.verbose flag is set
+            if (list.verbose) {
                 try printVerboseMetadata(w, task, use_color);
             }
         }
@@ -1054,7 +1171,7 @@ pub fn cmdList(
         var wit = config.workflows.keyIterator();
         while (wit.next()) |key| {
             // Apply filter if provided
-            if (filter_pattern) |pattern| {
+            if (list.filter_pattern) |pattern| {
                 if (std.mem.indexOf(u8, key.*, pattern) == null) {
                     continue;
                 }
@@ -1080,7 +1197,7 @@ pub fn cmdList(
     }
 
     // Show environment variables if --show-env flag is set
-    if (show_env) {
+    if (list.show_env) {
         if (names.items.len == 0) {
             try color.printError(err_writer, use_color, "No tasks found to show environment for\n\n  Hint: Use filters to select a specific task\n", .{});
             return 1;
@@ -1257,7 +1374,7 @@ test "cmdList: text output lists tasks alphabetically" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(io, allocator, config_path, false, false, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, .{}, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1289,7 +1406,7 @@ test "cmdList: json output contains tasks array" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(io, allocator, config_path, true, false, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, .{ .json_output = true }, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1310,7 +1427,7 @@ test "cmdList: missing config file returns error" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdList(io, allocator, "/nonexistent/path/zr.toml", false, false, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdList(io, allocator, "/nonexistent/path/zr.toml", .{}, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 1), code);
 }
 
@@ -1411,7 +1528,7 @@ test "cmdList: tree mode renders dependency graph" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdList(io, allocator, config_path, false, true, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdList(io, allocator, config_path, .{ .tree_mode = true }, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
@@ -1438,7 +1555,7 @@ test "cmdList: tree mode with no tasks shows empty message" {
     const stderr_f = std.Io.File.stderr();
     var err_w = stderr_f.writer(io, &err_buf);
 
-    const code = try cmdList(io, allocator, config_path, false, true, null, null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w.interface, &err_w.interface, false);
+    const code = try cmdList(io, allocator, config_path, .{ .tree_mode = true }, &out_w.interface, &err_w.interface, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 }
 
@@ -1472,7 +1589,7 @@ test "cmdList: filter pattern matches subset of tasks" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(io, allocator, config_path, true, false, "test", null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, .{ .json_output = true, .filter_pattern = "test" }, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1509,7 +1626,7 @@ test "cmdList: filter pattern with no matches returns empty list" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(io, allocator, config_path, true, false, "nonexistent", null, null, false, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, .{ .json_output = true, .filter_pattern = "nonexistent" }, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1546,7 +1663,7 @@ test "cmdList: --profiles flag lists profile names" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(io, allocator, config_path, false, false, null, null, null, true, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, .{ .profiles_only = true }, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];
@@ -1578,7 +1695,7 @@ test "cmdList: --profiles flag with no profiles returns empty" {
     var err_buf: [4096]u8 = undefined;
     var err_w = std.Io.Writer.fixed(&err_buf);
 
-    const code = try cmdList(io, allocator, config_path, false, false, null, null, null, true, false, false, false, null, null, null, null, false, false, false, false, null, false, null, false, false, &out_w, &err_w, false);
+    const code = try cmdList(io, allocator, config_path, .{ .profiles_only = true }, &out_w, &err_w, false);
     try std.testing.expectEqual(@as(u8, 0), code);
 
     const written = out_buf[0..out_w.end];

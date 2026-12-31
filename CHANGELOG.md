@@ -70,6 +70,8 @@ has all that is gone.
   way reads an empty stdin instead of getting an invalid descriptor.
 - The MCP server collects command output in memory. It no longer creates `.zig-cache/tmp`
   directories in the project.
+- `zr <command> --help` has the same form for every command. `zr help` without a task is `zr --help`.
+- `--focus` of `zr graph` is gone. It never did anything.
 
 ### Fixed
 - **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they
@@ -90,6 +92,12 @@ has all that is gone.
   the one of the member now, and its `cwd`, `env_file`, `sources` and hooks count from there. The `.env` of
   the member comes first, then the one of the workspace. A member that names its `dependencies` could not use
   the templates and mixins of the workspace.
+- The other commands ignored an option or a word that they do not know too. `zr init --form-npm` wrote a
+  file with an example, `zr list --tag=ci` listed all tasks, and `zr history claer` showed the history.
+  They name it now and do nothing, and so does a wrong value, such as `--limit=many`.
+- `zr graph` read `./zr.toml` and not the file of `--config` when it had `--type` or `--format`.
+  `zr list --verbose` was the same as `zr list`. `--format json` before `tags`, `status` or `explain`
+  printed text.
 - `zr run` ignored an option that it does not know, so `zr run build --dryrun` ran the task. It also ignored
   a word that no parameter takes, so `zr run lint build` ran only `lint`. Both are an error now, and
   nothing runs. With `--tag`, `--exclude-tag` or `--dir` it ran all tasks that fit, whatever task was

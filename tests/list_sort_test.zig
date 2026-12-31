@@ -138,25 +138,6 @@ test "list --sort: space-separated form works (--sort name)" {
     try std.testing.expect(aaa_pos < zzz_pos);
 }
 
-test "list --sort: unknown key still exits successfully" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, MULTI_TASK_TOML);
-    defer allocator.free(config);
-
-    // Unknown sort key should fall back to alphabetical (graceful degradation)
-    var result = try runZr(allocator, &.{ "--config", config, "list", "--sort=bogus" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "aaa") != null);
-}
-
 test "list --sort=freq: after running tasks, most-run task appears first" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
