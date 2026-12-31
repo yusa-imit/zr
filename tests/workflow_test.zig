@@ -112,7 +112,6 @@ test "stages, one after another" {
         \\  Did you mean?
         \\    release
         \\
-        \\
         },
         .{ .args = &.{ "workflow", "something" }, .code = 1, .stderr =
         \\✗ workflow: 'something' not found

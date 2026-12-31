@@ -29,15 +29,18 @@ test "the parameters of a task" {
         \\
         },
         .{ .args = &.{ "run", "deploy", "--help" }, .stdout =
-        \\Usage: zr run deploy [PARAMS...]
+        \\Usage: zr run deploy stage=<stage> [region=<region>] [count=<count>] [fast=<fast>]
         \\
         \\Send it out
         \\
-        \\Params:
-        \\  stage (required) — Where to
-        \\  region [default: eu] — Which region
-        \\  count (number) [default: 1]
-        \\  fast (bool) [default: false]
+        \\Parameters:
+        \\  stage   Where to (required)
+        \\  region  Which region (default: eu)
+        \\  count   (number, default: 1)
+        \\  fast    (bool, default: false)
+        \\
+        \\Command:
+        \\  echo $STAGE {{region}} {{count}}; echo {{region}} > last.txt
         \\
         },
         .{ .args = &.{ "run", "deploy" }, .code = 1, .stderr =

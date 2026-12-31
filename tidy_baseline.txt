@@ -14,8 +14,6 @@
 
 src/cli/common.zig:doc-header:1
 src/cli/common.zig:line-length:3
-src/cli/help.zig:cmdHelp:101
-src/cli/help.zig:line-length:2
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:8
 src/cli/upgrade.zig:line-length:1
@@ -50,8 +48,6 @@ tests/integration_windows_paths.zig:line-length:4
 tests/repo_test.zig:line-length:3
 tests/shell_ergonomics_test.zig:line-length:1
 tests/shell_hook_test.zig:line-length:2
-tests/task_documentation_parser_test.zig:line-length:2
-tests/task_documentation_test.zig:line-length:3
 tests/upgrade_test.zig:line-length:1
 tests/uptodate_test.zig:line-length:26
 tests/watch_test.zig:line-length:1

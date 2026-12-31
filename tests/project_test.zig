@@ -307,7 +307,6 @@ test "columns with names that are not in Latin letters" {
         \\    빌드
         \\    빌린
         \\
-        \\
         },
         .{ .args = &.{"history"}, .stdout =
         \\Recent Runs:

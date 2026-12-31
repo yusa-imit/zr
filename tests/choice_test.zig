@@ -77,7 +77,6 @@ test "a name" {
         \\    test
         \\    uses
         \\
-        \\
         },
         .{ .args = &.{ "run", "nothing-like-it" }, .code = 1, .stderr =
         \\✗ run: Task 'nothing-like-it' not found

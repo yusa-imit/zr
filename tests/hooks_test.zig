@@ -594,7 +594,6 @@ test "the hooks of a run" {
         \\  Did you mean?
         \\    good
         \\
-        \\
         },
         .{ .args = &.{"history"}, .stdout =
         \\Recent Runs:

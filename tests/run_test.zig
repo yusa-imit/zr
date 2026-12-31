@@ -269,7 +269,6 @@ test "what can't be run" {
         \\  Did you mean?
         \\    hello
         \\
-        \\
         },
         .{
             .args = &.{ "run", LONG },
