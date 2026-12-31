@@ -7,6 +7,8 @@ const options = @import("options.zig");
 const run_command = @import("run_command.zig");
 const show_output = @import("show_output.zig");
 const types = @import("../config/types.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
+const TaskContext = @import("../exec/task_context.zig");
 const Writer = std.Io.Writer;
 
 pub const SYNTAX: options.Syntax = .{
@@ -48,25 +50,27 @@ pub fn run(
     io: std.Io,
     allocator: std.mem.Allocator,
     args: []const []const u8,
-    config_path: []const u8,
+    settings: *const RunOptions,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const use_color = settings.use_color;
+    const path = settings.config_path;
     var given: options.Args(SYNTAX) = .init(allocator);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
-    var config = (try common.loadConfig(io, allocator, config_path, null, ew, use_color)) orelse
+    var config = try common.loadConfig(io, allocator, path, settings.profile, ew, use_color) orelse
         return 1;
     defer config.deinit();
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
     const word = given.word(0).?;
-    const name = try run_command.findOne(arena.allocator(), &config, word, "show", use_color, ew) orelse
+    const names = arena.allocator();
+    const name = try run_command.findOne(names, &config, word, "show", use_color, ew) orelse
         return 1;
     const task = config.tasks.getPtr(name).?;
     if (!given.has("output")) {
-        try showTask(task, w, use_color);
+        try showTask(arena.allocator(), task, w, use_color);
         return 0;
     }
     const file = task.output_file orelse {
@@ -74,9 +78,9 @@ pub fn run(
         try color.printError(ew, use_color, text, .{name});
         return 1;
     };
-    const root = std.fs.path.dirname(config_path);
-    const path = try std.fs.path.join(arena.allocator(), &.{ root orelse "", file });
-    show_output.show(io, allocator, path, &.{
+    const root = std.fs.path.dirname(path) orelse "";
+    const place = try std.fs.path.join(arena.allocator(), &.{ root, file });
+    show_output.show(io, allocator, place, &.{
         .search = given.text("search") orelse "",
         .filter = given.text("filter") orelse "",
         .tail = given.number("tail"),
@@ -88,7 +92,7 @@ pub fn run(
         error.OutOfMemory, error.WriteFailed => |e| return e,
         else => {
             const hint = "\n\n  Hint: The task writes this file when it runs\n";
-            try color.printError(ew, use_color, "show: {s}: {t}" ++ hint, .{ path, err });
+            try color.printError(ew, use_color, "show: {s}: {t}" ++ hint, .{ place, err });
             return 1;
         },
     };
@@ -101,8 +105,23 @@ const NOT_SETTINGS = [_][]const u8{
 };
 
 /// All that is set for `task`, with the names and in the form of a zr.toml.
-fn showTask(task: *const types.Task, w: *Writer, use_color: bool) Writer.Error!void {
+pub fn showTask(
+    arena: std.mem.Allocator,
+    task: *const types.Task,
+    w: *Writer,
+    use_color: bool,
+) !void {
     try color.printBold(w, use_color, "[tasks.{f}]\n", .{Key{ .text = task.name }});
+    try writeSettings(arena, task, "", w);
+}
+
+/// Each setting of `task` on a line that begins with `indent`.
+pub fn writeSettings(
+    arena: std.mem.Allocator,
+    task: *const types.Task,
+    indent: []const u8,
+    w: *Writer,
+) !void {
     const fields = @typeInfo(types.Task).@"struct";
     const default: types.Task = .{ .name = "" };
     inline for (fields.field_names) |field| {
@@ -110,7 +129,12 @@ fn showTask(task: *const types.Task, w: *Writer, use_color: bool) Writer.Error!v
             if (std.mem.eql(u8, field, other)) break false;
         } else true;
         if (is_setting and !isSame(@field(task, field), @field(default, field))) {
+            try w.writeAll(indent);
             try writeSetting(w, task, field);
+            if (comptime std.mem.eql(u8, field, "share_output")) {
+                const variable = try TaskContext.outputVariable(arena, task.name);
+                try w.print(" # in {s}", .{variable});
+            }
             try w.writeByte('\n');
         }
     }
@@ -171,19 +195,19 @@ fn writeValue(w: *Writer, value: anytype) Writer.Error!void {
     }
 }
 
-/// Without what is not set.
+/// Without what has its default.
 fn writeTable(w: *Writer, table: anytype) Writer.Error!void {
+    const T = @TypeOf(table);
     var before: []const u8 = "{ ";
-    inline for (@typeInfo(@TypeOf(table)).@"struct".field_names) |field| {
+    const info = @typeInfo(T).@"struct";
+    inline for (info.field_names, info.field_types, info.field_attrs) |field, Field, attributes| {
         const value = @field(table, field);
-        const is_set = switch (@typeInfo(@TypeOf(value))) {
-            .pointer => value.len > 0,
-            .optional => value != null,
-            else => true,
-        };
-        if (is_set) {
+        const default = comptime attributes.defaultValue(Field);
+        if (if (default) |other| !isSame(value, other) else true) {
             try w.print("{s}{s} = ", .{ before, field });
-            try writeValue(w, value);
+            const is_default = comptime std.mem.eql(u8, field, "default");
+            const is_secret = T == types.InputPrompt and is_default and @field(table, "secret");
+            try if (is_secret) w.writeAll("\"***\"") else writeValue(w, value);
             before = ", ";
         }
     }

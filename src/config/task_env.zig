@@ -102,22 +102,31 @@ pub fn pairsOf(arena: Allocator, variables: *const Variables) error{OutOfMemory}
     return pairs;
 }
 
-/// `env` and `cwd` of a task with the values of variables in them.
-pub const Settled = struct { env: []const Pair, cwd: ?[]const u8 };
+/// These fields of a task with the values of variables in them.
+pub const Settled = struct { env: []const Pair, env_explicit_count: usize, cwd: ?[]const u8 };
 
 /// Replaces `${NAME}` when the settings are read. With an `env_file` the values stay as they are,
-/// because they can name a variable of a file that a task before this one writes.
+/// because they can name a variable of a file that a task before this one writes. Without one, no
+/// variable is there twice then.
 pub fn settle(arena: Allocator, task: *const types.Task, problem: *Problem) Error!Settled {
     var resolver: Resolver = .{ .arena = arena, .problem = problem };
     try resolver.add(.dotenv, .settings, task.env[task.env_explicit_count..]);
     try resolver.add(.task, .settings, task.env[0..task.env_explicit_count]);
     const cwd = if (task.cwd) |cwd| try resolver.expand(cwd, .settings, "", null) else null;
-    if (task.env_file != null) return .{ .env = task.env, .cwd = cwd };
-    const env = try arena.dupe(Pair, task.env);
-    for (env) |*pair| {
-        pair[1] = (try resolver.valueOf(pair[0], resolver.entries.get(pair[0]))).?;
+    var count = task.env_explicit_count;
+    if (task.env_file != null) return .{ .env = task.env, .env_explicit_count = count, .cwd = cwd };
+    var seen: std.StringHashMapUnmanaged(void) = .empty;
+    var env: std.ArrayList(Pair) = .empty;
+    for (task.env, 0..) |pair, index| {
+        const name = pair[0];
+        if ((try seen.getOrPut(arena, name)).found_existing) {
+            if (index < task.env_explicit_count) count -= 1;
+            continue;
+        }
+        const value = try resolver.valueOf(name, resolver.entries.get(name));
+        try env.append(arena, .{ name, value.? });
     }
-    return .{ .env = env, .cwd = cwd };
+    return .{ .env = env.items, .env_explicit_count = count, .cwd = cwd };
 }
 
 /// How a value names other variables.

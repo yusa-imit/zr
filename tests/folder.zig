@@ -8,7 +8,8 @@ const helpers = @import("helpers.zig");
 const Text = []const u8;
 const Texts = []const Text;
 
-/// How zr is called, and what it has to print. For the time that a task took there is `Nms`.
+/// How zr is called, and what it has to print. For the time that a task took there is `Nms`, and
+/// for the path of the folder `FOLDER`.
 pub const Case = struct {
     args: Texts,
     /// The answers of the user.
@@ -59,23 +60,32 @@ pub const Folder = struct {
             defer result.deinit();
             errdefer std.debug.print("zr {f}\n", .{std.json.fmt(case.args, .{})});
             errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });
-            try expectWithoutTimes(case.stdout, result.stdout);
-            try expectWithoutTimes(case.stderr, result.stderr);
+            try self.expectPlain(case.stdout, result.stdout);
+            try self.expectPlain(case.stderr, result.stderr);
             try std.testing.expectEqual(case.code, result.exit_code);
         }
     }
 
     const digits = "0123456789";
 
-    fn expectWithoutTimes(expected: Text, found: Text) !void {
+    fn expectPlain(self: *const Folder, expected: Text, found: Text) !void {
+        const moved = try std.mem.replaceOwned(u8, gpa, found, self.path, "FOLDER");
+        defer gpa.free(moved);
         var text: std.ArrayList(u8) = .empty;
         defer text.deinit(gpa);
-        var parts = std.mem.splitSequence(u8, found, "ms");
+        var parts = std.mem.splitSequence(u8, moved, "ms");
         var part = parts.first();
         while (parts.next()) |next| {
             const without = std.mem.trimEnd(u8, part, digits);
             const has_time = without.len < part.len;
-            try text.print(gpa, "{s}{s}ms", .{ without, if (has_time) "N" else "" });
+            // Two of them, such as `5-10ms`.
+            const start = if (std.mem.cutSuffix(u8, without, "-")) |before|
+                std.mem.trimEnd(u8, before, digits)
+            else
+                without;
+            const is_range = has_time and start.len + 1 < without.len;
+            if (is_range) try text.print(gpa, "{s}N-Nms", .{start});
+            if (!is_range) try text.print(gpa, "{s}{s}ms", .{ without, if (has_time) "N" else "" });
             part = next;
             // In JSON the time stands after its name.
             const value = std.mem.cutPrefix(u8, next, "\":") orelse continue;

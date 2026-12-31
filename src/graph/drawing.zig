@@ -8,6 +8,7 @@ const DAG = @import("dag.zig").DAG;
 
 const Allocator = std.mem.Allocator;
 const Text = []const u8;
+const Texts = []const Text;
 const Writer = std.Io.Writer;
 
 pub const Format = enum { text, ascii, dot, json, mermaid, html };
@@ -155,13 +156,39 @@ pub const Graph = struct {
         @memset(is_seen, false);
         const tree: Tree = .{
             .graph = self,
-            .dependents = dependents,
+            .below = dependents,
             .is_seen = is_seen,
             .arena = arena,
             .w = w,
             .use_color = use_color,
         };
         try tree.writeBranches(first.items, "");
+    }
+
+    /// Each of `names` with what it needs below it, and so on.
+    pub fn writeNeeds(
+        self: Graph,
+        arena: Allocator,
+        names: Texts,
+        w: *Writer,
+        use_color: bool,
+    ) !void {
+        const needed = try arena.alloc(std.ArrayList(usize), self.nodes.len);
+        @memset(needed, .empty);
+        for (try self.edges(arena)) |edge| if (edge.need.counts) {
+            try needed[edge.index].append(arena, edge.needed);
+        };
+        const is_seen = try arena.alloc(bool, self.nodes.len);
+        @memset(is_seen, false);
+        const tree: Tree = .{
+            .graph = self,
+            .below = needed,
+            .is_seen = is_seen,
+            .arena = arena,
+            .w = w,
+            .use_color = use_color,
+        };
+        for (names) |name| try tree.writeNode(self.find(name).?, "");
     }
 
     fn writeDot(self: Graph, arena: Allocator, w: *Writer) !void {
@@ -256,8 +283,8 @@ pub const Graph = struct {
 
 const Tree = struct {
     graph: Graph,
-    /// Of each node, those that need it.
-    dependents: []const std.ArrayList(usize),
+    /// Of each node, those that stand below it.
+    below: []const std.ArrayList(usize),
     is_seen: []bool,
     arena: Allocator,
     w: *Writer,
@@ -268,20 +295,23 @@ const Tree = struct {
     fn writeBranches(self: Tree, nodes: []const usize, before: Text) Error!void {
         for (nodes, 1..) |index, number| {
             const is_last = number == nodes.len;
-            const node = self.graph.nodes[index];
             const branch = if (is_last) "└── " else "├── ";
             try color.printDim(self.w, self.use_color, "{s}{s}", .{ before, branch });
-            try self.w.writeAll(node.name);
-            if (self.is_seen[index]) {
-                try color.printDim(self.w, self.use_color, " (see above)\n", .{});
-                continue;
-            }
-            self.is_seen[index] = true;
-            try Graph.writeMark(node, self.w, self.use_color);
             const more: Text = if (is_last) "    " else "│   ";
-            const next = try std.mem.concat(self.arena, u8, &.{ before, more });
-            try self.writeBranches(self.dependents[index].items, next);
+            try self.writeNode(index, try std.mem.concat(self.arena, u8, &.{ before, more }));
         }
+    }
+
+    /// The name of a node, and those below it with `before` in front of each line.
+    fn writeNode(self: Tree, index: usize, before: Text) Error!void {
+        const node = self.graph.nodes[index];
+        try self.w.writeAll(node.name);
+        if (self.is_seen[index]) {
+            return color.printDim(self.w, self.use_color, " (see above)\n", .{});
+        }
+        self.is_seen[index] = true;
+        try Graph.writeMark(node, self.w, self.use_color);
+        try self.writeBranches(self.below[index].items, before);
     }
 };
 

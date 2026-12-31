@@ -126,7 +126,7 @@ const Reader = struct {
     is_quiet: bool = false,
 
     /// A file that is being read, and the one that includes it.
-    const Step = struct { place: []const u8, by: ?*const Step };
+    const Step = struct { place: []const u8, name: ?[]const u8, by: ?*const Step };
 
     fn deinit(self: *Reader) void {
         for (self.sources.items) |source| source.deinit();
@@ -160,7 +160,7 @@ const Reader = struct {
         source.name = name;
         self.sources.appendAssumeCapacity(source);
 
-        const here: Step = .{ .place = place, .by = by };
+        const here: Step = .{ .place = place, .name = name, .by = by };
         for ([_][]const []const u8{ source.file.include, source.file.imports.files }) |includes| {
             for (includes) |include| try self.readIncluded(path, include, &here);
         }
@@ -186,7 +186,10 @@ const Reader = struct {
                 return error.IncludeNotRead;
             },
         };
-        try self.read(target, place, std.fs.path.basename(include), by);
+        // Its path from the folder of the first file.
+        const before = std.fs.path.dirname(by.name orelse "") orelse "";
+        const name = try std.fs.path.resolve(self.arena, &.{ before, include });
+        try self.read(target, place, name, by);
     }
 
     /// Whether the files are those of a workspace. A member can have a `workspace` too, for what it
@@ -319,6 +322,7 @@ fn applyVariableSubstitution(gpa: std.mem.Allocator, config: *Config, path: []co
         task.cwd = cwd;
         owned.free(gpa, task.env);
         task.env = env;
+        task.env_explicit_count = settled.env_explicit_count;
     }
 }
 

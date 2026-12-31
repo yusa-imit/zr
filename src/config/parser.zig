@@ -39,7 +39,7 @@ pub const Source = struct {
     tree: sigil.core.ValueTree,
     /// Its memory is in `tree`.
     file: *const file.File,
-    /// The name to show beside the tasks of an included file.
+    /// The path to show beside the tasks of an included file.
     name: ?Text = null,
 
     /// Reads `text`. `problem` is set on an error, but for `OutOfMemory`.
@@ -612,7 +612,7 @@ const Builder = struct {
         const prompts = try self.arena.alloc(types.InputPrompt, task.input_prompt.len);
         for (prompts, task.input_prompt) |*prompt, source| prompt.* = .{
             .name = source.name,
-            .prompt = source.prompt,
+            .prompt = if (source.prompt.len > 0) source.prompt else source.name,
             .default = if (source.default) |default| default.text else null,
             .type = switch (source.type.is) {
                 .secret => .string,

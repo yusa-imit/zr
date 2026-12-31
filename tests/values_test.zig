@@ -238,6 +238,10 @@ test "what a task asks for" {
         \\params = [{ name = "stage", default = "test" }]
         \\input_prompt = [{ name = "stage", prompt = "Where to?" }]
         \\
+        \\[tasks.short]
+        \\cmd = "echo {{size}}"
+        \\input_prompt = [{ name = "size", default = "5" }]
+        \\
     ;
     try expectAll(settings, &.{
         .{ .args = &.{ "run", "tag", "--dry-run" }, .stdout =
@@ -272,29 +276,34 @@ test "what a task asks for" {
         \\  token: Token [default: [HIDDEN]]
         \\
         },
-        .{ .args = &.{ "explain", "login", "tag" }, .stdout =
-        \\Execution plan for 2 tasks:
-        \\Tasks to run (2):
-        \\
-        \\  [1] login
-        \\      Command: echo logged in with {{token}}
-        \\      Input prompts:
-        \\        token: Token [default: [HIDDEN]]
-        \\      Dependencies: (none)
-        \\
-        \\  [2] tag
-        \\      Command: echo {{version}} {{channel}}
-        \\      Input prompts:
-        \\        version: Which version? [default: patch]
-        \\        channel: Channel: [default: beta]
-        \\      Dependencies: (none)
-        \\
-        \\Estimated total: 2 tasks
-        \\
+        .{
+            .args = &.{ "explain", "login", "tag", "count" },
+            .stdout = "3 tasks for login, tag, count:\n" ++
+                "\n" ++
+                "1. count\n" ++
+                "   cmd = \"echo {{count}} {{sure}}\"\n" ++
+                "   input_prompt = [{ name = \"count\", prompt = \"How many\"," ++
+                " type = \"number\" }, { name = \"sure\", prompt = \"Sure\"," ++
+                " default = \"true\", type = \"bool\" }]\n" ++
+                "\n" ++
+                "2. login\n" ++
+                "   cmd = \"echo logged in with {{token}}\"\n" ++
+                "   input_prompt = [{ name = \"token\", prompt = \"Token\"," ++
+                " default = \"***\", secret = true }]\n" ++
+                "\n" ++
+                "3. tag\n" ++
+                "   cmd = \"echo {{version}} {{channel}}\"\n" ++
+                "   input_prompt = [{ name = \"version\", prompt = \"Which version?\"," ++
+                " default = \"patch\" }, { name = \"channel\", prompt = \"Channel:\"," ++
+                " default = \"beta\", choices = [\"beta\", \"rc\"] }]\n",
         },
         .{
-            .args = &.{ "explain", "login", "tag", "--json" },
-            .stdout = "{\"tasks\":[{\"name\":\"login\"," ++
+            .args = &.{ "explain", "login", "tag", "count", "--json" },
+            .stdout = "{\"tasks\":[{\"name\":\"count\",\"cmd\":\"echo {{count}} {{sure}}\"," ++
+                "\"deps\":[],\"input_prompts\":[{\"name\":\"count\"," ++
+                "\"prompt\":\"How many\",\"type\":\"number\"}," ++
+                "{\"name\":\"sure\",\"prompt\":\"Sure\",\"default\":\"true\"," ++
+                "\"type\":\"bool\"}]},{\"name\":\"login\"," ++
                 "\"cmd\":\"echo logged in with {{token}}\",\"deps\":[]," ++
                 "\"input_prompts\":[{\"name\":\"token\",\"prompt\":\"Token\"," ++
                 "\"default\":\"[HIDDEN]\"}]},{\"name\":\"tag\"," ++
@@ -302,7 +311,7 @@ test "what a task asks for" {
                 "\"input_prompts\":[{\"name\":\"version\"," ++
                 "\"prompt\":\"Which version?\",\"default\":\"patch\"}," ++
                 "{\"name\":\"channel\",\"prompt\":\"Channel:\",\"default\":\"beta\"," ++
-                "\"choices\":[\"beta\",\"rc\"]}]}],\"total\":2}",
+                "\"choices\":[\"beta\",\"rc\"]}]}],\"total\":3}\n",
         },
         .{ .args = &.{ "run", "tag" }, .input = "2.0\nrc\n", .stdout =
         \\Which version? [patch]: 
@@ -444,6 +453,13 @@ test "what a task asks for" {
         \\✓ both (Nms)
         \\
         },
+        // Without a text, the name is the question.
+        .{ .args = &.{ "run", "short" }, .input = "6\n", .stdout =
+        \\size [5]: 
+        \\6
+        \\✓ short (Nms)
+        \\
+        },
         .{
             .args = &.{ "run", "tag", "--input", "version" },
             .code = 1,
@@ -502,35 +518,32 @@ test "a task that needs a yes" {
         \\
         },
         .{ .args = &.{ "explain", "deploy", "sometimes" }, .stdout =
-        \\Execution plan for 2 tasks:
-        \\Tasks to run (3):
+        \\3 tasks for deploy, sometimes:
         \\
-        \\  [1] build
-        \\      Command: echo build
-        \\      Confirmation: true
-        \\      Dependencies: (none)
+        \\1. build
+        \\   cmd = "echo build"
+        \\   confirm = true
         \\
-        \\  [2] deploy
-        \\      Command: echo deploy {{stage}}
-        \\      Confirmation: Really?
-        \\      Dependencies: build
+        \\2. sometimes
+        \\   cmd = "echo sometimes {{stage}}"
+        \\   task_params = [{ name = "stage", default = "test" }]
+        \\   confirm_if = "params.stage == 'live'"
         \\
-        \\  [3] sometimes
-        \\      Command: echo sometimes {{stage}}
-        \\      Confirmation: (if params.stage == 'live')
-        \\      Dependencies: (none)
-        \\
-        \\Estimated total: 3 tasks
+        \\3. deploy
+        \\   cmd = "echo deploy {{stage}}"
+        \\   deps = ["build"]
+        \\   task_params = [{ name = "stage", default = "test" }]
+        \\   confirm = "Really?"
         \\
         },
         .{
             .args = &.{ "explain", "deploy", "sometimes", "--json" },
             .stdout = "{\"tasks\":[{\"name\":\"build\",\"cmd\":\"echo build\",\"deps\":[]," ++
-                "\"confirm\":true},{\"name\":\"deploy\"," ++
-                "\"cmd\":\"echo deploy {{stage}}\",\"deps\":[\"build\"]," ++
-                "\"confirm\":\"Really?\"},{\"name\":\"sometimes\"," ++
+                "\"confirm\":true},{\"name\":\"sometimes\"," ++
                 "\"cmd\":\"echo sometimes {{stage}}\",\"deps\":[]," ++
-                "\"confirm_if\":\"params.stage == 'live'\"}],\"total\":3}",
+                "\"confirm_if\":\"params.stage == 'live'\"}," ++
+                "{\"name\":\"deploy\",\"cmd\":\"echo deploy {{stage}}\"," ++
+                "\"deps\":[\"build\"],\"confirm\":\"Really?\"}],\"total\":3}\n",
         },
         .{ .args = &.{ "run", "build" }, .input = "y\n", .stdout =
         \\Run task 'build'? [y/N]: 

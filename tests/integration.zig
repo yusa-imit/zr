@@ -84,7 +84,6 @@ comptime {
     _ = @import("members_ask_test.zig");
     _ = @import("project_folder_test.zig");
     _ = @import("file_patterns_test.zig");
-    _ = @import("show_test.zig");
     _ = @import("silent_mode_test.zig");
     _ = @import("task_filtering_test.zig");
     _ = @import("task_aliases_test.zig");
@@ -102,7 +101,6 @@ comptime {
     _ = @import("timeout_test.zig");
     _ = @import("watch_test.zig");
     _ = @import("tags_test.zig");
-    _ = @import("which_test.zig");
     _ = @import("workflow_test.zig");
     _ = @import("members_test.zig");
     _ = @import("workspace_inheritance_test.zig");

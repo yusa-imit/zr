@@ -874,15 +874,15 @@ fn runAfter(
     } else if (eql(u8, cmd, "alias")) {
         return alias_cmd.cmdAlias(io, allocator, words, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "show")) {
-        return show_cmd.run(io, allocator, words, config_path, effective_w, ew, effective_color);
+        return show_cmd.run(io, allocator, words, &run_settings, effective_w, ew);
     } else if (eql(u8, cmd, "explain")) {
-        return explain_cmd.cmdExplain(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
+        return explain_cmd.run(io, allocator, words, &run_settings, effective_w, ew);
     } else if (eql(u8, cmd, "tags")) {
         return tags_cmd.cmdTags(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "status")) {
         return status_cmd.cmdStatus(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "which")) {
-        return which_cmd.cmdWhich(io, allocator, words, config_path, effective_w, ew, effective_color);
+        return which_cmd.run(io, allocator, words, &run_settings, effective_w, ew);
     }
 
     // This should never be reached due to alias expansion logic above

@@ -113,7 +113,7 @@ test "run: a tag narrows the named tasks down" {
     try expectRun(&.{ "lint", "--tag", "fast" }, .{ .runs = "lint\n" });
     try expectRun(&.{ "lint,build", "--exclude-tag=slow" }, .{ .runs = "lint\n" });
     try expectRun(&.{ "--tag", "fast" }, .{ .runs = "lint\n" });
-    try expectRun(&.{ "li*", "--explain" }, .{ .stdout = "Execution plan for: lint" });
+    try expectRun(&.{ "li*", "--explain" }, .{ .stdout = "1 task for lint:" });
 }
 
 test "run: a name with a space" {

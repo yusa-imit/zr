@@ -243,102 +243,41 @@ pub const Config = struct {
         owned.free(gpa, self.imports);
     }
 
-    /// Apply a named profile to this config. Merges profile env vars into all tasks
-    /// and applies any task-level overrides (cmd, cwd, env additions).
-    /// Returns error.ProfileNotFound if the profile doesn't exist.
-    pub fn applyProfile(self: *Config, profile_name: []const u8) !void {
-        const profile = self.profiles.get(profile_name) orelse return error.ProfileNotFound;
-
-        // Override config vars with profile vars (partial merge)
+    /// Lets the profile called `name` change variables and tasks.
+    pub fn applyProfile(
+        self: *Config,
+        name: []const u8,
+    ) error{ OutOfMemory, ProfileNotFound }!void {
+        const gpa = self.allocator;
+        const profile = self.profiles.getPtr(name) orelse return error.ProfileNotFound;
         for (profile.vars) |pair| {
-            const new_val = try self.allocator.dupe(u8, pair[1]);
-            errdefer self.allocator.free(new_val);
-            if (self.vars.getPtr(pair[0])) |old_val_ptr| {
-                // Key exists: free old value, replace with new
-                self.allocator.free(old_val_ptr.*);
-                old_val_ptr.* = new_val;
-            } else {
-                // Key doesn't exist: add key+value
-                const new_key = try self.allocator.dupe(u8, pair[0]);
-                errdefer self.allocator.free(new_key);
-                try self.vars.put(new_key, new_val);
+            if (self.vars.getPtr(pair[0])) |value| {
+                try replace(gpa, value, pair[1]);
+                continue;
             }
+            const both = try owned.copy(gpa, pair);
+            errdefer owned.free(gpa, both);
+            try self.vars.putNoClobber(both[0], both[1]);
         }
-
-        var task_it = self.tasks.iterator();
-        while (task_it.next()) |entry| {
-            const task = entry.value_ptr;
-
-            // Build merged env: existing task env + profile global env (profile wins)
-            // First find if there's a task-level override in the profile
-            const task_override: ?ProfileTaskOverride = if (profile.task_overrides.get(task.name)) |ov| ov else null;
-
-            // Count extra env entries: profile global + task-override env
-            const extra_global = profile.env.len;
-            const extra_task = if (task_override) |ov| ov.env.len else 0;
-            const total_env = task.env.len + extra_global + extra_task;
-
-            if (total_env > task.env.len) {
-                // Allocate new env slice
-                const new_env = try self.allocator.alloc([2][]const u8, total_env);
-                var env_duped: usize = 0;
-                errdefer {
-                    for (new_env[0..env_duped]) |pair| {
-                        self.allocator.free(pair[0]);
-                        self.allocator.free(pair[1]);
-                    }
-                    self.allocator.free(new_env);
-                }
-
-                // Copy existing task env
-                for (task.env, 0..) |pair, i| {
-                    new_env[i][0] = try self.allocator.dupe(u8, pair[0]);
-                    errdefer self.allocator.free(new_env[i][0]);
-                    new_env[i][1] = try self.allocator.dupe(u8, pair[1]);
-                    env_duped += 1;
-                }
-
-                // Append profile global env
-                for (profile.env, 0..) |pair, i| {
-                    const idx = task.env.len + i;
-                    new_env[idx][0] = try self.allocator.dupe(u8, pair[0]);
-                    errdefer self.allocator.free(new_env[idx][0]);
-                    new_env[idx][1] = try self.allocator.dupe(u8, pair[1]);
-                    env_duped += 1;
-                }
-
-                // Append profile task-level env overrides
-                if (task_override) |ov| {
-                    for (ov.env, 0..) |pair, i| {
-                        const idx = task.env.len + extra_global + i;
-                        new_env[idx][0] = try self.allocator.dupe(u8, pair[0]);
-                        errdefer self.allocator.free(new_env[idx][0]);
-                        new_env[idx][1] = try self.allocator.dupe(u8, pair[1]);
-                        env_duped += 1;
-                    }
-                }
-
-                // Free old env and replace
-                for (task.env) |pair| {
-                    self.allocator.free(pair[0]);
-                    self.allocator.free(pair[1]);
-                }
-                self.allocator.free(task.env);
-                task.env = new_env;
-            }
-
-            // Apply task-level cmd/cwd overrides
-            if (task_override) |ov| {
-                if (ov.cmd) |new_cmd| {
-                    self.allocator.free(task.cmd);
-                    task.cmd = try self.allocator.dupe(u8, new_cmd);
-                }
-                if (ov.cwd) |new_cwd| {
-                    if (task.cwd) |old_cwd| self.allocator.free(old_cwd);
-                    task.cwd = try self.allocator.dupe(u8, new_cwd);
-                }
-            }
+        var tasks = self.tasks.valueIterator();
+        while (tasks.next()) |task| {
+            const own: ProfileTaskOverride =
+                profile.task_overrides.get(task.name) orelse .{ .env = &.{} };
+            // Of one name, the last value counts, which can name the one before.
+            const all = [_][]const [2][]const u8{ task.env, profile.env, own.env };
+            const env = try std.mem.concat(gpa, [2][]const u8, &all);
+            defer gpa.free(env);
+            try replace(gpa, &task.env, env);
+            if (own.cmd) |cmd| try replace(gpa, &task.cmd, cmd);
+            if (own.cwd) |cwd| try replace(gpa, &task.cwd, cwd);
         }
+    }
+
+    /// Puts a copy of `value` where another one was.
+    fn replace(gpa: std.mem.Allocator, place: anytype, value: @TypeOf(place.*)) !void {
+        const own = try owned.copy(gpa, value);
+        owned.free(gpa, place.*);
+        place.* = own;
     }
 
     /// Adds a copy of `task`.

@@ -216,7 +216,7 @@ test "what is shown of a task" {
         \\
     , WORKFLOWS);
     try expectList(&folder, &.{ "--source", "--search=sh" }, DEPLOY ++
-        \\  [s] → shared               [shared.toml] From elsewhere
+        \\  [s] → shared               [more/shared.toml] From elsewhere
         \\
     , WORKFLOWS);
     // Those of the last run, and not of the one before
@@ -267,7 +267,7 @@ test "as JSON" {
     const shared =
         \\{"name":"shared","cmd":"echo shared","description":"From elsewhere","internal":false,
     ++
-        \\"silent":false,"priority":0,"source_file":"shared.toml","aliases":[],"tags":[],
+        \\"silent":false,"priority":0,"source_file":"more/shared.toml","aliases":[],"tags":[],
     ++
         \\"deps_count":0,"estimate":null}
     ;
