@@ -10,6 +10,7 @@ const loader = @import("../config/loader.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const glob = @import("../util/glob.zig");
 const affected_mod = @import("../util/affected.zig");
+const environ = @import("../util/environ.zig");
 const synthetic = @import("../multirepo/synthetic.zig");
 const options = @import("options.zig");
 
@@ -579,6 +580,12 @@ fn cmdWorkspaceSync(
         return 1;
     };
 
+    var arena: std.heap.ArenaAllocator = .init(allocator);
+    defer arena.deinit();
+    const home = try environ.home(arena.allocator()) orelse {
+        try color.printError(ew, use_color, "workspace sync: " ++ environ.no_home ++ "\n", .{});
+        return 1;
+    };
     try color.printBold(w, use_color, "Building synthetic workspace from {s}...\n", .{config_path});
 
     // Build synthetic workspace (this also syncs all repos)
@@ -589,7 +596,7 @@ fn cmdWorkspaceSync(
     defer workspace.deinit(allocator);
 
     // Save to cache
-    synthetic.saveSyntheticWorkspace(io, allocator, &workspace) catch |err| {
+    synthetic.saveSyntheticWorkspace(io, allocator, home, &workspace) catch |err| {
         try color.printError(ew, use_color, "workspace sync: failed to save workspace metadata: {s}\n", .{@errorName(err)});
         return 1;
     };

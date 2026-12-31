@@ -34,7 +34,7 @@ const Config = struct {
 /// Loads both files, as far as they are there. Logs what is wrong with one, and where. The result
 /// lives as long as `arena`.
 pub fn load(io: Io, arena: Allocator) !Aliases {
-    const home = try homeOf(arena) orelse return .{};
+    const home = try environ.home(arena) orelse return .{};
     const path = try std.fs.path.join(arena, &.{ home, ".zrconfig" });
     const config = try read(Config, io, arena, path);
     const added = try read(Table, io, arena, try pathOfAdded(arena, home));
@@ -43,7 +43,7 @@ pub fn load(io: Io, arena: Allocator) !Aliases {
 
 /// Writes `added` in place of what is there.
 pub fn save(io: Io, arena: Allocator, added: *const Table) !void {
-    const home = try homeOf(arena) orelse return error.HomeNotFound;
+    const home = try environ.home(arena) orelse return error.HomeNotFound;
     const path = try pathOfAdded(arena, home);
     try Io.Dir.cwd().createDirPath(io, std.fs.path.dirname(path).?);
 
@@ -56,16 +56,6 @@ pub fn save(io: Io, arena: Allocator, added: *const Table) !void {
     const limits: sigil.toml.StringifyOptions = .{ .depth_max = 2 };
     try sigil.toml.stringify(Table, &tree, &text.writer, added.*, limits, &problem);
     try Io.Dir.cwd().writeFile(io, .{ .sub_path = path, .data = text.written() });
-}
-
-fn homeOf(arena: Allocator) error{OutOfMemory}!?[]const u8 {
-    for ([_][]const u8{ "HOME", "USERPROFILE" }) |name| {
-        return environ.getOwned(arena, name) catch |err| switch (err) {
-            error.OutOfMemory => |e| return e,
-            else => continue,
-        };
-    }
-    return null;
 }
 
 fn pathOfAdded(arena: Allocator, home: []const u8) error{OutOfMemory}![]const u8 {

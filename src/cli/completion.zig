@@ -400,15 +400,13 @@ fn install(
     ew: *Io.Writer,
     use_color: bool,
 ) !u8 {
-    const home = environ.getOwned(gpa, "HOME") catch |err| switch (err) {
-        error.EnvironmentVariableNotFound => {
-            const text = "completion --install: HOME environment variable not set\n";
-            try color.printError(ew, use_color, text, .{});
-            return 1;
-        },
-        else => |e| return e,
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    const home = try environ.home(arena.allocator()) orelse {
+        const text = "completion --install: " ++ environ.no_home ++ "\n";
+        try color.printError(ew, use_color, text, .{});
+        return 1;
     };
-    defer gpa.free(home);
     if (shell == .powershell) {
         const text = "completion --install: only for bash, zsh and fish\n\n" ++
             "  Hint: zr completion powershell >> $PROFILE\n";

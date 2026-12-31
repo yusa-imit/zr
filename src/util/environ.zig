@@ -40,6 +40,22 @@ pub fn getOwned(gpa: std.mem.Allocator, key: []const u8) GetOwnedError![]u8 {
     };
 }
 
+/// What to say where a command needs the home folder and there is none.
+pub const no_home = "there is no home folder, because HOME is not set";
+
+/// The home folder of the user, or null if the environment does not name one. Windows has it in
+/// USERPROFILE, and a shell there can set HOME too. The memory is `arena`'s.
+pub fn home(arena: std.mem.Allocator) error{OutOfMemory}!?[]const u8 {
+    for ([_][]const u8{ "HOME", "USERPROFILE" }) |name| {
+        const path = getOwned(arena, name) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            else => continue,
+        };
+        if (path.len > 0) return path;
+    }
+    return null;
+}
+
 pub fn has(comptime key: []const u8) bool {
     if (!is_windows) return get(key) != null;
     return current().getWindows(std.unicode.wtf8ToWtf16LeStringLiteral(key)) != null;

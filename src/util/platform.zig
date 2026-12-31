@@ -1,21 +1,10 @@
-//! Cross-platform shims for the few POSIX-only calls zr makes: HOME and environment lookup
-//! and process kill, pause and resume.
-//!
-//! Every function is allocation-free. On Windows, lookups return a fixed fallback and pause
-//! and resume are no-ops; kill failures are ignored because the target may already be gone.
+//! What differs between Windows and the others: the standard streams that a child gets, and how
+//! to end a process.
 
 const std = @import("std");
 const win32 = @import("win32.zig");
-const environ = @import("environ.zig");
 const builtin = @import("builtin");
 const native_os = builtin.os.tag;
-
-/// Cross-platform HOME directory lookup.
-/// Returns "." on Windows (where POSIX getenv is unavailable).
-pub fn getHome() []const u8 {
-    if (comptime native_os == .windows) return ".";
-    return environ.get("HOME") orelse ".";
-}
 
 /// Opens /dev/null on each standard stream the parent process left closed. Call it first in main.
 ///
@@ -41,19 +30,6 @@ pub fn killProcess(pid: std.process.Child.Id) void {
         _ = win32.TerminateProcess(pid, 1);
     } else {
         std.posix.kill(pid, std.posix.SIG.KILL) catch {};
-    }
-}
-
-// Tests
-test "getHome returns valid path" {
-    const home = getHome();
-    try std.testing.expect(home.len > 0);
-    if (comptime native_os != .windows) {
-        // On POSIX, HOME should be set
-        try std.testing.expect(!std.mem.eql(u8, home, ".") or environ.get("HOME") == null);
-    } else {
-        // On Windows, should return "."
-        try std.testing.expectEqualStrings(".", home);
     }
 }
 
