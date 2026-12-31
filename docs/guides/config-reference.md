@@ -228,40 +228,6 @@ notify_title = "Release Build"
 
 See [Desktop Notifications Guide](./desktop-notifications.md) for platform setup and usage patterns.
 
-### Artifact Persistence
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `artifacts` | array of strings | `[]` | Glob patterns of files to preserve after task success |
-| `artifact_retention` | string or table | null | Retention policy: `"7d"` or `{ count = 10 }` |
-
-Example:
-```toml
-[tasks.build]
-cmd = "cargo build --release"
-artifacts = ["target/release/myapp", "dist/**/*"]
-artifact_retention = { count = 5 }  # keep last 5 artifacts
-```
-
-### Metadata
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `tags` | array of strings | `[]` | Categorization tags for filtering |
-| `toolchain` | array of strings | `[]` | Required toolchains (e.g., `["node@20"]`) |
-| `mixins` | array of strings | `[]` | Mixins to apply to this task |
-
-Example:
-```toml
-[tasks.test]
-cmd = "npm test"
-tags = ["ci", "test", "node"]
-toolchain = ["node@20.11.1"]
-mixins = ["common-env", "docker-auth"]
-```
-
----
-
 ## Settings
 
 Project-level defaults in the optional `[settings]` section (v1.92.0+).
@@ -655,61 +621,6 @@ cmd = "kubectl scale --replicas=${params.replicas} deployment/${params.name}"
 Usage:
 ```bash
 zr add task --from-template service --param name=api --param port=3000
-```
-
----
-
-## Versioning
-
-Defined in `[version]` section.
-
-| Field | Type | Default | Description |
-|-------|------|---------|-------------|
-| `current` | string | `"0.0.0"` | Current version (semver) |
-| `prefix` | string | `"v"` | Tag prefix (e.g., `v1.0.0`) |
-| `commit_message` | string | `"chore: bump version to {version}"` | Commit message template |
-
-Example:
-```toml
-[version]
-current = "1.2.3"
-prefix = "v"
-commit_message = "release: {version}"
-```
-
-Usage:
-```bash
-zr version --bump patch  # 1.2.3 → 1.2.4
-```
-
----
-
-## Conformance
-
-Defined in `[conformance]` section.
-
-| Field | Type | Description |
-|-------|------|-------------|
-| `rules` | array of objects | Conformance rules |
-
-Rule object fields:
-- `id`: string (unique rule identifier)
-- `description`: string (human-readable description)
-- `pattern`: string (glob pattern for files to check)
-- `check`: string (validation expression)
-
-Example:
-```toml
-[conformance]
-rules = [
-  { id = "no-console", pattern = "src/**/*.ts", check = "!contains('console.log')" },
-  { id = "has-tests", pattern = "src/**/*.ts", check = "exists('${path}.test.ts')" }
-]
-```
-
-Usage:
-```bash
-zr conformance
 ```
 
 ---

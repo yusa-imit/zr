@@ -64,7 +64,7 @@ zr test
 ### 4. Format and Lint
 ```bash
 zr fmt
-zr lint
+zr run lint
 ```
 
 ## Development Workflows
@@ -115,7 +115,7 @@ zr compile
 Deno includes formatter, linter, and test runner:
 ```bash
 zr fmt      # deno fmt
-zr lint     # deno lint
+zr run lint # deno lint
 zr test     # deno test
 zr check    # deno check (type checking)
 ```
@@ -148,7 +148,7 @@ zr coverage
 
 ### Run Benchmarks
 ```bash
-zr bench
+zr run bench
 ```
 
 ## Comparison with deno.json Tasks
@@ -170,7 +170,7 @@ zr bench
 zr dev              # Start with hot reload
 zr test             # Run tests
 zr fmt              # Format code
-zr lint             # Lint code
+zr run lint         # Lint code
 
 # Production Build
 zr bundle           # Bundle to single file

@@ -93,82 +93,6 @@ test "33: setup checks project setup" {
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
 }
 
-test "36: lint validates task configuration" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "lint" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "40: codeowners shows code ownership" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "codeowners" }, tmp_path);
-    defer result.deinit();
-
-    // May fail if no CODEOWNERS file exists, but should output something useful
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    try std.testing.expect(std.mem.indexOf(u8, output, "CODEOWNERS") != null or
-        std.mem.indexOf(u8, output, "No ") != null or
-        std.mem.indexOf(u8, output, "not found") != null or
-        std.mem.indexOf(u8, output, "Owner") != null);
-}
-
-test "43: version shows version information" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{"version"}, tmp_path);
-    defer result.deinit();
-
-    // Without a zr.toml or versioning config, version should fail with a descriptive error
-    const output = if (result.stderr.len > 0) result.stderr else result.stdout;
-    // Should explain the issue (missing config or versioning section)
-    try std.testing.expect(std.mem.indexOf(u8, output, "version") != null or
-        std.mem.indexOf(u8, output, "zr.toml") != null or
-        std.mem.indexOf(u8, output, "versioning") != null);
-}
-
-test "44: publish --dry-run simulates publish" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "publish", "--dry-run" }, tmp_path);
-    defer result.deinit();
-
-    // publish --dry-run: may fail without git repo, but should produce a descriptive message
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "dry") != null or
-        std.mem.indexOf(u8, output, "publish") != null or
-        std.mem.indexOf(u8, output, "git") != null or
-        std.mem.indexOf(u8, output, "Dry") != null);
-}
-
 test "53: watch requires task argument" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -256,49 +180,6 @@ test "86: upgrade with --check-only flag does not download" {
     try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
 }
 
-test "93: lint command with no constraints succeeds" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "lint" }, tmp_path);
-    defer result.deinit();
-    // Should succeed when no constraints are defined
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "95: codeowners generate command creates output" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const workspace_toml =
-        \\[workspace]
-        \\members = []
-        \\
-        \\[codeowners]
-        \\default_owners = ["@team"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "codeowners", "generate", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "@team") != null or std.mem.indexOf(u8, result.stdout, "CODEOWNERS") != null);
-}
-
 test "103: --format flag with invalid value fails" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -329,35 +210,6 @@ test "120: doctor command checks for required dependencies" {
     // Doctor should complete and check for common tools
     try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "git") != null or std.mem.indexOf(u8, result.stderr, "git") != null);
-}
-
-test "129: version with --bump=patch increments version" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    // Create package.json
-    const package_json =
-        \\{
-        \\  "name": "test",
-        \\  "version": "1.0.0"
-        \\}
-        \\
-    ;
-    const pkg_file = try tmp.dir.createFile(io, "package.json", .{});
-    defer pkg_file.close(io);
-    try pkg_file.writeStreamingAll(io, package_json);
-
-    const config = try writeTmpConfig(allocator, tmp.dir, HELLO_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "version", "--bump=patch" }, tmp_path);
-    defer result.deinit();
-    // Should show new version or succeed
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
 }
 
 test "132: profile overrides with environment variables and dry-run" {
@@ -412,34 +264,6 @@ test "140: clean command with selective cleanup" {
         // Dry-run should show what would be cleaned
         try std.testing.expect(clean_result.exit_code == 0 or clean_result.exit_code == 1);
     }
-}
-
-test "160: publish with --dry-run shows what would be done" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const publish_toml =
-        \\[package]
-        \\name = "my-tasks"
-        \\version = "1.0.0"
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, publish_toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "publish", "--dry-run" }, tmp_path);
-    defer result.deinit();
-
-    // Dry-run should succeed or fail gracefully
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
 }
 
 test "161: completion zsh generates zsh completion script" {
@@ -527,37 +351,6 @@ test "166: watch with nonexistent task fails gracefully" {
     try std.testing.expectEqual(@as(u8, 1), result.exit_code);
 }
 
-test "173: codeowners generate creates CODEOWNERS file" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const workspace_toml =
-        \\[workspace]
-        \\members = ["pkg1"]
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, workspace_toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create pkg1 directory
-    try tmp.dir.createDir(io, "pkg1", .default_dir);
-
-    var result = try runZr(allocator, &.{ "--config", config, "codeowners", "generate" }, tmp_path);
-    defer result.deinit();
-
-    // Command might fail if workspace structure is incomplete, but should not crash
-    // We're testing that the command exists and runs without panicking
-    try std.testing.expect(result.exit_code <= 1);
-}
-
 test "179: interactive-run provides cancel and retry controls" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -639,46 +432,6 @@ test "192: upgrade with --verbose flag shows detailed progress" {
 
     // Should succeed in check mode with verbose output
     try std.testing.expect(result.exit_code == 0);
-}
-
-test "193: version with --package flag targets specific package.json" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create a config with versioning section
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io,
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-        \\[versioning]
-        \\mode = "independent"
-        \\convention = "conventional"
-        \\
-    );
-
-    // Create a package.json with version
-    const pkg_json = try tmp.dir.createFile(io, "my-package.json", .{});
-    defer pkg_json.close(io);
-    try pkg_json.writeStreamingAll(io,
-        \\{
-        \\  "name": "test-pkg",
-        \\  "version": "1.2.3"
-        \\}
-        \\
-    );
-
-    // Check version with --package flag
-    var result = try runZr(allocator, &.{ "version", "--package", "my-package.json" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "1.2.3") != null);
 }
 
 test "217: setup displays configuration wizard" {
@@ -976,77 +729,6 @@ test "350: setup command with missing tools shows installation prompts" {
     try std.testing.expect(output.len > 0);
 }
 
-test "359: publish command with --dry-run shows what would be published" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const publish_toml =
-        \\[package]
-        \\name = "my-project"
-        \\version = "1.0.0"
-        \\
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, publish_toml);
-
-    var result = try runZr(allocator, &.{ "publish", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should show what would be published without actually doing it
-    try std.testing.expect(output.len > 0);
-}
-
-test "364: version --package flag targets specific package file" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create package.json
-    const pkg_json =
-        \\{
-        \\  "name": "test-pkg",
-        \\  "version": "1.0.0"
-        \\}
-        \\
-    ;
-    const pkg_file = try tmp.dir.createFile(io, "package.json", .{});
-    defer pkg_file.close(io);
-    try pkg_file.writeStreamingAll(io, pkg_json);
-
-    // Create zr.toml with versioning section
-    const zr_toml =
-        \\[task.hello]
-        \\command = "echo hi"
-        \\
-        \\[versioning]
-        \\mode = "independent"
-        \\convention = "conventional"
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, zr_toml);
-
-    // Read version from specific package
-    var result = try runZr(allocator, &.{ "version", "--package", "package.json" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should show version from package.json or error message
-    try std.testing.expect(output.len > 0);
-}
-
 test "365: upgrade --check reports available updates without installing" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -1084,48 +766,6 @@ test "366: upgrade --version flag targets specific version" {
     defer result.deinit();
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     // Should indicate version target or availability
-    try std.testing.expect(output.len > 0);
-}
-
-test "370: version command with no arguments shows current version" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create package.json
-    const pkg_json =
-        \\{
-        \\  "name": "test",
-        \\  "version": "2.5.3"
-        \\}
-        \\
-    ;
-    const pkg_file = try tmp.dir.createFile(io, "package.json", .{});
-    defer pkg_file.close(io);
-    try pkg_file.writeStreamingAll(io, pkg_json);
-
-    // Create zr.toml with versioning section
-    const zr_toml =
-        \\[task.hello]
-        \\command = "echo hi"
-        \\
-        \\[versioning]
-        \\mode = "independent"
-        \\convention = "conventional"
-        \\
-    ;
-    const config_file = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer config_file.close(io);
-    try config_file.writeStreamingAll(io, zr_toml);
-
-    // Show current version
-    var result = try runZr(allocator, &.{"version"}, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should display version 2.5.3 or error message
     try std.testing.expect(output.len > 0);
 }
 
@@ -1201,134 +841,6 @@ test "415: setup command with missing required tools reports warnings" {
     try std.testing.expect(output.len > 0);
 }
 
-test "446: publish with --tag flag creates git tag" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Initialize git repo
-    const git_init = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "init" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_init.stdout);
-    defer allocator.free(git_init.stderr);
-
-    const git_email = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_email.stdout);
-    defer allocator.free(git_email.stderr);
-
-    const git_name = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "config", "user.name", "Test User" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_name.stdout);
-    defer allocator.free(git_name.stderr);
-
-    const publish_toml =
-        \\[package]
-        \\name = "test-package"
-        \\version = "1.0.0"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, publish_toml);
-
-    const git_add = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "add", "." },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_add.stdout);
-    defer allocator.free(git_add.stderr);
-
-    const git_commit = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "commit", "-m", "initial" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_commit.stdout);
-    defer allocator.free(git_commit.stderr);
-
-    // Test publish with dry-run (avoid actual git tag creation in test)
-    var result = try runZr(allocator, &.{ "publish", "--bump", "patch", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // Dry-run should succeed
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "449: version with --package and --bump flags updates package version" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const package_json =
-        \\{
-        \\  "name": "my-package",
-        \\  "version": "1.2.3"
-        \\}
-        \\
-    ;
-
-    const pkg_file = try tmp.dir.createFile(io, "package.json", .{});
-    defer pkg_file.close(io);
-    try pkg_file.writeStreamingAll(io, package_json);
-
-    const versioning_zr =
-        \\[versioning]
-        \\mode = "independent"
-        \\convention = "manual"
-        \\
-    ;
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, versioning_zr);
-
-    // Test version bump
-    var result = try runZr(allocator, &.{ "version", "--bump", "minor" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should show bumped version output
-    try std.testing.expect(std.mem.indexOf(u8, output, "1.3.0") != null);
-}
-
-test "455: codeowners generate with no workspace shows appropriate message" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const no_workspace_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, no_workspace_toml);
-
-    // Try codeowners without workspace
-    var result = try runZr(allocator, &.{ "codeowners", "generate" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should handle gracefully (no workspace = no CODEOWNERS)
-    try std.testing.expect(output.len > 0);
-}
-
 test "456: upgrade with --dry-run shows available updates without installing" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -1350,35 +862,6 @@ test "456: upgrade with --dry-run shows available updates without installing" {
     var result = try runZr(allocator, &.{ "upgrade", "--dry-run" }, tmp_path);
     defer result.deinit();
     // Should check for updates without installing (exit 0 or show info)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "457: lint with custom rules file validates architecture constraints" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const lint_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\deps = ["test"]
-        \\
-        \\[tasks.test]
-        \\cmd = "echo testing"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, lint_toml);
-
-    var result = try runZr(allocator, &.{"lint"}, tmp_path);
-    defer result.deinit();
-    // Lint should validate the configuration
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     try std.testing.expect(output.len > 0);
 }
@@ -1437,108 +920,6 @@ test "464: doctor with all checks runs comprehensive diagnostics" {
     try std.testing.expect(result.exit_code == 0);
 }
 
-test "486: publish with --tag and --format json outputs structured release info" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Initialize git repo
-    const git_init = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "init" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_init.stdout);
-    defer allocator.free(git_init.stderr);
-
-    const git_config_name = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "config", "user.name", "Test" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_config_name.stdout);
-    defer allocator.free(git_config_name.stderr);
-
-    const git_config_email = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_config_email.stdout);
-    defer allocator.free(git_config_email.stderr);
-
-    const versioning_toml =
-        \\[versioning]
-        \\mode = "independent"
-        \\convention = "manual"
-        \\
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, versioning_toml);
-
-    const git_add = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "add", "." },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_add.stdout);
-    defer allocator.free(git_add.stderr);
-
-    const git_commit = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "commit", "-m", "initial" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_commit.stdout);
-    defer allocator.free(git_commit.stderr);
-
-    var result = try runZr(allocator, &.{ "publish", "--dry-run", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    // Should show what would be published in JSON format
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "490: version --package with custom package path shows version info" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const package_json =
-        \\{
-        \\  "name": "test-package",
-        \\  "version": "1.0.0"
-        \\}
-        \\
-    ;
-
-    const pkg_file = try tmp.dir.createFile(io, "package.json", .{});
-    defer pkg_file.close(io);
-    try pkg_file.writeStreamingAll(io, package_json);
-
-    const versioning_toml =
-        \\[versioning]
-        \\mode = "independent"
-        \\convention = "manual"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, versioning_toml);
-
-    var result = try runZr(allocator, &.{ "version", "--package", "package.json" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should output version info
-    try std.testing.expect(output.len > 0);
-    try std.testing.expect(std.mem.indexOf(u8, output, "1.0.0") != null);
-}
-
 test "496: upgrade --check with no updates available shows current version message" {
     const allocator = std.testing.allocator;
     var result = try runZr(allocator, &.{ "upgrade", "--check" }, null);
@@ -1570,32 +951,6 @@ test "497: doctor with specific tool missing shows detailed diagnostic message" 
     try std.testing.expect(output.len > 0);
 }
 
-test "499: lint with --verbose flag shows detailed constraint validation output" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[[constraints]]
-        \\type = "no-circular"
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, toml);
-
-    var result = try runZr(allocator, &.{ "lint", "--verbose" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
 test "500: setup with --check flag runs validation mode without installing" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -1619,50 +974,6 @@ test "500: setup with --check flag runs validation mode without installing" {
     try std.testing.expect(output.len > 0);
 }
 
-test "526: codeowners generate with empty workspace shows appropriate message" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "codeowners", "generate", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // Should succeed even with no workspace (single project mode)
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "527: lint with no constraints defined shows no violations" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "lint" }, tmp_path);
-    defer result.deinit();
-    // Should succeed with no constraints to check
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
 test "528: doctor with all tools available shows all green" {
     const allocator = std.testing.allocator;
     var tmp = std.testing.tmpDir(.{});
@@ -1683,38 +994,6 @@ test "528: doctor with all tools available shows all green" {
     defer result.deinit();
     // Should always return 0 (even if some tools missing, it's just a diagnostic)
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "530: publish with --changelog but no git history shows error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-        \\[versioning]
-        \\mode = "fixed"
-        \\convention = "conventional"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Create package.json
-    const package_json = try tmp.dir.createFile(io, "package.json", .{});
-    defer package_json.close(io);
-    try package_json.writeStreamingAll(io, "{\"version\": \"1.0.0\"}");
-
-    var result = try runZr(allocator, &.{ "--config", config, "publish", "--changelog", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // Should fail gracefully if not in a git repo
-    // (or succeed with --dry-run if it handles the error)
-    // Just check it doesn't crash
 }
 
 test "535: upgrade with --version flag shows version comparison without updating" {
@@ -1755,66 +1034,6 @@ test "542: clean with --selective removes only specified data types" {
     var result = try runZr(allocator, &.{ "--config", config, "clean", "--cache" }, tmp_path);
     defer result.deinit();
     try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "545: publish with --tag and --format json shows structured release info" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-        \\[versioning]
-        \\mode = "fixed"
-        \\convention = "conventional"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Create package.json
-    const package_json = try tmp.dir.createFile(io, "package.json", .{});
-    defer package_json.close(io);
-    try package_json.writeStreamingAll(io, "{\"version\": \"1.0.0\"}");
-
-    var result = try runZr(allocator, &.{ "--config", config, "publish", "--tag", "v1.0.0", "--format", "json", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // With --dry-run, should output version-related information
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "1.0.0") != null or
-        std.mem.indexOf(u8, output, "version") != null or
-        std.mem.indexOf(u8, output, "publish") != null);
-}
-
-test "566: publish with --since flag filters commits by date" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[versioning]
-        \\mode = "fixed"
-        \\convention = "conventional"
-        \\
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "publish", "--since=2024-01-01", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // Should succeed or report no git repo (depending on test env)
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
 }
 
 test "572: upgrade with --version flag specifies exact version to install" {
@@ -1936,140 +1155,6 @@ test "619: upgrade with --dry-run shows available version without upgrading" {
     var result = try runZr(allocator, &.{ "--config", config, "upgrade", "--dry-run" }, tmp_path);
     defer result.deinit();
     // Should show dry-run output (may fail if no network, that's OK)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "621: codeowners generate with workspace members creates comprehensive CODEOWNERS file" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Create workspace structure
-    try tmp.dir.createDir(io, "pkg1", .default_dir);
-    try tmp.dir.createDir(io, "pkg2", .default_dir);
-
-    const root_toml =
-        \\[workspace]
-        \\members = ["pkg1", "pkg2"]
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const pkg_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, root_toml);
-    defer allocator.free(config);
-
-    const pkg1_path = try std.fs.path.join(allocator, &.{ tmp_path, "pkg1", "zr.toml" });
-    defer allocator.free(pkg1_path);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = pkg1_path, .data = pkg_toml });
-
-    const pkg2_path = try std.fs.path.join(allocator, &.{ tmp_path, "pkg2", "zr.toml" });
-    defer allocator.free(pkg2_path);
-    try std.Io.Dir.cwd().writeFile(io, .{ .sub_path = pkg2_path, .data = pkg_toml });
-
-    var result = try runZr(allocator, &.{ "--config", config, "codeowners", "generate" }, tmp_path);
-    defer result.deinit();
-    // Should generate CODEOWNERS file
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "623: lint with --format json outputs structured constraint violations" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[[constraints.layer]]
-        \\name = "core"
-        \\scope = "core/**"
-        \\allowed = ["lib/**"]
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "lint", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    // Should output lint results, potentially in JSON format
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "624: publish with --since and --dry-run combined shows release preview" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Initialize git repo
-    {
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "init" },
-            .cwd = .{ .path = tmp_path },
-        });
-
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "config", "user.name", "Test User" },
-            .cwd = .{ .path = tmp_path },
-        });
-
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "config", "user.email", "test@test.com" },
-            .cwd = .{ .path = tmp_path },
-        });
-    }
-
-    const toml =
-        \\[versioning]
-        \\enabled = true
-        \\
-        \\[tasks.hello]
-        \\cmd = "echo hello"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Create initial commit
-    {
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "add", "." },
-            .cwd = .{ .path = tmp_path },
-        });
-
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "commit", "-m", "initial" },
-            .cwd = .{ .path = tmp_path },
-        });
-
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "tag", "v0.1.0" },
-            .cwd = .{ .path = tmp_path },
-        });
-    }
-
-    var result = try runZr(allocator, &.{ "--config", config, "publish", "--since", "v0.1.0", "--dry-run" }, tmp_path);
-    defer result.deinit();
-    // Should show dry-run output
     const output = if (result.stdout.len > 0) result.stdout else result.stderr;
     try std.testing.expect(output.len > 0);
 }
@@ -2236,95 +1321,6 @@ test "637: setup with --check validates toolchains without installing" {
         std.mem.indexOf(u8, output, "check") != null or
         std.mem.indexOf(u8, output, "tool") != null or
         std.mem.indexOf(u8, output, "Setup") != null);
-}
-
-test "638: publish with --tag and --changelog generates both artifacts" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Initialize git repo
-    {
-        const git_init = std.process.run(allocator, io, .{
-            .argv = &.{ "git", "init" },
-            .cwd = .{ .path = tmp_path },
-        }) catch return;
-        defer {
-            allocator.free(git_init.stdout);
-            allocator.free(git_init.stderr);
-        }
-    }
-    {
-        const git_config_name = std.process.run(allocator, io, .{
-            .argv = &.{ "git", "config", "user.name", "test" },
-            .cwd = .{ .path = tmp_path },
-        }) catch return;
-        defer {
-            allocator.free(git_config_name.stdout);
-            allocator.free(git_config_name.stderr);
-        }
-    }
-    {
-        const git_config_email = std.process.run(allocator, io, .{
-            .argv = &.{ "git", "config", "user.email", "test@test.com" },
-            .cwd = .{ .path = tmp_path },
-        }) catch return;
-        defer {
-            allocator.free(git_config_email.stdout);
-            allocator.free(git_config_email.stderr);
-        }
-    }
-
-    // Create package.json
-    const package_json =
-        \\{
-        \\  "name": "test-pkg",
-        \\  "version": "1.0.0"
-        \\}
-        \\
-    ;
-    try tmp.dir.writeFile(io, .{ .sub_path = "package.json", .data = package_json });
-
-    const toml =
-        \\[versioning]
-        \\mode = "fixed"
-        \\convention = "conventional"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Commit initial files
-    {
-        const git_add = std.process.run(allocator, io, .{
-            .argv = &.{ "git", "add", "." },
-            .cwd = .{ .path = tmp_path },
-        }) catch return;
-        defer {
-            allocator.free(git_add.stdout);
-            allocator.free(git_add.stderr);
-        }
-    }
-    {
-        const git_commit = std.process.run(allocator, io, .{
-            .argv = &.{ "git", "commit", "-m", "feat: initial" },
-            .cwd = .{ .path = tmp_path },
-        }) catch return;
-        defer {
-            allocator.free(git_commit.stdout);
-            allocator.free(git_commit.stderr);
-        }
-    }
-
-    var result = try runZr(allocator, &.{ "--config", config, "publish", "--tag", "--changelog", "--dry-run" }, tmp_path);
-    defer result.deinit();
-
-    // Should show what would be created (tag and changelog)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
 }
 
 test "645: clean with --all removes all artifacts comprehensively" {

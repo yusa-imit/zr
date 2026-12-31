@@ -60,7 +60,7 @@ zr server
 zr test
 
 # Run linter
-zr lint
+zr run lint
 
 # Run full CI pipeline
 zr workflow ci

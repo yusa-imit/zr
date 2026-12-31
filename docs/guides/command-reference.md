@@ -34,7 +34,6 @@ Complete reference for all `zr` CLI commands.
 - [Interactive Commands](#interactive-commands)
   - [interactive](#interactive) — Task picker TUI
   - [live](#live) — Live log streaming
-  - [monitor](#monitor) — Resource dashboard
   - [interactive-run](#interactive-run) — Run with controls
 - [Integration Commands](#integration-commands)
 - [Utility Commands](#utility-commands)
@@ -43,19 +42,12 @@ Complete reference for all `zr` CLI commands.
   - [env](#env) — Display environment
   - [export](#export) — Export shell variables
   - [cd](#cd) — Workspace member path
-  - [bench](#bench) — Benchmark tasks
-  - [analytics](#analytics) — Build analysis
-  - [context](#context) — AI-friendly metadata
   - [doctor](#doctor) — Diagnose environment
-  - [estimate](#estimate) — Duration estimation
   - [failures](#failures) — View failure reports
   - [version](#version) — Version management
   - [upgrade](#upgrade) — Upgrade zr
   - [completion](#completion) — Shell completion
   - [deps](#deps) — Dependency version constraints
-  - [lint](#lint) — Architecture constraint checking
-  - [artifacts](#artifacts) — Task artifact management
-  - [template](#template) — Task template management
 
 ---
 
@@ -317,7 +309,6 @@ zr history --format json
 2026-04-19 12:36:01  deploy        FAILURE  0.5s
 ```
 
-**See also**: [failures](#failures), [estimate](#estimate)
 
 ---
 
@@ -451,7 +442,6 @@ zr validate --config ./path/to/zr.toml
 - Required field validation
 - Expression syntax
 
-**See also**: [lint](#lint), [doctor](#doctor)
 
 ---
 
@@ -852,35 +842,6 @@ zr live workflow ci
 - Color-coded output
 - Task progress indicators
 
-**See also**: [monitor](#monitor), [interactive-run](#interactive-run)
-
----
-
-### monitor
-
-Execute workflow with real-time resource monitoring dashboard.
-
-**Syntax**:
-```bash
-zr monitor <workflow> [options]
-```
-
-**Examples**:
-```bash
-# Monitor workflow execution
-zr monitor ci
-
-# Monitor with custom refresh
-zr monitor deploy --refresh 500
-```
-
-**Dashboard metrics**:
-- CPU usage per task
-- Memory usage per task
-- Task execution timeline
-- Resource graphs
-
-**See also**: [workflow](#workflow), [analytics](#analytics)
 
 ---
 
@@ -1064,116 +1025,6 @@ zrcd() { cd $(zr cd "$1"); }
 
 ---
 
-### bench
-
-Benchmark task performance with statistics.
-
-**Syntax**:
-```bash
-zr bench <task> [options]
-```
-
-**Examples**:
-```bash
-# Benchmark task (10 runs)
-zr bench build
-
-# Custom iterations
-zr bench test --iterations 50
-
-# Warmup runs
-zr bench deploy --warmup 5 --iterations 20
-```
-
-**Output**:
-```
-Benchmark: build (20 runs, 5 warmup)
-  Min:    1.234s
-  Max:    1.567s
-  Mean:   1.401s
-  Median: 1.398s
-  Stddev: 0.089s
-```
-
-**See also**: [analytics](#analytics), [Benchmarks guide](benchmarks.md)
-
----
-
-### analytics
-
-Generate build analysis reports.
-
-**Syntax**:
-```bash
-zr analytics [options]
-```
-
-**Examples**:
-```bash
-# Generate analytics report
-zr analytics
-
-# Export to JSON
-zr analytics --format json > report.json
-
-# Interactive TUI
-zr analytics --tui
-```
-
-**Metrics**:
-- Task execution times
-- Dependency graph complexity
-- Cache hit rates
-- Resource usage
-
-**See also**: [monitor](#monitor), [bench](#bench)
-
----
-
-### context
-
-Generate AI-friendly project metadata.
-
-**Syntax**:
-```bash
-zr context [options]
-```
-
-**Examples**:
-```bash
-# Generate context
-zr context
-
-# JSON output
-zr context --format json
-
-# Include file tree
-zr context --include-tree
-```
-
-**Output**:
-```markdown
-# Project Context
-
-## Tasks
-- build: Build the application
-- test: Run test suite
-- deploy: Deploy to production
-
-## Dependencies
-build → install
-test → build
-deploy → test, build
-
-## Technologies
-- Node.js 20.11.1
-- TypeScript
-- Docker
-```
-
-
----
-
 ### doctor
 
 Diagnose environment and toolchain setup.
@@ -1209,36 +1060,6 @@ zr doctor
 
 ---
 
-### estimate
-
-Estimate task or workflow duration based on execution history.
-
-**Syntax**:
-```bash
-zr estimate <task|workflow> [options]
-```
-
-**Examples**:
-```bash
-# Estimate task duration
-zr estimate build
-
-# Estimate workflow duration
-zr estimate ci
-```
-
-**Output**:
-```
-Estimate for 'build':
-  Predicted: 1.4s (±0.2s)
-  Based on: 127 runs
-  Confidence: 95%
-```
-
-**See also**: [history](#history), [bench](#bench)
-
----
-
 ### failures
 
 View or clear captured task failure reports.
@@ -1266,29 +1087,8 @@ zr failures list --task build
 
 ### version
 
-Show or bump package version.
+Show the version of zr, like `zr --version`.
 
-**Syntax**:
-```bash
-zr version [--bump=TYPE] [options]
-```
-
-**Examples**:
-```bash
-# Show current version
-zr version
-
-# Bump patch version
-zr version --bump=patch
-
-# Bump minor version
-zr version --bump=minor
-
-# Bump major version
-zr version --bump=major
-```
-
-**See also**: [publish](#publish)
 
 ---
 
@@ -1395,127 +1195,6 @@ constraints = [
 ```
 
 **See also**: [Dependency management guide](dependency-management.md)
-
----
-
-### lint
-
-Validate architecture constraints between workspace members.
-
-**Syntax**:
-```bash
-zr lint [options]
-```
-
-**Options**:
-- `-c, --config <path>` — Config file path (default: `zr.toml`)
-- `-v, --verbose` — Show detailed validation output
-
-**Examples**:
-```bash
-# Check architecture constraints
-zr lint
-
-# Verbose output
-zr lint --verbose
-
-# Use custom config
-zr lint --config workspace.toml
-```
-
-**Configuration**:
-```toml
-[[constraints]]
-rule = "no-circular"
-scope = "all"
-
-[[constraints]]
-rule = "tag-based"
-from_tags = ["app"]
-to_tags = ["lib", "util"]
-```
-
-**See also**: [validate](#validate)
-
----
-
-### artifacts
-
-Manage task output artifacts.
-
-**Syntax**:
-```bash
-zr artifacts <subcommand> [options]
-```
-
-**Subcommands**:
-
-| Subcommand | Description |
-|------------|-------------|
-| `get <task>` | List artifacts for a task |
-| `clean` | Remove artifacts based on policy |
-
-**Examples**:
-```bash
-# List artifacts for the build task
-zr artifacts get build
-
-# Get most recent artifact
-zr artifacts get build --latest
-
-# Clean artifacts older than 30 days
-zr artifacts clean --older-than 30d
-
-# Clean all artifacts for a specific task
-zr artifacts clean --task build
-```
-
-**Configuration**:
-```toml
-[tasks.build]
-cmd = "cargo build --release"
-artifacts = ["target/release/myapp", "target/release/*.so"]
-artifact_retention = "7d"  # or { count = 10 }
-```
-
-**See also**: [Artifact management guide](guides/artifact-management.md)
-
----
-
-### template
-
-Manage task templates for rapid task creation.
-
-**Syntax**:
-```bash
-zr template <subcommand> [name] [options]
-```
-
-**Subcommands**:
-
-| Subcommand | Description |
-|------------|-------------|
-| `list` | List available templates |
-| `show <name>` | Show template details |
-| `apply <template> <task>` | Apply template to create a task |
-| `add <name>` | Add a built-in template |
-
-**Examples**:
-```bash
-# List available templates
-zr template list
-
-# Show a specific template
-zr template show node-build
-
-# Apply a template to create a task
-zr template apply node-build my-build
-
-# Add a built-in template with variables
-zr template add docker-build --var image=myapp
-```
-
-**See also**: [add](#add)
 
 ---
 

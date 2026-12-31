@@ -14,10 +14,6 @@ const PROJECT_TOML =
     \\[workspace]
     \\members = ["packages/*"]
     \\
-    \\[versioning]
-    \\mode = "independent"
-    \\convention = "manual"
-    \\
 ;
 
 const REPOS_TOML =
@@ -251,75 +247,6 @@ test "dry-run: clean --all creates nothing in an empty home" {
     try expectContains(result.stdout, "No plugins directory found");
 }
 
-test "dry-run: publish changes no file and creates no git tag" {
-    const variants = [_][]const []const u8{
-        &.{ "publish", "--bump", "minor", "--dry-run" },
-        &.{ "publish", "-n", "--bump", "minor" },
-        &.{ "--dry-run", "publish", "--bump", "minor" },
-    };
-    for (variants) |args| {
-        var sandbox = try Sandbox.init();
-        defer sandbox.deinit();
-        try sandbox.write("project/package.json", "{\"name\": \"a\", \"version\": \"1.0.0\"}\n");
-        try sandbox.commitAll("project");
-
-        var preview = try sandbox.zrChangesNothing(args);
-        defer preview.deinit();
-        try std.testing.expectEqual(@as(u8, 0), preview.exit_code);
-        try expectContains(preview.stdout, "1.1.0");
-        const no_tags = try sandbox.git("project", &.{ "tag", "--list" });
-        defer allocator.free(no_tags);
-        try std.testing.expectEqualStrings("", no_tags);
-
-        // The same command without the flag does create the tag.
-        var real = try sandbox.zr(&.{ "publish", "--bump", "minor" });
-        defer real.deinit();
-        const tags = try sandbox.git("project", &.{ "tag", "--list" });
-        defer allocator.free(tags);
-        try std.testing.expectEqualStrings("v1.1.0\n", tags);
-    }
-}
-
-test "dry-run: an option without its value does not take the flag for it" {
-    const variants = [_][]const []const u8{
-        &.{ "publish", "--bump", "minor", "--changelog", "--dry-run" },
-        &.{ "publish", "--bump", "minor", "--since", "-n" },
-        &.{ "codeowners", "generate", "--output", "--dry-run" },
-    };
-    for (variants) |args| {
-        var sandbox = try Sandbox.init();
-        defer sandbox.deinit();
-        try sandbox.write("project/package.json", "{\"name\": \"a\", \"version\": \"1.0.0\"}\n");
-        try sandbox.commitAll("project");
-
-        var result = try sandbox.zrChangesNothing(args);
-        defer result.deinit();
-        try std.testing.expectEqual(@as(u8, 1), result.exit_code);
-        const tags = try sandbox.git("project", &.{ "tag", "--list" });
-        defer allocator.free(tags);
-        try std.testing.expectEqualStrings("", tags);
-    }
-}
-
-test "dry-run: codeowners generate prints the file instead of writing it" {
-    const variants = [_][]const []const u8{
-        &.{ "codeowners", "generate", "--dry-run" },
-        &.{ "codeowners", "--dry-run", "generate" },
-        &.{ "--dry-run", "codeowners", "generate" },
-    };
-    for (variants) |args| {
-        var sandbox = try Sandbox.init();
-        defer sandbox.deinit();
-        try sandbox.write("project/packages/one/zr.toml", "");
-        try sandbox.write("project/CODEOWNERS", "* @someone\n");
-
-        var result = try sandbox.zrChangesNothing(args);
-        defer result.deinit();
-        try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-        try expectContains(result.stdout, "Output: CODEOWNERS");
-    }
-}
-
 test "dry-run: repo run shows the order and runs the task in no repository" {
     const variants = [_][]const []const u8{
         &.{ "repo", "run", "build", "--dry-run" },
@@ -399,21 +326,17 @@ test "repo run --config runs only in the repositories of that file" {
 
 test "dry-run: a command without a preview refuses and changes nothing" {
     const commands = [_][]const []const u8{
-        &.{ "version", "--bump", "minor", "--dry-run" },
         &.{ "alias", "add", "x", "run build", "--dry-run" },
-        &.{ "ci", "generate", "github", "--dry-run" },
         &.{ "deps", "lock", "--dry-run" },
-        &.{ "schedule", "add", "build", "* * * * *", "--dry-run" },
         &.{ "cache", "clear", "--dry-run" },
         &.{ "history", "clear", "--dry-run" },
         &.{ "workspace", "sync", "--dry-run" },
         &.{ "repo", "sync", "--dry-run" },
-        &.{ "bench", "build", "--dry-run" },
         &.{ "irun", "build", "--dry-run" },
+        &.{ "--dry-run", "irun", "build" },
         &.{ "watch", "build", "--dry-run" },
         &.{ "upgrade", "--dry-run" },
         &.{ "setup", "--dry-run" },
-        &.{ "--dry-run", "bench", "build" },
     };
     for (commands) |args| {
         var sandbox = try Sandbox.init();
@@ -474,14 +397,4 @@ test "dry-run: reaches the command behind an alias or an abbreviation" {
         try std.testing.expectEqual(@as(u8, 0), result.exit_code);
         try std.testing.expect(result.stdout.len > 0);
     }
-}
-
-test "bench -n is the number of iterations, not a dry run" {
-    var sandbox = try Sandbox.init();
-    defer sandbox.deinit();
-
-    var result = try sandbox.zr(&.{ "bench", "build", "-n", "2", "--warmup=0" });
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try expectContains(result.stdout, "2 total");
 }

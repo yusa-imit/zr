@@ -24,8 +24,6 @@ This document describes the complete `zr.toml` configuration schema.
 - [Schedules](#schedules)
 - [Mixins](#mixins-v1670)
 - [Templates](#templates)
-- [Versioning](#versioning)
-- [Conformance](#conformance)
 - [Expressions](#expressions)
 
 ---
@@ -2323,21 +2321,6 @@ When a task applies a template:
 2. The task's fields override the template's fields
 3. Dependencies, environment variables, and other settings are merged
 
-### Interactive Template Application
-
-Use the `zr template` commands to work with templates:
-
-```bash
-# List all available templates
-zr template list
-
-# Show detailed information about a template
-zr template show test-watch
-
-# Apply a template interactively (prompts for parameter values)
-zr template apply server my-task
-```
-
 ### Template Fields
 
 Templates support the same fields as tasks:
@@ -2387,52 +2370,6 @@ params = { service_name = "worker", namespace = "production", tag = "v1.2.3" }
 - Parameter substitution only works in string fields (not arrays or numbers)
 - Templates cannot reference other templates (no template inheritance)
 - Parameters must be provided for all declared params (no optional parameters)
-
----
-
-## Versioning
-
-Automatic semantic versioning with conventional commits.
-
-```toml
-[versioning]
-enabled = true
-mode = "auto"  # or "manual"
-convention = "conventional"  # conventional commits
-tag_prefix = "v"
-
-[versioning.changelog]
-path = "CHANGELOG.md"
-sections = ["feat", "fix", "perf", "refactor"]
-```
-
----
-
-## Conformance
-
-Architecture governance rules for monorepos.
-
-```toml
-[conformance]
-enabled = true
-
-[[conformance.rules]]
-name = "no-circular-deps"
-type = "no-circular"
-scope = "all"
-
-[[conformance.rules]]
-name = "apps-depend-on-libs"
-type = "tag-based"
-scope = { tag = "app" }
-allowed = ["lib"]
-
-[[conformance.rules]]
-name = "ban-legacy"
-type = "banned-dependency"
-scope = "all"
-banned = ["packages/legacy"]
-```
 
 ---
 

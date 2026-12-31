@@ -1,5 +1,5 @@
 const std = @import("std");
-const removed_sections = @import("removed_sections.zig");
+const removed_settings = @import("removed_settings.zig");
 const fs_util = @import("../util/fs_util.zig");
 const stdx = @import("../stdx.zig");
 pub const types = @import("types.zig");
@@ -93,7 +93,7 @@ fn findAndApplyParentWorkspace(
 }
 
 fn parseChecked(io: std.Io, gpa: std.mem.Allocator, path: []const u8, content: []const u8) !Config {
-    try removed_sections.check(path, content);
+    try removed_settings.check(path, content);
     return parseToml(io, gpa, content);
 }
 
@@ -1250,16 +1250,6 @@ fn copyDescription(
     }
 }
 
-fn copyArtifactRetention(
-    allocator: std.mem.Allocator,
-    retention: types.ArtifactRetention,
-) !types.ArtifactRetention {
-    switch (retention) {
-        .time_based => |window| return .{ .time_based = try allocator.dupe(u8, window) },
-        .count_based => |limit| return .{ .count_based = limit },
-    }
-}
-
 /// Resets every field `Task.deinit` frees to its empty value, keeping the scalars, so a
 /// shallow copy of a task owns nothing until `copyTask` fills the fields in one by one.
 /// A new owned field added to `Task` must be listed here, or the copy aliases the original.
@@ -1304,8 +1294,6 @@ fn detachOwnedFields(task: *Task) void {
     task.sources = &.{};
     task.generates = &.{};
     task.task_params = &.{};
-    task.artifacts = null;
-    task.artifact_retention = null;
     task.notify_on = null;
     task.notify_title = null;
     task.input_prompts = &.{};
@@ -1378,11 +1366,6 @@ fn copyTask(allocator: std.mem.Allocator, task: *const Task) !Task {
         task.task_params,
         copyTaskParam,
     );
-    result.artifacts = if (task.artifacts) |items| try dupeStrings(allocator, items) else null;
-    result.artifact_retention = if (task.artifact_retention) |retention|
-        try copyArtifactRetention(allocator, retention)
-    else
-        null;
     result.notify_on = try dupeOptionalString(allocator, task.notify_on);
     result.notify_title = try dupeOptionalString(allocator, task.notify_title);
     result.input_prompts = try copyElements(
@@ -2042,8 +2025,6 @@ fn populateTail(arena: std.mem.Allocator, task: *Task) !void {
     task.task_params = try arena.dupe(types.TaskParam, &.{
         .{ .name = "env", .type = "string", .default = "dev", .description = "target" },
     });
-    task.artifacts = try arena.dupe([]const u8, &words);
-    task.artifact_retention = .{ .time_based = "7d" };
     task.notify_on = "failure";
     task.notify_title = "title";
     task.input_prompts = try arena.dupe(types.InputPrompt, &.{.{
@@ -2081,7 +2062,6 @@ test "copyTask: every allocation failure releases what was already copied" {
     try std.testing.expectEqualStrings("cp", copy.checkpoint.?.checkpoint_dir);
     try std.testing.expectEqualStrings(">=18.0.0", copy.requires.?.get("node").?);
     try std.testing.expectEqualStrings("dist/app", copy.outputs.?.get("artifact").?);
-    try std.testing.expectEqualStrings("7d", copy.artifact_retention.?.time_based);
     try std.testing.expectEqualStrings("release tag", copy.input_prompts[0].description.?);
     try std.testing.expectEqualStrings("target", copy.task_params[0].description.?);
     try std.testing.expectEqualStrings("inc.toml", copy.source_file.?);
