@@ -5,14 +5,14 @@ const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
 const history = @import("../history/store.zig");
-const scheduler = @import("../exec/scheduler.zig");
 const stdx = @import("../stdx.zig");
 const types = @import("../config/types.zig");
 const Duration = @import("../history/stats.zig").Duration;
 const Times = @import("../history/stats.zig").Times;
 const Answers = @import("run_answers.zig").Answers;
 const RunOptions = @import("run_options.zig").RunOptions;
-const TaskContext = @import("../exec/task_context.zig");
+const Plan = @import("../exec/plan.zig");
+const Skipped = @import("../exec/worker.zig").Skipped;
 
 const Io = std.Io;
 
@@ -24,26 +24,19 @@ pub fn print(
     options: *const RunOptions,
     w: *Io.Writer,
 ) !void {
-    const place: Place = .{
-        .io = io,
-        .arena = arena,
-        .config = config,
+    const left_out = [_][]const []const u8{ options.skip.items, answers.refused };
+    const plan: Plan = try .of(io, arena, config, answers.steps, .{
         .root = common.folderOf(options.config_path),
-        .use_color = options.use_color,
-        .left_out = try std.mem.concat(
-            arena,
-            []const u8,
-            &.{ options.skip.items, answers.refused },
-        ),
-    };
-    const only = options.only;
-    const plan = try scheduler.planDryRun(io, arena, config, answers.steps, only, place.root);
-    if (only) {
+        .only_mode = options.only,
+        .force_run = options.force,
+        .left_out = try std.mem.concat(arena, []const u8, &left_out),
+    });
+    if (options.only) {
         const text = "(--only mode: dependencies skipped)\n";
         try color.printDim(w, options.use_color, text, .{});
     }
     try color.printBold(w, options.use_color, "Dry run — execution plan:\n", .{});
-    try writePlan(place, plan, w);
+    try writePlan(io, arena, plan, w, options.use_color);
     try color.printDim(w, options.use_color, "\nNo tasks were executed.\n", .{});
 
     var preview: Preview = .{ .w = w, .use_color = options.use_color };
@@ -84,55 +77,53 @@ pub fn print(
     }
 }
 
-pub const Place = struct {
+/// What runs, level by level, with how long it took before.
+pub fn writePlan(
     io: Io,
     arena: std.mem.Allocator,
-    config: *const types.Config,
-    root: []const u8,
+    plan: Plan,
+    w: *Io.Writer,
     use_color: bool,
-    /// Those of the plan that don't run.
-    left_out: []const []const u8 = &.{},
-
-    pub fn isLeftOut(self: *const Place, name: []const u8) bool {
-        for (self.left_out) |other| if (std.mem.eql(u8, other, name)) return true;
-        return false;
-    }
-};
-
-/// What runs, level by level, with how long it took before.
-pub fn writePlan(place: Place, plan: scheduler.DryRunPlan, w: *Io.Writer) !void {
-    const use_color = place.use_color;
+) !void {
     if (plan.levels.len == 0) return color.printDim(w, use_color, "  (no tasks to run)\n", .{});
     // One can plan without a history
-    const records = history.readLast(place.io, place.arena, 1000) catch &.{};
+    const records = history.readLast(io, arena, 1000) catch &.{};
     for (plan.levels, 0..) |level, index| {
         try color.printDim(w, use_color, "  Level {d}  ", .{index});
-        const is_alone = level.tasks.len == 1;
+        const is_alone = level.len == 1;
         if (!is_alone) try color.printDim(w, use_color, "[parallel]\n", .{});
-        for (level.tasks) |name| {
+        for (level) |task| {
             if (!is_alone) try w.writeAll("    ");
-            try writeTask(place, name, try Times.of(place.arena, records, name), w);
+            if (task.skipped) |reason| {
+                try color.printDim(w, use_color, "- {s} ({s})\n", .{ task.name, reason.text() });
+                continue;
+            }
+            try color.printInfo(w, use_color, "{s}", .{task.name});
+            if (try Times.of(arena, records, task.name)) |times| {
+                try color.printDim(w, use_color, "  [{f}]", .{times});
+            }
+            try w.writeByte('\n');
         }
     }
-    try writeTotal(place, plan, records, w);
+    try writeTotal(arena, plan, records, w, use_color);
 }
 
 /// How long the plan would take, by how long its tasks have taken. Nothing if nobody knows.
 pub fn writeTotal(
-    place: Place,
-    plan: scheduler.DryRunPlan,
+    arena: std.mem.Allocator,
+    plan: Plan,
     records: []const history.Record,
     w: *Io.Writer,
+    use_color: bool,
 ) !void {
-    const use_color = place.use_color;
     var is_known = false;
     var total_ms: u64 = 0;
     for (plan.levels) |level| {
         // Those of a level run at the same time.
         var longest_ms: u64 = 0;
-        for (level.tasks) |name| {
-            if (place.isLeftOut(name)) continue;
-            const times = try Times.of(place.arena, records, name) orelse continue;
+        for (level) |task| {
+            if (task.skipped != null) continue;
+            const times = try Times.of(arena, records, task.name) orelse continue;
             is_known = true;
             longest_ms = @max(longest_ms, times.avg_ms);
         }
@@ -141,23 +132,6 @@ pub fn writeTotal(
     if (!is_known) return;
     try color.printDim(w, use_color, "\nEstimated total time: ", .{});
     try color.printInfo(w, use_color, "{f}\n", .{Duration{ .ms = total_ms }});
-}
-
-fn writeTask(place: Place, name: []const u8, times: ?Times, w: *Io.Writer) !void {
-    if (place.isLeftOut(name)) {
-        try w.print("[-] {s}", .{name});
-        return color.printDim(w, place.use_color, "  (left out)\n", .{});
-    }
-    const task = place.config.tasks.getPtr(name).?;
-    const context: TaskContext = try .withDefaults(place.arena, place.config, task, place.root);
-    if (try context.isUpToDate(place.io, place.arena)) |is_done| {
-        try w.writeAll(if (is_done) "[✓] " else "[✗] ");
-    } else {
-        try w.writeAll("[?] ");
-    }
-    try color.printInfo(w, place.use_color, "{s}", .{name});
-    if (times) |all| try color.printDim(w, place.use_color, "  [{f}]", .{all});
-    try w.writeByte('\n');
 }
 
 const Preview = struct {
@@ -218,10 +192,6 @@ fn printConfirm(task: *const types.Task, w: *Io.Writer) error{WriteFailed}!void 
 test "writeTotal: a task that took no time has a time too" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    const plan: scheduler.DryRunPlan = .{ .levels = &.{
-        .{ .tasks = &.{ "fast", "new" } },
-        .{ .tasks = &.{"slow"} },
-    } };
     const fast: history.Record = .{
         .timestamp = 0,
         .task_name = "fast",
@@ -232,25 +202,22 @@ test "writeTotal: a task that took no time has a time too" {
     var slow = fast;
     slow.task_name = "slow";
     slow.duration_ms = 5;
-    var config: types.Config = .init(arena.allocator());
-    var place: Place = .{
-        .io = std.testing.io,
-        .arena = arena.allocator(),
-        .config = &config,
-        .root = ".",
-        .use_color = false,
-    };
     const both = [_]history.Record{ slow, fast };
-    for ([_]struct { []const []const u8, []const history.Record, []const u8 }{
-        .{ &.{}, &.{}, "" },
-        .{ &.{}, &.{fast}, "\nEstimated total time: → 0ms\n" },
-        .{ &.{}, &both, "\nEstimated total time: → 5ms\n" },
-        .{ &.{"slow"}, &both, "\nEstimated total time: → 0ms\n" },
-        .{ &.{ "slow", "fast" }, &both, "" },
+    const Case = struct { ?Skipped, []const history.Record, []const u8 };
+    for ([_]Case{
+        .{ null, &.{}, "" },
+        .{ null, &.{fast}, "\nEstimated total time: → 0ms\n" },
+        .{ null, &both, "\nEstimated total time: → 5ms\n" },
+        .{ .up_to_date, &both, "\nEstimated total time: → 0ms\n" },
+        .{ .up_to_date, &.{slow}, "" },
     }) |case| {
-        place.left_out = case[0];
+        const skipped, const records, const expected = case;
+        const plan: Plan = .{ .levels = &.{
+            &.{ .{ .name = "fast" }, .{ .name = "new" } },
+            &.{.{ .name = "slow", .skipped = skipped }},
+        } };
         var w: Io.Writer.Allocating = .init(arena.allocator());
-        try writeTotal(place, plan, case[1], &w.writer);
-        try std.testing.expectEqualStrings(case[2], w.written());
+        try writeTotal(arena.allocator(), plan, records, &w.writer, false);
+        try std.testing.expectEqualStrings(expected, w.written());
     }
 }

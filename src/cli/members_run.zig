@@ -11,6 +11,7 @@ const run_answers = @import("run_answers.zig");
 const run_options = @import("run_options.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const common = @import("common.zig");
+const Plan = @import("../exec/plan.zig");
 
 /// What the commands that run a task here take for it.
 pub const flags = run_answers.flags ++ [_]command_options.Flag{
@@ -219,12 +220,13 @@ const Group = struct {
         folder: []const u8,
     ) !void {
         const w = self.w;
-        const plan = try scheduler.planDryRun(self.io, self.arena, config, steps, false, folder);
+        const plan: Plan = try .of(self.io, self.arena, config, steps, .{ .root = folder });
         for (plan.levels, 0..) |level, number| {
             try w.print("  Level {d}: ", .{number});
-            for (level.tasks, 0..) |name, index| {
+            for (level, 0..) |task, index| {
                 if (index > 0) try w.writeAll(", ");
-                try w.writeAll(name);
+                try w.writeAll(task.name);
+                if (task.skipped) |reason| try w.print(" ({s})", .{reason.text()});
             }
             try w.writeByte('\n');
         }

@@ -12,10 +12,13 @@ const Times = @import("../history/stats.zig").Times;
 const history_store = @import("../history/store.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const options = @import("options.zig");
+const scheduler = @import("../exec/scheduler.zig");
 const stdx = @import("../stdx.zig");
 const task_env = @import("../config/task_env.zig");
 const types = @import("../config/types.zig");
+const Plan = @import("../exec/plan.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
+const Skipped = @import("../exec/worker.zig").Skipped;
 const TaskContext = @import("../exec/task_context.zig");
 
 const Allocator = std.mem.Allocator;
@@ -110,7 +113,7 @@ pub fn run(
     defer config.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
-    const list: List = .{
+    var list: List = .{
         .io = io,
         .gpa = gpa,
         .arena = arena_state.allocator(),
@@ -131,6 +134,7 @@ pub fn run(
         else => &.{},
     };
     const names = try list.choose(records);
+    if (given.has("status")) try list.findStates(names);
     if (as_json) return list.writeJson(names, records);
     if (given.has("group-by-tags")) {
         try list.writeByTags(names, records);
@@ -160,6 +164,39 @@ const List = struct {
     given: *Given,
     w: *Io.Writer,
     use_color: bool,
+    /// Why a run would leave out a task, for `--status`.
+    skipped: std.StringHashMapUnmanaged(Skipped) = .empty,
+
+    fn findStates(self: *List, names: Texts) !void {
+        const together = [_]scheduler.Step{.{ .names = names }};
+        const alone = try self.arena.alloc(scheduler.Step, names.len);
+        for (alone, 0..) |*step, index| step.* = .{ .names = names[index..][0..1] };
+        const plan = self.planOf(&together, false) catch |err| switch (err) {
+            error.OutOfMemory => |e| return e,
+            // Such as a circle. The files of each task still tell something.
+            else => try self.planOf(alone, true),
+        };
+        for (plan.levels) |level| for (level) |task| {
+            const reason = task.skipped orelse continue;
+            try self.skipped.put(self.arena, task.name, reason);
+        };
+    }
+
+    fn planOf(self: *const List, steps: []const scheduler.Step, only_mode: bool) !Plan {
+        const root = common.folderOf(self.settings.config_path);
+        const how: Plan.Options = .{ .root = root, .only_mode = only_mode };
+        return .of(self.io, self.arena, self.config, steps, how);
+    }
+
+    /// Whether a run would find nothing to do, or null if only a run can tell.
+    fn isDone(self: *const List, task: *const types.Task) ?bool {
+        if (self.skipped.get(task.name)) |reason| switch (reason) {
+            .up_to_date, .cached => return true,
+            .left_out, .condition, .skip_if, .blocked => return null,
+        };
+        const has_cache = task.cache and self.config.cache.enabled and task.sources.len > 0;
+        return if (task.generates.len > 0 or has_cache) false else null;
+    }
 
     fn writeProfiles(self: *const List) !u8 {
         for (try stdx.sortedKeys(self.arena, &self.config.profiles)) |name| {
@@ -344,6 +381,8 @@ const List = struct {
             tags: Texts,
             deps_count: usize,
             estimate: ?Times,
+            /// For `--status`.
+            is_done: ?bool,
         };
         const tasks = try self.arena.alloc(Task, names.len);
         for (tasks, names) |*row, name| {
@@ -360,6 +399,7 @@ const List = struct {
                 .tags = task.tags,
                 .deps_count = task.deps.len,
                 .estimate = try self.timesOf(name, records),
+                .is_done = if (self.given.has("status")) self.isDone(task) else null,
             };
         }
         const Workflow = struct { name: Text, description: ?Text, stages: usize };
@@ -398,7 +438,8 @@ const List = struct {
             try self.w.writeAll("  ");
             try color.printInfo(self.w, self.use_color, "{f}", .{columns.pad(name, 20)});
             if (workflow.description) |text| try self.dim(" {s}", .{text});
-            try self.dim(" ({d} stages)\n", .{workflow.stages.len});
+            const count = workflow.stages.len;
+            try self.dim(" ({d} stage{s})\n", .{ count, if (count == 1) "" else "s" });
         }
     }
 
@@ -443,12 +484,10 @@ const List = struct {
         const task = self.config.tasks.getPtr(name).?;
         try w.writeAll(indent);
         if (self.given.has("status")) {
-            const context = try self.contextOf(task);
-            const is_done = try context.isUpToDate(self.io, self.arena) orelse {
+            const is_done = self.isDone(task);
+            if (is_done == null) {
                 try self.dim("? ", .{});
-                return self.writeRest(name, task, records);
-            };
-            if (is_done) {
+            } else if (is_done.?) {
                 try color.printSuccess(w, self.use_color, "", .{});
             } else {
                 try color.printError(w, self.use_color, "", .{});

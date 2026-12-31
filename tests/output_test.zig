@@ -371,7 +371,7 @@ test "whose output is shown" {
         },
         .{ .args = &.{ "run", "good", "--output-on-failure", "-n" }, .stdout =
         \\Dry run — execution plan:
-        \\  Level 0  [?] → good  [~Nms (avg), N-Nms range]
+        \\  Level 0  → good  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\

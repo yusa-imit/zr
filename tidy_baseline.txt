@@ -41,14 +41,9 @@ tests/fuzz_toml.zig:ban-list:1
 tests/fuzz_toml.zig:generateFuzzInput:72
 tests/graph_test.zig:line-length:1
 tests/helpers.zig:line-length:2
-tests/integration_path.zig:line-length:1
-tests/integration_path_separator.zig:line-length:27
-tests/integration_windows_paths.zig:ban-list:4
-tests/integration_windows_paths.zig:line-length:4
 tests/repo_test.zig:line-length:3
 tests/shell_ergonomics_test.zig:line-length:1
 tests/shell_hook_test.zig:line-length:2
 tests/upgrade_test.zig:line-length:1
-tests/uptodate_test.zig:line-length:26
 tests/watch_test.zig:line-length:1
 tests/workflow_test.zig:line-length:1

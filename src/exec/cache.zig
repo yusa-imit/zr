@@ -116,6 +116,13 @@ pub const Slot = struct {
         return .{ .duration_ms = manifest.duration_ms, .has_changed_files = has_changed_files };
     }
 
+    /// Whether there is a result, complete or not.
+    pub fn isThere(self: *const Slot) bool {
+        const path = std.fs.path.join(self.arena, &.{ self.results, self.name }) catch return false;
+        Dir.cwd().access(self.io, path, .{}) catch return false;
+        return true;
+    }
+
     /// Keeps what the task has printed and made, if it is the result of these sources.
     pub fn save(self: *const Slot, output: *TaskOutput, duration_ms: u64) !void {
         const io, const arena = .{ self.io, self.arena };

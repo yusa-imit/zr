@@ -13,6 +13,7 @@ const run_preview = @import("run_preview.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const stdx = @import("../stdx.zig");
 const types = @import("../config/types.zig");
+const Plan = @import("../exec/plan.zig");
 const Report = @import("run_report.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
 
@@ -342,13 +343,6 @@ const Flow = struct {
         const w = self.w;
         try color.printBold(w, self.use_color, "Dry run — workflow: {s}\n", .{self.workflow.name});
         if (self.workflow.description) |text| try self.dim("  {s}\n", .{text});
-        const place: run_preview.Place = .{
-            .io = self.io,
-            .arena = self.arena,
-            .config = self.config,
-            .root = self.root,
-            .use_color = self.use_color,
-        };
         for (0..self.workflow.combinations.len) |index| {
             const env = try self.startCombination(index);
             for (self.workflow.stages) |*stage| {
@@ -357,18 +351,14 @@ const Flow = struct {
                 if (stage.condition) |text| try self.dim("  only if: {s}\n", .{text});
                 const where = try self.placeOf(stage);
                 const answers = try self.ask(tasksOf(stage), env, where) orelse return 1;
-                const all = scheduler.planDryRun(
-                    self.io,
-                    self.arena,
-                    self.config,
-                    answers.steps,
-                    false,
-                    self.root,
-                ) catch |err| {
+                const plan = Plan.of(self.io, self.arena, self.config, answers.steps, .{
+                    .root = self.root,
+                    .left_out = answers.refused,
+                }) catch |err| {
                     try self.explain(stage.tasks, err, where);
                     return 1;
                 };
-                try run_preview.writePlan(place, all, w);
+                try run_preview.writePlan(self.io, self.arena, plan, w, self.use_color);
                 if (!self.hasMatrix()) continue;
                 for (stage.tasks) |name| {
                     const text = self.config.tasks.getPtr(name).?.cmd;

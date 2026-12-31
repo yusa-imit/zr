@@ -12,6 +12,8 @@ const Texts = []const Text;
 /// for the path of the folder `FOLDER`.
 pub const Case = struct {
     args: Texts,
+    /// Where, as a path in the folder of the test.
+    folder: Text = ".",
     /// All variables of zr, apart from a plain `PATH`. Without them it has those of the tests.
     env: ?[]const [2]Text = null,
     /// The answers of the user.
@@ -74,8 +76,9 @@ pub const Folder = struct {
         for (cases) |case| {
             var env = if (case.env) |pairs| try environOf(pairs) else try helpers.testEnviron(gpa);
             defer env.deinit();
-            var result =
-                try helpers.runZrWith(gpa, self.path, case.args, case.input, &env);
+            const place = try std.fs.path.join(gpa, &.{ self.path, case.folder });
+            defer gpa.free(place);
+            var result = try helpers.runZrWith(gpa, place, case.args, case.input, &env);
             defer result.deinit();
             errdefer std.debug.print("zr {f}\n", .{std.json.fmt(case.args, .{})});
             errdefer std.debug.print("{s}\n{s}\n", .{ result.stdout, result.stderr });

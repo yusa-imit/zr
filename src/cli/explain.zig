@@ -12,7 +12,9 @@ const scheduler = @import("../exec/scheduler.zig");
 const show = @import("show.zig");
 const task_graph = @import("../graph/task_graph.zig");
 const types = @import("../config/types.zig");
+const Plan = @import("../exec/plan.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
+const Skipped = @import("../exec/worker.zig").Skipped;
 const TaskContext = @import("../exec/task_context.zig");
 const Times = @import("../history/stats.zig").Times;
 
@@ -87,7 +89,12 @@ pub fn explain(
     var wanted: std.ArrayList(Text) = .empty;
     for (steps) |step| try wanted.appendSlice(arena, step.names);
     const names = wanted.items;
-    const plan = scheduler.planDryRun(io, arena, config, steps, settings.only, root) catch |err| {
+    const plan = Plan.of(io, arena, config, steps, .{
+        .root = root,
+        .only_mode = settings.only,
+        .force_run = settings.force,
+        .left_out = settings.skip.items,
+    }) catch |err| {
         try common.explainFailure(io, arena, config, names, err, "explain", ew, use_color);
         return 1;
     };
@@ -96,23 +103,17 @@ pub fn explain(
         try graph.writeNeeds(arena, names, w, use_color);
         return 0;
     }
-    const place: run_preview.Place = .{
-        .io = io,
-        .arena = arena,
-        .config = config,
-        .root = root,
-        .use_color = use_color,
-        .left_out = settings.skip.items,
-    };
-    var tasks: std.ArrayList(*const types.Task) = .empty;
-    for (plan.levels) |level| for (level.tasks) |name| {
-        if (!place.isLeftOut(name)) try tasks.append(arena, config.tasks.getPtr(name).?);
+    var planned: std.ArrayList(Plan.Planned) = .empty;
+    for (plan.levels) |level| for (level) |task| {
+        if (task.skipped != .left_out) try planned.append(arena, task);
     };
     if (format == .json) {
-        const rows = try arena.alloc(Row, tasks.items.len);
-        for (rows, tasks.items) |*row, task| {
+        const rows = try arena.alloc(Row, planned.items.len);
+        for (rows, planned.items) |*row, one| {
+            const task = config.tasks.getPtr(one.name).?;
             const needs = try task_graph.dependencies(io, arena, config, task, .{ .root = root });
             row.* = try .of(arena, task, needs);
+            row.skipped = one.skipped;
         }
         const all = .{ .tasks = rows, .total = rows.len };
         const how: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
@@ -121,20 +122,23 @@ pub fn explain(
     }
 
     const list = try std.mem.join(arena, ", ", names);
-    const count = tasks.items.len;
+    const count = planned.items.len;
     try w.print("{d} task{s} for {s}:\n", .{ count, if (count == 1) "" else "s", list });
     // One can explain a task without a history
     const records = history.readLast(io, arena, 1000) catch &.{};
-    for (tasks.items, 1..) |task, number| {
+    for (planned.items, 1..) |one, number| {
+        const task = config.tasks.getPtr(one.name).?;
         try w.print("\n{d}. ", .{number});
         try color.printBold(w, use_color, "{s}", .{task.name});
-        if (try Times.of(arena, records, task.name)) |times| {
+        if (one.skipped) |reason| {
+            try color.printDim(w, use_color, "  ({s})", .{reason.text()});
+        } else if (try Times.of(arena, records, task.name)) |times| {
             try color.printDim(w, use_color, "  [{f}]", .{times});
         }
         try w.writeByte('\n');
         try show.writeSettings(arena, task, "   ", w);
     }
-    try run_preview.writeTotal(place, plan, records, w);
+    try run_preview.writeTotal(arena, plan, records, w, use_color);
     return 0;
 }
 
@@ -149,6 +153,8 @@ const Row = struct {
     /// `true` or the question.
     confirm: ?std.json.Value,
     confirm_if: ?Text,
+    /// Why it would not run.
+    skipped: ?Skipped = null,
 
     const Prompt = struct {
         name: Text,

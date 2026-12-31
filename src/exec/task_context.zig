@@ -10,6 +10,7 @@ const task_graph = @import("../graph/task_graph.zig");
 const task_output = @import("task_output.zig");
 const types = @import("../config/types.zig");
 const uptodate = @import("uptodate.zig");
+const Skipped = @import("worker.zig").Skipped;
 
 const Allocator = std.mem.Allocator;
 const Names = []const []const u8;
@@ -60,12 +61,42 @@ fn folderOf(
     return self.path(arena, try placeholders.fill(arena, given, self.values));
 }
 
-/// Whether what the task makes is newer than its sources, or null if it does not say what it makes.
-pub fn isUpToDate(self: *const TaskContext, io: std.Io, arena: Allocator) !?bool {
+/// Whether what the task makes is newer than its sources. False if nobody can say.
+pub fn isUpToDate(self: *const TaskContext, io: std.Io, arena: Allocator) bool {
     const task = self.task;
-    if (task.generates.len == 0) return null;
-    const place = try self.folder(arena);
-    return try uptodate.isUpToDate(io, arena, task.sources, task.generates, place);
+    const place = self.folder(arena) catch return false;
+    return uptodate.isUpToDate(io, arena, task.sources, task.generates, place) catch false;
+}
+
+pub fn hasCache(self: *const TaskContext) bool {
+    return self.task.cache and self.config.cache.enabled;
+}
+
+/// Whether the contents of its sources decide if the task runs, and not the times of its files.
+pub fn looksIntoCache(self: *const TaskContext) bool {
+    return self.hasCache() and self.task.sources.len > 0;
+}
+
+/// The condition of the task that keeps it from running, or null.
+pub fn whyNot(
+    self: *const TaskContext,
+    io: std.Io,
+    arena: Allocator,
+    state: *const expr.RuntimeState,
+) error{OutOfMemory}!?Skipped {
+    const task = self.task;
+    if (task.condition == null and task.skip_if == null) return null;
+    var problem: task_env.Problem = .{};
+    const env = self.variables(io, arena, &problem) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        // The task fails when it runs, and says why.
+        error.CircularReference => return null,
+    };
+    var known = self.facts(try task_env.pairsOf(arena, &env));
+    known.state = state;
+    if (task.condition) |text| if (!try expr.holds(io, arena, text, &known)) return .condition;
+    if (task.skip_if) |text| if (try expr.holds(io, arena, text, &known)) return .skip_if;
+    return null;
 }
 
 /// `given`, a path in the settings, as one that can be opened.

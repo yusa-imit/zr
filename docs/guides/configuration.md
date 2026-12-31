@@ -159,7 +159,11 @@ generates = ["dist/app.js"]
 | `concurrency_group` | The task counts for the limit of a group |
 
 In a pattern `*` stands for a part of a name and `**` for any number of folders. A folder means all files
-in it. `zr run --force` runs what would be skipped because of `sources`.
+in it. `zr run --force` runs what would be skipped because of `sources`. A task also runs if one that it
+needs had something to do.
+
+`zr run --dry-run` names the tasks that would be skipped, and why. In `zr list --status`, `✓` is for those
+that are up to date, `✗` for those that are not, and `?` for those that don't say what they make.
 
 ```toml
 [concurrency_groups.gpu]

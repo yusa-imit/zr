@@ -261,10 +261,10 @@ test "the one with the highest priority begins" {
         .{ .args = &.{ "run", "all", "-n" }, .stdout =
         \\Dry run — execution plan:
         \\  Level 0  [parallel]
-        \\    [?] → high
-        \\    [?] → plain
-        \\    [?] → low
-        \\  Level 1  [?] → all  [~Nms (avg), N-Nms range]
+        \\    → high
+        \\    → plain
+        \\    → low
+        \\  Level 1  → all  [~Nms (avg), N-Nms range]
         \\
         \\Estimated total time: → Nms
         \\
@@ -281,7 +281,7 @@ test "the one with the highest priority begins" {
         \\  [l] → low                  [p:-5]
         \\
         \\Workflows:
-        \\  → w                    (1 stages)
+        \\  → w                    (1 stage)
         \\
         },
     });
