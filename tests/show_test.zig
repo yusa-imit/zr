@@ -64,7 +64,7 @@ test "show: what comes from other sections, and no secrets" {
     const settings =
         \\[mixins.slow]
         \\timeout = "2m"
-        \\env = { TOKEN = "geheim", PLACE = "far" }
+        \\env = { TOKEN = "geheim", KEY = "geheim", PLACE = "far" }
         \\[templates.say]
         \\cmd = "echo {{word}}"
         \\params = ["word"]
@@ -73,13 +73,14 @@ test "show: what comes from other sections, and no secrets" {
         \\params = { word = "hello" }
         \\mixins = ["slow"]
         \\secrets = ["TOKEN"]
+        \\redact = ["KEY"]
         \\aliases = ["hi"]
         \\
     ;
     var result = try show(settings, "hi");
     defer result.deinit();
     const lines = [_][]const u8{
-        "\ncmd = \"echo hello\"\n", "\ntimeout_ms = 120000\n",   "TOKEN = \"***\"",
+        "\ncmd = \"echo hello\"\n", "\ntimeout_ms = 120000\n",   "TOKEN = \"***\", KEY = \"***\"",
         "PLACE = \"far\"",          "\nsecrets = [\"TOKEN\"]\n",
     };
     errdefer std.debug.print("{s}", .{result.stdout});

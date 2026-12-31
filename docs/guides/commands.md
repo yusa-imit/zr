@@ -213,26 +213,22 @@ Examples:
 ```text
 Usage: zr graph [options]
 
-Shows how the tasks depend on each other, or the members of a workspace.
+Shows what needs what: the members of a workspace, or the tasks.
 
-Without options it shows the tasks that can run at the same time, level by level.
+Without options it shows them level by level. Those of one level can run at the same time.
 
 Options:
-  --ascii              Show a tree of the tasks
   --type=<type>        workspace, which is the default if there is one, or tasks
-  --format=<format>    ascii (default), dot, json, mermaid (tasks) or html (workspace)
+  --format=<format>    text (default), ascii, dot, json, mermaid or html
+  --ascii              Short for --format=ascii, a tree
   --json               Short for --format=json
-  -h, --help           Show this help
-
-For the members of a workspace:
-  --affected <ref>     Mark those that have changed since this commit or branch
-
-For tasks:
-  --group=<name>       Only this group, as `build.debug` is in `build`
-  --from=<task>        Only this task and those that depend on it
-  --to=<task>          Only this task and its dependencies
+  --from=<name>        Only this one and those that need it
+  --to=<name>          Only this one and those that it needs
   --depth=<n>          Go only n steps away with --from and --to
-  --cycles-only        Only look for tasks that depend on themselves
+  --group=<name>       Only this group, as `build.debug` is in `build`
+  --affected <ref>     Mark the members that have changed since this commit or branch
+  --cycles-only        Only look for some that need each other
+  -h, --help           Show this help
 
 Examples:
   zr graph --format=html > graph.html
@@ -349,7 +345,7 @@ Usage: zr repo graph [options]
 Shows how the repositories depend on each other.
 
 Options:
-  -f, --format <name>    ascii (default), dot or json
+  -f, --format <name>    text (default), ascii, dot, json, mermaid or html
   --tags <tags>          Only those with one of these tags, which have commas between them
   -c, --config <path>    The file with the repositories (default: zr-repos.toml)
   -h, --help             Show this help

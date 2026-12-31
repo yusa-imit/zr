@@ -230,17 +230,3 @@ test "repo run: a dependency that is no repository" {
     try expectOutput(&result, 1, &.{});
     try std.testing.expect(has(&result, "typo"));
 }
-
-test "repo graph: the formats" {
-    var workspace: Workspace = try .init();
-    defer workspace.deinit();
-    const dot = [_][]const u8{ "digraph", "\"app\" -> \"lib\"" };
-    try workspace.expect(&.{ "repo", "graph", "--format", "dot" }, &dot);
-    try workspace.expect(&.{ "repo", "graph", "--format=dot" }, &.{"digraph"});
-    var result = try workspace.run(".", &.{ "repo", "graph", "--format=json" });
-    defer result.deinit();
-    try expectOutput(&result, 0, &.{});
-    const graph = try std.json.parseFromSlice(std.json.Value, gpa, result.stdout, .{});
-    defer graph.deinit();
-    try std.testing.expectEqual(3, graph.value.object.get("repositories").?.array.items.len);
-}

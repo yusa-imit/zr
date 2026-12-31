@@ -1,1449 +1,521 @@
+//! `zr graph`: what needs what, of tasks and of the members of a workspace.
+
 const std = @import("std");
-const io = std.testing.io;
+const Folder = @import("folder.zig").Folder;
 const helpers = @import("helpers.zig");
-const runZr = helpers.runZr;
-const runZrEnv = helpers.runZrEnv;
-const writeTmpConfig = helpers.writeTmpConfig;
-const DEPS_TOML = helpers.DEPS_TOML;
 
-test "11: graph shows levels" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const config = try writeTmpConfig(allocator, tmp.dir, DEPS_TOML);
-    defer allocator.free(config);
+const gpa = std.testing.allocator;
+const Text = []const u8;
+const Texts = []const Text;
 
-    var result = try runZr(allocator, &.{ "--config", config, "graph" }, null);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Level") != null);
+const TASKS =
+    \\[tasks.build]
+    \\cmd = "make"
+    \\description = "Build \"all\" of it"
+    \\
+    \\[tasks.build-fast]
+    \\cmd = "make -j"
+    \\
+    \\[tasks.build_fast]
+    \\cmd = "make -j"
+    \\
+    \\[tasks."db.up"]
+    \\cmd = "up"
+    \\cwd = "db"
+    \\tags = ["slow"]
+    \\timeout = "2s"
+    \\
+    \\[tasks.test]
+    \\cmd = "make test"
+    \\deps = ["build"]
+    \\env = { TOKEN = "s3cret", KEY = "s3cret", GREETING = "say \"hi\"" }
+    \\secrets = ["TOKEN"]
+    \\redact = ["KEY"]
+    \\
+    \\[tasks.deploy]
+    \\cmd = "true"
+    \\deps = ["test"]
+    \\deps_serial = ["build-fast"]
+    \\deps_if = [{ task = "db.up", condition = "env.ZR_GRAPH == \"1\"" }]
+    \\deps_optional = ["build_fast", "smoke"]
+    \\
+;
+
+const Case = struct { args: Texts, code: u8 = 0, stdout: Text = "", stderr: Text = "" };
+
+fn expectAll(folder: *Folder, cases: []const Case) !void {
+    for (cases) |case| {
+        errdefer std.debug.print("zr {f}\n", .{std.json.fmt(case.args, .{})});
+        try folder.expect(case.args, case.code, case.stdout, case.stderr);
+    }
 }
 
-test "58: graph with no tasks" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const empty_toml = "";
-
-    const config = try writeTmpConfig(allocator, tmp.dir, empty_toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph" }, tmp_path);
-    defer result.deinit();
-    // Should succeed but show empty graph
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-}
-
-test "68: graph command with task dependencies" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, DEPS_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "hello") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "build") != null);
-}
-
-test "69: graph with --ascii flag" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config = try writeTmpConfig(allocator, tmp.dir, DEPS_TOML);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--ascii" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "build") != null);
-}
-
-test "143: graph --ascii displays tree-style dependency graph" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config_with_deps =
-        \\[tasks.a]
-        \\cmd = "echo a"
+test "tasks, as text and in the formats of other tools" {
+    var folder: Folder = try .init(&.{.{ "zr.toml", TASKS }});
+    defer folder.deinit();
+    const tree =
+        \\Dependency Graph:
         \\
-        \\[tasks.b]
-        \\cmd = "echo b"
+        \\├── build
+        \\│   └── test
+        \\│       └── deploy
+        \\├── build-fast
+        \\│   └── deploy (see above)
+        \\├── build_fast
+        \\│   └── deploy (see above)
+        \\└── db.up
+        \\
+    ;
+    try expectAll(&folder, &.{
+        .{ .args = &.{"graph"}, .stdout =
+        \\Dependency Graph:
+        \\
+        \\  Level 0:
+        \\    → build
+        \\    → build-fast
+        \\    → build_fast
+        \\    → db.up
+        \\  Level 1:
+        \\    → test -> [build]
+        \\  Level 2:
+        \\    → deploy -> [test, build-fast (serial), db.up (if: env.ZR_GRAPH == "1"),
+        ++ " build_fast (optional), smoke (optional)]\n" },
+        .{ .args = &.{ "graph", "--ascii" }, .stdout = tree },
+        .{ .args = &.{ "graph", "--type=tasks", "--format=ascii" }, .stdout = tree },
+        .{ .args = &.{ "graph", "--format=dot" }, .stdout =
+        \\digraph tasks {
+        \\  rankdir=LR;
+        \\  node [shape=box, style=rounded];
+        \\
+        \\  "build" [label="build\nBuild \"all\" of it"];
+        \\  "build-fast";
+        \\  "build_fast";
+        \\  "db.up";
+        \\  "deploy";
+        \\  "test";
+        \\
+        \\  "test" -> "deploy";
+        \\  "build-fast" -> "deploy" [style=bold, label="serial"];
+        \\  "db.up" -> "deploy" [style=dashed, label="if: env.ZR_GRAPH == \"1\""];
+        \\  "build_fast" -> "deploy" [style=dotted, label="optional"];
+        \\  "build" -> "test";
+        \\}
+        \\
+        },
+        .{ .args = &.{ "graph", "--format=mermaid" }, .stdout =
+        \\flowchart LR
+        \\    n0["build<br>Build #quot;all#quot; of it"]
+        \\    n1["build-fast"]
+        \\    n2["build_fast"]
+        \\    n3["db.up"]
+        \\    n4["deploy"]
+        \\    n5["test"]
+        \\
+        \\    n5 --> n4
+        \\    n1 -->|"serial"| n4
+        \\    n3 -.->|"if: env.ZR_GRAPH == #quot;1#quot;"| n4
+        \\    n2 -.->|"optional"| n4
+        \\    n0 --> n5
+        \\
+        },
+    });
+}
+
+test "tasks as JSON, with all that they need and with their levels" {
+    var folder: Folder = try .init(&.{
+        .{ "zr.toml", TASKS },
+        .{ "none.toml", "[vars]\nx = \"1\"\n" },
+    });
+    defer folder.deinit();
+    const none = "\"deps_serial\":[],\"deps_if\":[],\"deps_optional\":[]";
+    const json = "{\"tasks\":[" ++
+        "{\"name\":\"build\",\"cmd\":\"make\",\"description\":\"Build \\\"all\\\" of it\"," ++
+        "\"deps\":[]," ++ none ++ ",\"tags\":[],\"env\":{}}," ++
+        "{\"name\":\"build-fast\",\"cmd\":\"make -j\",\"deps\":[]," ++ none ++
+        ",\"tags\":[],\"env\":{}}," ++
+        "{\"name\":\"build_fast\",\"cmd\":\"make -j\",\"deps\":[]," ++ none ++
+        ",\"tags\":[],\"env\":{}}," ++
+        "{\"name\":\"db.up\",\"cmd\":\"up\",\"cwd\":\"db\",\"deps\":[]," ++ none ++
+        ",\"tags\":[\"slow\"],\"env\":{},\"timeout_ms\":2000}," ++
+        "{\"name\":\"deploy\",\"cmd\":\"true\",\"deps\":[\"test\"]," ++
+        "\"deps_serial\":[\"build-fast\"]," ++
+        "\"deps_if\":[{\"task\":\"db.up\",\"condition\":\"env.ZR_GRAPH == \\\"1\\\"\"}]," ++
+        "\"deps_optional\":[\"build_fast\",\"smoke\"],\"tags\":[],\"env\":{}}," ++
+        "{\"name\":\"test\",\"cmd\":\"make test\",\"deps\":[\"build\"]," ++ none ++
+        ",\"tags\":[],\"env\":{\"TOKEN\":\"***\",\"KEY\":\"***\",\"GREETING\":\"say \\\"hi\\\"\"}}]," ++
+        "\"levels\":[{\"index\":0,\"tasks\":[{\"name\":\"build\",\"deps\":[]}," ++
+        "{\"name\":\"build-fast\",\"deps\":[]},{\"name\":\"build_fast\",\"deps\":[]}," ++
+        "{\"name\":\"db.up\",\"deps\":[]}]}," ++
+        "{\"index\":1,\"tasks\":[{\"name\":\"test\",\"deps\":[\"build\"]}]}," ++
+        "{\"index\":2,\"tasks\":[{\"name\":\"deploy\",\"deps\":[\"test\"]}]}]}\n";
+    try expectAll(&folder, &.{
+        .{ .args = &.{ "graph", "--json" }, .stdout = json },
+        .{ .args = &.{ "--format=json", "graph" }, .stdout = json },
+        .{ .args = &.{ "--format=json", "graph", "--type=tasks" }, .stdout = json },
+        .{
+            .args = &.{ "--config=none.toml", "graph", "--json" },
+            .stdout = "{\"tasks\":[],\"levels\":[]}\n",
+        },
+        .{ .args = &.{ "--config=none.toml", "graph" }, .stdout = "Dependency Graph:\n\n" },
+        .{ .args = &.{ "--config=missing.toml", "graph" }, .code = 1, .stderr =
+        \\✗ Config: missing.toml not found
+        \\
+        \\  Hint: Run 'zr init' to create a new configuration file
+        \\
+        },
+    });
+}
+
+test "only some of the tasks" {
+    var folder: Folder = try .init(&.{.{
+        "zr.toml",
+        \\[tasks.a]
+        \\cmd = "a"
+        \\
+        \\[tasks."a.one"]
+        \\cmd = "a"
         \\deps = ["a"]
         \\
-        \\[tasks.c]
-        \\cmd = "echo c"
+        \\[tasks."a.two"]
+        \\cmd = "a"
+        \\deps = ["a.one"]
+        \\
+        \\[tasks.b]
+        \\cmd = "b"
+        \\deps_serial = ["a.two"]
+        \\
+        \\[tasks.ab]
+        \\cmd = "ab"
         \\deps = ["b"]
         \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, config_with_deps);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--ascii" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should contain tree-style output with tasks
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "a") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "b") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "c") != null);
-}
-
-test "156: graph command with --format json output" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const deps_toml =
-        \\[tasks.a]
-        \\cmd = "echo a"
-        \\
-        \\[tasks.b]
-        \\cmd = "echo b"
-        \\deps = ["a"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, deps_toml);
-    defer allocator.free(config);
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // JSON output should contain task information
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "tasks") != null or
-        std.mem.indexOf(u8, result.stdout, "nodes") != null or
-        std.mem.indexOf(u8, result.stdout, "build") != null);
-}
-
-test "188: graph command with --ascii shows tree visualization" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    const config =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["build"]
-    ;
-    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = config });
-
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const config_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr.toml" });
-    defer allocator.free(config_path);
-
-    // Graph with --ascii should work
-    var result = try runZr(allocator, &.{ "--config", config_path, "graph", "--ascii" }, tmp_path);
-    defer result.deinit();
-
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(result.stdout.len > 0);
-}
-
-test "200: graph with --format and invalid value" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create basic config with dependencies
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, DEPS_TOML);
-
-    // Try graph with invalid format
-    var result = try runZr(allocator, &.{ "graph", "--format", "invalid" }, tmp_path);
-    defer result.deinit();
-
-    // Should fail or default gracefully
-    try std.testing.expect(result.exit_code <= 1);
-}
-
-test "213: graph --format json outputs structured dependency graph" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create config with dependencies
-    const graph_toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\deps = ["install"]
-        \\
-        \\[tasks.install]
-        \\cmd = "echo install"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, graph_toml);
-
-    // Get graph in JSON format
-    var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "build") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "install") != null);
-}
-
-test "224: graph with isolated tasks shows disconnected components" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create tasks with no dependencies - all isolated
-    const isolated_toml =
-        \\[tasks.a]
-        \\cmd = "echo a"
-        \\
-        \\[tasks.b]
-        \\cmd = "echo b"
-        \\
-        \\[tasks.c]
-        \\cmd = "echo c"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, isolated_toml);
-
-    // Show graph - should display all tasks even though disconnected
-    var result = try runZr(allocator, &.{"graph"}, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "a") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "b") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "c") != null);
-}
-
-test "230: graph command with --format json and --ascii together prioritizes ASCII" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create tasks with dependency chain
-    const graph_toml =
-        \\[tasks.prepare]
-        \\cmd = "echo prepare"
-        \\
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\deps = ["prepare"]
-        \\
-        \\[tasks.deploy]
-        \\cmd = "echo deploy"
-        \\deps = ["build"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, graph_toml);
-
-    // Graph with conflicting format flags - ascii should take precedence
-    var result = try runZr(allocator, &.{ "graph", "--ascii", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should contain ASCII tree characters, not JSON
-    try std.testing.expect(result.stdout.len > 0);
-}
-
-test "248: graph with --format dot outputs GraphViz DOT format" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const graph_toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["build"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, graph_toml);
-
-    var result = try runZr(allocator, &.{ "graph", "--format", "dot" }, tmp_path);
-    defer result.deinit();
-    // May not support DOT format yet, accept success or error
-    try std.testing.expect(result.exit_code <= 1);
-}
-
-test "256: graph with circular dependency detection reports cycle path" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const circular_toml =
-        \\[tasks.a]
-        \\cmd = "echo a"
-        \\deps = ["c"]
-        \\
-        \\[tasks.b]
-        \\cmd = "echo b"
-        \\deps = ["a"]
-        \\
-        \\[tasks.c]
-        \\cmd = "echo c"
-        \\deps = ["b"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, circular_toml);
-
-    var result = try runZr(allocator, &.{ "graph" }, tmp_path);
-    defer result.deinit();
-    // Should detect circular dependency
-    try std.testing.expect(result.exit_code != 0);
-    const has_cycle = std.mem.indexOf(u8, result.stderr, "circular") != null or
-        std.mem.indexOf(u8, result.stderr, "cycle") != null;
-    try std.testing.expect(has_cycle);
-}
-
-test "262: graph with very deep dependency chain renders correctly" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    // Create a 10-level deep dependency chain
-    const deep_toml =
-        \\[tasks.t0]
-        \\cmd = "echo 0"
-        \\
-        \\[tasks.t1]
-        \\cmd = "echo 1"
-        \\deps = ["t0"]
-        \\
-        \\[tasks.t2]
-        \\cmd = "echo 2"
-        \\deps = ["t1"]
-        \\
-        \\[tasks.t3]
-        \\cmd = "echo 3"
-        \\deps = ["t2"]
-        \\
-        \\[tasks.t4]
-        \\cmd = "echo 4"
-        \\deps = ["t3"]
-        \\
-        \\[tasks.t5]
-        \\cmd = "echo 5"
-        \\deps = ["t4"]
-        \\
-        \\[tasks.t6]
-        \\cmd = "echo 6"
-        \\deps = ["t5"]
-        \\
-        \\[tasks.t7]
-        \\cmd = "echo 7"
-        \\deps = ["t6"]
-        \\
-        \\[tasks.t8]
-        \\cmd = "echo 8"
-        \\deps = ["t7"]
-        \\
-        \\[tasks.t9]
-        \\cmd = "echo 9"
-        \\deps = ["t8"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, deep_toml);
-
-    var result = try runZr(allocator, &.{ "graph", "--ascii" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should display all levels
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "t9") != null);
-}
-
-test "274: graph with multiple flags --format=dot --depth=2 --no-color" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const deep_deps =
-        \\[tasks.a]
-        \\cmd = "echo a"
-        \\
-        \\[tasks.b]
-        \\cmd = "echo b"
-        \\deps = ["a"]
-        \\
-        \\[tasks.c]
-        \\cmd = "echo c"
-        \\deps = ["b"]
-        \\
-        \\[tasks.d]
-        \\cmd = "echo d"
-        \\deps = ["c"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, deep_deps);
-
-    var result = try runZr(allocator, &.{ "graph", "--format=dot", "--no-color" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    // DOT format should have digraph syntax
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "digraph") != null or std.mem.indexOf(u8, output, "a") != null);
-}
-
-test "288: graph with single task displays correctly" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const single_toml =
-        \\[tasks.solo]
-        \\cmd = "echo solo"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, single_toml);
-
-    var result = try runZr(allocator, &.{"graph"}, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should display single task in graph
-    try std.testing.expect(std.mem.indexOf(u8, output, "solo") != null);
-}
-
-test "296: graph with --depth flag limits traversal depth" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const deep_toml =
-        \\[tasks.a]
-        \\cmd = "echo a"
-        \\
-        \\[tasks.b]
-        \\cmd = "echo b"
-        \\deps = ["a"]
-        \\
-        \\[tasks.c]
-        \\cmd = "echo c"
-        \\deps = ["b"]
-        \\
-        \\[tasks.d]
-        \\cmd = "echo d"
-        \\deps = ["c"]
-        \\
-        \\[tasks.e]
-        \\cmd = "echo e"
-        \\deps = ["d"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, deep_toml);
-
-    var result = try runZr(allocator, &.{ "graph", "--depth=2", "e" }, tmp_path);
-    defer result.deinit();
-    // Should succeed even with depth limit (some implementations might not support --depth)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "324: graph command with isolated tasks (no dependencies) displays correctly" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const isolated_toml =
-        \\[tasks.task1]
-        \\cmd = "echo task1"
-        \\
-        \\[tasks.task2]
-        \\cmd = "echo task2"
-        \\
-        \\[tasks.task3]
-        \\cmd = "echo task3"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, isolated_toml);
-
-    var result = try runZr(allocator, &.{ "graph", "--ascii" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "task1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "task2") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "task3") != null);
-}
-
-test "337: graph --format json with no tasks shows empty structure" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const empty_toml =
-        \\# Empty config with no tasks
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, empty_toml);
-
-    var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should output valid JSON (even if empty array/object)
-    try std.testing.expect(std.mem.indexOf(u8, output, "{") != null or
-        std.mem.indexOf(u8, output, "[") != null);
-}
-
-test "346: graph with --format dot produces valid Graphviz output" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const deps_chain_toml =
-        \\[tasks.install]
-        \\cmd = "echo installing"
-        \\
-        \\[tasks.compile]
-        \\cmd = "echo compiling"
-        \\deps = ["install"]
-        \\
-        \\[tasks.package]
-        \\cmd = "echo packaging"
-        \\deps = ["compile"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, deps_chain_toml);
-
-    var result = try runZr(allocator, &.{ "graph", "--format", "dot" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should succeed and contain DOT format keywords
-    try std.testing.expect(result.exit_code == 0 or output.len > 0);
-    if (result.exit_code == 0) {
-        try std.testing.expect(std.mem.indexOf(u8, output, "digraph") != null or
-            std.mem.indexOf(u8, output, "->") != null or
-            std.mem.indexOf(u8, output, "install") != null);
-    }
-}
-
-test "388: graph command with single isolated task (no dependencies)" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io,
-        \\[tasks.isolated]
-        \\cmd = "echo isolated"
-        \\
-    );
-
-    // Graph of single task
-    var result = try runZr(allocator, &.{"graph"}, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, output, "isolated") != null);
-}
-
-test "398: graph --format json with complex dependency chains" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io,
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\deps = ["compile", "link"]
-        \\
-        \\[tasks.compile]
-        \\cmd = "echo compile"
-        \\deps = ["clean"]
-        \\
-        \\[tasks.link]
-        \\cmd = "echo link"
-        \\deps = ["clean"]
-        \\
-        \\[tasks.clean]
-        \\cmd = "echo clean"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["build"]
-        \\
-    );
-
-    // Generate JSON format graph
-    var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should contain JSON structure
-    try std.testing.expect(output.len > 0);
-}
-
-test "411: graph with --format json outputs structured dependency data" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const deps_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo testing"
-        \\deps = ["build"]
-        \\
-        \\[tasks.deploy]
-        \\cmd = "echo deploying"
-        \\deps = ["test"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, deps_toml);
-
-    var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should contain JSON structured data with tasks and dependencies
-    try std.testing.expect(std.mem.indexOf(u8, output, "build") != null or std.mem.indexOf(u8, output, "test") != null);
-}
-
-test "425: graph with --affected flag on non-git repository handles gracefully" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const simple_toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["build"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, simple_toml);
-    defer allocator.free(config);
-
-    // Try graph with --affected on non-git repo
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--affected", "HEAD" }, tmp_path);
-    defer result.deinit();
-    // Should handle gracefully (may show warning or all tasks)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "429: graph with --format=dot outputs Graphviz DOT format" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const deps_toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["build"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, deps_toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--format=dot" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should contain DOT syntax
-    try std.testing.expect(std.mem.indexOf(u8, output, "digraph") != null or std.mem.indexOf(u8, output, "->") != null);
-}
-
-test "439: graph with --format=json on config with no dependencies" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const isolated_toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-        \\[tasks.deploy]
-        \\cmd = "echo deploy"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, isolated_toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--format=json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expect(result.exit_code == 0);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // JSON should contain all three isolated tasks
-    try std.testing.expect(std.mem.indexOf(u8, output, "build") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "test") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "deploy") != null);
-}
-
-test "469: graph with --affected and no changes shows no highlights" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-
-    var buf: [256]u8 = undefined;
-    const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
-
-    const graph_toml =
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo testing"
-        \\deps = ["build"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, graph_toml);
-
-    // Initialize git repo
-    {
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "init" },
-            .cwd = .{ .path = tmp_path },
-            .stdin = .close,
-            .stdout = .ignore,
-            .stderr = .ignore,
-        });
-
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "config", "user.email", "test@test.com" },
-            .cwd = .{ .path = tmp_path },
-            .stdin = .close,
-            .stdout = .ignore,
-            .stderr = .ignore,
-        });
-
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "config", "user.name", "Test" },
-            .cwd = .{ .path = tmp_path },
-            .stdin = .close,
-            .stdout = .ignore,
-            .stderr = .ignore,
-        });
-
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "add", "." },
-            .cwd = .{ .path = tmp_path },
-            .stdin = .close,
-            .stdout = .ignore,
-            .stderr = .ignore,
-        });
-
-        _ = try helpers.spawnAndWait(.{
-            .argv = &.{ "git", "commit", "-m", "Initial commit" },
-            .cwd = .{ .path = tmp_path },
-            .stdin = .close,
-            .stdout = .ignore,
-            .stderr = .ignore,
-        });
+    }});
+    defer folder.deinit();
+    const Some = struct { Texts, Text };
+    inline for ([_]Some{
+        .{ &.{"--group=a"}, "a a.one a.two" },
+        .{ &.{"--from=a.two"}, "a.two b ab" },
+        .{ &.{ "--from=a.two", "--depth=1" }, "a.two b" },
+        .{ &.{ "--from=a.two", "--depth=0" }, "a.two" },
+        .{ &.{"--to=a.two"}, "a a.one a.two" },
+        .{ &.{ "--to=b", "--depth=2" }, "a.one a.two b" },
+        .{ &.{ "--from=a.one", "--to=b" }, "a.one a.two b" },
+        .{ &.{ "--from=a.one", "--group=a" }, "a.one a.two" },
+    }) |case| {
+        const args = &[_]Text{ "graph", "--format=dot" } ++ case[0];
+        errdefer std.debug.print("zr {f}\n", .{std.json.fmt(args, .{})});
+        try expectNames(&folder, args, case[1]);
     }
 
-    var result = try runZr(allocator, &.{ "graph", "--affected", "HEAD" }, tmp_path);
-    defer result.deinit();
-    // Should show graph with no affected highlights
-    try std.testing.expect(result.exit_code == 0);
+    const hint = "\n\n  Hint: Run 'zr list' to see the tasks\n";
+    try expectAll(&folder, &.{
+        .{
+            .args = &.{ "graph", "--from=typo" },
+            .code = 1,
+            .stderr = "✗ graph: task 'typo' not found" ++ hint,
+        },
+        .{
+            .args = &.{ "graph", "--to=typo", "--json" },
+            .code = 1,
+            .stderr = "✗ graph: task 'typo' not found" ++ hint,
+        },
+        .{
+            .args = &.{ "graph", "--group=typo" },
+            .code = 1,
+            .stderr = "✗ graph: group 'typo' not found" ++ hint,
+        },
+        .{
+            .args = &.{ "graph", "--depth=1" },
+            .code = 1,
+            .stderr = "✗ graph: --depth counts from a task\n\n  Hint: Add --from or --to\n",
+        },
+        .{
+            .args = &.{ "graph", "--affected=HEAD" },
+            .code = 1,
+            .stderr = "✗ graph: --affected is for the members of a workspace\n",
+        },
+        .{ .args = &.{ "--config=zr.toml", "graph", "--type=workspace" }, .code = 1, .stderr =
+        \\✗ graph: no [workspace] section in zr.toml
+        \\
+        \\  Hint: Add [workspace] members = ["packages/*"] to your zr.toml
+        \\
+        },
+    });
 }
 
-test "481: graph with --format json shows complete dependency metadata" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const deps_chain_toml =
-        \\[tasks.init]
-        \\cmd = "echo init"
-        \\
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\deps = ["init"]
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["build"]
-        \\
-        \\[tasks.deploy]
-        \\cmd = "echo deploy"
-        \\deps_serial = ["test"]
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, deps_chain_toml);
-
-    var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should contain valid JSON with all tasks
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "init") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "build") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "test") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "deploy") != null);
+/// Runs `args`, which draw a graph for Graphviz, and compares the names in it, each after those
+/// that it needs.
+fn expectNames(folder: *Folder, args: Texts, names: Text) !void {
+    var stdout: std.Io.Writer.Allocating = .init(gpa);
+    defer stdout.deinit();
+    const w = &stdout.writer;
+    try w.writeAll("digraph tasks {\n  rankdir=LR;\n  node [shape=box, style=rounded];\n\n");
+    const in_order = [_]Text{ "a", "a.one", "a.two", "ab", "b" };
+    for (in_order) |name| if (isIn(name, names)) try w.print("  \"{s}\";\n", .{name});
+    try w.writeByte('\n');
+    const edges = [_][3]Text{
+        .{ "a", "a.one", "" },
+        .{ "a.one", "a.two", "" },
+        .{ "b", "ab", "" },
+        .{ "a.two", "b", " [style=bold, label=\"serial\"]" },
+    };
+    for (edges) |edge| if (isIn(edge[0], names) and isIn(edge[1], names)) {
+        try w.print("  \"{s}\" -> \"{s}\"{s};\n", .{ edge[0], edge[1], edge[2] });
+    };
+    try w.writeAll("}\n");
+    try folder.expect(args, 0, stdout.written(), "");
 }
 
-test "505: graph --affected + --format dot + highlighting shows Graphviz format with change markers" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Init git repo
-    const git_init = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "init" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_init.stdout);
-    defer allocator.free(git_init.stderr);
-
-    const git_config1 = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "config", "user.name", "Test User" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_config1.stdout);
-    defer allocator.free(git_config1.stderr);
-
-    const git_config2 = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_config2.stdout);
-    defer allocator.free(git_config2.stderr);
-
-    const toml =
-        \\[workspace]
-        \\members = ["packages/*"]
-        \\
-        \\[tasks.build]
-        \\cmd = "echo building"
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, toml);
-
-    // Create workspace member
-    try tmp.dir.createDir(io, "packages", .default_dir);
-    var packages_dir = try tmp.dir.openDir(io, "packages", .{});
-    defer packages_dir.close(io);
-    try packages_dir.createDir(io, "core", .default_dir);
-    var core_dir = try packages_dir.openDir(io, "core", .{});
-    defer core_dir.close(io);
-
-    const member_toml =
-        \\[tasks.build]
-        \\cmd = "echo core build"
-        \\
-    ;
-
-    const core_zr = try core_dir.createFile(io, "zr.toml", .{});
-    defer core_zr.close(io);
-    try core_zr.writeStreamingAll(io, member_toml);
-
-    const git_add = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "add", "." },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_add.stdout);
-    defer allocator.free(git_add.stderr);
-
-    const git_commit = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "commit", "-m", "init" },
-        .cwd = .{ .path = tmp_path },
-    });
-    defer allocator.free(git_commit.stdout);
-    defer allocator.free(git_commit.stderr);
-
-    var result = try runZr(allocator, &.{ "graph", "--affected", "HEAD", "--format", "dot" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
+fn isIn(name: Text, names: Text) bool {
+    var all = std.mem.splitScalar(u8, names, ' ');
+    while (all.next()) |other| if (std.mem.eql(u8, other, name)) return true;
+    return false;
 }
 
-test "513: graph --format json with task having empty deps array" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.isolated]
-        \\cmd = "echo isolated"
-        \\deps = []
-        \\
-    ;
-
-    const zr_toml = try tmp.dir.createFile(io, "zr.toml", .{});
-    defer zr_toml.close(io);
-    try zr_toml.writeStreamingAll(io, toml);
-
-    var result = try runZr(allocator, &.{ "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should show task with empty deps array in JSON
-    try std.testing.expect(std.mem.indexOf(u8, output, "isolated") != null);
-    try std.testing.expect(std.mem.indexOf(u8, output, "\"deps\"") != null or std.mem.indexOf(u8, output, "dependencies") != null);
-}
-
-test "541: graph with --format dot and --affected highlights changed tasks with color" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    // Initialize git repo
-    const git_init = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "init" },
-        .cwd = .{ .path = tmp_path },
+test "tasks that need each other can be drawn, but have no levels" {
+    var folder: Folder = try .init(&.{
+        .{
+            "zr.toml",
+            "[tasks.a]\ncmd = \"a\"\ndeps = [\"b\"]\n\n[tasks.b]\ncmd = \"b\"\ndeps = [\"a\"]\n",
+        },
+        .{ "good.toml", "[tasks.a]\ncmd = \"a\"\ndeps = [\"b\"]\n\n[tasks.b]\ncmd = \"b\"\n" },
     });
-    defer {
-        allocator.free(git_init.stdout);
-        allocator.free(git_init.stderr);
-    }
-
-    const git_config_name = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "config", "user.name", "Test" },
-        .cwd = .{ .path = tmp_path },
+    defer folder.deinit();
+    const circle =
+        \\✗ graph: circular dependency: a → b → a
+        \\
+        \\  Hint: Take one of these dependencies out
+        \\
+    ;
+    try expectAll(&folder, &.{
+        .{ .args = &.{"graph"}, .code = 1, .stderr = circle },
+        .{ .args = &.{ "graph", "--ascii" }, .code = 1, .stderr = circle },
+        .{ .args = &.{ "graph", "--json" }, .code = 1, .stderr = circle },
+        .{ .args = &.{ "graph", "--cycles-only" }, .code = 1, .stderr = circle },
+        .{ .args = &.{ "graph", "--format=mermaid" }, .stdout =
+        \\flowchart LR
+        \\    n0["a"]
+        \\    n1["b"]
+        \\
+        \\    n1 --> n0
+        \\    n0 --> n1
+        \\
+        },
+        .{
+            .args = &.{ "--config=good.toml", "graph", "--cycles-only" },
+            .stdout = "No cycles detected.\n",
+        },
     });
-    defer {
-        allocator.free(git_config_name.stdout);
-        allocator.free(git_config_name.stderr);
-    }
+}
 
-    const git_config_email = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "config", "user.email", "test@example.com" },
-        .cwd = .{ .path = tmp_path },
+test "the members of a workspace" {
+    var folder: Folder = try .init(&.{
+        .{ "zr.toml", "[workspace]\nmembers = [\"p/*\"]\n\n[tasks.own]\ncmd = \"true\"\n" },
+        .{ "p/app/zr.toml", "[workspace]\ndependencies = [\"p/core\", \"p/gone\"]\n" },
+        .{ "p/core/zr.toml", "[tasks.build]\ncmd = \"true\"\n" },
+        .{ "p/web/zr.toml", "[workspace]\ndependencies = [\"p/app\"]\n" },
     });
-    defer {
-        allocator.free(git_config_email.stdout);
-        allocator.free(git_config_email.stderr);
-    }
-
-    const toml =
-        \\[workspace]
-        \\members = ["pkg1"]
+    defer folder.deinit();
+    try folder.commit();
+    try folder.write("p/app/new.c", "x");
+    const nodes = "{{\"nodes\":[" ++
+        "{{\"path\":\"p/app\",\"dependencies\":[\"p/core\",\"p/gone\"],\"affected\":{}}}," ++
+        "{{\"path\":\"p/core\",\"dependencies\":[],\"affected\":false}}," ++
+        "{{\"path\":\"p/web\",\"dependencies\":[\"p/app\"],\"affected\":false}}]}}\n";
+    try expectAll(&folder, &.{
+        .{ .args = &.{ "graph", "--affected=HEAD" }, .stdout =
+        \\Dependency Graph:
         \\
-        \\[tasks.test]
-        \\cmd = "echo test"
+        \\  Level 0:
+        \\    → p/core
+        \\  Level 1:
+        \\    → p/app -> [p/core, p/gone] (affected)
+        \\  Level 2:
+        \\    → p/web -> [p/app]
         \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    try tmp.dir.createDir(io, "pkg1", .default_dir);
-    const pkg1_toml = try tmp.dir.createFile(io, "pkg1/zr.toml", .{});
-    defer pkg1_toml.close(io);
-    try pkg1_toml.writeStreamingAll(io, "[tasks.build]\ncmd = \"echo build\"\n[tasks.test]\ncmd = \"echo test\"\ndeps = [\"build\"]");
-
-    const git_add = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "add", "." },
-        .cwd = .{ .path = tmp_path },
+        },
+        .{ .args = &.{ "graph", "--ascii", "--affected=HEAD" }, .stdout =
+        \\Dependency Graph:
+        \\
+        \\└── p/core
+        \\    └── p/app (affected)
+        \\        └── p/web
+        \\
+        },
+        .{ .args = &.{ "graph", "--format=dot", "--affected=HEAD" }, .stdout =
+        \\digraph workspace {
+        \\  rankdir=LR;
+        \\  node [shape=box, style=rounded];
+        \\
+        \\  "p/app" [fillcolor=lightgreen, style="rounded,filled"];
+        \\  "p/core";
+        \\  "p/web";
+        \\
+        \\  "p/app" -> "p/core";
+        \\  "p/web" -> "p/app";
+        \\}
+        \\
+        },
+        .{ .args = &.{ "graph", "--format=mermaid", "--affected=HEAD" }, .stdout =
+        \\flowchart LR
+        \\    n0["p/app"]:::marked
+        \\    n1["p/core"]
+        \\    n2["p/web"]
+        \\
+        \\    n0 --> n1
+        \\    n2 --> n0
+        \\
+        \\    classDef marked fill:lightgreen
+        \\
+        },
+        .{
+            .args = &.{ "graph", "--json", "--affected=HEAD" },
+            .stdout = std.fmt.comptimePrint(nodes, .{true}),
+        },
+        .{ .args = &.{ "graph", "--json" }, .stdout = std.fmt.comptimePrint(nodes, .{false}) },
+        .{ .args = &.{ "graph", "--group=p", "--to=p/app", "--format=dot" }, .stdout =
+        \\digraph workspace {
+        \\  rankdir=LR;
+        \\  node [shape=box, style=rounded];
+        \\
+        \\  "p/app";
+        \\  "p/core";
+        \\
+        \\  "p/app" -> "p/core";
+        \\}
+        \\
+        },
+        .{ .args = &.{ "graph", "--from=p" }, .code = 1, .stderr =
+        \\✗ graph: member 'p' not found
+        \\
+        \\  Hint: Run 'zr workspace list' to see the members
+        \\
+        },
+        .{ .args = &.{ "graph", "--affected=none" }, .code = 1, .stderr =
+        \\✗ graph: can't tell what has changed since none: GitDiffFailed
+        \\
+        \\  Hint: Is this a repository of git, and is none a commit or a branch in it?
+        \\
+        },
+        .{ .args = &.{ "graph", "--type=tasks" }, .stdout =
+        \\Dependency Graph:
+        \\
+        \\  Level 0:
+        \\    → own
+        \\
+        },
     });
-    defer {
-        allocator.free(git_add.stdout);
-        allocator.free(git_add.stderr);
-    }
+}
 
-    const git_commit = try std.process.run(allocator, io, .{
-        .argv = &.{ "git", "commit", "-m", "Initial" },
-        .cwd = .{ .path = tmp_path },
+test "the repositories of a project" {
+    var folder: Folder = try .init(&.{
+        .{
+            "zr-repos.toml",
+            \\[repos.app]
+            \\url = "none"
+            \\path = "code/app"
+            \\tags = ["service", "zig"]
+            \\[repos.lib]
+            \\url = "none"
+            \\path = "code/lib"
+            \\[deps]
+            \\app = ["lib"]
+            \\
+        },
+        .{
+            "circle.toml",
+            \\[repos.A]
+            \\url = "none"
+            \\path = "a"
+            \\[repos.B]
+            \\url = "none"
+            \\path = "b"
+            \\[deps]
+            \\A = ["B"]
+            \\B = ["A"]
+            \\
+        },
     });
-    defer {
-        allocator.free(git_commit.stdout);
-        allocator.free(git_commit.stderr);
-    }
-
-    // Make a change
-    const change_file = try tmp.dir.createFile(io, "pkg1/src.txt", .{});
-    defer change_file.close(io);
-    try change_file.writeStreamingAll(io, "changed");
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--format", "dot", "--affected", "HEAD" }, tmp_path);
-    defer result.deinit();
-    // Should work (git operations may or may not succeed in test env)
-    try std.testing.expect(result.exit_code <= 1);
-}
-
-test "552: graph with --affected but no git repo shows appropriate error" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.test]
-        \\cmd = "echo test"
+    defer folder.deinit();
+    const json =
+        \\{
+        \\  "repositories": [
+        \\    {
+        \\      "name": "app",
+        \\      "path": "code/app",
+        \\      "tags": [
+        \\        "service",
+        \\        "zig"
+        \\      ],
+        \\      "dependencies": [
+        \\        "lib"
+        \\      ],
+        \\      "dependents": []
+        \\    }
+        \\  ]
+        \\}
         \\
     ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Use GIT_CEILING_DIRECTORIES to prevent git from walking up to zr's own .git.
-    // Git only honors a ceiling entry when it is a *parent* of the search start —
-    // setting it to tmp_path itself has no effect since tmp_path has no .git yet.
-    const parent_path = std.fs.path.dirname(tmp_path) orelse tmp_path;
-    var env_map = std.process.Environ.Map.init(allocator);
-    defer env_map.deinit();
-    try env_map.put("GIT_CEILING_DIRECTORIES", parent_path);
-
-    var result = try runZrEnv(allocator, &.{ "--config", config, "graph", "--affected", "HEAD" }, tmp_path, &env_map);
-    defer result.deinit();
-    // Should fail with error about git not available / not a git repo
-    try std.testing.expect(result.exit_code != 0);
-    const stderr = result.stderr;
-    try std.testing.expect(std.mem.indexOf(u8, stderr, "affected") != null or
-        std.mem.indexOf(u8, stderr, "git") != null or
-        std.mem.indexOf(u8, stderr, "failed") != null);
+    try expectAll(&folder, &.{
+        .{ .args = &.{ "repo", "graph" }, .stdout =
+        \\Dependency Graph:
+        \\
+        \\  Level 0:
+        \\    → lib
+        \\  Level 1:
+        \\    → app -> [lib]
+        \\
+        },
+        .{ .args = &.{ "repo", "graph", "-f", "dot" }, .stdout =
+        \\digraph repos {
+        \\  rankdir=LR;
+        \\  node [shape=box, style=rounded];
+        \\
+        \\  "lib";
+        \\  "app" [label="app\nservice, zig"];
+        \\
+        \\  "app" -> "lib";
+        \\}
+        \\
+        },
+        .{ .args = &.{ "repo", "graph", "--tags=zig", "--format=json" }, .stdout = json },
+        .{ .args = &.{ "--format=json", "repo", "graph", "--tags=zig" }, .stdout = json },
+        .{
+            .args = &.{ "repo", "graph", "--config=circle.toml", "--format=json" },
+            .code = 1,
+            .stderr = "✗ Repositories depend on each other: A → B → A\n",
+        },
+        .{ .args = &.{ "repo", "graph", "--config=none.toml" }, .code = 1, .stderr =
+        \\✗ Failed to load none.toml: FileNotFound
+        \\
+        \\  Hint: zr-repos.toml has a section [repos.NAME] for each repository
+        \\
+        },
+    });
 }
 
-test "563: graph with --format html generates HTML visualization output" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\deps = ["build"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--format=html" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should contain HTML tags or structure
-    const has_html = std.mem.indexOf(u8, result.stdout, "<!DOCTYPE") != null or
-                     std.mem.indexOf(u8, result.stdout, "<html") != null or
-                     std.mem.indexOf(u8, result.stdout, "<svg") != null or
-                     std.mem.indexOf(u8, result.stdout, "<div") != null;
-    try std.testing.expect(has_html or result.stdout.len > 0);
-}
-
-test "588: graph with --ascii and --format json handles conflicting format flags" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.build]
-        \\cmd = "echo build"
-        \\deps = ["test"]
-        \\
-        \\[tasks.test]
-        \\cmd = "echo test"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Both --ascii and --format json - one should take precedence
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--ascii", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should produce output in one format
-    try std.testing.expect(result.stdout.len > 0);
-}
-
-test "601: graph with --format json and empty dependencies shows valid JSON" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.isolated1]
-        \\cmd = "echo task1"
-        \\
-        \\[tasks.isolated2]
-        \\cmd = "echo task2"
-        \\
-        \\[tasks.isolated3]
-        \\cmd = "echo task3"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    // Graph with JSON format - all tasks isolated
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--format", "json" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    // Should be valid JSON with empty deps arrays
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "isolated1") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "isolated2") != null);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "isolated3") != null);
-}
-
-test "632: graph with --depth=1 shows only direct dependencies" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
+test "a page with the graph" {
+    var folder: Folder = try .init(&.{.{
+        "zr.toml",
         \\[tasks.a]
-        \\cmd = "echo a"
+        \\cmd = "a"
+        \\description = "</script><b>\"x\""
         \\
         \\[tasks.b]
-        \\cmd = "echo b"
-        \\deps = ["a"]
+        \\cmd = "b"
+        \\deps_serial = ["a"]
         \\
-        \\[tasks.c]
-        \\cmd = "echo c"
-        \\deps = ["b"]
-        \\
-        \\[tasks.d]
-        \\cmd = "echo d"
-        \\deps = ["c"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--depth", "1" }, tmp_path);
+    }});
+    defer folder.deinit();
+    var result = try helpers.runZr(gpa, &.{ "graph", "--format=html" }, folder.path);
     defer result.deinit();
-
-    // Should limit depth of dependency graph
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "654: graph visualization with task containing self-loop in deps" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.loop]
-        \\cmd = "echo loop"
-        \\deps = ["loop"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph" }, tmp_path);
-    defer result.deinit();
-
-    // Should detect self-loop and report error
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(
-        std.mem.indexOf(u8, output, "circular") != null or
-        std.mem.indexOf(u8, output, "self") != null or
-        result.exit_code != 0
-    );
-}
-
-test "662: graph with --format dot outputs GraphViz DOT format" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const complex_deps_toml =
-        \\[tasks.a]
-        \\cmd = "echo a"
-        \\
-        \\[tasks.b]
-        \\cmd = "echo b"
-        \\deps = ["a"]
-        \\
-        \\[tasks.c]
-        \\cmd = "echo c"
-        \\deps = ["a"]
-        \\
-        \\[tasks.d]
-        \\cmd = "echo d"
-        \\deps = ["b", "c"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, complex_deps_toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--format", "dot" }, tmp_path);
-    defer result.deinit();
-
-    // DOT format is implemented (GraphViz digraph output) - should succeed.
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "digraph") != null);
-}
-
-test "676: graph with --depth and --format json limits and structures dependency tree" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.A]
-        \\cmd = "echo A"
-        \\deps = ["B"]
-        \\
-        \\[tasks.B]
-        \\cmd = "echo B"
-        \\deps = ["C"]
-        \\
-        \\[tasks.C]
-        \\cmd = "echo C"
-        \\deps = ["D"]
-        \\
-        \\[tasks.D]
-        \\cmd = "echo D"
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--depth=2", "--format", "json" }, tmp_path);
-    defer result.deinit();
-
-    // Should output JSON with limited depth (or report unsupported)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "695: graph with --format dot and --depth combination limits and formats correctly" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.a]
-        \\cmd = "echo a"
-        \\
-        \\[tasks.b]
-        \\cmd = "echo b"
-        \\deps = ["a"]
-        \\
-        \\[tasks.c]
-        \\cmd = "echo c"
-        \\deps = ["b"]
-        \\
-        \\[tasks.d]
-        \\cmd = "echo d"
-        \\deps = ["c"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--format", "dot", "--depth", "2" }, tmp_path);
-    defer result.deinit();
-
-    // Should output DOT format (or show error if unsupported) and respect depth limit
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "703: graph with --ascii and --depth=0 shows only root tasks" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    const toml =
-        \\[tasks.root]
-        \\cmd = "echo root"
-        \\
-        \\[tasks.dep1]
-        \\cmd = "echo dep1"
-        \\deps = ["root"]
-        \\
-        \\[tasks.dep2]
-        \\cmd = "echo dep2"
-        \\deps = ["dep1"]
-        \\
-    ;
-
-    const config = try writeTmpConfig(allocator, tmp.dir, toml);
-    defer allocator.free(config);
-
-    var result = try runZr(allocator, &.{ "--config", config, "graph", "--ascii", "--depth", "0" }, tmp_path);
-    defer result.deinit();
-
-    // Should show only tasks with no dependencies (depth 0)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-}
-
-test "graph --help: exits 0 and shows usage" {
-    const allocator = std.testing.allocator;
-    var tmp = std.testing.tmpDir(.{});
-    defer tmp.cleanup();
-    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
-    defer allocator.free(tmp_path);
-
-    var result = try runZr(allocator, &.{ "graph", "--help" }, tmp_path);
-    defer result.deinit();
-    try std.testing.expectEqual(@as(u8, 0), result.exit_code);
-    try std.testing.expect(std.mem.indexOf(u8, result.stdout, "graph") != null);
+    try std.testing.expectEqual(0, result.exit_code);
+    try std.testing.expect(std.mem.startsWith(u8, result.stdout, "<!DOCTYPE html>\n"));
+    const before = "const data = ";
+    const at = std.mem.find(u8, result.stdout, before).? + before.len;
+    const end = std.mem.findScalarPos(u8, result.stdout, at, '\n').?;
+    const data = "{\"nodes\":[" ++
+        "{\"name\":\"a\",\"about\":\"\\u003c/script>\\u003cb>\\\"x\\\"\",\"is_marked\":false}," ++
+        "{\"name\":\"b\",\"about\":\"\",\"is_marked\":false}]," ++
+        "\"links\":[{\"source\":\"a\",\"target\":\"b\",\"label\":\"serial\"}]};";
+    try std.testing.expectEqualStrings(data, result.stdout[at..end]);
 }

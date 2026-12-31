@@ -174,26 +174,6 @@ pub fn explainFailure(
     try color.printError(err_writer, use_color, "{s}: Scheduler error: {t}\n", .{ what, err });
 }
 
-/// Whether tasks in `dag`, which `buildDag` has made, need each other. If so, names them.
-pub fn findCircle(
-    gpa: std.mem.Allocator,
-    config: *const loader.Config,
-    dag: *const dag_mod.DAG,
-    what: []const u8,
-    err_writer: *std.Io.Writer,
-    use_color: bool,
-) !bool {
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    var names: std.ArrayList([]const u8) = .empty;
-    var tasks = config.tasks.keyIterator();
-    while (tasks.next()) |name| try names.append(arena.allocator(), name.*);
-    const circle = try task_graph.findCircle(arena.allocator(), dag, names.items) orelse
-        return false;
-    try printCircle(circle, what, err_writer, use_color);
-    return true;
-}
-
 /// Names the tasks that need each other, the first one at both ends.
 pub fn printCircle(
     circle: []const []const u8,

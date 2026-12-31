@@ -8,7 +8,6 @@ const expr = @import("config/expr.zig");
 const matrix = @import("config/matrix.zig");
 const dag_mod = @import("graph/dag.zig");
 const topo_sort = @import("graph/topo_sort.zig");
-const graph_ascii = @import("graph/ascii.zig");
 const scheduler = @import("exec/scheduler.zig");
 const process = @import("exec/process.zig");
 const task_output = @import("exec/task_output.zig");
@@ -101,7 +100,7 @@ comptime {
     _ = dag_mod;
     _ = topo_sort;
     _ = @import("graph/task_graph.zig");
-    _ = graph_ascii;
+    _ = @import("graph/drawing.zig");
     _ = scheduler;
     _ = process;
     _ = @import("util/process_tree.zig");
@@ -826,7 +825,7 @@ fn runAfter(
     } else if (eql(u8, cmd, "man")) {
         return help_cmd.run(io, allocator, .man, words, config_path, profile_name, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "graph")) {
-        return graph_cmd.graphCommand(io, allocator, words, config_path, json_output, effective_w, ew, effective_color);
+        return graph_cmd.cmdGraph(io, allocator, words, &run_settings, effective_w, ew);
     } else if (eql(u8, cmd, "history")) {
         return history_cmd.run(io, allocator, words, json_output, effective_w, ew, effective_color);
     } else if (eql(u8, cmd, "init")) {
