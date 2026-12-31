@@ -348,11 +348,9 @@ test "988: section syntax - multiple tasks each with independent section configu
     try std.testing.expectEqual(@as(u8, 1), result_c.exit_code);
 }
 
-test "989: section syntax - precedence when both inline and section syntax present for same task" {
+test "989: section syntax - a file that has both the inline table and the section is an error" {
     const allocator = std.testing.allocator;
 
-    // If both inline table and section syntax exist for same task,
-    // section syntax should take precedence (or error) — test documents behavior
     const BOTH_INLINE_AND_SECTION_TOML =
         \\[tasks.both]
         \\cmd = "exit 1"
@@ -371,8 +369,8 @@ test "989: section syntax - precedence when both inline and section syntax prese
     var result = try runZr(allocator, &.{ "--config", config, "run", "both" }, null);
     defer result.deinit();
 
-    // Task cmd is "exit 1" so it always fails — config should be accepted with section taking precedence
-    try std.testing.expect(result.exit_code != 0);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:5:") != null);
 }
 
 test "990: section syntax - jitter flag in section configuration" {

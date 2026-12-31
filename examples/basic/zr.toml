@@ -1,10 +1,6 @@
 # Basic zr.toml Example
 # This demonstrates the core features of zr for a simple project
 
-[project]
-name = "my-project"
-version = "1.0.0"
-
 # Static project variables — referenced with {{KEY}} in task cmd/cwd/env
 [vars]
 dist_dir = "dist"
@@ -48,7 +44,7 @@ cwd = "./backend"
 
 # Parallel tasks using matrix
 [tasks.lint]
-cmd = "echo 'Linting ${{lang}}...'"
+cmd = "echo 'Linting ${matrix.lang}...'"
 description = "Lint all languages"
 matrix.lang = ["javascript", "python", "rust"]
 

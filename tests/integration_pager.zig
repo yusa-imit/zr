@@ -16,7 +16,7 @@ const LARGE_OUTPUT_TOML =
 const COLORED_OUTPUT_TOML =
     \\[tasks.colored]
     \\description = "Outputs with ANSI colors"
-    \\cmd = "printf '\033[1;31mRED\033[0m\n\033[1;32mGREEN\033[0m\n\033[1;34mBLUE\033[0m\n'"
+    \\cmd = "printf '\\033[1;31mRED\\033[0m\\n\\033[1;34mBLUE\\033[0m\\n'"
     \\
 ;
 

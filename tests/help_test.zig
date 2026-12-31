@@ -153,8 +153,8 @@ test "help command: works with task that has retry configuration" {
         \\cmd = "curl https://example.com"
         \\description = { short = "Fetch data" }
         \\[tasks.fetch.retry]
-        \\max_attempts = 3
-        \\base_delay_ms = 1000
+        \\max = 3
+        \\delay_ms = 1000
         \\
     );
 

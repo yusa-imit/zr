@@ -37,34 +37,6 @@ has all that is gone.
   read them from the file.
 
 ### Added
-- **Assertion baseline, `src/cache/store.zig`** (plan 001 item 3, partial): pre/post
-  assertions on every public `CacheStore` function via `src/stdx.zig`'s `assert`/`maybe`
-  helpers, following the pattern established for `graph/dag.zig`/`exec/scheduler.zig`.
-  `src/config/parser.zig` remains for a follow-up cycle.
-- **Assertion baseline, `src/config/parser.zig`, partial** (plan 001 item 3, continued):
-  pre/post/invariant assertions via `src/stdx.zig` on `parseTaskParamsArray`,
-  `tryAddGroupConfig`, `parseScopeValue`, `dupeConstraintScope`, `copyConditionalDep`,
-  `copyTaskHook`, `flushPendingStage`, and `parseTasksArrayWithParams`; a new
-  `parseInlineParamsMap` extraction (out of `parseTasksArrayWithParams`, same behavior) and a
-  new `splitTopLevelBraceTables` extraction (out of `parseTaskParamsArray`, to stay under the
-  70-line tidy ratchet) each carry their own assertions. 4 new characterization tests for
-  `stripQuotes`/`bracketDelta`/`countTripleQuotes`/`parseInlineTableField`. The remaining
-  helpers in this file, the 5,100-line `parseToml`, and the 12 `catch unreachable` proof
-  comments called for by plan 001 item 3 remain for follow-up cycles.
-- **Assertion baseline, `src/config/parser.zig`, continued** (plan 001 item 3, continued):
-  pre/post/invariant assertions via `src/stdx.zig` on `validateSectionHeader`, `dupeDeps`,
-  `dupeEnv`, `parseSettingsTaskArray`, `parseInlineTableField`, `stripQuotes`,
-  `unescapeTomlString`, `finalizeWorkflowMatrix`, `bracketDelta`, `countTripleQuotes`, and
-  `joinMultilineValues`, following the same pattern. `flushProfile`, `flushCurrentTemplate`,
-  `flushCurrentHook`, and `parseToml` itself remain for follow-up cycles.
-- **Assertion baseline, `src/config/parser.zig`, continued** (plan 001 item 3, continued):
-  pre/post/invariant assertions via `src/stdx.zig` on `flushProfile`, `flushCurrentTemplate`,
-  and `flushCurrentHook`; a new `parseHookPoint` extraction (out of `flushCurrentHook`, to stay
-  under the 70-line tidy ratchet) carries its own assertions. `flushProfile` and
-  `flushCurrentTemplate` were also rewritten to call the existing `dupeDeps`/`dupeEnv` helpers
-  instead of repeating the dupe-loop pattern inline, which incidentally brought `flushProfile`
-  under the 70-line hard cap (removed from `tidy_baseline.txt`). 10 new characterization tests.
-  Only `parseToml` itself remains uninstrumented for item 3.
 - **`tidy` build step** (plan 001 item 2): `zig build tidy`, wired as a `zig build test`
   dependency, vendored from the kingdom's `citadel/templates/tidy` reference. Enforces line
   length (100), function length (70, ratcheted via `tidy_baseline.txt` for the 844 pre-existing
@@ -75,6 +47,19 @@ has all that is gone.
   lines recorded, not gated).
 
 ### Changed
+- `zr.toml` and `zr-repos.toml` are read by [sigil](https://github.com/yusa-imit/sigil), a complete reader
+  of TOML 1.0, in place of 5,000 lines that knew a part of it. What is wrong with a file is an error
+  that names the line and the key: `zr.toml:3:1: tasks.test: unknown field "timeuot"`.
+  A file that had such a mistake did something else than it said up to now, and is an error now:
+  - a section or a key that zr does not know. The keys of an unknown section went to the task before
+    it, so `[profile.fast]` with a `cmd` changed the command of that task.
+  - a value of the wrong kind, such as `timeout = 30` or `retry = 3`. It was left out. A time has a
+    unit, `"30s"`, and `retry` is a table, `{ max = 3 }`.
+  - a table that is there twice.
+  - `[global]`, which `zr init` wrote into every file, `[project]`, `[aliases]` and `circuit_breaker`.
+    No version ever read them. Take them out.
+  - a name with other characters than `A-Z`, `a-z`, `0-9`, `_` and `-` and without quotes. Write
+    `[tasks."build:prod"]`. `[tasks.build.linux]` is still the task `build.linux`.
 - **Requires Zig 0.17.1** (was 0.15.2), sailor v4.0.0 and zuda v3.0.0, both pinned by tag. `main`
   passes `std.Io` down as the first parameter of every function that touches files, processes,
   sockets, clocks or locks. History files, cache keys and entries, and `--format json` output are
@@ -87,6 +72,17 @@ has all that is gone.
   directories in the project.
 
 ### Fixed
+- A comment after a value was part of the value: `deps = ["build"] # first` meant no dependency at all.
+- The lines of a command in `"""` were joined to one line, and a command in `'''` was lost.
+- `[tasks.NAME.env]` after `[tasks.NAME]` was lost, and `[tasks.NAME.watch]` before it was an error.
+- A template that stood after the tasks that use it was not found. `{{name}}` in a template, as the guide
+  has it, was not replaced, only `${name}`. The variables of a template replaced those of the task.
+- A task with a `template` or `mixins` and its own `env`, `cwd` or `timeout`, but no `cmd`, was gone.
+- The tasks of a `matrix` lost `skip_if`, `output_if`, `deps_if`, `secrets`, `watch` and more.
+- `zr repo graph` and `zr repo run` stopped with a stack trace if repositories depend on each other in a
+  circle. They name the circle now.
+- `zr init` writes names and texts with special characters in a way that zr can read. A `Makefile` or a
+  `justfile` with variables in its commands became a file with the same table twice.
 - A `PATH` in the `env` of a task was ignored: the one of zr came after it.
 - **`--dry-run` did the real work in many commands**: the global parser used the flag up, so the
   command never saw it. `zr clean --all --dry-run` deleted toolchains and plugins, `zr publish

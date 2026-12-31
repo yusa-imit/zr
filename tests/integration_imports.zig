@@ -407,7 +407,7 @@ test "imports: workflows can be imported" {
         \\cmd = "echo testing"
         \\
         \\[workflows.ci]
-        \\name = "CI Pipeline"
+        \\description = "CI Pipeline"
         \\tasks = ["lint", "test"]
         \\
     ;
@@ -489,7 +489,7 @@ test "imports: main config preserves its own tasks/workflows/profiles" {
         \\cmd = "echo common"
         \\
         \\[workflows.common-workflow]
-        \\name = "Common"
+        \\description = "Common"
         \\tasks = ["common-task"]
         \\
     ;
@@ -507,11 +507,11 @@ test "imports: main config preserves its own tasks/workflows/profiles" {
         \\cmd = "echo another"
         \\
         \\[workflows.main-workflow]
-        \\name = "Main"
+        \\description = "Main"
         \\tasks = ["main-task"]
         \\
-        \\[[profiles]]
-        \\name = "prod"
+        \\[profiles.prod]
+        \\env = { MODE = "prod" }
         \\
     ;
     const config = try writeTmpConfig(allocator, tmp.dir, main_toml);

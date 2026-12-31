@@ -257,10 +257,6 @@ test "573: env command with --format json shows environment variables in JSON fo
     defer allocator.free(tmp_path);
 
     const toml =
-        \\[env]
-        \\MY_VAR = "test"
-        \\ANOTHER = "value"
-        \\
         \\[tasks.build]
         \\cmd = "echo build"
         \\
@@ -285,9 +281,8 @@ test "639: env with --format yaml outputs environment variables in YAML" {
     defer allocator.free(tmp_path);
 
     const toml =
-        \\[env]
-        \\FOO = "bar"
-        \\BAZ = "qux"
+        \\[tasks.build]
+        \\cmd = "echo build"
         \\
     ;
 

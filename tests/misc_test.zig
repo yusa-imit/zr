@@ -354,7 +354,7 @@ test "276: error recovery cache corruption → clean → rebuild" {
     const cached_toml =
         \\[tasks.build]
         \\cmd = "echo building"
-        \\cache = { inputs = ["src/**"], outputs = ["dist"] }
+        \\cache = true
         \\
     ;
 

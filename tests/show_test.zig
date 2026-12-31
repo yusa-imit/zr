@@ -67,8 +67,8 @@ test "137: show command with complex task configuration" {
         \\cwd = "/tmp"
         \\deps = ["dep1", "dep2"]
         \\env = { VAR1 = "value1", VAR2 = "value2" }
-        \\timeout = 30000
-        \\retry = 3
+        \\timeout = "30s"
+        \\retry = { max = 3 }
         \\allow_failure = true
         \\tags = ["integration", "slow"]
         \\max_concurrent = 5
@@ -106,10 +106,10 @@ test "203: show with --format json outputs structured data" {
         \\[tasks.test]
         \\cmd = "cargo test"
         \\cwd = "packages/core"
-        \\timeout = 300
+        \\timeout = "5m"
         \\env = { RUST_BACKTRACE = "1" }
         \\deps = ["build"]
-        \\retry = { count = 2, backoff = "exponential" }
+        \\retry = { max = 2, backoff = "exponential" }
         \\
         \\[tasks.build]
         \\cmd = "cargo build"
@@ -220,7 +220,7 @@ test "309: show with --format=json outputs structured task metadata" {
         \\description = "A complex task"
         \\cwd = "/tmp"
         \\timeout = "30s"
-        \\retry = 3
+        \\retry = { max = 3 }
         \\tags = ["ci", "test"]
         \\deps = []
         \\
@@ -254,8 +254,8 @@ test "330: show command with task that uses all available fields" {
         \\cwd = "."
         \\deps = []
         \\env = { VAR = "value" }
-        \\timeout = 30
-        \\retry = 2
+        \\timeout = "30s"
+        \\retry = { max = 2 }
         \\allow_failure = true
         \\max_concurrent = 2
         \\tags = ["test", "ci"]
@@ -335,8 +335,8 @@ test "445: show command with task containing all possible fields" {
         \\deps = ["dep1"]
         \\deps_serial = ["dep2"]
         \\env = { KEY = "value" }
-        \\timeout = 30
-        \\retry = 3
+        \\timeout = "30s"
+        \\retry = { max = 3 }
         \\allow_failure = true
         \\condition = "platform == 'linux'"
         \\cache = true
@@ -432,8 +432,8 @@ test "593: show with --format toml shows unsupported format error" {
         \\[tasks.build]
         \\cmd = "npm run build"
         \\cwd = "/tmp"
-        \\timeout = 300
-        \\retry = 3
+        \\timeout = "5m"
+        \\retry = { max = 3 }
         \\[tasks.build.env]
         \\NODE_ENV = "production"
         \\

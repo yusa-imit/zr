@@ -77,7 +77,7 @@ fn cmdRepoSync(
 
     // Load zr-repos.toml
     var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n", .{ repos_file, @errorName(err) });
+        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n", .{ repos_file, @errorName(err) });
         return 1;
     };
     defer config.deinit(allocator);
@@ -225,7 +225,7 @@ fn cmdRepoStatus(
 
     // Load zr-repos.toml
     var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n", .{ repos_file, @errorName(err) });
+        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n", .{ repos_file, @errorName(err) });
         return 1;
     };
     defer config.deinit(allocator);
@@ -382,7 +382,7 @@ fn cmdRepoGraph(
 
     // Load zr-repos.toml
     var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n", .{ repos_file, @errorName(err) });
+        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n", .{ repos_file, @errorName(err) });
         return 1;
     };
     defer config.deinit(allocator);
@@ -404,11 +404,8 @@ fn cmdRepoGraph(
     // Check for cycles
     const cycle = try repo_graph.detectCycles(&graph, allocator);
     if (cycle) |cycle_path| {
-        defer {
-            for (cycle_path) |name| allocator.free(name);
-            allocator.free(cycle_path);
-        }
-        try color.printError(ew, use_color, "✗ [repo]: Cycle detected in dependency graph:\n\n", .{});
+        defer allocator.free(cycle_path); // The names are of the graph.
+        try color.printError(ew, use_color, "[repo]: Cycle detected in dependency graph:\n\n", .{});
         for (cycle_path) |name| {
             try ew.print("  → {s}\n", .{name});
         }
@@ -532,7 +529,7 @@ fn cmdRepoRun(
 
     // Load zr-repos.toml
     var config = repos_parser.loadRepoConfig(io, allocator, repos_file) catch |err| {
-        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with [[repos]] entries\n", .{ repos_file, @errorName(err) });
+        try color.printError(ew, use_color, "Failed to load {s}: {s}\n\n  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n", .{ repos_file, @errorName(err) });
         return 1;
     };
     defer config.deinit(allocator);

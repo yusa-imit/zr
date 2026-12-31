@@ -1022,11 +1022,11 @@ test "684: list with --format json shows structured task data" {
     const toml =
         \\[tasks.build]
         \\cmd = "echo build"
-        \\desc = "Build the project"
+        \\description = "Build the project"
         \\
         \\[tasks.test]
         \\cmd = "echo test"
-        \\desc = "Run tests"
+        \\description = "Run tests"
         \\
     ;
 
@@ -1108,10 +1108,8 @@ test "710: list with missing closing bracket is lenient" {
     var result = try runZr(allocator, &.{ "list" }, tmp_path);
     defer result.deinit();
 
-    // TOML parser is lenient - it may succeed or fail
-    // If it succeeds, it should show tasks or empty list
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:1:12: ") != null);
 }
 
 test "9999: list --status shows task up-to-date indicators" {

@@ -154,15 +154,16 @@ test "181: repo graph with --format json outputs JSON structure" {
 
     // Create zr-repos.toml
     const repos_config =
-        \\[workspace]
-        \\root = "."
-        \\
         \\[repos.frontend]
+        \\url = "https://example.com/frontend.git"
         \\path = "packages/frontend"
         \\
         \\[repos.backend]
+        \\url = "https://example.com/backend.git"
         \\path = "packages/backend"
-        \\deps = ["frontend"]
+        \\
+        \\[deps]
+        \\backend = ["frontend"]
     ;
     try tmp.dir.writeFile(io, .{ .sub_path = "zr-repos.toml", .data = repos_config });
 
@@ -175,14 +176,11 @@ test "181: repo graph with --format json outputs JSON structure" {
     try tmp.dir.createDirPath(io, "packages/backend");
     try tmp.dir.writeFile(io, .{ .sub_path = "packages/backend/zr.toml", .data = "[tasks.test]\ncmd = \"echo test\"" });
 
-    const repos_path = try std.fs.path.join(allocator, &.{ tmp_path, "zr-repos.toml" });
-    defer allocator.free(repos_path);
-
-    var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json", repos_path }, tmp_path);
+    var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json" }, tmp_path);
     defer result.deinit();
 
-    // May fail without actual git repos, main test is that it handles flags correctly
-    try std.testing.expect(result.exit_code <= 1);
+    try std.testing.expectEqual(0, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "backend") != null);
 }
 
 test "354: repo graph command shows cross-repo dependency visualization" {
@@ -201,7 +199,9 @@ test "354: repo graph command shows cross-repo dependency visualization" {
         \\[repos.ui]
         \\url = "https://github.com/example/ui.git"
         \\path = "packages/ui"
-        \\deps = ["core"]
+        \\
+        \\[deps]
+        \\ui = ["core"]
         \\
     ;
 
@@ -215,9 +215,9 @@ test "354: repo graph command shows cross-repo dependency visualization" {
 
     var result = try runZr(allocator, &.{ "repo", "graph" }, tmp_path);
     defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should show repo structure or report no repos/graph
-    try std.testing.expect(output.len > 0);
+    try std.testing.expectEqual(0, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "core") != null);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "ui") != null);
 }
 
 test "451: repo graph with --format json outputs structured data" {
@@ -229,8 +229,7 @@ test "451: repo graph with --format json outputs structured data" {
     const tmp_path = buf[0..try tmp.dir.realPathFile(io, ".", &buf)];
 
     const repos_toml =
-        \\[[repo]]
-        \\name = "repo-a"
+        \\[repos.repo-a]
         \\url = "https://example.com/repo-a.git"
         \\path = "repos/repo-a"
         \\
@@ -251,9 +250,8 @@ test "451: repo graph with --format json outputs structured data" {
     // Try repo graph with JSON format
     var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json" }, tmp_path);
     defer result.deinit();
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    // Should produce JSON output or handle gracefully
-    try std.testing.expect(output.len > 0);
+    try std.testing.expectEqual(0, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "repo-a") != null);
 }
 
 test "462: repo sync with authentication failure shows appropriate error" {
@@ -276,8 +274,7 @@ test "462: repo sync with authentication failure shows appropriate error" {
 
     // Create zr-repos.toml with invalid URL
     const repos_toml =
-        \\[[repos]]
-        \\name = "invalid"
+        \\[repos.invalid]
         \\url = "https://invalid-url-xyz.example.com/repo.git"
         \\path = "./repos/invalid"
         \\
@@ -314,9 +311,8 @@ test "493: repo status with --format json outputs structured git status" {
 
     var result = try runZr(allocator, &.{ "repo", "status", "--format", "json" }, tmp_path);
     defer result.deinit();
-    // May fail gracefully if repos not actually cloned
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "main") != null);
 }
 
 test "533: repo graph with --format json shows structured dependency graph" {
@@ -327,9 +323,6 @@ test "533: repo graph with --format json shows structured dependency graph" {
     defer allocator.free(tmp_path);
 
     const repos_toml =
-        \\[workspace]
-        \\root = "."
-        \\
         \\[repos.backend]
         \\path = "backend"
         \\url = "https://example.com/backend.git"
@@ -337,7 +330,9 @@ test "533: repo graph with --format json shows structured dependency graph" {
         \\[repos.frontend]
         \\path = "frontend"
         \\url = "https://example.com/frontend.git"
-        \\deps = ["backend"]
+        \\
+        \\[deps]
+        \\frontend = ["backend"]
         \\
     ;
 
@@ -362,14 +357,14 @@ test "571: repo run with --tags flag filters repositories by tags" {
 
     const repos_toml =
         \\[workspace]
-        \\name = "test-monorepo"
-        \\
         \\[repos.backend]
         \\url = "https://example.com/backend.git"
+        \\path = "backend"
         \\tags = ["backend", "api"]
         \\
         \\[repos.frontend]
         \\url = "https://example.com/frontend.git"
+        \\path = "frontend"
         \\tags = ["frontend", "web"]
         \\
     ;
@@ -378,10 +373,10 @@ test "571: repo run with --tags flag filters repositories by tags" {
     defer repos_file.close(io);
     try repos_file.writeStreamingAll(io, repos_toml);
 
-    var result = try runZr(allocator, &.{ "repo", "run", "--tags=backend", "--dry-run", "build" }, tmp_path);
+    var result = try runZr(allocator, &.{ "repo", "run", "build", "--tags", "backend", "--dry-run" }, tmp_path);
     defer result.deinit();
-    // Should succeed with dry-run or report no repos synced
-    try std.testing.expect(result.exit_code == 0 or result.exit_code == 1);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "backend") != null);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "frontend") == null);
 }
 
 test "617: repo sync with --dry-run shows what would be synced without syncing" {
@@ -398,8 +393,7 @@ test "617: repo sync with --dry-run shows what would be synced without syncing" 
     ;
 
     const repos_toml =
-        \\[[repos]]
-        \\name = "example"
+        \\[repos.example]
         \\url = "https://github.com/example/repo.git"
         \\path = "repos/example"
         \\
@@ -414,9 +408,8 @@ test "617: repo sync with --dry-run shows what would be synced without syncing" 
 
     var result = try runZr(allocator, &.{ "--config", config, "repo", "sync", "--dry-run" }, tmp_path);
     defer result.deinit();
-    // Should show dry-run output without actually cloning
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "no preview") != null);
 }
 
 test "656: repo run with --affected and --tags combined filter" {
@@ -428,9 +421,9 @@ test "656: repo run with --affected and --tags combined filter" {
 
     // Create zr-repos.toml for multi-repo (minimal)
     const repos_toml =
-        \\[[repos]]
-        \\name = "frontend"
+        \\[repos.frontend]
         \\url = "https://github.com/example/frontend"
+        \\path = "frontend"
         \\tags = ["web", "ui"]
         \\
     ;
@@ -449,10 +442,7 @@ test "656: repo run with --affected and --tags combined filter" {
     var result = try runZr(allocator, &.{ "--config", config, "repo", "run", "build", "--tags", "web", "--dry-run" }, tmp_path);
     defer result.deinit();
 
-    // Should handle combined filtering (affected + tags)
-    // In dry-run mode, should show execution plan or error message
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
+    try std.testing.expect(std.mem.find(u8, result.stdout, "frontend") != null);
 }
 
 test "674: repo graph with --format json and circular dependencies shows cycle info" {
@@ -464,15 +454,17 @@ test "674: repo graph with --format json and circular dependencies shows cycle i
 
     // Create zr-repos.toml with circular deps
     const repos_toml =
-        \\workspace = "."
-        \\
         \\[repos.A]
         \\url = "https://example.com/A"
-        \\deps = ["B"]
+        \\path = "a"
         \\
         \\[repos.B]
         \\url = "https://example.com/B"
-        \\deps = ["A"]
+        \\path = "b"
+        \\
+        \\[deps]
+        \\A = ["B"]
+        \\B = ["A"]
         \\
     ;
 
@@ -481,8 +473,26 @@ test "674: repo graph with --format json and circular dependencies shows cycle i
     var result = try runZr(allocator, &.{ "repo", "graph", "--format", "json" }, tmp_path);
     defer result.deinit();
 
-    // Should detect and report circular dependencies
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
-    // May show cycle warning or error
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "Cycle detected") != null);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "panic") == null);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "free") == null);
+}
+
+test "repo run says that the repositories depend on each other in a circle" {
+    const allocator = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", allocator);
+    defer allocator.free(tmp_path);
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr-repos.toml", .data =
+        \\repos.A = { url = "https://example.com/A", path = "a" }
+        \\repos.B = { url = "https://example.com/B", path = "b" }
+        \\deps = { A = ["B"], B = ["A"] }
+    });
+    var result = try runZr(allocator, &.{ "repo", "run", "build" }, tmp_path);
+    defer result.deinit();
+    errdefer std.debug.print("{s}\n", .{result.stderr});
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "CycleDetected") != null);
 }

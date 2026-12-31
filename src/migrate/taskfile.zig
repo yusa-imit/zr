@@ -1,5 +1,6 @@
 const std = @import("std");
 const fs_util = @import("../util/fs_util.zig");
+const toml = @import("toml.zig");
 
 /// Parse a Taskfile.yml and extract task definitions
 /// Simple YAML parser for task definitions
@@ -20,9 +21,6 @@ pub fn parseToZrToml(
     try writer.writeAll(
         \\# zr.toml — migrated from Taskfile.yml by `zr init --from-task`
         \\# Docs: https://github.com/yusa-imit/zr
-        \\
-        \\[global]
-        \\shell = "bash"
         \\
         \\
     );
@@ -134,68 +132,19 @@ fn countLeadingSpaces(s: []const u8) usize {
 }
 
 fn writeTask(
-    allocator: std.mem.Allocator,
-    writer: anytype,
-    task: []const u8,
+    gpa: std.mem.Allocator,
+    writer: *std.Io.Writer,
+    name: []const u8,
     deps: []const []const u8,
-    cmds: []const []const u8,
-    desc: ?[]const u8,
+    commands: []const []const u8,
+    description: ?[]const u8,
 ) !void {
-    try writer.print("[tasks.{s}]\n", .{task});
-
-    if (desc) |d| {
-        const escaped = try escapeString(allocator, d);
-        defer allocator.free(escaped);
-        try writer.print("description = \"{s}\"\n", .{escaped});
-    }
-
-    if (deps.len > 0) {
-        try writer.writeAll("deps = [");
-        for (deps, 0..) |dep, idx| {
-            if (idx > 0) try writer.writeAll(", ");
-            try writer.print("\"{s}\"", .{dep});
-        }
-        try writer.writeAll("]\n");
-    }
-
-    if (cmds.len > 0) {
-        if (cmds.len == 1) {
-            const escaped = try escapeString(allocator, cmds[0]);
-            defer allocator.free(escaped);
-            try writer.print("cmd = \"{s}\"\n", .{escaped});
-        } else {
-            // Multiple commands: join with &&
-            var joined: std.Io.Writer.Allocating = .init(allocator);
-            defer joined.deinit();
-            const j_writer = &joined.writer;
-            for (cmds, 0..) |cmd, idx| {
-                if (idx > 0) try j_writer.writeAll(" && ");
-                try j_writer.writeAll(cmd);
-            }
-            const escaped = try escapeString(allocator, joined.written());
-            defer allocator.free(escaped);
-            try writer.print("cmd = \"{s}\"\n", .{escaped});
-        }
-    } else {
-        try writer.writeAll("cmd = \"true\"\n");
-    }
-
-    try writer.writeAll("\n");
-}
-
-fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    const writer = &buf.writer;
-    for (s) |c| {
-        if (c == '"') {
-            try writer.writeAll("\\\"");
-        } else if (c == '\\') {
-            try writer.writeAll("\\\\");
-        } else {
-            try writer.writeByte(c);
-        }
-    }
-    return try buf.toOwnedSlice();
+    try toml.write(gpa, writer, .{
+        .name = name,
+        .description = description,
+        .deps = deps,
+        .commands = commands,
+    });
 }
 
 test "parseToZrToml handles simple Taskfile.yml" {

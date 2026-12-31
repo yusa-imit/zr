@@ -1,236 +1,114 @@
+//! A task with a matrix is a task for each combination of the values in it, and one with its own
+//! name that needs all of them.
+
 const std = @import("std");
+const owned = @import("owned.zig");
 const types = @import("types.zig");
+const values = @import("file_values.zig");
 
-const Config = types.Config;
+const Allocator = std.mem.Allocator;
 const MatrixDim = types.MatrixDim;
-const addTaskImpl = types.addTaskImpl;
 
-/// Parse a TOML inline table of arrays: { key1 = ["v1", "v2"], key2 = ["a", "b"] }
-/// Appends MatrixDim entries (with owned memory) to dims_out.
-fn parseMatrixTable(allocator: std.mem.Allocator, raw: []const u8, dims_out: *std.ArrayList(MatrixDim)) !void {
-    const inner_full = std.mem.trim(u8, raw, " \t");
-    if (!std.mem.startsWith(u8, inner_full, "{") or !std.mem.endsWith(u8, inner_full, "}")) return;
-    const inner = inner_full[1 .. inner_full.len - 1];
-
-    var i: usize = 0;
-    while (i < inner.len) {
-        // Skip whitespace and commas between key=value pairs
-        while (i < inner.len and (inner[i] == ' ' or inner[i] == '\t' or inner[i] == ',')) i += 1;
-        if (i >= inner.len) break;
-
-        // Read key until '='
-        const key_start = i;
-        while (i < inner.len and inner[i] != '=') i += 1;
-        const key = std.mem.trim(u8, inner[key_start..i], " \t\"");
-        if (i >= inner.len or key.len == 0) break;
-        i += 1; // skip '='
-
-        // Skip whitespace before '['
-        while (i < inner.len and (inner[i] == ' ' or inner[i] == '\t')) i += 1;
-        if (i >= inner.len or inner[i] != '[') break;
-        i += 1; // skip '['
-
-        // Find matching ']', tracking bracket depth and string quotes
-        const arr_start = i;
-        var depth: usize = 1;
-        var in_str: bool = false;
-        while (i < inner.len and depth > 0) {
-            const ch = inner[i];
-            if (ch == '"' and (i == 0 or inner[i - 1] != '\\')) in_str = !in_str;
-            if (!in_str) {
-                if (ch == '[') depth += 1 else if (ch == ']') depth -= 1;
-            }
-            if (depth > 0) i += 1;
+/// The tasks that `task` with a matrix stands for: "test:arch=arm64:os=linux" and so on, and one
+/// with its own name. Each of the first has all settings of `task`, with the value for each
+/// `${matrix.NAME}` in them. Without a command or a matrix, it is `task` alone.
+pub fn variants(
+    arena: Allocator,
+    task: types.Task,
+    matrix: *const values.Matrix,
+) error{OutOfMemory}![]const types.Task {
+    if (matrix.dimensions.len == 0 or task.cmd.len == 0) return arena.dupe(types.Task, &.{task});
+    const dims = try arena.dupe(MatrixDim, matrix.dimensions);
+    std.mem.sort(MatrixDim, dims, {}, isBefore);
+    const choices = try arena.alloc(usize, dims.len);
+    @memset(choices, 0);
+    const combination: Combination = .{ .dims = dims, .choices = choices };
+    var tasks: std.ArrayList(types.Task) = .empty;
+    var names: std.ArrayList([]const u8) = .empty;
+    while (true) {
+        if (!combination.isOneOf(matrix.exclude)) {
+            const name = try combination.nameOf(arena, task.name);
+            try names.append(arena, name);
+            var variant = try owned.copyWith(arena, task, combination);
+            variant.name = name;
+            variant.aliases = &.{};
+            try tasks.append(arena, variant);
         }
-        const arr_content = inner[arr_start..i];
-        i += 1; // skip ']'
-
-        // Parse comma-separated quoted values inside the array
-        var values: std.ArrayListUnmanaged([]const u8) = .empty;
-        errdefer {
-            for (values.items) |v| allocator.free(v);
-            values.deinit(allocator);
-        }
-        var val_it = std.mem.splitScalar(u8, arr_content, ',');
-        while (val_it.next()) |item| {
-            const trimmed_item = std.mem.trim(u8, item, " \t\"");
-            if (trimmed_item.len > 0) {
-                try values.append(allocator, try allocator.dupe(u8, trimmed_item));
-            }
-        }
-        if (values.items.len == 0) {
-            values.deinit(allocator);
-            continue;
-        }
-
-        const duped_key = try allocator.dupe(u8, key);
-        errdefer allocator.free(duped_key);
-        try dims_out.append(allocator, MatrixDim{
-            .key = duped_key,
-            .values = try values.toOwnedSlice(allocator),
-        });
+        if (!combination.advance()) break;
     }
+    try tasks.append(arena, .{
+        .name = task.name,
+        .cmd = try std.fmt.allocPrint(arena, "echo \"Matrix task: {s}\"", .{task.name}),
+        .description = task.description,
+        .aliases = task.aliases,
+        .deps = names.items,
+    });
+    return tasks.items;
 }
 
-/// Replace all occurrences of ${matrix.KEY} in template with the value
-/// at dims[i].values[combo[i]] for each dimension i.
-fn interpolateMatrixVars(allocator: std.mem.Allocator, template: []const u8, dims: []const MatrixDim, combo: []const usize) ![]const u8 {
-    var result = try allocator.dupe(u8, template);
-    errdefer allocator.free(result);
-    for (dims, 0..) |dim, i| {
-        const val = dim.values[combo[i]];
-        const placeholder = try std.fmt.allocPrint(allocator, "${{matrix.{s}}}", .{dim.key});
-        defer allocator.free(placeholder);
-        const new_result = try std.mem.replaceOwned(u8, allocator, result, placeholder, val);
-        allocator.free(result);
-        result = new_result;
-    }
-    return result;
+fn isBefore(_: void, a: MatrixDim, b: MatrixDim) bool {
+    return std.mem.lessThan(u8, a.key, b.key);
 }
 
-/// Expand a matrix task into variant tasks and a meta-task.
-/// Computes the Cartesian product of all matrix dimensions, creates one variant
-/// task per combination (with ${matrix.KEY} substituted), and adds a meta-task
-/// with the original name that deps on all variants.
-pub fn addMatrixTask(
-    config: *Config,
-    allocator: std.mem.Allocator,
-    name: []const u8,
-    cmd: []const u8,
-    cwd: ?[]const u8,
-    description: ?[]const u8,
-    deps: []const []const u8,
-    deps_serial: []const []const u8,
-    env: []const [2][]const u8,
-    timeout_ms: ?u64,
-    allow_failure: bool,
-    retry_max: u32,
-    retry_delay_ms: u64,
-    retry_backoff: bool,
-    condition: ?[]const u8,
-    max_concurrent: u32,
-    cache: bool,
-    matrix_raw: []const u8,
-) !void {
-    // Parse the matrix inline table into dims
-    var dims: std.ArrayListUnmanaged(MatrixDim) = .empty;
-    defer {
-        for (dims.items) |*d| d.deinit(allocator);
-        dims.deinit(allocator);
-    }
-    try parseMatrixTable(allocator, matrix_raw, &dims);
+const Combination = struct {
+    dims: []const MatrixDim,
+    /// The place of the value of each of `dims`.
+    choices: []usize,
 
-    // If cmd is empty or no matrix dims parsed, fall back to plain task
-    // (cmd-less tasks with matrix are treated as regular cmd-less tasks)
-    if (dims.items.len == 0 or cmd.len == 0) {
-        return addTaskImpl(config, allocator, name, cmd, cwd, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, deps_serial, &[_]types.ConditionalDep{}, &[_][]const u8{}, env, timeout_ms, allow_failure, retry_max, retry_delay_ms, retry_backoff, condition, null, null, max_concurrent, cache, &[_][]const u8{}, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]types.TaskHook{}, null, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]types.TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]types.InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
+    fn nameOf(self: Combination, arena: Allocator, task: []const u8) error{OutOfMemory}![]const u8 {
+        var name: std.Io.Writer.Allocating = .init(arena);
+        const writer = &name.writer;
+        writer.writeAll(task) catch return error.OutOfMemory;
+        for (self.dims, self.choices) |dim, choice| {
+            writer.print(":{s}={s}", .{ dim.key, dim.values[choice] }) catch
+                return error.OutOfMemory;
+        }
+        return name.written();
     }
 
-    // Build sorted key list for deterministic variant name ordering
-    // Sort dims by key alphabetically
-    const n_dims = dims.items.len;
-    // Simple insertion sort (n_dims is typically very small)
-    for (1..n_dims) |si| {
-        var j = si;
-        while (j > 0 and std.mem.lessThan(u8, dims.items[j].key, dims.items[j - 1].key)) : (j -= 1) {
-            const tmp = dims.items[j];
-            dims.items[j] = dims.items[j - 1];
-            dims.items[j - 1] = tmp;
+    /// For `owned.copyWith`: `text` with the values of this combination.
+    pub fn copyText(
+        self: Combination,
+        arena: Allocator,
+        text: []const u8,
+    ) error{OutOfMemory}![]const u8 {
+        var result = try arena.dupe(u8, text);
+        for (self.dims, self.choices) |dim, choice| {
+            const mark = try std.fmt.allocPrint(arena, "${{matrix.{s}}}", .{dim.key});
+            result = try std.mem.replaceOwned(u8, arena, result, mark, dim.values[choice]);
         }
+        return result;
     }
 
-    // Compute total combinations = product of all dim value counts
-    var total: usize = 1;
-    for (dims.items) |dim| total *= dim.values.len;
-
-    // combo[i] = current index into dims[i].values
-    const combo = try allocator.alloc(usize, n_dims);
-    defer allocator.free(combo);
-    @memset(combo, 0);
-
-    // Collect variant names for the meta-task's deps
-    var variant_names: std.ArrayListUnmanaged([]const u8) = .empty;
-    defer {
-        for (variant_names.items) |vn| allocator.free(vn);
-        variant_names.deinit(allocator);
+    /// Whether all values of one of `excluded` are in this combination.
+    fn isOneOf(self: Combination, excluded: []const values.Pairs) bool {
+        for (excluded) |pairs| {
+            for (pairs.items) |pair| {
+                if (!self.has(pair[0], pair[1])) break;
+            } else return true;
+        }
+        return false;
     }
 
-    var variant_idx: usize = 0;
-    while (variant_idx < total) : (variant_idx += 1) {
-        // Build variant name: basename:key1=val1:key2=val2 (keys sorted)
-        var vname_buf: std.ArrayListUnmanaged(u8) = .empty;
-        errdefer vname_buf.deinit(allocator);
-        try vname_buf.appendSlice(allocator, name);
-        for (dims.items, 0..) |dim, di| {
-            try vname_buf.append(allocator, ':');
-            try vname_buf.appendSlice(allocator, dim.key);
-            try vname_buf.append(allocator, '=');
-            try vname_buf.appendSlice(allocator, dim.values[combo[di]]);
+    fn has(self: Combination, key: []const u8, value: []const u8) bool {
+        for (self.dims, self.choices) |dim, choice| {
+            if (std.mem.eql(u8, dim.key, key)) return std.mem.eql(u8, dim.values[choice], value);
         }
-        const vname = try vname_buf.toOwnedSlice(allocator);
-        errdefer allocator.free(vname);
-
-        // Interpolate cmd, cwd, description, env values
-        const v_cmd = try interpolateMatrixVars(allocator, cmd, dims.items, combo);
-        errdefer allocator.free(v_cmd);
-
-        const v_cwd: ?[]const u8 = if (cwd) |c| try interpolateMatrixVars(allocator, c, dims.items, combo) else null;
-        errdefer if (v_cwd) |c| allocator.free(c);
-
-        const v_desc: ?[]const u8 = if (description) |d| try interpolateMatrixVars(allocator, d, dims.items, combo) else null;
-        errdefer if (v_desc) |d| allocator.free(d);
-
-        // Interpolate env values
-        var v_env_list: std.ArrayListUnmanaged([2][]const u8) = .empty;
-        defer {
-            for (v_env_list.items) |pair| {
-                allocator.free(pair[0]);
-                allocator.free(pair[1]);
-            }
-            v_env_list.deinit(allocator);
-        }
-        for (env) |pair| {
-            const ek = try allocator.dupe(u8, pair[0]);
-            errdefer allocator.free(ek);
-            const ev = try interpolateMatrixVars(allocator, pair[1], dims.items, combo);
-            errdefer allocator.free(ev);
-            try v_env_list.append(allocator, .{ ek, ev });
-        }
-
-        // Add the variant task (addTaskImpl dupes everything, so our locals can be freed)
-        try addTaskImpl(config, allocator, vname, v_cmd, v_cwd, v_desc, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, deps, deps_serial, &[_]types.ConditionalDep{}, &[_][]const u8{}, v_env_list.items, timeout_ms, allow_failure, retry_max, retry_delay_ms, retry_backoff, condition, null, null, max_concurrent, cache, &[_][]const u8{}, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]types.TaskHook{}, null, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]types.TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]types.InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
-
-        // Free our allocations (addTaskImpl duped them)
-        allocator.free(v_cmd);
-        if (v_cwd) |c| allocator.free(c);
-        if (v_desc) |d| allocator.free(d);
-        for (v_env_list.items) |pair| {
-            allocator.free(pair[0]);
-            allocator.free(pair[1]);
-        }
-        v_env_list.clearRetainingCapacity(); // prevent double-free in defer
-
-        // Track variant name (keep ownership; addTaskImpl duped its own copy)
-        try variant_names.append(allocator, vname);
-        // vname is now owned by variant_names; remove from errdefer scope by re-assigning
-        // (the errdefer on vname fires only if an error occurs before this line)
-
-        // Advance combo (little-endian: last dim increments fastest)
-        var di = n_dims;
-        while (di > 0) {
-            di -= 1;
-            combo[di] += 1;
-            if (combo[di] < dims.items[di].values.len) break;
-            combo[di] = 0;
-        }
+        return false;
     }
 
-    // Create meta-task: same name as original, no cmd (use echo), deps = all variants
-    const meta_cmd = try std.fmt.allocPrint(allocator, "echo \"Matrix task: {s}\"", .{name});
-    defer allocator.free(meta_cmd);
-
-    try addTaskImpl(config, allocator, name, meta_cmd, null, description, null, null, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, &[_][]const u8{}, variant_names.items, &[_][]const u8{}, &[_]types.ConditionalDep{}, &[_][]const u8{}, &[_][2][]const u8{}, null, false, 0, 0, false, null, null, null, 0, false, &[_][]const u8{}, null, &[_][]const u8{}, &[_][]const u8{}, null, &[_]types.TaskHook{}, null, &[_][2][]const u8{}, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_][]const u8{}, &[_][]const u8{}, &[_]types.TaskParam{}, &[_][]const u8{}, false, null, null, &[_][]const u8{}, &[_][]const u8{}, false, &[_]types.InputPrompt{}, &[_][]const u8{}, null, null, false, 0, null, false, null, &[_]u8{}, &[_][]const u8{}, null);
-}
+    /// Goes to the next combination, the last variable first. Returns false after the last one.
+    fn advance(self: Combination) bool {
+        var place = self.dims.len;
+        while (place > 0) {
+            place -= 1;
+            self.choices[place] += 1;
+            if (self.choices[place] < self.dims[place].values.len) return true;
+            self.choices[place] = 0;
+        }
+        return false;
+    }
+};
 
 test "matrix: simple expansion single dimension" {
     const io = std.testing.io;
@@ -326,4 +204,39 @@ test "matrix: meta-task has no-op cmd" {
     // Variants have substituted cmds
     const v1 = config.tasks.get("lint:target=js").?;
     try std.testing.expectEqualStrings("lint js", v1.cmd);
+}
+
+test variants {
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    var dims = [_]MatrixDim{
+        .{ .key = "os", .values = &.{ "linux", "macos" } },
+        .{ .key = "arch", .values = &.{ "arm", "x86" } },
+    };
+    var left_out = [_][2][]const u8{ .{ "os", "macos" }, .{ "arch", "x86" } };
+    var exclude = [_]values.Pairs{.{ .items = &left_out }};
+    const tasks = try variants(arena_state.allocator(), .{
+        .name = "pack",
+        .cmd = "pack ${matrix.os}",
+        .skip_if = "platform.os == '${matrix.os}'",
+        .secrets = &.{"TOKEN"},
+        .aliases = &.{"p"},
+        .output_file = "pack-${matrix.os}.log",
+    }, &.{ .dimensions = &dims, .exclude = &exclude });
+
+    try std.testing.expectEqual(4, tasks.len);
+    const names = [_][]const u8{
+        "pack:arch=arm:os=linux", "pack:arch=arm:os=macos", "pack:arch=x86:os=linux",
+    };
+    try std.testing.expectEqualDeep(&names, tasks[3].deps);
+    // All settings are there, in each of them.
+    const macos = tasks[1];
+    try std.testing.expectEqualStrings(names[1], macos.name);
+    try std.testing.expectEqualStrings("pack macos", macos.cmd);
+    try std.testing.expectEqualStrings("platform.os == 'macos'", macos.skip_if.?);
+    try std.testing.expectEqualStrings("pack-macos.log", macos.output_file.?);
+    try std.testing.expectEqualStrings("TOKEN", macos.secrets.?[0]);
+    // Only one task has the other name.
+    try std.testing.expectEqual(0, macos.aliases.len);
+    try std.testing.expectEqualStrings("p", tasks[3].aliases[0]);
 }

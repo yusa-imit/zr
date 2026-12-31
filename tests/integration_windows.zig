@@ -54,7 +54,7 @@ test "console: multi-byte characters in task description" {
     defer std.testing.allocator.free(tmp_path);
 
     const toml_content =
-        \\[tasks.日本語]
+        \\[tasks."日本語"]
         \\description = "タスク with 한글 and العربية"
         \\cmd = "cmd /c echo test"
         \\

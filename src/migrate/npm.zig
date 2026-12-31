@@ -1,5 +1,6 @@
 const std = @import("std");
 const fs_util = @import("../util/fs_util.zig");
+const toml = @import("toml.zig");
 
 /// Parse a package.json and extract scripts section
 /// Handles common npm patterns:
@@ -31,9 +32,6 @@ pub fn parseToZrToml(
             \\# zr.toml — migrated from package.json by `zr init --from-npm`
             \\# Docs: https://github.com/yusa-imit/zr
             \\
-            \\[global]
-            \\shell = "bash"
-            \\
             \\# No scripts found in package.json
             \\
         );
@@ -48,9 +46,6 @@ pub fn parseToZrToml(
     try writer.writeAll(
         \\# zr.toml — migrated from package.json by `zr init --from-npm`
         \\# Docs: https://github.com/yusa-imit/zr
-        \\
-        \\[global]
-        \\shell = "bash"
         \\
         \\
     );
@@ -143,7 +138,12 @@ pub fn parseToZrToml(
     // Write tasks
     var task_it = scripts.iterator();
     while (task_it.next()) |entry| {
-        try writeTask(allocator, writer, entry.key_ptr.*, entry.value_ptr.*);
+        const script = entry.value_ptr;
+        try toml.write(allocator, writer, .{
+            .name = entry.key_ptr.*,
+            .deps = script.deps.items,
+            .commands = &.{script.command},
+        });
     }
 
     return try buf.toOwnedSlice();
@@ -222,48 +222,6 @@ fn extractRunAllDeps(allocator: std.mem.Allocator, script: *Script, command: []c
             idx = end;
         }
     }
-}
-
-fn writeTask(
-    allocator: std.mem.Allocator,
-    writer: anytype,
-    name: []const u8,
-    script: Script,
-) !void {
-    try writer.print("[tasks.{s}]\n", .{name});
-
-    // Add dependencies if any
-    if (script.deps.items.len > 0) {
-        try writer.writeAll("deps = [");
-        for (script.deps.items, 0..) |dep, idx| {
-            if (idx > 0) try writer.writeAll(", ");
-            try writer.print("\"{s}\"", .{dep});
-        }
-        try writer.writeAll("]\n");
-    }
-
-    // Escape and write command
-    const escaped = try escapeString(allocator, script.command);
-    defer allocator.free(escaped);
-    try writer.print("cmd = \"{s}\"\n", .{escaped});
-
-    try writer.writeAll("\n");
-}
-
-fn escapeString(allocator: std.mem.Allocator, s: []const u8) ![]const u8 {
-    var buf: std.Io.Writer.Allocating = .init(allocator);
-    errdefer buf.deinit();
-    const writer = &buf.writer;
-    for (s) |c| {
-        if (c == '"') {
-            try writer.writeAll("\\\"");
-        } else if (c == '\\') {
-            try writer.writeAll("\\\\");
-        } else {
-            try writer.writeByte(c);
-        }
-    }
-    return try buf.toOwnedSlice();
 }
 
 test "parseToZrToml handles simple package.json" {

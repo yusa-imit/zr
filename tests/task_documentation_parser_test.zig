@@ -672,17 +672,15 @@ test "parser: task with all documentation fields combined" {
     const config_toml =
         \\[tasks.comprehensive]
         \\cmd = "echo Comprehensive"
-        \\
-        \\[tasks.comprehensive.description]
-        \\short = "Full-featured task"
-        \\long = "This task demonstrates all documentation features working together."
-        \\
-        \\[tasks.comprehensive]
         \\examples = [
         \\  "zr run comprehensive",
         \\  "zr run comprehensive --verbose"
         \\]
         \\see_also = ["simple", "basic"]
+        \\
+        \\[tasks.comprehensive.description]
+        \\short = "Full-featured task"
+        \\long = "This task demonstrates all documentation features working together."
         \\
         \\[tasks.comprehensive.outputs]
         \\"output/" = "Main output directory"
@@ -797,6 +795,8 @@ test "parser: documentation fields in complex task with params and deps" {
         \\[tasks.complex]
         \\cmd = "echo {{env}}"
         \\deps = ["prereq"]
+        \\examples = ["zr run complex", "zr run complex env=prod"]
+        \\see_also = ["prereq"]
         \\
         \\[tasks.complex.description]
         \\short = "Complex task with everything"
@@ -806,10 +806,6 @@ test "parser: documentation fields in complex task with params and deps" {
         \\name = "env"
         \\description = "Environment name"
         \\default = "dev"
-        \\
-        \\[tasks.complex]
-        \\examples = ["zr run complex", "zr run complex env=prod"]
-        \\see_also = ["prereq"]
         \\
         \\[tasks.complex.outputs]
         \\"deploy.log" = "Deployment log"
@@ -857,10 +853,8 @@ test "parser: malformed rich description table missing short field" {
     var result = try runZr(allocator, &.{ "--config", config, "help", "bad" }, tmp_path);
     defer result.deinit();
 
-    // Parser should either error or handle gracefully when 'short' field is missing
-    // Either way, output should contain something (not a silent crash)
-    const output = if (result.stdout.len > 0) result.stdout else result.stderr;
-    try std.testing.expect(output.len > 0);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "missing field \"short\"") != null);
 }
 
 test "parser: invalid type for examples field" {
@@ -885,9 +879,8 @@ test "parser: invalid type for examples field" {
     var result = try runZr(allocator, &.{ "--config", config, "help", "bad-examples" }, tmp_path);
     defer result.deinit();
 
-    // Parser must detect type mismatch (expects array)
-    // Should fail with exit code 1
-    try std.testing.expect(result.exit_code == 1 or std.mem.indexOf(u8, result.stderr, "error") != null);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "bad-examples.examples: ") != null);
 }
 
 test "parser: invalid type for outputs field" {
@@ -912,8 +905,8 @@ test "parser: invalid type for outputs field" {
     var result = try runZr(allocator, &.{ "--config", config, "help", "bad-outputs" }, tmp_path);
     defer result.deinit();
 
-    // Parser must detect type mismatch (expects table)
-    try std.testing.expect(result.exit_code == 1 or std.mem.indexOf(u8, result.stderr, "error") != null);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "bad-outputs.outputs") != null);
 }
 
 test "parser: invalid type for see_also field" {
@@ -938,8 +931,8 @@ test "parser: invalid type for see_also field" {
     var result = try runZr(allocator, &.{ "--config", config, "help", "bad-see-also" }, tmp_path);
     defer result.deinit();
 
-    // Parser must detect type mismatch (expects array)
-    try std.testing.expect(result.exit_code == 1 or std.mem.indexOf(u8, result.stderr, "error") != null);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "bad-see-also.see_also: ") != null);
 }
 
 test "parser: description as both string and table causes error" {
@@ -966,9 +959,8 @@ test "parser: description as both string and table causes error" {
     var result = try runZr(allocator, &.{ "--config", config, "help", "conflict" }, tmp_path);
     defer result.deinit();
 
-    // TOML parser should reject conflicting types for same key
-    // This is a TOML syntax error, not zr-specific
-    try std.testing.expect(result.exit_code == 1 or std.mem.indexOf(u8, result.stderr, "error") != null);
+    try std.testing.expectEqual(1, result.exit_code);
+    try std.testing.expect(std.mem.find(u8, result.stderr, "zr.toml:5:") != null);
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -1086,14 +1078,12 @@ test "parser: unicode and emoji in all documentation fields" {
     const config_toml =
         \\[tasks.unicode]
         \\cmd = "echo Unicode"
+        \\examples = ["zr run unicode 🎯", "zr run unicode --lang=日本語"]
+        \\see_also = ["другая-задача"]
         \\
         \\[tasks.unicode.description]
         \\short = "Unicode support 日本語 🚀"
         \\long = "Full description with 中文, العربية, and emoji: ✅ ⚠️ 🔧"
-        \\
-        \\[tasks.unicode]
-        \\examples = ["zr run unicode 🎯", "zr run unicode --lang=日本語"]
-        \\see_also = ["другая-задача"]
         \\
         \\[tasks.unicode.outputs]
         \\"файл.txt" = "Файл результата"

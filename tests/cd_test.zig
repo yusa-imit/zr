@@ -30,8 +30,8 @@ test "cd: fails without workspace config" {
     defer tmp.cleanup();
 
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data =
-        \\[task.build]
-        \\script = "echo build"
+        \\[tasks.build]
+        \\cmd = "echo build"
     });
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
@@ -55,8 +55,8 @@ test "cd: returns member path on success" {
 
     try tmp.dir.createDirPath(io, "packages/member1");
     try tmp.dir.writeFile(io, .{ .sub_path = "packages/member1/zr.toml", .data =
-        \\[task.test]
-        \\script = "echo test"
+        \\[tasks.test]
+        \\cmd = "echo test"
     });
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
@@ -81,8 +81,8 @@ test "cd: fails for nonexistent member" {
 
     try tmp.dir.createDirPath(io, "packages/member1");
     try tmp.dir.writeFile(io, .{ .sub_path = "packages/member1/zr.toml", .data =
-        \\[task.test]
-        \\script = "echo test"
+        \\[tasks.test]
+        \\cmd = "echo test"
     });
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
@@ -105,8 +105,8 @@ test "cd: outputs path to stdout only" {
 
     try tmp.dir.createDirPath(io, "packages/member1");
     try tmp.dir.writeFile(io, .{ .sub_path = "packages/member1/zr.toml", .data =
-        \\[task.test]
-        \\script = "echo test"
+        \\[tasks.test]
+        \\cmd = "echo test"
     });
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);
@@ -151,8 +151,8 @@ test "cd: ignores directories without zr.toml" {
     try tmp.dir.createDirPath(io, "packages/invalid");
 
     try tmp.dir.writeFile(io, .{ .sub_path = "packages/valid/zr.toml", .data =
-        \\[task.test]
-        \\script = "echo test"
+        \\[tasks.test]
+        \\cmd = "echo test"
     });
 
     const tmp_path = try tmp.dir.realPathFileAlloc(io, ".", std.testing.allocator);

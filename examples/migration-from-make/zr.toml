@@ -76,7 +76,7 @@ cache = true  # Cache release builds
 description = "Full CI pipeline"
 deps = ["lint", "test", "coverage"]
 
-[workflow.development]
+[workflows.development]
 description = "Development workflow with watch mode"
 stages = [
   { name = "format", tasks = ["format"] },
@@ -84,7 +84,7 @@ stages = [
   { name = "test", tasks = ["test"] }
 ]
 
-[workflow.release]
+[workflows.release]
 description = "Release workflow"
 stages = [
   { name = "quality", tasks = ["lint", "format"], fail_fast = true },
@@ -94,10 +94,8 @@ stages = [
 ]
 
 # Matrix builds across platforms/optimizations (not possible in Make)
-[matrix.optimization]
-values = ["O0", "O1", "O2", "O3"]
-
 [tasks."build:matrix"]
+matrix = { optimization = ["O0", "O1", "O2", "O3"] }
 description = "Build with optimization level ${matrix.optimization}"
 cmd = """
 mkdir -p build

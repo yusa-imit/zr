@@ -899,8 +899,7 @@ test "481: graph with --format json shows complete dependency metadata" {
         \\
         \\[tasks.deploy]
         \\cmd = "echo deploy"
-        \\deps = ["test"]
-        \\deps_serial = true
+        \\deps_serial = ["test"]
         \\
     ;
 
