@@ -212,7 +212,7 @@ on_patterns = ["timed out"]
 
 | Setting | What it is |
 |---|---|
-| `timeout` | The command is stopped after this time and has failed. Times are texts such as `"500ms"`, `"30s"`, `"5m"` and `"2h"` |
+| `timeout` | The command is stopped after this time, with all that it has started, and has failed with the exit code 124. Times are texts such as `"500ms"`, `"30s"`, `"5m"` and `"2h"` |
 | `allow_failure` | `true` goes on with the tasks after it even if it fails |
 | `retry.max` | How many times to try again |
 | `retry.delay` | How long to wait before that |
@@ -271,7 +271,8 @@ working_dir = "ops"
 env = { REASON = "deploy" }
 ```
 
-`point` is `before`, `after`, `success`, `failure` or `timeout`. If a hook fails, the task goes on, or
+`point` is `before`, `after`, `success`, `failure` or `timeout`. After a `timeout` the ones for `timeout`
+run and then the ones for `failure`. If a hook fails, the task goes on, or
 stops with `failure_strategy = "abort_task"`.
 
 ### Questions

@@ -549,9 +549,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
         }
     }
 
-    // Check if task timed out (exit code 124 is timeout from process.run)
-    const was_timeout = (proc_result.exit_code == 124 and ctx.timeout_ms != null);
-
     // Execute post-task hooks (v1.24.0)
     const after_ctx = hooks.HookContext{
         .task_name = ctx.task_name,
@@ -564,9 +561,12 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     _ = executeHooks(io, arena, ctx, .after, after_ctx);
 
     // Execute specific hooks based on result
-    if (was_timeout) {
+    if (proc_result.has_timed_out) {
+        const limit: std.Io.Duration = .fromMilliseconds(@intCast(ctx.timeout_ms.?));
+        std.debug.print("✗ [{s}]: stopped after its timeout of {f}\n", .{ ctx.task_name, limit });
         _ = executeHooks(io, arena, ctx, .timeout, after_ctx);
-    } else if (proc_result.success) {
+    }
+    if (proc_result.success) {
         _ = executeHooks(io, arena, ctx, .success, after_ctx);
     } else {
         _ = executeHooks(io, arena, ctx, .failure, after_ctx);

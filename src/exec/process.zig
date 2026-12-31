@@ -3,7 +3,7 @@ const subprocess = @import("../util/subprocess.zig");
 const environ = @import("../util/environ.zig");
 const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
-const platform = @import("../util/platform.zig");
+const process_tree = @import("../util/process_tree.zig");
 const stdx = @import("../stdx.zig");
 
 const assert = stdx.assert;
@@ -19,7 +19,11 @@ pub const ProcessResult = struct {
     exit_code: u8,
     duration_ms: u64,
     success: bool,
+    has_timed_out: bool = false,
 };
+
+/// The one of timeout(1).
+const exit_code_of_timeout = 124;
 
 /// Callback for streaming output lines.
 pub const OutputCallback = *const fn (line: []const u8, is_stderr: bool, ctx: ?*anyopaque) void;
@@ -79,8 +83,8 @@ pub const ProcessConfig = struct {
     /// Whether to inherit parent stdio (default true for interactive use).
     /// Set to false in tests or when output capture is needed.
     inherit_stdio: bool = true,
-    /// Optional timeout in milliseconds. If the child does not exit within
-    /// this time, it is killed (SIGKILL) and the run returns exit_code=1.
+    /// Optional timeout in milliseconds. If the child does not exit within this time, it is killed
+    /// (SIGKILL) with all that it has started.
     timeout_ms: ?u64 = null,
     /// Optional callback for streaming output lines (when inherit_stdio = false).
     output_callback: ?OutputCallback = null,
@@ -88,40 +92,26 @@ pub const ProcessConfig = struct {
     output_ctx: ?*anyopaque = null,
 };
 
-/// Context shared between the main thread and the timeout watcher thread.
-const TimeoutCtx = struct {
+/// Ends a command that takes too long.
+const Watcher = struct {
+    io: std.Io,
+    gpa: std.mem.Allocator,
     pid: std.process.Child.Id,
-    timeout_ms: u64,
-    /// Written to true by the watcher if it kills the process.
-    timed_out: *std.atomic.Value(bool),
-    /// Written to true by the main thread when the child exits normally.
-    done: *std.atomic.Value(bool),
-};
+    limit: std.Io.Clock.Duration,
+    /// The command has ended.
+    ended: std.Io.Event = .unset,
+    has_timed_out: std.atomic.Value(bool) = .init(false),
 
-fn timeoutWatcher(io: std.Io, ctx: TimeoutCtx) void {
-    // Poll against a wall-clock deadline rather than an accumulated counter
-    // of assumed sleep durations. Under thread contention, std.Thread.sleep()
-    // calls can run well past their requested duration; a naive
-    // `elapsed_ms += slice_ms` counter doesn't see that drift and can push
-    // the effective timeout far later than configured (observed: nominal
-    // 1000ms timeouts firing 2-3s late under heavy concurrent test load,
-    // sometimes losing the race entirely to a process that was about to
-    // exit naturally). Checking real elapsed time each iteration keeps the
-    // watcher accurate regardless of scheduling jitter.
-    const slice_ms: u64 = 50;
-    const deadline_ms = std.Io.Timestamp.now(
-        io,
-        .real,
-    ).toMilliseconds() + @as(i64, @intCast(ctx.timeout_ms));
-    while (std.Io.Timestamp.now(io, .real).toMilliseconds() < deadline_ms) {
-        if (ctx.done.load(.acquire)) return; // child already exited normally
-        io.sleep(.fromNanoseconds(slice_ms * std.time.ns_per_ms), .awake) catch return;
+    fn watch(self: *Watcher) void {
+        self.ended.waitTimeout(self.io, .{ .duration = self.limit }) catch |err| switch (err) {
+            error.Canceled => {},
+            error.Timeout => {
+                self.has_timed_out.store(true, .release);
+                process_tree.kill(self.io, self.gpa, self.pid);
+            },
+        };
     }
-    if (ctx.done.load(.acquire)) return; // child exited just before we fired
-    // Kill the child process
-    platform.killProcess(ctx.pid);
-    ctx.timed_out.store(true, .release);
-}
+};
 
 /// Run a shell command and wait for it to complete.
 /// Inherits stdin/stdout/stderr from parent (user sees output in real-time).
@@ -165,20 +155,17 @@ pub fn run(
     }) catch return error.SpawnFailed;
     const pid = child.id.?;
 
-    // Optionally start a timeout watcher thread
-    var timed_out = std.atomic.Value(bool).init(false);
-    var child_done = std.atomic.Value(bool).init(false);
-    var maybe_timeout_thread: ?std.Thread = null;
-
-    if (config.timeout_ms) |timeout_ms| {
-        const ctx = TimeoutCtx{
-            .pid = pid,
-            .timeout_ms = timeout_ms,
-            .timed_out = &timed_out,
-            .done = &child_done,
-        };
-        maybe_timeout_thread = std.Thread.spawn(.{}, timeoutWatcher, .{ io, ctx }) catch null;
-    }
+    const limit_ms = std.math.lossyCast(i64, config.timeout_ms orelse 0);
+    var watcher: Watcher = .{
+        .io = io,
+        .gpa = allocator,
+        .pid = pid,
+        .limit = .{ .raw = .fromMilliseconds(limit_ms), .clock = .awake },
+    };
+    const watching: ?std.Thread = if (config.timeout_ms != null)
+        std.Thread.spawn(.{}, Watcher.watch, .{&watcher}) catch null
+    else
+        null;
 
     // If output callback is provided and stdio is piped, spawn reader threads
     const StreamReaderCtx = struct {
@@ -252,20 +239,20 @@ pub fn run(
     if (maybe_stdout_thread) |t| t.join();
     if (maybe_stderr_thread) |t| t.join();
 
-    const term = child.wait(io) catch return error.WaitFailed;
-
-    // Signal watchers that child is done
-    child_done.store(true, .release);
-    if (maybe_timeout_thread) |t| t.join();
+    const end = child.wait(io);
+    watcher.ended.set(io);
+    if (watching) |thread| thread.join();
+    const term = end catch return error.WaitFailed;
 
     const end_ms = std.Io.Timestamp.now(io, .real).toMilliseconds();
     const duration_ms: u64 = @intCast(@max(0, end_ms - start_ms));
 
-    if (timed_out.load(.acquire)) {
+    if (watcher.has_timed_out.load(.acquire)) {
         return ProcessResult{
-            .exit_code = 1,
+            .exit_code = exit_code_of_timeout,
             .duration_ms = duration_ms,
             .success = false,
+            .has_timed_out = true,
         };
     }
 

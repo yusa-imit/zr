@@ -135,6 +135,11 @@ has all that is gone.
   word. In the others, `PORT=1 # comment` had the comment in the value, and `"two\nlines"` no line end. A
   `#` starts a comment after a space now, everywhere, `export NAME=value` is understood, and in single
   quotes nothing is replaced by a line end or a tab. A folder with the name `.env` stopped zr.
+- A `timeout` ended the shell of the command and not what the shell had started. That went on after zr had
+  ended, and if zr reads the output of the task, because of `silent`, `secrets` or `cache` for example, zr
+  waited for it as if there were no `timeout`. All of it ends now (on Windows only the shell, as before).
+- A hook with `point = "timeout"` never ran. After a timeout the exit code of the task is 124 and not 1,
+  `retry` with `on_codes` can name it, and zr says that it has stopped the task.
 - In a value with `` ` ``, `zr env --export` printed a command that the shell ran.
 - `condition`, `skip_if` and `output_if` did not see the variables of an `env_file`.
 - `zr list --show-cache` did not find the results of a task with `secrets`, `{{name}}` or `$NAME` in it.
