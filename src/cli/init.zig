@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const color = @import("../output/color.zig");
+const columns = @import("../output/columns.zig");
 const common = @import("common.zig");
 const just = @import("../migrate/just.zig");
 const languages = @import("../migrate/languages.zig");
@@ -235,16 +236,14 @@ const Maker = struct {
         try w.print("{d} task{s} from {s}.\n", .{ count, plural, name });
         var width: usize = 0;
         for (plan.tasks.items) |task| {
-            if (task.comment.len > 0) width = @max(width, task.name.len);
+            if (task.comment.len > 0) width = @max(width, columns.widthOf(task.name));
         }
         if (width > 0) {
             const tool = std.mem.cutSuffix(u8, plan.tool, " run") orelse plan.tool;
             try w.print("\nThese call {s}, because zr can't do them itself:\n", .{tool});
         }
         for (plan.tasks.items) |task| if (task.comment.len > 0) {
-            try w.print("  {s}", .{task.name});
-            try w.splatByteAll(' ', width - task.name.len + 4);
-            try w.print("{s}\n", .{task.comment});
+            try w.print("  {f}    {s}\n", .{ columns.pad(task.name, width), task.comment });
         };
         if (plan.missing.items.len > 0) try w.writeAll("\nNot taken over:\n");
         for (plan.missing.items) |missing| try w.print("  {s}\n", .{missing});

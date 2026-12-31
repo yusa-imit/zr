@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const color = @import("../output/color.zig");
 const loader = @import("../config/loader.zig");
+const stdx = @import("../stdx.zig");
 const types = @import("../config/types.zig");
 const glob = @import("../util/glob.zig");
 const levenshtein = @import("../util/levenshtein.zig");
@@ -253,12 +254,8 @@ fn findAll(
             glob.match(pattern, name.*);
         if (fits) try names.append(arena, name.*);
     }
-    std.mem.sort([]const u8, names.items, {}, isBefore);
+    std.mem.sort([]const u8, names.items, {}, stdx.isBefore);
     return names.items;
-}
-
-fn isBefore(_: void, a: []const u8, b: []const u8) bool {
-    return std.mem.lessThan(u8, a, b);
 }
 
 /// Whether the filters let `task` through.
@@ -321,7 +318,7 @@ pub fn findOne(
         return names[0];
     }
     if (names.len > 1) {
-        std.mem.sort([]const u8, names, {}, isBefore);
+        std.mem.sort([]const u8, names, {}, stdx.isBefore);
         const text = "{s}: Ambiguous task prefix '{s}'\n\n  Matching tasks:\n";
         try color.printError(ew, use_color, text, .{ command, word });
         for (names) |name| try ew.print("    {s}\n", .{name});

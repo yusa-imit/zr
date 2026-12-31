@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const color = @import("../output/color.zig");
+const columns = @import("../output/columns.zig");
 const common = @import("common.zig");
 const cache = @import("../exec/cache.zig");
 const env_cmd = @import("env.zig");
@@ -11,6 +12,7 @@ const Times = @import("../history/stats.zig").Times;
 const history_store = @import("../history/store.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const options = @import("options.zig");
+const stdx = @import("../stdx.zig");
 const task_env = @import("../config/task_env.zig");
 const types = @import("../config/types.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
@@ -160,7 +162,7 @@ const List = struct {
     use_color: bool,
 
     fn writeProfiles(self: *const List) !u8 {
-        for (try self.sortedKeys(&self.config.profiles)) |name| {
+        for (try stdx.sortedKeys(self.arena, &self.config.profiles)) |name| {
             try self.w.writeAll(name);
             const profile = self.config.profiles.getPtr(name).?;
             if (profile.description) |text| try self.w.print("  {s}", .{text});
@@ -187,19 +189,7 @@ const List = struct {
         return 0;
     }
 
-    fn isBefore(_: void, a: Text, b: Text) bool {
-        return std.mem.lessThan(u8, a, b);
-    }
-
     /// The names in a map, in the order of the alphabet.
-    fn sortedKeys(self: *const List, map: anytype) error{OutOfMemory}!Texts {
-        const names = try self.arena.alloc(Text, map.count());
-        var keys = map.keyIterator();
-        for (names) |*name| name.* = keys.next().?.*;
-        std.mem.sort(Text, names, {}, isBefore);
-        return names;
-    }
-
     // ---- which tasks ---------------------------------------------------------------------------
 
     /// A task with what counts for its place: more comes first, and null last.
@@ -210,7 +200,7 @@ const List = struct {
         fn isFirst(_: void, a: Ranked, b: Ranked) bool {
             const least = std.math.minInt(i64);
             if (a.value != b.value) return (a.value orelse least) > (b.value orelse least);
-            return isBefore({}, a.name, b.name);
+            return stdx.isBefore({}, a.name, b.name);
         }
     };
 
@@ -389,7 +379,7 @@ const List = struct {
     }
 
     fn workflowNames(self: *const List) error{OutOfMemory}!Texts {
-        const all = try self.sortedKeys(&self.config.workflows);
+        const all = try stdx.sortedKeys(self.arena, &self.config.workflows);
         const pattern = self.given.word(0) orelse return all;
         var names: std.ArrayList(Text) = .empty;
         for (all) |name| {
@@ -406,7 +396,7 @@ const List = struct {
         for (names) |name| {
             const workflow = self.config.workflows.getPtr(name).?;
             try self.w.writeAll("  ");
-            try color.printInfo(self.w, self.use_color, "{s:<20}", .{name});
+            try color.printInfo(self.w, self.use_color, "{f}", .{columns.pad(name, 20)});
             if (workflow.description) |text| try self.dim(" {s}", .{text});
             try self.dim(" ({d} stages)\n", .{workflow.stages.len});
         }
@@ -421,7 +411,7 @@ const List = struct {
             for (task.tags) |tag| try tags.put(self.arena, tag, {});
             if (task.tags.len == 0) is_any_untagged = true;
         }
-        for (try self.sortedKeys(&tags)) |tag| {
+        for (try stdx.sortedKeys(self.arena, &tags)) |tag| {
             try self.dim("\n  [{s}]\n", .{tag});
             for (names) |name| {
                 if (!hasTag(self.config.tasks.getPtr(name).?, tag)) continue;
@@ -440,7 +430,7 @@ const List = struct {
     fn writeGroup(self: *const List, name: Text) !void {
         const group = self.config.group_configs.getPtr(name) orelse return;
         try self.w.writeAll("  ");
-        try color.printInfo(self.w, self.use_color, "{s:<20}", .{name});
+        try color.printInfo(self.w, self.use_color, "{f}", .{columns.pad(name, 20)});
         try self.dim(" (group)", .{});
         if (group.cwd) |cwd| try self.dim("  cwd: {s}", .{cwd});
         if (group.timeout_ms) |ms| try self.dim("  timeout: {d}s", .{ms / 1000});
@@ -480,7 +470,7 @@ const List = struct {
         if (notes.written().len == 0) {
             try color.printInfo(self.w, self.use_color, "{s}", .{name});
         } else {
-            try color.printInfo(self.w, self.use_color, "{s:<20}", .{name});
+            try color.printInfo(self.w, self.use_color, "{f}", .{columns.pad(name, 20)});
             try self.dim("{s}", .{notes.written()});
         }
         try self.w.writeByte('\n');
@@ -498,7 +488,10 @@ const List = struct {
             const aliases = other.value_ptr.aliases;
             for (aliases) |alias| shared_len = @max(shared_len, sharedLen(name, alias));
         }
-        return name[0..@min(name.len, shared_len + 1)];
+        var end = @min(name.len, shared_len + 1);
+        // Not in the middle of a letter such as 가, which has three bytes.
+        while (end < name.len and name[end] & 0xc0 == 0x80) end += 1;
+        return name[0..end];
     }
 
     /// How many bytes at the beginning are the same.
@@ -564,7 +557,7 @@ const List = struct {
     fn writeDetails(self: *const List, task: *const types.Task) !void {
         const w = self.w;
         const examples = task.examples orelse &.{};
-        const outputs = if (task.outputs) |*map| try self.sortedKeys(map) else &.{};
+        const outputs = if (task.outputs) |*map| try stdx.sortedKeys(self.arena, map) else &.{};
         const others_count =
             task.deps_serial.len + task.deps_if.len + task.deps_optional.len;
         if (task.task_params.len + examples.len + task.deps.len + others_count + outputs.len == 0) {

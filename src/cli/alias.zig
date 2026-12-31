@@ -9,6 +9,7 @@ const color = @import("../output/color.zig");
 const environ = @import("../util/environ.zig");
 const commands = @import("commands.zig");
 const options = @import("options.zig");
+const stdx = @import("../stdx.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
 
 pub const HELP =
@@ -102,11 +103,7 @@ fn list(arena: Allocator, context: Context, all: *const Aliases) !u8 {
         try color.printWarning(w, context.use_color, text, .{});
         return 0;
     }
-    std.mem.sort([]const u8, names.keys(), {}, struct {
-        fn lessThan(_: void, a: []const u8, b: []const u8) bool {
-            return std.mem.lessThan(u8, a, b);
-        }
-    }.lessThan);
+    std.mem.sort([]const u8, names.keys(), {}, stdx.isBefore);
     try color.printSuccess(w, context.use_color, "Defined aliases:\n", .{});
     for (names.keys()) |name| {
         try w.writeAll("  ");

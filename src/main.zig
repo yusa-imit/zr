@@ -339,6 +339,7 @@ test {
     _ = @import("multirepo/sync.zig");
     _ = @import("multirepo/synthetic.zig");
     _ = @import("output/color.zig");
+    _ = @import("output/columns.zig");
     _ = @import("output/filter.zig");
     _ = @import("output/progress.zig");
     _ = @import("upgrade/checker.zig");

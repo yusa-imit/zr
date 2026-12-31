@@ -11,6 +11,7 @@ const placeholders = @import("../config/placeholders.zig");
 const run_answers = @import("run_answers.zig");
 const run_preview = @import("run_preview.zig");
 const scheduler = @import("../exec/scheduler.zig");
+const stdx = @import("../stdx.zig");
 const types = @import("../config/types.zig");
 const Report = @import("run_report.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
@@ -101,9 +102,7 @@ fn explainMissing(
     ew: *Io.Writer,
 ) !void {
     try color.printError(ew, use_color, "workflow: '{s}' not found\n", .{name});
-    const names = try arena.alloc(Text, config.workflows.count());
-    var keys = config.workflows.keyIterator();
-    for (names) |*one| one.* = keys.next().?.*;
+    const names = try stdx.sortedKeys(arena, &config.workflows);
     const has_any = try levenshtein.suggest(arena, ew, name, names, "");
     const hint = "\n  Hint: Run 'zr list' to see available workflows\n";
     try ew.writeAll(if (has_any) "\n" else hint);

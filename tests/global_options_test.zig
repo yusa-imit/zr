@@ -27,7 +27,7 @@ const overview = version ++
     \\  explain <task>...           Shows what would run for these tasks, and in which order
     \\  graph                       Shows what needs what: members of a workspace, or tasks
     \\  tags [tag]                  Lists all tags, or the tasks with one tag
-    \\  status                      Shows the number of tasks, and what failed in the last run
+    \\  status                      Shows the number of tasks, and how the last run went
     \\  history [stats|clear]       Shows what has run in this project
     \\  env                         Shows the environment that a task gets
     \\  export                      Prints the environment as commands for a shell
@@ -728,10 +728,9 @@ test "--profile counts for every command" {
         \\
         },
         .{ .args = &.{ "-p", "live", "status" }, .stdout =
-        \\zr.toml  FOLDER/zr.toml
-        \\Tasks    3
-        \\
-        \\No run history
+        \\Settings  FOLDER/zr.toml
+        \\Tasks     3
+        \\Last run  ✓ more, just now
         \\
         },
         .{
@@ -756,7 +755,7 @@ test "--profile counts for every command" {
         \\  Total Size:   0B
         \\
         },
-        .{ .args = &.{ "-p", "live", "tags" } },
+        .{ .args = &.{ "-p", "live", "tags" }, .stdout = "No tags\n" },
         // One that is not there.
         .{ .args = &.{ "-p", "nobody" }, .code = 1, .stderr = no_profile },
         .{ .args = &.{ "-p", "nobody", "run", "greet" }, .code = 1, .stderr = no_profile },
@@ -783,12 +782,7 @@ test "no zr.toml" {
     try folder.expectAll(&.{
         .{ .args = &.{"list"}, .code = 1, .stderr = no_config },
         .{ .args = &.{ "run", "build" }, .code = 1, .stderr = no_config },
-        .{ .args = &.{"status"}, .code = 1, .stderr =
-        \\✗ No zr.toml found
-        \\
-        \\  Hint: zr init makes one
-        \\
-        },
+        .{ .args = &.{"status"}, .code = 1, .stderr = no_config },
         .{ .args = &.{"tags"}, .code = 1, .stderr = no_config },
         .{ .args = &.{"validate"}, .code = 1, .stderr = no_config },
         .{ .args = &.{ "cd", "a" }, .code = 1, .stderr = no_config },

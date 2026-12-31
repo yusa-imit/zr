@@ -6,6 +6,7 @@ const common = @import("common.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const loader = @import("../config/loader.zig");
 const schema = @import("../config/schema.zig");
+const stdx = @import("../stdx.zig");
 const task_graph = @import("../graph/task_graph.zig");
 const types = @import("../config/types.zig");
 const Args = @import("options.zig").Args;
@@ -96,7 +97,7 @@ const Check = struct {
 
     fn all(self: *Check) !void {
         const config = self.config;
-        const names = try sorted(self.arena, &config.tasks);
+        const names = try stdx.sortedKeys(self.arena, &config.tasks);
         var last_matrix: []const u8 = "";
         for (names) |name| {
             const task = config.tasks.getPtr(name).?;
@@ -108,12 +109,12 @@ const Check = struct {
             try self.checkTask(task.variant_of orelse name, task);
         }
         try self.checkCircles(names);
-        for (try sorted(self.arena, &config.workflows)) |name| {
+        for (try stdx.sortedKeys(self.arena, &config.workflows)) |name| {
             try self.checkWorkflow(config.workflows.getPtr(name).?);
         }
-        for (try sorted(self.arena, &config.profiles)) |name| {
+        for (try stdx.sortedKeys(self.arena, &config.profiles)) |name| {
             const overrides = &config.profiles.getPtr(name).?.task_overrides;
-            for (try sorted(self.arena, overrides)) |task| {
+            for (try stdx.sortedKeys(self.arena, overrides)) |task| {
                 try self.expectTask(task, "profiles.{s}.tasks", .{name});
             }
         }
@@ -205,7 +206,7 @@ const Check = struct {
     ) !void {
         if (self.config.tasks.contains(name)) return;
         const text = format ++ ": there is no task \"{s}\"";
-        const names = try sorted(self.arena, &self.config.tasks);
+        const names = try stdx.sortedKeys(self.arena, &self.config.tasks);
         const similar = try levenshtein.findSimilar(self.arena, name, names);
         if (similar.len == 0) return self.fail(text, place ++ .{name});
         const more = ". Did you mean \"{s}\"?";
@@ -249,18 +250,6 @@ fn printCount(w: *std.Io.Writer, count: usize, what: []const u8) !void {
 }
 
 /// The keys of `map` in alphabetical order.
-fn sorted(arena: std.mem.Allocator, map: anytype) error{OutOfMemory}!Names {
-    var names: std.ArrayList([]const u8) = .empty;
-    var keys = map.keyIterator();
-    while (keys.next()) |key| try names.append(arena, key.*);
-    std.mem.sort([]const u8, names.items, {}, isBefore);
-    return names.items;
-}
-
-fn isBefore(_: void, a: []const u8, b: []const u8) bool {
-    return std.mem.lessThan(u8, a, b);
-}
-
 /// Each file that has a task, and how many. `own` is the one with the settings.
 fn printFiles(
     arena: std.mem.Allocator,
@@ -276,7 +265,7 @@ fn printFiles(
         const count = try counts.getOrPutValue(task.source_file orelse own, 0);
         count.value_ptr.* += 1;
     }
-    for (try sorted(arena, &counts)) |name| {
+    for (try stdx.sortedKeys(arena, &counts)) |name| {
         try w.print("{s}: ", .{name});
         try printCount(w, counts.get(name).?, "task");
         try w.writeAll("\n");

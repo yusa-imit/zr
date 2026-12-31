@@ -18,10 +18,6 @@ src/cli/help.zig:cmdHelp:101
 src/cli/help.zig:line-length:2
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:8
-src/cli/status.zig:doc-header:1
-src/cli/tags.zig:run:153
-src/cli/tags.zig:doc-header:1
-src/cli/tags.zig:line-length:2
 src/cli/upgrade.zig:line-length:1
 src/cli/workspace.zig:line-length:5
 src/config/expr.zig:ban-list:2
@@ -59,7 +55,6 @@ tests/34000_priority_test.zig:line-length:4
 tests/37000_retry_failed_test.zig:line-length:12
 tests/38000_output_on_failure_test.zig:line-length:9
 tests/40000_env_file_test.zig:line-length:12
-tests/41000_status_test.zig:line-length:11
 tests/concurrency_groups_test.zig:line-length:5
 tests/env_export_test.zig:line-length:17
 tests/env_file_test.zig:line-length:4
@@ -87,7 +82,6 @@ tests/shell_ergonomics_test.zig:line-length:1
 tests/shell_hook_test.zig:line-length:2
 tests/silent_mode_test.zig:line-length:6
 tests/skip_test.zig:line-length:10
-tests/tags_test.zig:line-length:11
 tests/task_aliases_test.zig:line-length:5
 tests/task_documentation_parser_test.zig:line-length:2
 tests/task_documentation_test.zig:line-length:3

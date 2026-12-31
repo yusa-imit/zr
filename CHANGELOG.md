@@ -95,6 +95,8 @@ has all that is gone.
   dependency. In a workspace `zr graph` shows the members, also without options. `zr graph --type=tasks` shows
   the tasks. `--from`, `--to`, `--depth` and `--group` work for members too.
 - `zr graph --json` and `zr --format=json graph` print the same document, with `tasks` and `levels`.
+- `zr status` names the last run of `zr run` and when it was. `last_run` in its JSON has the same.
+- `zr tags` without any tag in the settings prints `No tags`, and shows the first line of a long command.
 - `zr --help` shows all commands in groups, and all options that every command has. An unknown command has no
   code such as `[E100]` in front any more, and the names that zr suggests have at least half of it in common.
 - `--verbose` prints no line `[verbose mode]`.
@@ -114,6 +116,9 @@ has all that is gone.
   `cache clear --workspace` and by `zr` without a command. Only the variable `ZR_PROFILE` counted there.
 - `zr` without a command printed its help if there was an option, as in `zr -n` or `zr --profile=live`. It
   runs the task then too. With `--config` and a file that is not there, it says so.
+- **`zr status` said `No run history` as long as no task had ever failed.**
+- `zr list` showed half a letter as the short form of a name such as `빌드`. Behind such a name the next column
+  was not in line, also in `zr tags`, `zr history` and what `zr run` prints about several tasks.
 - `zr --affected=REF graph` and `zr --affected=REF repo run` ignored the option, which counted only behind
   the command.
 - `zr show` showed the default of a question with `secret = true`. With a profile, a variable was there up to

@@ -500,7 +500,7 @@ Options for --output:
 ```text
 Usage: zr status [options]
 
-Shows the number of tasks, and what failed in the last run.
+Shows the number of tasks, and how the last run went.
 
 Options:
   --json             Print JSON

@@ -1,11 +1,18 @@
+//! `zr tags`: the tags of the tasks, or the tasks with one of them.
+
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const color = @import("../output/color.zig");
+const columns = @import("../output/columns.zig");
 const common = @import("common.zig");
 const options = @import("options.zig");
+const stdx = @import("../stdx.zig");
+const types = @import("../config/types.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
 
-const SortMode = enum { name, count };
+const Text = []const u8;
+const Writer = std.Io.Writer;
+const Order = enum { name, count };
 
 pub const SYNTAX: options.Syntax = .{
     .command = "tags",
@@ -26,240 +33,114 @@ pub const SYNTAX: options.Syntax = .{
     \\
     ,
     .flags = &.{ .{ .name = "sort", .type = .string }, .{ .name = "json", .type = .bool } },
-    .choices = &.{.{ .flag = "sort", .names = std.meta.fieldNames(SortMode) }},
+    .choices = &.{.{ .flag = "sort", .names = std.meta.fieldNames(Order) }},
     .words = &.{"tag"},
     .optional = 1,
 };
 
-const TagEntry = struct {
-    tag: []const u8,
-    count: usize,
-};
-
-fn sortByName(_: void, a: TagEntry, b: TagEntry) bool {
-    return std.mem.lessThan(u8, a.tag, b.tag);
-}
-
-fn sortByCount(_: void, a: TagEntry, b: TagEntry) bool {
-    if (a.count != b.count) return a.count > b.count;
-    return std.mem.lessThan(u8, a.tag, b.tag);
-}
-
-fn sortStrings(_: void, a: []const u8, b: []const u8) bool {
-    return std.mem.lessThan(u8, a, b);
-}
-
 pub fn run(
     io: std.Io,
-    allocator: Allocator,
-    args: []const []const u8,
+    gpa: Allocator,
+    args: []const Text,
     settings: *const RunOptions,
-    w: *std.Io.Writer,
-    err_writer: *std.Io.Writer,
+    w: *Writer,
+    ew: *Writer,
 ) !u8 {
     const use_color = settings.use_color;
-    var given: options.Args(SYNTAX) = .init(allocator);
+    var given: options.Args(SYNTAX) = .init(gpa);
     defer given.deinit();
-    if (try given.read(args, w, err_writer, use_color)) |code| return code;
-    const json_output = settings.as_json or given.has("json");
-    const sort_mode = given.choice(SortMode, "sort") orelse .name;
-    const filter_tag = given.word(0);
-
-    var config = try common.loadConfig(io, allocator, settings, err_writer) orelse return 1;
+    if (try given.read(args, w, ew, use_color)) |code| return code;
+    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
     defer config.deinit();
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
 
-    // Build tag -> task names mapping (tag keys are slices into config memory, valid for config lifetime)
-    var tag_map = std.StringHashMap(std.ArrayList([]const u8)).init(allocator);
-    defer {
-        var it = tag_map.iterator();
-        while (it.next()) |entry| {
-            entry.value_ptr.deinit(allocator);
-        }
-        tag_map.deinit();
-    }
-
-    var task_it = config.tasks.iterator();
-    while (task_it.next()) |entry| {
-        const task = entry.value_ptr;
-        for (task.tags) |tag| {
-            const gop = try tag_map.getOrPut(tag);
-            if (!gop.found_existing) {
-                gop.value_ptr.* = std.ArrayList([]const u8).empty;
-            }
-            try gop.value_ptr.append(allocator, entry.key_ptr.*);
-        }
-    }
-
-    if (filter_tag) |tag| {
-        const tasks_list = tag_map.get(tag) orelse {
-            try color.printError(err_writer, use_color, "✗ [tags]: No tasks found with tag '{s}'\n\n  Hint: Use 'zr tags' to see all available tags\n", .{tag});
-            return 1;
-        };
-
-        const sorted_tasks = try allocator.dupe([]const u8, tasks_list.items);
-        defer allocator.free(sorted_tasks);
-        std.mem.sort([]const u8, sorted_tasks, {}, sortStrings);
-
-        if (json_output) {
-            try w.print("[", .{});
-            for (sorted_tasks, 0..) |task_name, i| {
-                if (i > 0) try w.print(",", .{});
-                const task = config.tasks.get(task_name).?;
-                try w.print("{{\"name\":", .{});
-                try common.writeJsonString(w, task_name);
-                if (task.description) |desc| {
-                    try w.print(",\"description\":", .{});
-                    try common.writeJsonString(w, desc.getShort());
-                }
-                try w.print("}}", .{});
-            }
-            try w.print("]\n", .{});
-        } else {
-            try color.printBold(w, use_color, "Tasks tagged '{s}':\n", .{tag});
-
-            var max_len: usize = 0;
-            for (sorted_tasks) |name| {
-                if (name.len > max_len) max_len = name.len;
-            }
-
-            for (sorted_tasks) |task_name| {
-                const task = config.tasks.get(task_name).?;
-                const pad = max_len - task_name.len + 2;
-                try w.print("  {s}", .{task_name});
-                for (0..pad) |_| try w.writeByte(' ');
-                if (task.description) |desc| {
-                    try color.printDim(w, use_color, "{s}", .{desc.getShort()});
-                } else {
-                    try color.printDim(w, use_color, "{s}", .{task.cmd});
-                }
-                try w.print("\n", .{});
-            }
-        }
+    const as_json = settings.as_json or given.has("json");
+    const tags = try collect(arena, &config, given.choice(Order, "sort") orelse .name);
+    const wanted = given.word(0) orelse {
+        if (as_json) try w.print("{f}\n", .{std.json.fmt(tags, .{})});
+        if (!as_json) try printTags(arena, tags, w, use_color);
+        if (!as_json and tags.len == 0) try color.printDim(w, use_color, "No tags\n", .{});
         return 0;
-    }
-
-    // List all tags
-    if (tag_map.count() == 0) {
-        if (json_output) {
-            try w.print("[]\n", .{});
-        }
-        return 0;
-    }
-
-    var tag_list = std.ArrayList(TagEntry).empty;
-    defer tag_list.deinit(allocator);
-
-    var it = tag_map.iterator();
-    while (it.next()) |entry| {
-        try tag_list.append(allocator, .{
-            .tag = entry.key_ptr.*,
-            .count = entry.value_ptr.items.len,
-        });
-    }
-
-    switch (sort_mode) {
-        .name => std.mem.sort(TagEntry, tag_list.items, {}, sortByName),
-        .count => std.mem.sort(TagEntry, tag_list.items, {}, sortByCount),
-    }
-
-    if (json_output) {
-        try w.print("[", .{});
-        for (tag_list.items, 0..) |entry, i| {
-            if (i > 0) try w.print(",", .{});
-            const tasks_list = tag_map.get(entry.tag).?;
-
-            const sorted_tasks = try allocator.dupe([]const u8, tasks_list.items);
-            defer allocator.free(sorted_tasks);
-            std.mem.sort([]const u8, sorted_tasks, {}, sortStrings);
-
-            try w.print("{{\"tag\":", .{});
-            try common.writeJsonString(w, entry.tag);
-            try w.print(",\"count\":{d},\"tasks\":[", .{entry.count});
-            for (sorted_tasks, 0..) |task_name, j| {
-                if (j > 0) try w.print(",", .{});
-                try common.writeJsonString(w, task_name);
-            }
-            try w.print("]}}", .{});
-        }
-        try w.print("]\n", .{});
+    };
+    const tag = for (tags) |*tag| {
+        if (std.mem.eql(u8, tag.tag, wanted)) break tag;
     } else {
-        var max_len: usize = 0;
-        for (tag_list.items) |entry| {
-            if (entry.tag.len > max_len) max_len = entry.tag.len;
-        }
-
-        for (tag_list.items) |entry| {
-            const pad = max_len - entry.tag.len + 2;
-            try color.printBold(w, use_color, "  {s}", .{entry.tag});
-            for (0..pad) |_| try w.writeByte(' ');
-            if (entry.count == 1) {
-                try color.printDim(w, use_color, "1 task\n", .{});
-            } else {
-                try color.printDim(w, use_color, "{d} tasks\n", .{entry.count});
-            }
-        }
+        const text = "tags: no task has the tag '{s}'\n\n  Hint: zr tags lists all\n";
+        try color.printError(ew, use_color, text, .{wanted});
+        return 1;
+    };
+    if (as_json) {
+        try printJson(arena, &config, tag, w);
+    } else {
+        try printTasks(&config, tag, w, use_color);
     }
-
     return 0;
 }
 
-test "sortByName: alphabetical ordering" {
-    var entries = [_]TagEntry{
-        .{ .tag = "zebra", .count = 1 },
-        .{ .tag = "alpha", .count = 5 },
-        .{ .tag = "middle", .count = 3 },
-    };
-    std.mem.sort(TagEntry, &entries, {}, sortByName);
+const Tag = struct {
+    tag: Text,
+    count: usize,
+    /// In the order of their names.
+    tasks: []const Text,
 
-    try std.testing.expectEqualStrings("alpha", entries[0].tag);
-    try std.testing.expectEqualStrings("middle", entries[1].tag);
-    try std.testing.expectEqualStrings("zebra", entries[2].tag);
+    fn comesBefore(order: Order, a: Tag, b: Tag) bool {
+        if (order == .count and a.count != b.count) return a.count > b.count;
+        return stdx.isBefore({}, a.tag, b.tag);
+    }
+};
+
+fn collect(arena: Allocator, config: *const types.Config, order: Order) ![]const Tag {
+    var tasks_of: std.array_hash_map.String(std.ArrayList(Text)) = .empty;
+    for (try stdx.sortedKeys(arena, &config.tasks)) |name| {
+        for (config.tasks.get(name).?.tags) |tag| {
+            const entry = try tasks_of.getOrPutValue(arena, tag, .empty);
+            const tasks = entry.value_ptr;
+            // A task can have a tag twice, of its own and from a mixin.
+            const last = tasks.getLastOrNull() orelse "";
+            if (!std.mem.eql(u8, last, name)) try tasks.append(arena, name);
+        }
+    }
+    const tags = try arena.alloc(Tag, tasks_of.count());
+    for (tags, tasks_of.keys(), tasks_of.values()) |*tag, name, tasks| {
+        tag.* = .{ .tag = name, .count = tasks.items.len, .tasks = tasks.items };
+    }
+    std.mem.sort(Tag, tags, order, Tag.comesBefore);
+    return tags;
 }
 
-test "sortByCount: descending count, then alphabetical for ties" {
-    var entries = [_]TagEntry{
-        .{ .tag = "beta", .count = 2 },
-        .{ .tag = "alpha", .count = 2 },
-        .{ .tag = "gamma", .count = 5 },
-    };
-    std.mem.sort(TagEntry, &entries, {}, sortByCount);
-
-    // gamma has highest count, then alpha before beta (alphabetical tiebreak)
-    try std.testing.expectEqualStrings("gamma", entries[0].tag);
-    try std.testing.expectEqual(@as(usize, 5), entries[0].count);
-    try std.testing.expectEqualStrings("alpha", entries[1].tag);
-    try std.testing.expectEqualStrings("beta", entries[2].tag);
+fn printTags(arena: Allocator, tags: []const Tag, w: *Writer, use_color: bool) !void {
+    const names = try arena.alloc(Text, tags.len);
+    for (names, tags) |*name, tag| name.* = tag.tag;
+    const width = columns.widthOfAll(names);
+    for (tags) |tag| {
+        try color.printBold(w, use_color, "  {f}  ", .{columns.pad(tag.tag, width)});
+        const plural = if (tag.count == 1) "" else "s";
+        try color.printDim(w, use_color, "{d} task{s}\n", .{ tag.count, plural });
+    }
 }
 
-test "sortStrings: alphabetical string ordering" {
-    const allocator = std.testing.allocator;
-    var list = std.ArrayList([]const u8).empty;
-    defer list.deinit(allocator);
-    try list.append(allocator, "zr-deploy");
-    try list.append(allocator, "build");
-    try list.append(allocator, "lint");
-
-    std.mem.sort([]const u8, list.items, {}, sortStrings);
-
-    try std.testing.expectEqualStrings("build", list.items[0]);
-    try std.testing.expectEqualStrings("lint", list.items[1]);
-    try std.testing.expectEqualStrings("zr-deploy", list.items[2]);
+fn printTasks(config: *const types.Config, tag: *const Tag, w: *Writer, use_color: bool) !void {
+    try color.printBold(w, use_color, "Tasks tagged '{s}':\n", .{tag.tag});
+    const width = columns.widthOfAll(tag.tasks);
+    for (tag.tasks) |name| {
+        const task = config.tasks.getPtr(name).?;
+        const about = if (task.description) |text| text.getShort() else task.cmd;
+        const line = std.mem.sliceTo(about, '\n');
+        try w.print("  {f}", .{columns.pad(name, if (line.len > 0) width + 2 else 0)});
+        try color.printDim(w, use_color, "{s}\n", .{line});
+    }
 }
 
-test "sortByName: single entry is stable" {
-    var entries = [_]TagEntry{
-        .{ .tag = "only", .count = 3 },
-    };
-    std.mem.sort(TagEntry, &entries, {}, sortByName);
-    try std.testing.expectEqualStrings("only", entries[0].tag);
-}
-
-test "sortByCount: zero-count entries sorted alphabetically" {
-    var entries = [_]TagEntry{
-        .{ .tag = "zz", .count = 0 },
-        .{ .tag = "aa", .count = 0 },
-    };
-    std.mem.sort(TagEntry, &entries, {}, sortByCount);
-    try std.testing.expectEqualStrings("aa", entries[0].tag);
-    try std.testing.expectEqualStrings("zz", entries[1].tag);
+fn printJson(arena: Allocator, config: *const types.Config, tag: *const Tag, w: *Writer) !void {
+    const Task = struct { name: Text, description: ?Text };
+    const tasks = try arena.alloc(Task, tag.tasks.len);
+    for (tasks, tag.tasks) |*task, name| {
+        const description = config.tasks.getPtr(name).?.description;
+        const short = if (description) |text| text.getShort() else null;
+        task.* = .{ .name = name, .description = short };
+    }
+    const without_null: std.json.Stringify.Options = .{ .emit_null_optional_fields = false };
+    try w.print("{f}\n", .{std.json.fmt(tasks, without_null)});
 }

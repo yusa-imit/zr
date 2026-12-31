@@ -2,6 +2,7 @@
 
 const std = @import("std");
 const color = @import("../output/color.zig");
+const columns = @import("../output/columns.zig");
 const printSummary = @import("../output/progress.zig").printSummary;
 const TaskResult = @import("../exec/scheduler.zig").TaskResult;
 const Writer = std.Io.Writer;
@@ -52,12 +53,11 @@ pub fn printLines(
 pub fn printTable(self: *const Report, w: *Writer, use_color: bool) Error!void {
     try color.printBold(w, use_color, "Run Summary\n", .{});
     var width: usize = 0;
-    for (self.results) |result| width = @max(width, result.task_name.len);
+    for (self.results) |*result| width = @max(width, columns.widthOf(result.task_name));
     for (self.results) |*result| {
         try w.writeAll("  ");
         try printMark(result, w, use_color);
-        try w.writeAll(result.task_name);
-        try w.splatByteAll(' ', width - result.task_name.len + 2);
+        try w.print("{f}  ", .{columns.pad(result.task_name, width)});
         try color.printDim(w, use_color, "{f}\n", .{Reason{ .result = result }});
     }
 }
