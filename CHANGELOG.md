@@ -509,6 +509,7 @@ has all that is gone.
   so that it ran too. They did not look at `--force`, `condition`, `skip_if` and the cache, and the estimated
   time had tasks in it that don't run.
 - `zr list --json --status` ignored `--status`. The tasks have `is_done` then.
+- With thousands of tasks that need each other in a long row, zr took seconds to find their order.
 
 ## [1.114.0] - 2026-09-05
 

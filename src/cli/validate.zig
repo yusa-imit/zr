@@ -3,6 +3,7 @@
 const std = @import("std");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
+const expr = @import("../config/expr.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const loader = @import("../config/loader.zig");
 const schema = @import("../config/schema.zig");
@@ -161,9 +162,9 @@ const Check = struct {
 
     /// The first tasks of `names` that need each other. Without `root`, all conditions hold.
     fn findCircle(self: *Check, names: Names, root: ?[]const u8) !?[]const u8 {
-        var graph = try common.buildDag(self.io, self.arena, self.config, root);
-        defer graph.deinit();
-        const circle = try task_graph.findCircle(self.arena, &graph, names) orelse return null;
+        const facts: ?expr.Facts = if (root) |folder| .{ .root = folder } else null;
+        const graph = try task_graph.ofAll(self.io, self.arena, self.config, facts);
+        const circle = try graph.findCircle(self.arena, names) orelse return null;
         const closed = try std.mem.concat(self.arena, []const u8, &.{ circle, circle[0..1] });
         return try std.mem.join(self.arena, " → ", closed);
     }

@@ -3,8 +3,7 @@
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const types = @import("../config/types.zig");
-const DAG = @import("../graph/dag.zig").DAG;
-const task_graph = @import("../graph/task_graph.zig");
+const Needs = @import("../graph/needs.zig");
 const Repo = types.RepoConfig;
 const Config = types.RepoWorkspaceConfig;
 
@@ -15,13 +14,13 @@ pub fn sort(
     config: *const Config,
     circle: *[]const []const u8,
 ) error{ OutOfMemory, Circle }![]const *const Repo {
-    var graph: DAG = .init(arena);
+    var needs: Needs = .init(arena);
     const names = try arena.alloc([]const u8, config.repos.len);
     for (names, config.repos) |*name, repo| {
         name.* = repo.name;
-        for (dependencies(config, repo.name)) |wanted| try graph.addEdge(repo.name, wanted);
+        for (dependencies(config, repo.name)) |wanted| try needs.addNeed(repo.name, wanted);
     }
-    if (try task_graph.findCircle(arena, &graph, names)) |found| {
+    if (try needs.findCircle(arena, names)) |found| {
         circle.* = found;
         return error.Circle;
     }

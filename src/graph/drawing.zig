@@ -2,9 +2,7 @@
 
 const std = @import("std");
 const color = @import("../output/color.zig");
-const task_graph = @import("task_graph.zig");
-const topo_sort = @import("topo_sort.zig");
-const DAG = @import("dag.zig").DAG;
+const Needs = @import("needs.zig");
 
 const Allocator = std.mem.Allocator;
 const Text = []const u8;
@@ -49,17 +47,17 @@ pub const Graph = struct {
     pub fn findCircle(self: Graph, arena: Allocator) !?[]const Text {
         const names = try arena.alloc(Text, self.nodes.len);
         for (names, self.nodes) |*name, node| name.* = node.name;
-        return task_graph.findCircle(arena, &try self.dag(arena), names);
+        return (try self.needs(arena)).findCircle(arena, names);
     }
 
     /// Groups of nodes. Each needs only nodes in the groups before its own. No nodes may need each
     /// other.
     pub fn levels(self: Graph, arena: Allocator) ![]const []const Node {
-        const found = try topo_sort.getExecutionLevels(arena, &try self.dag(arena));
-        const all = try arena.alloc([]const Node, found.levels.items.len);
-        for (all, found.levels.items) |*level, names| {
-            const nodes = try arena.alloc(Node, names.items.len);
-            for (nodes, names.items) |*node, name| node.* = self.nodes[self.find(name).?];
+        const found = try (try self.needs(arena)).levels(arena);
+        const all = try arena.alloc([]const Node, found.len);
+        for (all, found) |*level, names| {
+            const nodes = try arena.alloc(Node, names.len);
+            for (nodes, names) |*node, name| node.* = self.nodes[self.find(name).?];
             std.mem.sort(Node, nodes, {}, isBefore);
             level.* = nodes;
         }
@@ -87,11 +85,11 @@ pub const Graph = struct {
         return all.items;
     }
 
-    fn dag(self: Graph, arena: Allocator) !DAG {
-        var all: DAG = .init(arena);
-        for (self.nodes) |node| try all.addNode(node.name);
+    fn needs(self: Graph, arena: Allocator) !Needs {
+        var all: Needs = .init(arena);
+        for (self.nodes) |node| try all.add(node.name);
         for (try self.edges(arena)) |edge| {
-            if (edge.need.counts) try all.addEdge(self.nodes[edge.index].name, edge.need.name);
+            if (edge.need.counts) try all.addNeed(self.nodes[edge.index].name, edge.need.name);
         }
         return all;
     }
