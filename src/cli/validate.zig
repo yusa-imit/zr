@@ -10,6 +10,7 @@ const task_graph = @import("../graph/task_graph.zig");
 const types = @import("../config/types.zig");
 const Args = @import("options.zig").Args;
 const Syntax = @import("options.zig").Syntax;
+const RunOptions = @import("run_options.zig").RunOptions;
 
 const Names = []const []const u8;
 
@@ -39,11 +40,12 @@ pub fn run(
     io: std.Io,
     gpa: std.mem.Allocator,
     args: Names,
-    config_path: []const u8,
+    settings: *const RunOptions,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const config_path = settings.config_path;
+    const use_color = settings.use_color;
     var given: Args(SYNTAX) = .init(gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
@@ -51,7 +53,7 @@ pub fn run(
         try schema.write(w);
         return 0;
     }
-    var config = try common.loadConfig(io, gpa, config_path, null, ew, use_color) orelse return 1;
+    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
     defer config.deinit();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
@@ -204,12 +206,10 @@ const Check = struct {
         if (self.config.tasks.contains(name)) return;
         const text = format ++ ": there is no task \"{s}\"";
         const names = try sorted(self.arena, &self.config.tasks);
-        const distance_max = @min(3, name.len / 2);
-        const similar =
-            try levenshtein.findClosestMatches(self.arena, name, names, distance_max, 1);
+        const similar = try levenshtein.findSimilar(self.arena, name, names);
         if (similar.len == 0) return self.fail(text, place ++ .{name});
         const more = ". Did you mean \"{s}\"?";
-        try self.fail(text ++ more, place ++ .{ name, similar[0].name });
+        try self.fail(text ++ more, place ++ .{ name, similar[0] });
     }
 
     fn fail(self: *Check, comptime format: []const u8, args: anytype) !void {

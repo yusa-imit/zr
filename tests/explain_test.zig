@@ -91,7 +91,7 @@ test "zr show" {
         .{ .args = &.{ "show", "--help" }, .stdout =
         \\Usage: zr show <task> [options]
         \\
-        \\Shows all settings of a task, or what it has written into its `output_file`.
+        \\Shows the settings of a task, or what is in its `output_file`.
         \\
         \\The settings have the form of a zr.toml, with those from a template or a mixin.
         \\
@@ -546,7 +546,7 @@ test "zr explain" {
         .{ .args = &.{ "explain", "--help" }, .stdout =
         \\Usage: zr explain <task>... [options]
         \\
-        \\Shows what would run for these tasks, with all that they need, in the order of the runs.
+        \\Shows what would run for these tasks, and in which order.
         \\
         \\Options:
         \\  --tree        Show only the names, each above those that it needs

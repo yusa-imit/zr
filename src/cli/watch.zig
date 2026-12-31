@@ -130,9 +130,8 @@ const Watch = struct {
         const path = self.options.config_path;
         const config_file = try arena.dupe([]const u8, &.{std.fs.path.basename(path)});
         try self.watcher.start(.{ .any_of = config_file });
-        const profile, const use_color = .{ self.options.profile, self.options.use_color };
-        var config =
-            try common.loadConfig(io, gpa, path, profile, self.ew, use_color) orelse return null;
+        const use_color = self.options.use_color;
+        var config = try common.loadConfig(io, gpa, self.options, self.ew) orelse return null;
         defer config.deinit();
         const found =
             try run_command.findOne(arena, &config, self.task, "watch", use_color, self.ew);

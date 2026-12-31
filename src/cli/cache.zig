@@ -9,6 +9,7 @@ const common = @import("common.zig");
 const options = @import("options.zig");
 const project = @import("project.zig");
 const members = @import("members.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 pub const HELP =
     \\Usage: zr cache clear [task]... [options]
@@ -37,19 +38,19 @@ pub const CLEAR: options.Syntax = .{
 pub const STATUS: options.Syntax = .{ .command = "cache status", .help = HELP };
 
 /// `args` begins with the subcommand.
-pub fn cmdCache(
+pub fn run(
     io: Io,
     gpa: Allocator,
     args: []const []const u8,
-    config_path: []const u8,
-    as_json: bool,
+    settings: *const RunOptions,
     w: *Io.Writer,
     ew: *Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const as_json = settings.as_json;
+    const use_color = settings.use_color;
     const sub = if (args.len == 0) "" else args[0];
     if (std.mem.eql(u8, sub, "clear")) {
-        return clear(io, gpa, args[1..], config_path, w, ew, use_color);
+        return clear(io, gpa, args[1..], settings, w, ew);
     }
     if (std.mem.eql(u8, sub, "status")) {
         var given: options.Args(STATUS) = .init(gpa);
@@ -71,11 +72,12 @@ fn clear(
     io: Io,
     gpa: Allocator,
     args: []const []const u8,
-    config_path: []const u8,
+    globals: *const RunOptions,
     w: *Io.Writer,
     ew: *Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const use_color = globals.use_color;
+    const config_path = globals.config_path;
     var given: options.Args(CLEAR) = .init(gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
@@ -93,8 +95,7 @@ fn clear(
         };
         folders = try a.dupe([]const u8, &.{folder});
     } else if (given.has("workspace")) {
-        var config = try common.loadConfig(io, gpa, config_path, null, ew, use_color) orelse
-            return 1;
+        var config = try common.loadConfig(io, gpa, globals, ew) orelse return 1;
         defer config.deinit();
         const settings = config.workspace orelse {
             try color.printError(ew, use_color, "cache: no workspace in {s}\n", .{config_path});

@@ -58,8 +58,7 @@ pub fn run(
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
     const path = settings.config_path;
-    const loaded = try common.loadConfig(io, gpa, path, settings.profile, ew, use_color);
-    var config = loaded orelse return 1;
+    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
     defer config.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
@@ -105,11 +104,9 @@ fn explainMissing(
     const names = try arena.alloc(Text, config.workflows.count());
     var keys = config.workflows.keyIterator();
     for (names) |*one| one.* = keys.next().?.*;
-    const like = try levenshtein.findClosestMatches(arena, name, names, 3, 3);
-    if (like.len == 0) return ew.writeAll("\n  Hint: Run 'zr list' to see available workflows\n");
-    try ew.writeAll("\n  Did you mean?\n");
-    for (like) |one| try ew.print("    {s}\n", .{one.name});
-    try ew.writeByte('\n');
+    const has_any = try levenshtein.suggest(arena, ew, name, names, "");
+    const hint = "\n  Hint: Run 'zr list' to see available workflows\n";
+    try ew.writeAll(if (has_any) "\n" else hint);
 }
 
 /// A run of all stages with the variables of one combination.

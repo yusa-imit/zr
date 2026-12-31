@@ -44,9 +44,9 @@ pub fn isOne(command: []const u8) bool {
 
 /// What to do instead of `zr command`.
 pub fn writeHint(w: *std.Io.Writer, command: []const u8) !void {
-    try w.writeAll("It was removed in 2.0.0, since zr runs tasks and nothing else.\n" ++
-        "zr 1.114.0 is the last version that has it.\n");
-    try w.print("To run a task of that name: zr run {s}", .{command});
+    try w.print("\n  It was removed in 2.0.0, since zr runs tasks and nothing else.\n" ++
+        "  zr 1.114.0 is the last version that has it.\n\n" ++
+        "  Hint: To run a task of that name: zr run {s}\n", .{command});
 }
 
 test isOne {

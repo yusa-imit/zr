@@ -24,7 +24,7 @@ pub const SYNTAX: options.Syntax = .{
     .help =
     \\Usage: zr graph [options]
     \\
-    \\Shows what needs what: the members of a workspace, or the tasks.
+    \\Shows what needs what: members of a workspace, or tasks.
     \\
     \\Without options it shows them level by level. Those of one level can run at the same time.
     \\
@@ -63,7 +63,7 @@ pub const SYNTAX: options.Syntax = .{
     .short = &.{ .{ "--json", "--format=json" }, .{ "--ascii", "--format=ascii" } },
 };
 
-pub fn cmdGraph(
+pub fn run(
     io: Io,
     gpa: Allocator,
     args: Texts,
@@ -88,7 +88,7 @@ pub fn cmdGraph(
         .to = given.text("to"),
         .depth = given.number("depth"),
         .group = given.text("group"),
-        .base = given.text("affected"),
+        .base = given.text("affected") orelse settings.affected,
         .w = w,
         .ew = ew,
     };
@@ -104,10 +104,7 @@ pub fn cmdGraph(
             return command.drawMembers(&workspace);
         },
         .tasks => {
-            const path = settings.config_path;
-            const loaded =
-                try common.loadConfig(io, gpa, path, settings.profile, ew, settings.use_color);
-            var config = loaded orelse return 1;
+            var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
             defer config.deinit();
             return command.drawTasks(&config);
         },

@@ -26,7 +26,7 @@ pub const SYNTAX: options.Syntax = .{
     .help =
     \\Usage: zr explain <task>... [options]
     \\
-    \\Shows what would run for these tasks, with all that they need, in the order of the runs.
+    \\Shows what would run for these tasks, and in which order.
     \\
     \\Options:
     \\  --tree        Show only the names, each above those that it needs
@@ -57,9 +57,7 @@ pub fn run(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const path = settings.config_path;
-    var config = try common.loadConfig(io, gpa, path, settings.profile, ew, use_color) orelse
-        return 1;
+    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
     defer config.deinit();
     const words = given.parser.positional.items;
     const names = try arena.alloc(Text, words.len);

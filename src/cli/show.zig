@@ -16,7 +16,7 @@ pub const SYNTAX: options.Syntax = .{
     .help =
     \\Usage: zr show <task> [options]
     \\
-    \\Shows all settings of a task, or what it has written into its `output_file`.
+    \\Shows the settings of a task, or what is in its `output_file`.
     \\
     \\The settings have the form of a zr.toml, with those from a template or a mixin.
     \\
@@ -59,8 +59,7 @@ pub fn run(
     var given: options.Args(SYNTAX) = .init(allocator);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
-    var config = try common.loadConfig(io, allocator, path, settings.profile, ew, use_color) orelse
-        return 1;
+    var config = try common.loadConfig(io, allocator, settings, ew) orelse return 1;
     defer config.deinit();
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();

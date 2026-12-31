@@ -9,6 +9,7 @@ const color = @import("../output/color.zig");
 const environ = @import("../util/environ.zig");
 const commands = @import("commands.zig");
 const options = @import("options.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 pub const HELP =
     \\Usage: zr alias <subcommand>
@@ -35,14 +36,15 @@ pub const HELP =
 
 const Subcommand = enum { list, ls, show, get, add, set, remove, rm, delete };
 
-pub fn cmdAlias(
+pub fn run(
     io: Io,
     gpa: Allocator,
     args: []const []const u8,
+    settings: *const RunOptions,
     w: *Io.Writer,
     ew: *Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const use_color = settings.use_color;
     if (args.len == 0 or options.isHelp(args[0])) {
         try w.writeAll(HELP);
         return 0;

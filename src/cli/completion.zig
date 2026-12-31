@@ -18,6 +18,7 @@ const common = @import("common.zig");
 const options = @import("options.zig");
 const project = @import("project.zig");
 const members = @import("members.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 const Shell = enum { bash, fish, powershell, zsh };
 
@@ -26,7 +27,7 @@ pub const SYNTAX: options.Syntax = .{
     .help =
     \\Usage: zr completion <bash|zsh|fish|powershell> [options]
     \\
-    \\Prints the script with which a shell completes the commands of zr.
+    \\Prints what a shell needs to complete the words of zr.
     \\
     \\Options:
     \\  --install     Put it into the settings of bash, zsh or fish
@@ -116,10 +117,11 @@ pub fn run(
     io: Io,
     gpa: Allocator,
     args: []const []const u8,
+    settings: *const RunOptions,
     w: *Io.Writer,
     ew: *Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const use_color = settings.use_color;
     const question = "--word=";
     if (args.len > 1 and std.mem.startsWith(u8, args[0], question)) {
         var arena: std.heap.ArenaAllocator = .init(gpa);

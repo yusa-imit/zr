@@ -60,9 +60,7 @@ pub fn run(
         return 1;
     }
 
-    const path = options.config_path;
-    const loaded = try common.loadConfig(io, gpa, path, options.profile, ew, use_color);
-    var config = loaded orelse return 1;
+    var config = try common.loadConfig(io, gpa, &options, ew) orelse return 1;
     defer config.deinit();
     const groups = try choose(arena, &config, names, &options, ew) orelse return 1;
     if (options.explain) {
@@ -332,14 +330,9 @@ pub fn findOne(
     }
     try color.printError(ew, use_color, "{s}: Task '{s}' not found\n", .{ command, word });
     const all = try findAll(arena, config, "**");
-    const like = try levenshtein.findClosestMatches(arena, word, all, 3, 3);
-    if (like.len == 0) {
-        try ew.writeAll("\n  Hint: Run 'zr list' to see available tasks\n");
-        return null;
-    }
-    try ew.writeAll("\n  Did you mean?\n");
-    for (like) |name| try ew.print("    {s}\n", .{name.name});
-    try ew.writeByte('\n');
+    const has_any = try levenshtein.suggest(arena, ew, word, all, "");
+    const hint = "\n  Hint: Run 'zr list' to see available tasks\n";
+    try ew.writeAll(if (has_any) "\n" else hint);
     return null;
 }
 
@@ -360,9 +353,7 @@ fn printHelp(
         try w.writeAll(HELP);
         return 0;
     };
-    const path = options.config_path;
-    const loaded = try common.loadConfig(io, gpa, path, options.profile, ew, options.use_color);
-    var config = loaded orelse return 1;
+    var config = try common.loadConfig(io, gpa, options, ew) orelse return 1;
     defer config.deinit();
     const task = config.tasks.get(name) orelse {
         try color.printError(ew, options.use_color, "run: Unknown task '{s}'\n", .{name});
@@ -394,7 +385,7 @@ pub const HELP =
     \\Usage: zr run <task> [parameter]... [options]
     \\       zr run --tag=<tag> [options]
     \\
-    \\Runs a task and all that it depends on, side by side where it can.
+    \\Runs a task and what it depends on, side by side if possible.
     \\
     \\Instead of one task it can be several with commas between them, `build,lint`, or a pattern,
     \\`test-*`. They run one after the other, and what they share runs once. All tasks of a group,

@@ -5,6 +5,7 @@ const color = @import("../output/color.zig");
 const options = @import("options.zig");
 const store = @import("../history/store.zig");
 const Times = @import("../history/stats.zig").Times;
+const RunOptions = @import("run_options.zig").RunOptions;
 
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
@@ -43,11 +44,11 @@ pub fn run(
     io: Io,
     gpa: Allocator,
     args: []const Text,
-    is_json: bool,
+    settings: *const RunOptions,
     w: *Io.Writer,
     ew: *Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const use_color = settings.use_color;
     var given: options.Args(SYNTAX) = .init(gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
@@ -76,7 +77,7 @@ pub fn run(
     if (given.text("tag")) |tag| records = try withTag(arena, records, tag);
     records = records[records.len -| count_max..];
 
-    const as_json = is_json or given.has("json");
+    const as_json = settings.as_json or given.has("json");
     const about: About = .{ .arena = arena, .records = records, .w = w, .use_color = use_color };
     if (subcommand == .stats) {
         try about.writeStats(as_json);

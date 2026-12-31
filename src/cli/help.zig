@@ -12,6 +12,8 @@ const config_types = @import("../config/types.zig");
 const man_gen = @import("../output/man.zig");
 const common = @import("common.zig");
 const options = @import("options.zig");
+const overview = @import("overview.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 const Config = config_types.Config;
 const Task = config_types.Task;
@@ -24,28 +26,51 @@ pub fn syntaxOf(comptime command: Command) options.Syntax {
     return .{
         .command = name,
         .help = "Usage: zr " ++ name ++ " <task>\n\n" ++ what ++
-            ", with its parameters and examples.\n",
+            ", with parameters and examples.\n",
         .words = &.{"task name"},
     };
 }
 
-/// `zr help` and `zr man`.
+/// `zr help`.
 pub fn run(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    args: []const []const u8,
+    settings: *const RunOptions,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !u8 {
+    if (args.len > 0) return document(io, gpa, .help, args, settings, w, ew);
+    try overview.print(w, settings.use_color);
+    return 0;
+}
+
+/// `zr man`.
+pub fn runMan(
+    io: std.Io,
+    gpa: std.mem.Allocator,
+    args: []const []const u8,
+    settings: *const RunOptions,
+    w: *std.Io.Writer,
+    ew: *std.Io.Writer,
+) !u8 {
+    return document(io, gpa, .man, args, settings, w, ew);
+}
+
+fn document(
     io: std.Io,
     allocator: std.mem.Allocator,
     comptime command: Command,
     args: []const []const u8,
-    config_path: []const u8,
-    profile: ?[]const u8,
+    settings: *const RunOptions,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const use_color = settings.use_color;
     var given: options.Args(syntaxOf(command)) = .init(allocator);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
-    var config = (try common.loadConfig(io, allocator, config_path, profile, ew, use_color)) orelse
-        return 1;
+    var config = try common.loadConfig(io, allocator, settings, ew) orelse return 1;
     defer config.deinit();
     const task_name = given.word(0).?;
     const result = switch (command) {

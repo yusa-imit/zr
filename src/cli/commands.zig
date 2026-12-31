@@ -1,6 +1,8 @@
 //! All commands of zr, with what each can take.
 
 const std = @import("std");
+const Io = std.Io;
+const color = @import("../output/color.zig");
 const alias = @import("alias.zig");
 const cache = @import("cache.zig");
 const help = @import("help.zig");
@@ -65,20 +67,202 @@ pub const all = [_]Syntax{
     workspace.SYNC,
 };
 
-/// The commands that `--format json` is for.
-pub const with_json = [_][]const u8{
-    "affected", "cache", "explain", "graph", "history",   "list",
-    "repo",     "run",   "status",  "tags",  "workspace",
+/// How a command starts. `args` are the words after its name.
+pub const Run = *const fn (
+    io: Io,
+    gpa: std.mem.Allocator,
+    args: []const []const u8,
+    settings: *const run_options.RunOptions,
+    w: *Io.Writer,
+    ew: *Io.Writer,
+) anyerror!u8;
+
+pub const Group = enum {
+    tasks,
+    folders,
+    settings,
+    zr,
+
+    pub fn title(group: Group) []const u8 {
+        return switch (group) {
+            .tasks => "Tasks",
+            .folders => "Several folders",
+            .settings => "Settings",
+            .zr => "zr itself",
+        };
+    }
 };
 
-/// The commands without what follows them, such as `cache`.
-pub const names = names: {
-    var found: []const []const u8 = &.{};
-    for (all) |one| {
-        if (std.mem.findScalar(u8, one.command, ' ') == null) found = found ++ .{one.command};
-    }
-    break :names found[0..found.len].*;
+/// A command without the ones that belong to it, such as `cache`.
+pub const Command = struct {
+    name: []const u8,
+    group: Group,
+    run: Run,
+    /// Whether `--format json` means something to it.
+    has_json: bool = false,
+    /// Whether `--affected` does.
+    has_members: bool = false,
+    /// When `--dry-run` is safe, because it only shows what it would do, or only reads anyway.
+    has_preview: Subcommands = .none,
+    /// When it has nothing to do with a zr.toml that is there.
+    is_outside: Subcommands = .none,
 };
+
+const Subcommands = union(enum) {
+    all,
+    none,
+    only: []const []const u8,
+
+    /// `args` are the words after the command.
+    pub fn have(self: Subcommands, args: []const []const u8) bool {
+        const names_with_it = switch (self) {
+            .all => return true,
+            .none => return false,
+            .only => |some| some,
+        };
+        if (args.len == 0) return false;
+        for (names_with_it) |name| if (std.mem.eql(u8, name, args[0])) return true;
+        return false;
+    }
+};
+
+/// In the order in which `zr --help` shows them.
+pub const top = [_]Command{
+    .{ .name = "run", .group = .tasks, .run = run, .has_json = true, .has_preview = .all },
+    .{ .name = "watch", .group = .tasks, .run = @import("watch.zig").run },
+    .{ .name = "workflow", .group = .tasks, .run = workflow.run, .has_preview = .all },
+    .{
+        .name = "list",
+        .group = .tasks,
+        .run = @import("list.zig").run,
+        .has_json = true,
+        .has_preview = .all,
+    },
+    .{ .name = "show", .group = .tasks, .run = @import("show.zig").run, .has_preview = .all },
+    .{ .name = "which", .group = .tasks, .run = @import("which.zig").run, .has_preview = .all },
+    .{
+        .name = "explain",
+        .group = .tasks,
+        .run = @import("explain.zig").run,
+        .has_json = true,
+        .has_preview = .all,
+    },
+    .{
+        .name = "graph",
+        .group = .tasks,
+        .run = @import("graph.zig").run,
+        .has_json = true,
+        .has_members = true,
+        .has_preview = .all,
+    },
+    .{
+        .name = "tags",
+        .group = .tasks,
+        .run = @import("tags.zig").run,
+        .has_json = true,
+        .has_preview = .all,
+    },
+    .{
+        .name = "status",
+        .group = .tasks,
+        .run = @import("status.zig").run,
+        .has_json = true,
+        .has_preview = .all,
+    },
+    .{ .name = "history", .group = .tasks, .run = history.run, .has_json = true },
+    .{ .name = "env", .group = .tasks, .run = @import("env.zig").run, .has_preview = .all },
+    .{ .name = "export", .group = .tasks, .run = @import("export.zig").run, .has_preview = .all },
+    .{ .name = "help", .group = .tasks, .run = help.run, .has_preview = .all },
+    .{ .name = "man", .group = .tasks, .run = help.runMan, .has_preview = .all },
+    .{
+        .name = "workspace",
+        .group = .folders,
+        .run = workspace.run,
+        .has_json = true,
+        .has_members = true,
+        .has_preview = .{ .only = &.{ "run", "list" } },
+        .is_outside = .{ .only = &.{"sync"} },
+    },
+    .{
+        .name = "affected",
+        .group = .folders,
+        .run = @import("affected.zig").run,
+        .has_json = true,
+        .has_preview = .all,
+    },
+    .{ .name = "cd", .group = .folders, .run = @import("cd.zig").run },
+    .{
+        .name = "repo",
+        .group = .folders,
+        .run = repo.run,
+        .has_json = true,
+        .has_members = true,
+        .has_preview = .{ .only = &.{"run"} },
+        .is_outside = .all,
+    },
+    .{
+        .name = "init",
+        .group = .settings,
+        .run = @import("init.zig").run,
+        .has_preview = .all,
+        .is_outside = .all,
+    },
+    .{
+        .name = "validate",
+        .group = .settings,
+        .run = @import("validate.zig").run,
+        .has_preview = .all,
+    },
+    .{ .name = "alias", .group = .settings, .run = alias.run },
+    .{ .name = "completion", .group = .settings, .run = @import("completion.zig").run },
+    .{ .name = "shell-hook", .group = .settings, .run = @import("shell_hook.zig").run },
+    .{ .name = "cache", .group = .zr, .run = cache.run, .has_json = true },
+    .{ .name = "clean", .group = .zr, .run = @import("clean.zig").run, .has_preview = .all },
+    .{ .name = "upgrade", .group = .zr, .run = @import("upgrade.zig").run },
+    .{ .name = "version", .group = .zr, .run = version },
+};
+
+fn run(
+    io: Io,
+    gpa: std.mem.Allocator,
+    args: []const []const u8,
+    settings: *const run_options.RunOptions,
+    w: *Io.Writer,
+    ew: *Io.Writer,
+) !u8 {
+    return run_command.run(io, gpa, args, settings.*, w, ew);
+}
+
+fn version(
+    _: Io,
+    _: std.mem.Allocator,
+    args: []const []const u8,
+    settings: *const run_options.RunOptions,
+    w: *Io.Writer,
+    ew: *Io.Writer,
+) !u8 {
+    if (args.len == 0 or options.isHelp(args[0])) {
+        try @import("overview.zig").printVersion(w, settings.use_color);
+        return 0;
+    }
+    const text = "version: '{s}': it only shows the version of zr since 2.0.0\n\n" ++
+        "  Hint: zr 1.114.0 is the last version that can raise the one of a package\n";
+    try color.printError(ew, settings.use_color, text, .{args[0]});
+    return 1;
+}
+
+/// The names of `top`.
+pub const names = names: {
+    var found: [top.len][]const u8 = undefined; // Each is set below.
+    for (&found, top) |*name, command| name.* = command.name;
+    break :names found;
+};
+
+/// The one called `name`, or null.
+pub fn get(name: []const u8) ?*const Command {
+    for (&top) |*one| if (std.mem.eql(u8, one.name, name)) return one;
+    return null;
+}
 
 pub fn find(command: []const u8) ?*const Syntax {
     for (&all) |*one| if (std.mem.eql(u8, one.command, command)) return one;
@@ -109,10 +293,22 @@ pub fn summarize(syntax: *const Syntax) []const u8 {
     return if (std.mem.find(u8, line, ". ")) |end| line[0 .. end + 1] else line;
 }
 
+test "top: all commands that stand alone" {
+    var count: usize = 0;
+    for (all) |one| {
+        if (std.mem.findScalar(u8, one.command, ' ') != null) continue;
+        count += 1;
+        try std.testing.expect(get(one.command) != null);
+    }
+    try std.testing.expectEqual(top.len, count);
+}
+
 test "all: the help of each command says in one line what it does" {
     for (&all) |*one| {
         const summary = summarize(one);
         try std.testing.expect(summary.len > 0 and summary[summary.len - 1] == '.');
+        // So that `zr --help` fits into a window.
+        try std.testing.expect(summary.len <= 62);
         try std.testing.expectEqual(one, find(one.command).?);
         const space = std.mem.findScalarLast(u8, one.command, ' ') orelse continue;
         try std.testing.expect(find(one.command[0..space]) != null);

@@ -12,6 +12,7 @@ const toml = @import("../migrate/toml.zig");
 const Plan = @import("../migrate/plan.zig");
 const Args = @import("options.zig").Args;
 const Syntax = @import("options.zig").Syntax;
+const RunOptions = @import("run_options.zig").RunOptions;
 
 const Io = std.Io;
 const Allocator = std.mem.Allocator;
@@ -74,12 +75,12 @@ pub fn run(
     io: Io,
     gpa: Allocator,
     args: []const Text,
-    config_path: Text,
-    is_dry: bool,
+    settings: *const RunOptions,
     w: *Io.Writer,
     ew: *Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const config_path = settings.config_path;
+    const use_color = settings.use_color;
     var given: Args(SYNTAX) = .init(gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
@@ -107,7 +108,7 @@ pub fn run(
     };
     defer folder.close(io);
     var maker: Maker = .{ .io = io, .arena = arena.allocator(), .folder = folder };
-    return maker.perform(source, config_path, is_dry, w, ew, use_color);
+    return maker.perform(source, config_path, settings.is_dry, w, ew, use_color);
 }
 
 const Source = enum { example, languages, npm, make, just, task };

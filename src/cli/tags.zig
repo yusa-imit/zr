@@ -3,6 +3,7 @@ const Allocator = std.mem.Allocator;
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const options = @import("options.zig");
+const RunOptions = @import("run_options.zig").RunOptions;
 
 const SortMode = enum { name, count };
 
@@ -48,24 +49,23 @@ fn sortStrings(_: void, a: []const u8, b: []const u8) bool {
     return std.mem.lessThan(u8, a, b);
 }
 
-pub fn cmdTags(
+pub fn run(
     io: std.Io,
     allocator: Allocator,
     args: []const []const u8,
-    config_path: []const u8,
-    as_json: bool,
+    settings: *const RunOptions,
     w: *std.Io.Writer,
     err_writer: *std.Io.Writer,
-    use_color: bool,
 ) !u8 {
+    const use_color = settings.use_color;
     var given: options.Args(SYNTAX) = .init(allocator);
     defer given.deinit();
     if (try given.read(args, w, err_writer, use_color)) |code| return code;
-    const json_output = as_json or given.has("json");
+    const json_output = settings.as_json or given.has("json");
     const sort_mode = given.choice(SortMode, "sort") orelse .name;
     const filter_tag = given.word(0);
 
-    var config = (try common.loadConfig(io, allocator, config_path, null, err_writer, use_color)) orelse return 1;
+    var config = try common.loadConfig(io, allocator, settings, err_writer) orelse return 1;
     defer config.deinit();
 
     // Build tag -> task names mapping (tag keys are slices into config memory, valid for config lifetime)
@@ -92,9 +92,7 @@ pub fn cmdTags(
 
     if (filter_tag) |tag| {
         const tasks_list = tag_map.get(tag) orelse {
-            try color.printError(err_writer, use_color,
-                "✗ [tags]: No tasks found with tag '{s}'\n\n  Hint: Use 'zr tags' to see all available tags\n",
-                .{tag});
+            try color.printError(err_writer, use_color, "✗ [tags]: No tasks found with tag '{s}'\n\n  Hint: Use 'zr tags' to see all available tags\n", .{tag});
             return 1;
         };
 

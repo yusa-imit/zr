@@ -1,172 +1,87 @@
-//! Levenshtein edit distance for "Did you mean?" suggestions on mistyped command and task names.
-//!
-//! The distance itself is computed by zuda's `editDistance`; this module adds candidate
-//! filtering and ranking. Results are allocated with the caller's allocator, which also owns
-//! the returned suggestion slice. Suggestion names borrow from the candidate list.
+//! Finds the name that somebody has meant who has typed another one.
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
 const zuda = @import("zuda");
 
-/// Calculate the Levenshtein distance between two strings.
-/// Wrapper around zuda.algorithms.dynamic_programming.editDistance (re-exported from edit_distance.distance).
-///
-/// Returns the minimum number of single-character edits (insertions, deletions, substitutions)
-/// required to transform `source` into `target`.
-pub fn distance(allocator: Allocator, source: []const u8, target: []const u8) !usize {
-    return zuda.algorithms.dynamic_programming.editDistance(allocator, source, target);
+const Text = []const u8;
+
+/// How many letters have to be put in, taken out or changed to make `target` out of `source`.
+pub fn distance(gpa: Allocator, source: Text, target: Text) !usize {
+    return zuda.algorithms.dynamic_programming.editDistance(gpa, source, target);
 }
 
-/// Suggestion with its Levenshtein distance from the input
-pub const Suggestion = struct {
-    name: []const u8,
-    distance: usize,
-};
+/// The three of `names` that are most like `word`, or fewer, the best one first. Less than half of
+/// it may be another, and no more than three letters.
+pub fn findSimilar(arena: Allocator, word: Text, names: []const Text) ![]const Text {
+    const Name = struct {
+        text: Text,
+        distance: usize,
 
-/// Find the closest matches for a given input string from a list of candidates.
-/// Returns up to `max_suggestions` items, sorted by distance (closest first).
-/// Only includes suggestions with distance <= `max_distance`.
-pub fn findClosestMatches(
-    allocator: Allocator,
-    input: []const u8,
-    candidates: []const []const u8,
-    max_distance: usize,
-    max_suggestions: usize,
-) ![]Suggestion {
-    var suggestions = std.ArrayList(Suggestion).empty;
-    defer suggestions.deinit(allocator);
-
-    // Calculate distances for all candidates
-    for (candidates) |candidate| {
-        const dist = try distance(allocator, input, candidate);
-        if (dist <= max_distance and dist > 0) {
-            try suggestions.append(allocator, .{
-                .name = candidate,
-                .distance = dist,
-            });
-        }
-    }
-
-    // Sort by distance (ascending)
-    const items = try suggestions.toOwnedSlice(allocator);
-    std.mem.sort(Suggestion, items, {}, struct {
-        fn lessThan(_: void, a: Suggestion, b: Suggestion) bool {
+        fn isBetter(_: void, a: @This(), b: @This()) bool {
             return a.distance < b.distance;
         }
-    }.lessThan);
-
-    // Return at most max_suggestions items
-    const result_len = @min(items.len, max_suggestions);
-    const result = try allocator.alloc(Suggestion, result_len);
-    @memcpy(result, items[0..result_len]);
-    allocator.free(items);
-
-    return result;
+    };
+    const distance_max = @min(3, (word.len + 1) / 2);
+    var similar: std.ArrayList(Name) = .empty;
+    for (names) |name| {
+        const found = try distance(arena, word, name);
+        if (found == 0 or found > distance_max or found >= word.len) continue;
+        try similar.append(arena, .{ .text = name, .distance = found });
+    }
+    std.mem.sort(Name, similar.items, {}, Name.isBetter);
+    const best = try arena.alloc(Text, @min(3, similar.items.len));
+    for (best, similar.items[0..best.len]) |*text, name| text.* = name.text;
+    return best;
 }
 
-// ────────────────────────────────────────────────────────────────────────────
-// Tests
-// ────────────────────────────────────────────────────────────────────────────
-
-test "distance: identical strings" {
-    const allocator = std.testing.allocator;
-    try std.testing.expectEqual(0, try distance(allocator, "hello", "hello"));
+/// Asks whether one of `names` was meant, each with `before` in front. Returns false if none is
+/// like `word`.
+pub fn suggest(
+    arena: Allocator,
+    w: *std.Io.Writer,
+    word: Text,
+    names: []const Text,
+    before: Text,
+) !bool {
+    const similar = try findSimilar(arena, word, names);
+    if (similar.len == 0) return false;
+    try w.writeAll("\n  Did you mean?\n");
+    for (similar) |name| try w.print("    {s}{s}\n", .{ before, name });
+    return true;
 }
 
-test "distance: empty strings" {
-    const allocator = std.testing.allocator;
-    try std.testing.expectEqual(5, try distance(allocator, "", "hello"));
-    try std.testing.expectEqual(5, try distance(allocator, "hello", ""));
-    try std.testing.expectEqual(0, try distance(allocator, "", ""));
+test distance {
+    const cases = [_]struct { Text, Text, usize }{
+        .{ "hello", "hello", 0 },    .{ "", "hello", 5 },          .{ "hello", "", 5 },
+        .{ "hello", "hallo", 1 },    .{ "hello", "helo", 1 },      .{ "hello", "helloo", 1 },
+        .{ "kitten", "sitting", 3 }, .{ "verison", "version", 2 },
+    };
+    for (cases) |case| {
+        const source, const target, const expected = case;
+        try std.testing.expectEqual(expected, try distance(std.testing.allocator, source, target));
+    }
 }
 
-test "distance: single character difference" {
-    const allocator = std.testing.allocator;
-    try std.testing.expectEqual(1, try distance(allocator, "hello", "hallo")); // substitution
-    try std.testing.expectEqual(1, try distance(allocator, "hello", "helo")); // deletion
-    try std.testing.expectEqual(1, try distance(allocator, "hello", "helloo")); // insertion
-}
-
-test "distance: multiple operations" {
-    const allocator = std.testing.allocator;
-    try std.testing.expectEqual(3, try distance(allocator, "kitten", "sitting")); // k→s, e→i, +g
-    try std.testing.expectEqual(3, try distance(allocator, "saturday", "sunday")); // tur→un, a→∅
-}
-
-test "distance: command typos" {
-    const allocator = std.testing.allocator;
-    try std.testing.expectEqual(2, try distance(allocator, "rnu", "run")); // r→r, n→u, u→n (2 subst)
-    try std.testing.expectEqual(1, try distance(allocator, "listt", "list")); // extra t
-    try std.testing.expectEqual(1, try distance(allocator, "grap", "graph")); // missing h
-    try std.testing.expectEqual(2, try distance(allocator, "verison", "version")); // missing s + wrong i
-}
-
-test "findClosestMatches: basic" {
-    const allocator = std.testing.allocator;
-    const candidates = [_][]const u8{ "run", "list", "graph", "watch", "workflow" };
-
-    const matches = try findClosestMatches(allocator, "rnu", &candidates, 3, 3);
-    defer allocator.free(matches);
-
-    try std.testing.expectEqual(1, matches.len);
-    try std.testing.expectEqualStrings("run", matches[0].name);
-    try std.testing.expectEqual(2, matches[0].distance);
-}
-
-test "findClosestMatches: multiple suggestions" {
-    const allocator = std.testing.allocator;
-    const candidates = [_][]const u8{ "build", "rebuild", "test", "retest", "bench" };
-
-    const matches = try findClosestMatches(allocator, "biuld", &candidates, 3, 5);
-    defer allocator.free(matches);
-
-    try std.testing.expect(matches.len >= 1);
-    try std.testing.expectEqualStrings("build", matches[0].name);
-    try std.testing.expectEqual(2, matches[0].distance); // i↔u swap
-}
-
-test "findClosestMatches: max_distance filter" {
-    const allocator = std.testing.allocator;
-    const candidates = [_][]const u8{ "run", "list", "completely_different" };
-
-    const matches = try findClosestMatches(allocator, "rnu", &candidates, 2, 5);
-    defer allocator.free(matches);
-
-    // Should only include "run" (distance 1), not "completely_different" (distance > 2)
-    try std.testing.expectEqual(1, matches.len);
-    try std.testing.expectEqualStrings("run", matches[0].name);
-}
-
-test "findClosestMatches: max_suggestions limit" {
-    const allocator = std.testing.allocator;
-    const candidates = [_][]const u8{ "aaa", "aab", "aac", "aad", "aae" };
-
-    const matches = try findClosestMatches(allocator, "aaa", &candidates, 2, 2);
-    defer allocator.free(matches);
-
-    // Should return at most 2 suggestions, even though more candidates are within distance
-    try std.testing.expectEqual(2, matches.len);
-}
-
-test "findClosestMatches: no matches within max_distance" {
-    const allocator = std.testing.allocator;
-    const candidates = [_][]const u8{ "very_long_command_name", "another_long_one" };
-
-    const matches = try findClosestMatches(allocator, "x", &candidates, 2, 5);
-    defer allocator.free(matches);
-
-    try std.testing.expectEqual(0, matches.len);
-}
-
-test "findClosestMatches: sorting by distance" {
-    const allocator = std.testing.allocator;
-    const candidates = [_][]const u8{ "xaaa", "xaa", "xa", "x" };
-
-    const matches = try findClosestMatches(allocator, "xx", &candidates, 3, 10);
-    defer allocator.free(matches);
-
-    // Should be sorted by distance: x(1), xa(1), xaa(2), xaaa(3)
-    try std.testing.expect(matches.len >= 2);
-    try std.testing.expectEqual(1, matches[0].distance);
-    try std.testing.expectEqual(1, matches[1].distance);
+test suggest {
+    const names = [_]Text{ "run", "build", "list", "graph", "env", "lint", "lisp" };
+    const cases = [_]struct { Text, Text }{
+        .{ "rnu", "\n  Did you mean?\n    zr run\n    zr env\n" },
+        .{ "biuld", "\n  Did you mean?\n    zr build\n" },
+        .{ "lis", "\n  Did you mean?\n    zr list\n    zr lisp\n    zr lint\n" },
+        // Not itself, and none that has nothing in common with it.
+        .{ "graph", "" },
+        .{ "xyz", "" },
+        .{ "x", "" },
+        .{ "", "" },
+    };
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    for (cases) |case| {
+        const word, const expected = case;
+        var w: std.Io.Writer.Allocating = .init(arena_state.allocator());
+        const has_any = try suggest(arena_state.allocator(), &w.writer, word, &names, "zr ");
+        try std.testing.expectEqualStrings(expected, w.written());
+        try std.testing.expectEqual(expected.len > 0, has_any);
+    }
 }

@@ -95,6 +95,9 @@ has all that is gone.
   dependency. In a workspace `zr graph` shows the members, also without options. `zr graph --type=tasks` shows
   the tasks. `--from`, `--to`, `--depth` and `--group` work for members too.
 - `zr graph --json` and `zr --format=json graph` print the same document, with `tasks` and `levels`.
+- `zr --help` shows all commands in groups, and all options that every command has. An unknown command has no
+  code such as `[E100]` in front any more, and the names that zr suggests have at least half of it in common.
+- `--verbose` prints no line `[verbose mode]`.
 
 ### Fixed
 - **`zr completion --install bash` and `--install zsh` emptied `~/.bashrc` and `~/.zshrc`** before they
@@ -107,8 +110,14 @@ has all that is gone.
   all settings of each task now, in the form of `zr show`, and `zr run NAME VALUE --explain` obeys the value.
 - `zr which` named the `zr.toml` for a task of an included file. `zr list --source` and `source_file` in
   `zr list --json` have the path of that file now, not only its name.
-- `zr explain`, `zr show` and `zr which` ignored `--profile`. `zr show` showed the default of a question with
-  `secret = true`. With a profile, a variable was there up to three times.
+- **`--profile` was ignored** by `zr explain`, `show`, `which`, `list`, `status`, `tags`, `cd`, `validate`,
+  `cache clear --workspace` and by `zr` without a command. Only the variable `ZR_PROFILE` counted there.
+- `zr` without a command printed its help if there was an option, as in `zr -n` or `zr --profile=live`. It
+  runs the task then too. With `--config` and a file that is not there, it says so.
+- `zr --affected=REF graph` and `zr --affected=REF repo run` ignored the option, which counted only behind
+  the command.
+- `zr show` showed the default of a question with `secret = true`. With a profile, a variable was there up to
+  three times.
 - A question of `input_prompt` without a `prompt` was an empty line. It is the name now.
 - **Without a yes for a task, `zr run` still ran the tasks that need it.** For `deploy`, which needs
   `migrate`, a "no" to `migrate` left out only `migrate`. Now `deploy` is left out too, and doesn't ask.

@@ -99,11 +99,10 @@ test "a task runs first in the members that others need" {
         \\✗ no member(s) define task 'top'
         \\
         },
-        .{ .args = &.{ "workspace", "run", "build", "--jobs=0" }, .code = 1, .stderr =
-        \\✗ --jobs: value must be >= 1 (use 1 for sequential execution)
-        \\
-        \\  Hint: zr --jobs 4 run <task>
-        \\
+        .{
+            .args = &.{ "workspace", "run", "build", "--jobs=0" },
+            .code = 1,
+            .stderr = "✗ --jobs: it needs a number of 1 or more, not '0'\n",
         },
     });
     // Two that need each other run too.

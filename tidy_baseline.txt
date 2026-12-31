@@ -13,16 +13,15 @@
 # not new debt from this change: `zig build tidy` fails on any *new* violation from here on.
 
 src/cli/common.zig:doc-header:1
-src/cli/common.zig:line-length:6
+src/cli/common.zig:line-length:3
 src/cli/help.zig:cmdHelp:101
 src/cli/help.zig:line-length:2
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:8
 src/cli/status.zig:doc-header:1
-src/cli/status.zig:line-length:1
-src/cli/tags.zig:cmdTags:156
+src/cli/tags.zig:run:153
 src/cli/tags.zig:doc-header:1
-src/cli/tags.zig:line-length:3
+src/cli/tags.zig:line-length:2
 src/cli/upgrade.zig:line-length:1
 src/cli/workspace.zig:line-length:5
 src/config/expr.zig:ban-list:2
@@ -39,9 +38,6 @@ src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:line-length:17
 src/graph/dag.zig:line-length:3
 src/graph/topo_sort.zig:getExecutionLevels:87
-src/main.zig:doc-header:1
-src/main.zig:line-length:41
-src/main.zig:runAfter:378
 src/output/color.zig:doc-header:1
 src/output/color.zig:line-length:6
 src/output/filter.zig:doc-header:1
@@ -49,10 +45,7 @@ src/output/filter.zig:line-length:1
 src/output/progress.zig:doc-header:1
 src/upgrade/installer.zig:ban-list:8
 src/upgrade/installer.zig:doc-header:1
-src/util/error_codes.zig:doc-header:1
-src/util/error_codes.zig:line-length:1
 src/util/glob.zig:line-length:5
-src/util/levenshtein.zig:line-length:3
 tests/21000_settings_test.zig:line-length:3
 tests/22000_settings_jobs_test.zig:line-length:1
 tests/23000_groups_test.zig:line-length:2
@@ -63,7 +56,6 @@ tests/28000_includes_test.zig:line-length:2
 tests/32000_cli_env_test.zig:line-length:14
 tests/33000_add_tag_test.zig:line-length:17
 tests/34000_priority_test.zig:line-length:4
-tests/35000_joined_argv_test.zig:line-length:3
 tests/37000_retry_failed_test.zig:line-length:12
 tests/38000_output_on_failure_test.zig:line-length:9
 tests/40000_env_file_test.zig:line-length:12
@@ -77,18 +69,16 @@ tests/fail_fast_test.zig:line-length:9
 tests/fuzz_toml.zig:ban-list:1
 tests/fuzz_toml.zig:generateFuzzInput:72
 tests/graph_test.zig:line-length:1
-tests/helpers.zig:line-length:3
+tests/helpers.zig:line-length:2
 tests/hooks_test.zig:line-length:1
 tests/integration_dotenv.zig:line-length:2
 tests/integration_path.zig:line-length:1
 tests/integration_path_separator.zig:line-length:27
 tests/integration_windows_paths.zig:ban-list:4
 tests/integration_windows_paths.zig:line-length:4
-tests/misc_test.zig:line-length:4
 tests/mixin_test.zig:line-length:2
 tests/output_capture_test.zig:line-length:12
 tests/output_filtering_test.zig:line-length:17
-tests/profile_test.zig:line-length:5
 tests/repo_test.zig:line-length:3
 tests/required_env_test.zig:line-length:1
 tests/retry_strategy_test.zig:line-length:1

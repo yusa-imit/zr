@@ -20,7 +20,7 @@ pub const HELP =
     \\       zr workspace run <task>
     \\       zr workspace sync [path]
     \\
-    \\Several projects in one folder, which are the members of a workspace.
+    \\Several projects in one folder, the members of a workspace.
     \\
     \\  list    Show the folders of the members
     \\  run     Run a task in every member that has it
@@ -62,7 +62,6 @@ pub fn run(
     allocator: std.mem.Allocator,
     all: []const []const u8,
     settings: *const RunOptions,
-    affected_base: ?[]const u8,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
 ) !u8 {
@@ -100,7 +99,7 @@ pub fn run(
                         try run_answers.takeFlags(arena.allocator(), given, args, &own, name, ew);
                     if (!is_right) return 1;
                     const task = given.word(0).?;
-                    const base = affected_base;
+                    const base = settings.affected;
                     return runTask(io, allocator, arena.allocator(), task, &own, base, w, ew);
                 },
             };
@@ -149,7 +148,7 @@ fn runTask(
     const command = "workspace";
     if (base) |commit| {
         const wanted: affected.Wanted = .{ .base = commit, .has_dependents = true };
-        return affected.run(io, gpa, arena, command, task, wanted, settings, w, ew);
+        return affected.runTask(io, gpa, arena, command, task, wanted, settings, w, ew);
     }
     var workspace = try members.load(io, gpa, arena, command, settings, ew) orelse return 1;
     defer workspace.deinit();
