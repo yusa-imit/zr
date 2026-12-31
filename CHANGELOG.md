@@ -102,6 +102,14 @@ has all that is gone.
 - **`zr workflow`, `zr workspace run`, `zr affected` and `zr repo run` ran a task with `confirm` without
   asking.** Every version from 1.90.0 to 1.114.0 does. They ask now, also for `input_prompt`, before the
   stage or the task in a folder starts.
+- **`zr explain` left out tasks that run**: those of `deps_serial`, `deps_if` and `deps_optional`. It printed
+  the values that `secrets` and `redact` hide, and it knew neither an alias nor the start of a name. It shows
+  all settings of each task now, in the form of `zr show`, and `zr run NAME VALUE --explain` obeys the value.
+- `zr which` named the `zr.toml` for a task of an included file. `zr list --source` and `source_file` in
+  `zr list --json` have the path of that file now, not only its name.
+- `zr explain`, `zr show` and `zr which` ignored `--profile`. `zr show` showed the default of a question with
+  `secret = true`. With a profile, a variable was there up to three times.
+- A question of `input_prompt` without a `prompt` was an empty line. It is the name now.
 - **Without a yes for a task, `zr run` still ran the tasks that need it.** For `deploy`, which needs
   `migrate`, a "no" to `migrate` left out only `migrate`. Now `deploy` is left out too, and doesn't ask.
   The questions come in the order in which the tasks run.

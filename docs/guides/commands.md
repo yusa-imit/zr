@@ -183,10 +183,10 @@ Examples:
 ```text
 Usage: zr explain <task>... [options]
 
-Shows what would run for these tasks, with all dependencies, in the order of the runs.
+Shows what would run for these tasks, with all that they need, in the order of the runs.
 
 Options:
-  --tree        Show the dependencies as a tree
+  --tree        Show only the names, each above those that it needs
   --json        Print JSON
   -h, --help    Show this help
 ```
@@ -579,7 +579,7 @@ Examples:
 ```text
 Usage: zr which <task>
 
-Shows which file defines a task, and what is in it.
+Shows which file a task is in, and its settings.
 
 Options:
   --config <path>    The file with the settings (default: zr.toml)

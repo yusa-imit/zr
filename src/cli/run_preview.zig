@@ -93,18 +93,33 @@ pub fn writePlan(place: Place, plan: scheduler.DryRunPlan, w: *Io.Writer) !void 
     if (plan.levels.len == 0) return color.printDim(w, use_color, "  (no tasks to run)\n", .{});
     // One can plan without a history
     const records = history.readLast(place.io, place.arena, 1000) catch &.{};
-    var total_ms: u64 = 0;
     for (plan.levels, 0..) |level, index| {
         try color.printDim(w, use_color, "  Level {d}  ", .{index});
         const is_alone = level.tasks.len == 1;
         if (!is_alone) try color.printDim(w, use_color, "[parallel]\n", .{});
+        for (level.tasks) |name| {
+            if (!is_alone) try w.writeAll("    ");
+            try writeTask(place, name, try Times.of(place.arena, records, name), w);
+        }
+    }
+    try writeTotal(place.arena, plan, records, use_color, w);
+}
+
+/// How long the plan would take, by how long its tasks have taken. Nothing if nobody knows.
+pub fn writeTotal(
+    arena: std.mem.Allocator,
+    plan: scheduler.DryRunPlan,
+    records: []const history.Record,
+    use_color: bool,
+    w: *Io.Writer,
+) !void {
+    var total_ms: u64 = 0;
+    for (plan.levels) |level| {
         // Those of a level run at the same time.
         var longest_ms: u64 = 0;
         for (level.tasks) |name| {
-            if (!is_alone) try w.writeAll("    ");
-            const times = try Times.of(place.arena, records, name);
-            try writeTask(place, name, times, w);
-            if (times) |all| longest_ms = @max(longest_ms, all.avg_ms);
+            const times = try Times.of(arena, records, name) orelse continue;
+            longest_ms = @max(longest_ms, times.avg_ms);
         }
         total_ms += longest_ms;
     }

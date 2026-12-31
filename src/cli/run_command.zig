@@ -12,9 +12,11 @@ const history = @import("../history/store.zig");
 const common = @import("common.zig");
 const explain = @import("explain.zig");
 const last_failures = @import("last_failures.zig");
+const run_answers = @import("run_answers.zig");
 const run_options = @import("run_options.zig");
 const RunOptions = run_options.RunOptions;
 const run_tasks = @import("run_tasks.zig");
+const scheduler = @import("../exec/scheduler.zig");
 const Group = run_tasks.Group;
 
 const Names = []const []const u8;
@@ -64,8 +66,9 @@ pub fn run(
     defer config.deinit();
     const groups = try choose(arena, &config, names, &options, ew) orelse return 1;
     if (options.explain) {
-        const chosen = try namesOf(arena, groups);
-        return explain.cmdExplain(io, gpa, chosen, path, options.as_json, w, ew, use_color);
+        const steps = try stepsOf(io, arena, &config, groups, &options, w, ew) orelse return 1;
+        const format: explain.Format = if (options.as_json) .json else .text;
+        return explain.explain(io, arena, &config, steps, &options, format, w, ew);
     }
     if (!options.as_json) {
         const chosen = try namesOf(arena, groups);
@@ -78,6 +81,28 @@ pub fn run(
         }
     }
     return run_tasks.run(io, gpa, &config, groups, &options, w, ew);
+}
+
+/// The steps with the values that are given. If one of these is wrong, says so and returns null.
+fn stepsOf(
+    io: Io,
+    arena: Allocator,
+    config: *const loader.Config,
+    groups: []const Group,
+    options: *const RunOptions,
+    w: *Io.Writer,
+    ew: *Io.Writer,
+) !?[]const scheduler.Step {
+    const steps = try arena.alloc(scheduler.Step, groups.len);
+    for (steps, groups) |*step, group| step.* = .{ .names = group.names };
+    // A task can be explained without the values that it needs.
+    if (options.params.count() == 0 and options.values.items.len == 0) return steps;
+    const wanted = try arena.alloc(run_answers.Group, groups.len);
+    for (wanted, groups) |*one, group| one.* = .{ .names = group.names };
+    var dry = options.*;
+    dry.is_dry = true;
+    const answers = try run_answers.collect(io, arena, config, wanted, &dry, "run", w, ew);
+    return if (answers) |all| all.steps else null;
 }
 
 /// Runs the task that is called `name`, which is one of `config`.
