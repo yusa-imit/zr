@@ -32,14 +32,35 @@ env: []const Pair = &.{},
 /// The texts to hide in what the task and its hooks print.
 secrets: []const []const u8 = &.{},
 
+/// Why a task did not run.
+pub const Skipped = enum {
+    /// By an option, or because nobody has said yes.
+    left_out,
+    condition,
+    skip_if,
+    up_to_date,
+    cached,
+    /// The only one without `success`.
+    blocked,
+
+    pub fn text(self: Skipped) []const u8 {
+        return switch (self) {
+            .left_out => "left out",
+            .condition => "its condition is false",
+            .skip_if => "its skip_if is true",
+            .up_to_date => "up to date",
+            .cached => "from the cache",
+            .blocked => "not run, because a task that it needs has failed",
+        };
+    }
+};
+
 pub const TaskResult = struct {
     task_name: []const u8,
     success: bool = false,
     exit_code: u8 = 0,
     duration_ms: u64 = 0,
-    /// Whether the task did not run: there was nothing to do, or, without `success`, a task that it
-    /// needs has failed.
-    skipped: bool = false,
+    skipped: ?Skipped = null,
     /// Whether the task was stopped after its timeout.
     has_timed_out: bool = false,
     /// Number of retry attempts (0 if succeeded on first try).
@@ -64,7 +85,7 @@ pub const Shared = struct {
 
     /// Adds the result of `task`. Without memory for it the run has failed.
     pub fn note(shared: *Shared, task: *const types.Task, result: TaskResult, is_news: bool) void {
-        if (!result.success and !result.skipped and !task.allow_failure) {
+        if (!result.success and result.skipped == null and !task.allow_failure) {
             shared.has_failed.store(true, .release);
         }
         shared.add(task, result, is_news) catch shared.has_failed.store(true, .release);
@@ -145,7 +166,9 @@ fn work(self: *Worker) Error!void {
     try self.readVariables(true);
     const has_news = self.hasNews();
     if (!has_news and self.isUpToDate(try self.context.folder(self.arena))) {
-        return self.finish(.{ .task_name = task.name, .success = true, .skipped = true }, false);
+        const result: TaskResult =
+            .{ .task_name = task.name, .success = true, .skipped = .up_to_date };
+        return self.finish(result, false);
     }
     // Without a command it only stands for the tasks that it needs.
     if (task.cmd.len == 0) {
@@ -166,7 +189,7 @@ fn work(self: *Worker) Error!void {
                 .task_name = task.name,
                 .success = true,
                 .duration_ms = hit.duration_ms,
-                .skipped = true,
+                .skipped = .cached,
             }, hit.has_changed_files);
         }
     };

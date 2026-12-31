@@ -7,15 +7,13 @@ const common = @import("common.zig");
 const env_cmd = @import("env.zig");
 const env_file = @import("../config/env_file.zig");
 const history = @import("../history/store.zig");
-const junit = @import("junit.zig");
 const last_failures = @import("last_failures.zig");
 const loader = @import("../config/loader.zig");
-const printSummary = @import("../output/progress.zig").printSummary;
 const run_answers = @import("run_answers.zig");
-const run_cmd = @import("run.zig");
 const run_preview = @import("run_preview.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
+const Report = @import("run_report.zig");
 const TaskContext = @import("../exec/task_context.zig");
 
 const Allocator = std.mem.Allocator;
@@ -239,10 +237,15 @@ const Run = struct {
     ) !void {
         const options = self.options;
         const results = result.results.items;
+        const about: Report = .{
+            .results = results,
+            .is_success = result.total_success,
+            .elapsed_ms = elapsed,
+        };
         if (options.as_json) {
-            try run_cmd.printRunResultJson(self.w, results, result.total_success, elapsed);
+            try about.writeJson(self.w);
         } else {
-            try self.printResults(results, elapsed);
+            try about.printLines("", self.w, self.ew, options.use_color);
         }
         if (options.fail_fast and self.names.len > 1) for (results) |one| {
             if (one.success) continue;
@@ -258,42 +261,23 @@ const Run = struct {
             }
         }
         if (options.junit) |path| {
-            junit.writeJunitXml(self.io, self.gpa, path, self.title, results, elapsed) catch |err| {
+            self.writeXml(&about, path) catch |err| {
                 const text = "run: Failed to write JUnit XML to '{s}': {}\n";
                 try color.printError(self.ew, options.use_color, text, .{ path, err });
             };
         }
         if (options.summary and !options.as_json) {
-            try run_cmd.printRunSummaryTable(self.w, options.use_color, results, elapsed);
+            try about.printTable(self.w, options.use_color);
         }
     }
 
-    fn printResults(self: *Run, results: []const scheduler.TaskResult, elapsed: u64) !void {
-        const use_color = self.options.use_color;
-        // Failures go to stderr, where they are to be seen with --quiet too.
-        var passed: usize = 0;
-        var failed: usize = 0;
-        for (results) |one| {
-            if (one.success) {
-                if (one.skipped) continue;
-                passed += 1;
-                try color.printSuccess(self.w, use_color, "{s} ", .{one.task_name});
-                try color.printDim(self.w, use_color, "({d}ms)\n", .{one.duration_ms});
-                continue;
-            }
-            try color.printError(self.ew, use_color, "{s} ", .{one.task_name});
-            if (one.skipped) {
-                const text = "(not run, because a task that it needs has failed)\n";
-                try color.printDim(self.ew, use_color, text, .{});
-            } else {
-                failed += 1;
-                try color.printDim(self.ew, use_color, "(exit: {d})\n", .{one.exit_code});
-            }
-        }
-        const skipped = results.len - passed - failed;
-        if (results.len > 1) {
-            try printSummary(self.w, use_color, passed, failed, skipped, elapsed);
-        }
+    fn writeXml(self: *Run, about: *const Report, path: []const u8) !void {
+        const file = try Io.Dir.cwd().createFile(self.io, path, .{});
+        defer file.close(self.io);
+        var buffer: [4096]u8 = undefined;
+        var writer = file.writerStreaming(self.io, &buffer);
+        try about.writeXml(&writer.interface, self.title);
+        try writer.interface.flush();
     }
 
     /// Writes down what has run, for `zr history` and `--retry-failed`.

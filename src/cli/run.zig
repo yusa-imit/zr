@@ -6,7 +6,7 @@ const common = @import("common.zig");
 const loader = @import("../config/loader.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const history = @import("../history/store.zig");
-const progress = @import("../output/progress.zig");
+const Report = @import("run_report.zig");
 const levenshtein = @import("../util/levenshtein.zig");
 const matrix = @import("../exec/matrix.zig");
 const uptodate = @import("../exec/uptodate.zig");
@@ -377,28 +377,13 @@ pub fn cmdWorkflow(
 
             const stage_elapsed_ms: u64 = @intCast(@divTrunc(std.Io.Timestamp.now(io, .real).toNanoseconds() - stage_start_ns, std.time.ns_per_ms));
 
-            var stage_passed: usize = 0;
-            var stage_failed: usize = 0;
-            var stage_skipped: usize = 0;
-            for (sched_result.results.items) |task_result| {
-                if (task_result.skipped) {
-                    stage_skipped += 1;
-                } else if (task_result.success) {
-                    stage_passed += 1;
-                    try color.printSuccess(w, use_color, "  {s} ", .{task_result.task_name});
-                    try color.printDim(w, use_color, "({d}ms)\n", .{task_result.duration_ms});
-                } else {
-                    stage_failed += 1;
-                    try color.printError(w, use_color, "  {s} ", .{task_result.task_name});
-                    try color.printDim(w, use_color, "(exit: {d})\n", .{task_result.exit_code});
-                }
-            }
-
-            // Print stage summary when more than one task ran in this stage.
-            if (sched_result.results.items.len > 1) {
-                try w.writeAll("  ");
-                try progress.printSummary(w, use_color, stage_passed, stage_failed, stage_skipped, stage_elapsed_ms);
-            } else {
+            const report: Report = .{
+                .results = sched_result.results.items,
+                .is_success = sched_result.total_success,
+                .elapsed_ms = stage_elapsed_ms,
+            };
+            try report.printLines("  ", w, err_writer, use_color);
+            if (report.results.len == 1) {
                 try color.printDim(w, use_color, "  Stage '{s}' done ({d}ms)\n", .{ stage.name, stage_elapsed_ms });
             }
 
@@ -751,140 +736,6 @@ pub fn recordHistory(
     }) catch {};
 }
 
-/// Emit a JSON object for the run result:
-/// {"success":true,"elapsed_ms":42,"tasks":[{"name":"t","success":true,"exit_code":0,"duration_ms":10,"skipped":false}]}
-pub fn printRunResultJson(
-    w: *std.Io.Writer,
-    results: []const scheduler.TaskResult,
-    total_success: bool,
-    elapsed_ms: u64,
-) !void {
-    const JsonArr = sailor.fmt.JsonArray(*std.Io.Writer);
-    try w.writeAll("{\"success\":");
-    try w.writeAll(if (total_success) "true" else "false");
-    try w.print(",\"elapsed_ms\":{d},\"tasks\":", .{elapsed_ms});
-    var tasks_arr = try JsonArr.init(w);
-    for (results) |r| {
-        var obj = try tasks_arr.beginObject();
-        try obj.addString("name", r.task_name);
-        try obj.addBool("success", r.success);
-        try obj.addNumber("exit_code", r.exit_code);
-        try obj.addNumber("duration_ms", r.duration_ms);
-        try obj.addBool("skipped", r.skipped);
-        try obj.end();
-    }
-    try tasks_arr.end();
-    try w.writeAll("}\n");
-}
-
-/// Print a formatted summary table for a completed run (--summary flag).
-/// Shows each task's status, name, and duration/exit code in a compact table.
-pub fn printRunSummaryTable(
-    w: *std.Io.Writer,
-    use_color: bool,
-    results: []const scheduler.TaskResult,
-    elapsed_ms: u64,
-) !void {
-    if (results.len == 0) return;
-
-    // Calculate max task name width for alignment (capped at 30 chars)
-    var max_name: usize = 4; // minimum "task" width
-    for (results) |r| {
-        const n = @min(r.task_name.len, 30);
-        if (n > max_name) max_name = n;
-    }
-
-    // Header
-    if (use_color) {
-        try sailor.color.printStyled(w, .{ .attrs = .{ .dim = true } }, "\u{2500}\u{2500} Run Summary ", .{});
-        var i: usize = 0;
-        while (i < max_name + 20) : (i += 1) try w.writeAll("\u{2500}");
-        try w.writeAll("\n");
-    } else {
-        try w.writeAll("-- Run Summary ");
-        var i: usize = 0;
-        while (i < max_name + 20) : (i += 1) try w.writeAll("-");
-        try w.writeAll("\n");
-    }
-
-    var passed: usize = 0;
-    var failed: usize = 0;
-    var skipped: usize = 0;
-
-    for (results) |r| {
-        const name_len = @min(r.task_name.len, 30);
-        const pad = max_name - name_len + 2;
-
-        if (r.skipped) {
-            skipped += 1;
-            if (use_color) {
-                try sailor.color.printStyled(w, .{ .fg = .{ .basic = .yellow } }, "  \u{229a}  ", .{});
-                try w.writeAll(r.task_name[0..name_len]);
-                var p: usize = 0;
-                while (p < pad) : (p += 1) try w.writeAll(" ");
-                try sailor.color.printStyled(w, .{ .attrs = .{ .dim = true } }, "skipped\n", .{});
-            } else {
-                try w.print("  -  {s}", .{r.task_name[0..name_len]});
-                var p: usize = 0;
-                while (p < pad) : (p += 1) try w.writeAll(" ");
-                try w.writeAll("skipped\n");
-            }
-        } else if (r.success) {
-            passed += 1;
-            if (use_color) {
-                try sailor.color.printStyled(w, .{ .fg = .{ .basic = .green } }, "  \u{2713}  ", .{});
-                try w.writeAll(r.task_name[0..name_len]);
-                var p: usize = 0;
-                while (p < pad) : (p += 1) try w.writeAll(" ");
-                if (r.duration_ms >= 1000) {
-                    try sailor.color.printStyled(w, .{ .attrs = .{ .dim = true } }, "{d}.{d}s\n", .{ r.duration_ms / 1000, (r.duration_ms % 1000) / 100 });
-                } else {
-                    try sailor.color.printStyled(w, .{ .attrs = .{ .dim = true } }, "{d}ms\n", .{r.duration_ms});
-                }
-            } else {
-                try w.print("  v  {s}", .{r.task_name[0..name_len]});
-                var p: usize = 0;
-                while (p < pad) : (p += 1) try w.writeAll(" ");
-                if (r.duration_ms >= 1000) {
-                    try w.print("{d}.{d}s\n", .{ r.duration_ms / 1000, (r.duration_ms % 1000) / 100 });
-                } else {
-                    try w.print("{d}ms\n", .{r.duration_ms});
-                }
-            }
-        } else {
-            failed += 1;
-            if (use_color) {
-                try sailor.color.printStyled(w, .{ .fg = .{ .basic = .red } }, "  \u{2717}  ", .{});
-                try w.writeAll(r.task_name[0..name_len]);
-                var p: usize = 0;
-                while (p < pad) : (p += 1) try w.writeAll(" ");
-                try sailor.color.printStyled(w, .{ .fg = .{ .basic = .red } }, "(exit: {d})\n", .{r.exit_code});
-            } else {
-                try w.print("  x  {s}", .{r.task_name[0..name_len]});
-                var p: usize = 0;
-                while (p < pad) : (p += 1) try w.writeAll(" ");
-                try w.print("(exit: {d})\n", .{r.exit_code});
-            }
-        }
-    }
-
-    // Footer divider
-    if (use_color) {
-        try sailor.color.printStyled(w, .{ .attrs = .{ .dim = true } }, "\u{2500}\u{2500}\u{2500}", .{});
-        var i: usize = 0;
-        while (i < max_name + 27) : (i += 1) try w.writeAll("\u{2500}");
-        try w.writeAll("\n");
-    } else {
-        try w.writeAll("---");
-        var i: usize = 0;
-        while (i < max_name + 27) : (i += 1) try w.writeAll("-");
-        try w.writeAll("\n");
-    }
-
-    // Footer summary line
-    try progress.printSummary(w, use_color, passed, failed, skipped, elapsed_ms);
-}
-
 /// Get up-to-date status symbol for a task.
 /// Returns: "✓" (up-to-date), "✗" (stale), or "?" (never-run/no generates).
 fn getTaskStatus(io: std.Io, allocator: std.mem.Allocator, task: loader.Task) ![]const u8 {
@@ -1136,33 +987,6 @@ pub fn calculateUniquePrefix(
     }
 
     return result;
-}
-
-test "printRunResultJson emits valid JSON structure" {
-    const io = std.testing.io;
-    const allocator = std.testing.allocator;
-
-    // Write to /dev/null for smoke test (verifies function doesn't panic)
-    const devnull = try std.Io.Dir.openFileAbsolute(io, "/dev/null", .{ .mode = .write_only });
-    defer devnull.close(io);
-    var buf: [4096]u8 = undefined;
-    var w = devnull.writer(io, &buf);
-
-    const results = [_]scheduler.TaskResult{
-        .{ .task_name = "build", .success = true, .exit_code = 0, .duration_ms = 100, .skipped = false },
-        .{ .task_name = "test", .success = false, .exit_code = 1, .duration_ms = 50, .skipped = false },
-    };
-
-    // Verify function executes without error (validates logic + JSON formatting)
-    try printRunResultJson(&w.interface, &results, false, 150);
-
-    // Verify task results array structure
-    try std.testing.expectEqual(@as(usize, 2), results.len);
-    try std.testing.expectEqualStrings("build", results[0].task_name);
-    try std.testing.expectEqual(true, results[0].success);
-    try std.testing.expectEqualStrings("test", results[1].task_name);
-    try std.testing.expectEqual(false, results[1].success);
-    _ = allocator;
 }
 
 test "printDryRunPlan: empty plan" {

@@ -176,6 +176,8 @@ has all that is gone.
   `output_mode = "buffer"` the output of a task that failed was lost. It is shown then, as with `silent`.
 - A wrong word in `output_mode`, `notify_on` or the `type` of a parameter or question was ignored. It is an
   error that names the right ones, and so are `"stream"` without an `output_file` and `"discard"` with one.
+- A task that did not run was only counted, and alone it was not mentioned at all. `zr run` and `zr workflow` say
+  why now, `- lint (its condition is false)`, and so do `--summary`, `--junit` and, as `reason`, `--format json`.
 - `zr list | head -1` could end in a stack trace. A closed pipe ends zr without a word, with the exit code 141,
   and an output that is lost for another reason, such as a full disk, is an error now. It was none, and the
   exit code was 0. All other errors are one line too.
