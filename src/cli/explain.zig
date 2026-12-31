@@ -5,7 +5,7 @@ const loader = @import("../config/loader.zig");
 const types = @import("../config/types.zig");
 const history_store = @import("../history/store.zig");
 const stats_mod = @import("../history/stats.zig");
-const scheduler = @import("../exec/scheduler.zig");
+const TaskContext = @import("../exec/task_context.zig");
 const options = @import("options.zig");
 
 pub const SYNTAX: options.Syntax = .{
@@ -147,11 +147,9 @@ fn printTaskText(
 
     // Print share_output env var name (v1.87.0)
     if (task.share_output) {
-        const sanitized = scheduler.sanitizeTaskNameForEnv(allocator, task_name) catch null;
-        if (sanitized) |s| {
-            defer allocator.free(s);
-            try w.print("      Share output: ZR_OUTPUT_{s}\n", .{s});
-        }
+        const variable = try TaskContext.outputVariable(allocator, task_name);
+        defer allocator.free(variable);
+        try w.print("      Share output: {s}\n", .{variable});
     }
 
     // Print skip_if condition
@@ -342,11 +340,9 @@ fn printTaskJson(
 
         // Include share_output env var name if applicable (v1.87.0)
         if (task.share_output) {
-            const sanitized = scheduler.sanitizeTaskNameForEnv(allocator, name) catch null;
-            if (sanitized) |s| {
-                defer allocator.free(s);
-                try w.print(",\"share_output_env_var\":\"ZR_OUTPUT_{s}\"", .{s});
-            }
+            const variable = try TaskContext.outputVariable(allocator, name);
+            defer allocator.free(variable);
+            try w.print(",\"share_output_env_var\":\"{s}\"", .{variable});
         }
 
         // Include input_prompts array (v1.88.0)

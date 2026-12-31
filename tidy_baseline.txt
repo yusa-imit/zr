@@ -25,8 +25,8 @@ src/cli/common.zig:line-length:6
 src/cli/explain.zig:cmdExplain:125
 src/cli/explain.zig:doc-header:1
 src/cli/explain.zig:line-length:11
-src/cli/explain.zig:printTaskJson:88
-src/cli/explain.zig:printTaskText:188
+src/cli/explain.zig:printTaskJson:86
+src/cli/explain.zig:printTaskText:186
 src/cli/graph.zig:ban-list:1
 src/cli/graph.zig:buildDependencyGraph:89
 src/cli/graph.zig:doc-header:1
@@ -96,10 +96,6 @@ src/config/loader.zig:line-length:4
 src/config/types.zig:applyProfile:94
 src/config/types.zig:doc-header:1
 src/config/types.zig:line-length:11
-src/exec/hooks.zig:ban-list:4
-src/exec/hooks.zig:doc-header:1
-src/exec/hooks.zig:execute:86
-src/exec/hooks.zig:line-length:4
 src/exec/matrix.zig:doc-header:1
 src/exec/notification.zig:line-length:4
 src/exec/process.zig:doc-header:1
@@ -107,8 +103,7 @@ src/exec/retry_strategy.zig:doc-header:1
 src/exec/retry_strategy.zig:line-length:4
 src/exec/scheduler.zig:ban-list:37
 src/exec/scheduler.zig:doc-header:1
-src/exec/scheduler.zig:line-length:25
-src/exec/scheduler.zig:workerFn:249
+src/exec/scheduler.zig:line-length:17
 src/graph/ascii.zig:doc-header:1
 src/graph/ascii.zig:line-length:1
 src/graph/ascii.zig:renderGraph:74

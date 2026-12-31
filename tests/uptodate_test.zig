@@ -4,6 +4,40 @@ const helpers = @import("helpers.zig");
 const runZr = helpers.runZr;
 const writeTmpConfig = helpers.writeTmpConfig;
 
+test "uptodate: a task without a command hands on that something was made" {
+    const settings =
+        \\[tasks.made]
+        \\cmd = "cp source.txt middle.txt"
+        \\sources = ["source.txt"]
+        \\generates = ["middle.txt"]
+        \\
+        \\[tasks.all]
+        \\deps = ["made"]
+        \\
+        \\[tasks.uses]
+        \\cmd = "echo x >> runs.txt; touch end.txt"
+        \\deps = ["all"]
+        \\generates = ["end.txt"]
+    ;
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = settings });
+    try tmp.dir.writeFile(io, .{ .sub_path = "source.txt", .data = "1" });
+    const path = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(path);
+    // The third time there is nothing to do.
+    for ([_][]const u8{ "x\n", "x\nx\n", "x\nx\n" }, 0..) |expected, time| {
+        if (time == 1) try tmp.dir.deleteFile(io, "middle.txt");
+        var result = try helpers.runZr(gpa, &.{ "run", "uses" }, path);
+        defer result.deinit();
+        try std.testing.expectEqual(0, result.exit_code);
+        const runs = try tmp.dir.readFileAlloc(io, "runs.txt", gpa, .limited(100));
+        defer gpa.free(runs);
+        try std.testing.expectEqualStrings(expected, runs);
+    }
+}
+
 // ────────────────────────────────────────────────────────────────────────────
 // Test 1: Basic mtime comparison — newer source triggers rebuild
 // ────────────────────────────────────────────────────────────────────────────

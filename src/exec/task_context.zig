@@ -67,6 +67,13 @@ pub fn path(
     return std.fs.path.join(arena, &.{ self.root, given });
 }
 
+/// The variable in which the tasks after `task` find what it has printed.
+pub fn outputVariable(arena: Allocator, task: []const u8) error{OutOfMemory}![]const u8 {
+    const name = try std.mem.concat(arena, u8, &.{ "ZR_OUTPUT_", task });
+    for (name) |*c| c.* = if (std.ascii.isAlphanumeric(c.*)) std.ascii.toUpper(c.*) else '_';
+    return name;
+}
+
 pub fn variables(
     self: *const TaskContext,
     io: std.Io,

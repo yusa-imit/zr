@@ -312,3 +312,108 @@ test "906: ZR_EXIT_CODE and ZR_DURATION_MS available in after hooks" {
 
     try std.testing.expect(std.mem.indexOf(u8, result.stdout, "Exit code: 42") != null);
 }
+
+/// Runs `zr` with `args` in a new project with `settings`.
+fn runIn(settings: []const u8, args: []const []const u8) !helpers.ZrResult {
+    const gpa = std.testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = settings });
+    const path = try tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(path);
+    var environ = try helpers.testEnviron(gpa);
+    defer environ.deinit();
+    try environ.put("FROM_SHELL", "from-the-shell");
+    return helpers.runZrEnv(gpa, args, path, &environ);
+}
+
+test "hooks: what they print has no secrets in it" {
+    const settings =
+        \\[tasks.t]
+        \\cmd = "echo a=$KEY"
+        \\env = { KEY = "s3cret-value" }
+        \\redact = ["KEY"]
+        \\
+        \\[[tasks.t.hooks]]
+        \\point = "before"
+        \\cmd = "echo b=$KEY; echo c=$KEY >&2"
+        \\
+        \\[[tasks.t.hooks]]
+        \\point = "after"
+        \\cmd = "echo d=s3cret-value"
+    ;
+    var result = try runIn(settings, &.{ "run", "t" });
+    defer result.deinit();
+    errdefer std.debug.print("{s}|{s}\n", .{ result.stdout, result.stderr });
+    try std.testing.expect(std.mem.startsWith(u8, result.stdout, "b=***\na=***\nd=***\n"));
+    try std.testing.expect(std.mem.startsWith(u8, result.stderr, "c=***\n"));
+}
+
+test "hooks: they see what the task sees, and the result" {
+    const settings =
+        \\[vars]
+        \\where = "x"
+        \\
+        \\[tasks.t]
+        \\cmd = "exit 3"
+        \\env = { STAGE = "live", OTHER = "of-the-task" }
+        \\
+        \\[[tasks.t.hooks]]
+        \\point = "before"
+        \\cmd = "echo $STAGE $OTHER ${FROM_SHELL} [${ZR_EXIT_CODE}]"
+        \\env = { OTHER = "of-the-hook-{{where}}" }
+        \\
+        \\[[tasks.t.hooks]]
+        \\point = "failure"
+        \\cmd = "for f in {{where}} y; do echo ${f} ${TASK_NAME} ${EXIT_CODE}; done"
+        \\
+        \\[[tasks.t.hooks]]
+        \\point = "failure"
+        \\cmd = "echo $ZR_EXIT_CODE $ZR_ERROR_MESSAGE"
+    ;
+    var result = try runIn(settings, &.{ "run", "t" });
+    defer result.deinit();
+    errdefer std.debug.print("{s}|{s}\n", .{ result.stdout, result.stderr });
+    const expected =
+        \\live of-the-hook-x from-the-shell []
+        \\x t 3
+        \\y t 3
+        \\3 Task failed
+        \\
+    ;
+    try std.testing.expect(std.mem.startsWith(u8, result.stdout, expected));
+}
+
+test "hooks: one that writes an env_file, and one that fails" {
+    const settings =
+        \\[tasks.t]
+        \\cmd = "echo token=$TOKEN"
+        \\env_file = "made.env"
+        \\required_env = ["TOKEN"]
+        \\
+        \\[[tasks.t.hooks]]
+        \\point = "before"
+        \\cmd = "echo TOKEN=abc > made.env"
+        \\
+        \\[[tasks.t.hooks]]
+        \\point = "after"
+        \\cmd = "exit 7"
+        \\
+        \\[[tasks.t.hooks]]
+        \\point = "success"
+        \\cmd = "echo unreached"
+        \\working_dir = "nowhere"
+    ;
+    var result = try runIn(settings, &.{ "run", "t" });
+    defer result.deinit();
+    errdefer std.debug.print("{s}|{s}\n", .{ result.stdout, result.stderr });
+    try std.testing.expectEqual(0, result.exit_code);
+    try std.testing.expect(std.mem.startsWith(u8, result.stdout, "token=abc\n"));
+    try std.testing.expect(std.mem.find(u8, result.stdout, "unreached") == null);
+    const texts = [_][]const u8{
+        "[t]: the hook for `after` has failed (exit: 7)",
+        "nowhere can't be used: FileNotFound",
+        "[t]: the hook for `success` has failed (exit: 1)",
+    };
+    for (texts) |text| try std.testing.expect(std.mem.find(u8, result.stderr, text) != null);
+}

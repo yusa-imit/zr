@@ -271,9 +271,16 @@ working_dir = "ops"
 env = { REASON = "deploy" }
 ```
 
-`point` is `before`, `after`, `success`, `failure` or `timeout`. After a `timeout` the ones for `timeout`
-run and then the ones for `failure`. If a hook fails, the task goes on, or
-stops with `failure_strategy = "abort_task"`.
+`point` is `before`, `after`, `success`, `failure` or `timeout`. `after` is for every end of the task, and
+comes first. After a `timeout` the ones for `timeout` run and then the ones for `failure`.
+
+A hook runs in the folder of the project, or in `working_dir`. It has the variables of the task and those of
+its own `env`, and `{{name}}` works as in `cmd`. In addition it gets `ZR_TASK_NAME` and, once the task has
+ended, `ZR_EXIT_CODE`, `ZR_DURATION_MS` and, after a failure, `ZR_ERROR_MESSAGE`. The secrets of the task are
+hidden in what it prints. A hook for `before` may write an `env_file` of the task.
+
+If a hook fails, zr says so and the task goes on. With `failure_strategy = "abort_task"` a hook for `before`
+ends the task instead.
 
 ### Questions
 

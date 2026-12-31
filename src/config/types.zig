@@ -2,9 +2,6 @@ const std = @import("std");
 const owned = @import("owned.zig");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
-const hooks_mod = @import("../exec/hooks.zig");
-pub const HookPoint = hooks_mod.HookPoint;
-pub const HookFailureStrategy = hooks_mod.HookFailureStrategy;
 
 /// Workspace (monorepo) configuration from [workspace] section.
 pub const Workspace = struct {
@@ -589,18 +586,20 @@ pub const WatchConfig = struct {
     }
 };
 
-/// Task hook definition for setup/teardown operations.
-/// v1.24.0 feature for execution hooks.
+/// When a hook of a task runs. `after` is for every end of the task, and comes first.
+pub const HookPoint = enum { before, after, success, failure, timeout };
+
+/// Whether the task goes on when a hook fails.
+pub const HookFailureStrategy = enum { continue_task, abort_task };
+
+/// A command for a certain moment of a task.
 pub const TaskHook = struct {
-    /// Command to execute (shell command).
     cmd: []const u8,
-    /// Hook execution point (before, after, success, failure, timeout).
     point: HookPoint,
-    /// Failure handling strategy (continue_task or abort_task).
     failure_strategy: HookFailureStrategy = .continue_task,
-    /// Optional working directory override (null = use task cwd).
+    /// The folder of the project if null.
     working_dir: ?[]const u8 = null,
-    /// Optional environment variables for the hook.
+    /// Added to the variables of the task.
     env: []const [2][]const u8 = &.{},
 
     pub fn deinit(self: *TaskHook, allocator: std.mem.Allocator) void {
