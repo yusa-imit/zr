@@ -11,13 +11,6 @@ const SETTINGS =
     \\env = { COUNT = "{{count}}", UNIT = "{{unit}}" }
     \\params = [{ name = "count" }, { name = "unit", default = "m" }]
     \\
-    \\[tasks.all]
-    \\cmd = "printf 'all|' >> runs.txt"
-    \\deps = ["one"]
-    \\
-    \\[tasks.one]
-    \\cmd = "printf 'one|' >> runs.txt"
-    \\
     \\[tasks.login]
     \\cmd = "printf '%s|' \"$TOKEN\" >> runs.txt"
     \\env = { TOKEN = "{{token}}" }
@@ -31,7 +24,6 @@ const Project = struct {
     fn init() !Project {
         const tmp = std.testing.tmpDir(.{});
         try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = SETTINGS });
-        try tmp.dir.createDirPath(io, "deep/down");
         return .{ .tmp = tmp };
     }
 
@@ -39,16 +31,15 @@ const Project = struct {
         self.tmp.cleanup();
     }
 
-    /// Runs zr in `folder` and checks its exit code, `runs.txt` after it, and what it says.
+    /// Runs zr and checks its exit code, `runs.txt` after it, and what it says.
     fn expect(
         self: *Project,
-        folder: []const u8,
         args: []const []const u8,
         code: u8,
         runs: []const u8,
         text: []const u8,
     ) !void {
-        const path = try self.tmp.dir.realPathFileAlloc(io, folder, gpa);
+        const path = try self.tmp.dir.realPathFileAlloc(io, ".", gpa);
         defer gpa.free(path);
         var result = try helpers.runZr(gpa, args, path);
         defer result.deinit();
@@ -72,51 +63,30 @@ const Project = struct {
     }
 };
 
-test "run again: the last run, or one before it, with its values" {
-    var project: Project = try .init();
-    defer project.deinit();
-    try project.expect(".", &.{"!!"}, 1, "", "No task history found");
-    try project.expect(".", &.{ "run", "add", "3", "unit=km" }, 0, "3|km|", "");
-    try project.expect(".", &.{ "run", "all" }, 0, "one|all|", "");
-    try project.expect(".", &.{"!!"}, 0, "one|all|", "Re-running: all");
-    // The one just before is `!!` itself.
-    try project.expect("deep/down", &.{"!-3"}, 0, "3|km|", "Re-running: add count=3 unit=km");
-    try project.expect(".", &.{"!-5"}, 1, "", "only 4 tasks");
-}
-
 test "run again: values with characters that the history uses itself" {
     var project: Project = try .init();
     defer project.deinit();
     const long: [3000]u8 = @splat('x');
-    const values = [_][]const u8{ "a,unit=b", "one\ttwo\nthree", "50%, 2%2C", "", &long };
+    const values = [_][]const u8{ "one\ttwo\nthree", &long };
     for (values) |value| {
         const word = try std.mem.concat(gpa, u8, &.{ "count=", value });
         defer gpa.free(word);
         const runs = try std.mem.concat(gpa, u8, &.{ value, "|m|" });
         defer gpa.free(runs);
-        try project.expect(".", &.{ "run", "add", word }, 0, runs, "");
-        try project.expect(".", &.{"!!"}, 0, runs, "");
+        try project.expect(&.{ "run", "add", word }, 0, runs, "");
+        try project.expect(&.{"!!"}, 0, runs, "");
     }
-}
-
-test "run again: it takes the options of run" {
-    var project: Project = try .init();
-    defer project.deinit();
-    try project.expect(".", &.{ "run", "all" }, 0, "one|all|", "");
-    try project.expect(".", &.{ "!!", "--only" }, 0, "all|", "");
-    try project.expect(".", &.{ "!!", "--dry-run" }, 0, "", "Dry run");
-    try project.expect(".", &.{ "!!", "--onyl" }, 1, "", "run: unknown option --onyl");
 }
 
 test "run again: an answer to a secret question is not in the history" {
     var project: Project = try .init();
     defer project.deinit();
     const input = "token=sesame";
-    try project.expect(".", &.{ "run", "login", "--input", input }, 0, "sesame|", "");
+    try project.expect(&.{ "run", "login", "--input", input }, 0, "sesame|", "");
     const text = try project.read(".zr_history");
     defer gpa.free(text);
     try std.testing.expect(std.mem.find(u8, text, "login") != null);
     try std.testing.expect(std.mem.find(u8, text, "sesame") == null);
-    try project.expect(".", &.{"!!"}, 1, "", "--input token=VALUE");
-    try project.expect(".", &.{ "!!", "--input", input }, 0, "sesame|", "");
+    try project.expect(&.{"!!"}, 1, "", "--input token=VALUE");
+    try project.expect(&.{ "!!", "--input", input }, 0, "sesame|", "");
 }

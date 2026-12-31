@@ -215,7 +215,7 @@ test "without members, and without a workspace" {
 test "the members that have changed" {
     var folder = try makeWorkspace();
     defer folder.deinit();
-    try folder.commit();
+    try folder.commit(".");
     const nothing = "{\"task\":\"build\",\"members\":[]," ++
         "\"ran\":0,\"skipped\":0,\"success\":true}\n";
     try folder.expectAll(&.{
@@ -293,6 +293,6 @@ test "the members that have changed" {
     });
 
     // What stands in the last commit does not count.
-    try folder.commit();
+    try folder.commit(".");
     try folder.expectAll(&.{.{ .args = list, .stdout = "{\"affected\":[]}\n" }});
 }

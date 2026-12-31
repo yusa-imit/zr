@@ -295,7 +295,7 @@ test "a member of a workspace runs in its folder" {
         },
     });
     defer folder.deinit();
-    try folder.commit();
+    try folder.commit(".");
     try folder.expectAll(&.{
         .{ .args = &.{ "workspace", "run", "build" }, .stdout =
         \\
@@ -496,7 +496,7 @@ test "a change counts for the member that it is in" {
         .{ "readme", "" },
     });
     defer folder.deinit();
-    try folder.commit();
+    try folder.commit(".");
     try folder.write("core-utils/x", "\n");
     try folder.expectAll(&.{
         .{ .args = &.{ "affected", "--list", "--base", "HEAD" }, .stdout =
