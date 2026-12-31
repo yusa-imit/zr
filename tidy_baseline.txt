@@ -171,10 +171,9 @@ src/exec/retry_strategy.zig:line-length:4
 src/exec/scheduler.zig:ban-list:37
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:interpolateParams:83
-src/exec/scheduler.zig:line-length:107
+src/exec/scheduler.zig:line-length:65
 src/exec/scheduler.zig:loadAndMergeEnvFiles:171
-src/exec/scheduler.zig:run:531
-src/exec/scheduler.zig:runTaskSync:322
+src/exec/scheduler.zig:run:367
 src/exec/scheduler.zig:workerFn:1147
 src/exec/uptodate.zig:ban-list:3
 src/exec/uptodate.zig:doc-header:1

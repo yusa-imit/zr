@@ -4,7 +4,7 @@ const fs_util = @import("../util/fs_util.zig");
 const stdx = @import("../stdx.zig");
 const assert = stdx.assert;
 const loader = @import("../config/loader.zig");
-const dag_mod = @import("../graph/dag.zig");
+const task_graph = @import("../graph/task_graph.zig");
 const topo_sort = @import("../graph/topo_sort.zig");
 const process = @import("process.zig");
 const expr = @import("../config/expr.zig");
@@ -420,21 +420,10 @@ pub fn planDryRun(
     only_mode: bool,
 ) SchedulerError!DryRunPlan {
     stdx.maybe(task_names.len == 0); // Running with no explicit targets is legitimate.
-    var needed = if (only_mode) blk: {
-        var n = std.StringHashMap(void).init(allocator);
-        errdefer n.deinit();
-        for (task_names) |name| {
-            if (config.tasks.get(name) == null) return error.TaskNotFound;
-            try n.put(name, {});
-        }
-        break :blk n;
-    } else try collectDeps(io, allocator, config, task_names);
-    defer needed.deinit();
+    var graph = try task_graph.graphOf(io, allocator, config, task_names, only_mode);
+    defer graph.deinit();
 
-    var subdag = try buildSubgraph(io, allocator, config, &needed);
-    defer subdag.deinit();
-
-    var levels = topo_sort.getExecutionLevels(allocator, &subdag) catch {
+    var levels = topo_sort.getExecutionLevels(allocator, &graph) catch {
         return error.CycleDetected;
     };
     defer levels.deinit(allocator);
@@ -1636,119 +1625,6 @@ fn workerFn(io: std.Io, ctx: WorkerCtx) void {
     }
 }
 
-/// Collect all transitive dependencies of the requested tasks.
-/// Only traverses `deps` (parallel) edges for DAG scheduling.
-/// `deps_serial` tasks are NOT included here — they run on-demand via runSerialChain.
-/// Returns a StringHashMap(void) of all task names that need DAG scheduling.
-fn collectDeps(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    config: *const loader.Config,
-    task_names: []const []const u8,
-) !std.StringHashMap(void) {
-    var needed = std.StringHashMap(void).init(allocator);
-    errdefer needed.deinit();
-
-    // Stack-based DFS to find all transitive deps (via `deps` only)
-    var stack = std.ArrayList([]const u8).empty;
-    defer stack.deinit(allocator);
-
-    for (task_names) |name| {
-        try stack.append(allocator, name);
-    }
-
-    while (stack.pop()) |name| {
-        if (needed.contains(name)) continue;
-
-        const task = config.tasks.get(name) orelse return error.TaskNotFound;
-        try needed.put(task.name, {});
-
-        for (task.deps) |dep| {
-            if (!needed.contains(dep)) {
-                try stack.append(allocator, dep);
-            }
-        }
-
-        // Traverse conditional dependencies (only if condition is true)
-        for (task.deps_if) |dep_if| {
-            const condition_met = expr.evalConditionalDep(
-                io,
-                allocator,
-                dep_if.condition,
-                task.env,
-                task.params,
-                task.tags,
-            ) catch false;
-            if (condition_met and !needed.contains(dep_if.task)) {
-                try stack.append(allocator, dep_if.task);
-            }
-        }
-
-        // Traverse optional dependencies (only if task exists)
-        for (task.deps_optional) |dep| {
-            if (config.tasks.contains(dep) and !needed.contains(dep)) {
-                try stack.append(allocator, dep);
-            }
-        }
-
-        // Note: deps_serial are intentionally NOT traversed here.
-        // They run inline via runSerialChain, not via the DAG scheduler.
-    }
-
-    return needed;
-}
-
-/// Build a DAG from a subset of tasks in the config.
-fn buildSubgraph(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    config: *const loader.Config,
-    needed: *const std.StringHashMap(void),
-) !dag_mod.DAG {
-    var subdag = dag_mod.DAG.init(allocator);
-    errdefer subdag.deinit();
-
-    var it = needed.keyIterator();
-    while (it.next()) |name_ptr| {
-        const name = name_ptr.*;
-        try subdag.addNode(name);
-
-        const task = config.tasks.get(name) orelse continue;
-
-        // Add regular dependencies
-        for (task.deps) |dep| {
-            // Only include deps that are in our needed set
-            if (needed.contains(dep)) {
-                try subdag.addEdge(name, dep);
-            }
-        }
-
-        // Add conditional dependencies (only if condition evaluates to true)
-        for (task.deps_if) |dep_if| {
-            const condition_met = expr.evalConditionalDep(
-                io,
-                allocator,
-                dep_if.condition,
-                task.env,
-                task.params,
-                task.tags,
-            ) catch false;
-            if (condition_met and needed.contains(dep_if.task)) {
-                try subdag.addEdge(name, dep_if.task);
-            }
-        }
-
-        // Add optional dependencies (only if task exists and is in needed set)
-        for (task.deps_optional) |dep| {
-            if (config.tasks.contains(dep) and needed.contains(dep)) {
-                try subdag.addEdge(name, dep);
-            }
-        }
-    }
-
-    return subdag;
-}
-
 /// Resolve the effective concurrency limit.
 /// Returns 1 for sequential execution, or the number of logical CPUs for 0 / uncapped.
 fn resolveMaxJobs(max_jobs: u32) u32 {
@@ -1823,375 +1699,6 @@ fn captureLine(line: []const u8, is_stderr: bool, ctx_opaque: ?*anyopaque) void 
     oc.writeLine(line, is_stderr) catch {};
 }
 
-/// Run a single task synchronously (on the calling thread). Records result.
-/// Holds results_mutex while appending so it is safe to call concurrently with worker threads.
-/// Returns true if the task succeeded (or has allow_failure set).
-fn runTaskSync(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    task: loader.Task,
-    env: ?[]const [2][]const u8,
-    extra_env: ?[]const [2][]const u8,
-    inherit_stdio: bool,
-    results: *std.ArrayList(TaskResult),
-    results_mutex: *std.Io.Mutex,
-    runtime_params: ?*const std.StringHashMap([]const u8),
-    config_vars: ?*const std.StringHashMap([]const u8),
-    default_timeout_ms: ?u64,
-    task_outputs: ?*std.StringHashMap([]const u8),
-) !bool {
-    // Handle dependency-only tasks (tasks without cmd)
-    if (task.cmd.len == 0) {
-        // Skip execution for cmd-less tasks - they only run their dependencies
-        const success_result = TaskResult{
-            .task_name = try allocator.dupe(u8, task.name),
-            .success = true,
-            .exit_code = 0,
-            .duration_ms = 0,
-            .retry_count = 0,
-        };
-        results_mutex.lockUncancelable(io);
-        defer results_mutex.unlock(io);
-        try results.append(allocator, success_result);
-        return true;
-    }
-
-    // Execute "before" hooks
-    const before_ctx = hooks.HookContext{
-        .task_name = task.name,
-        .exit_code = null,
-        .duration_ms = null,
-        .error_message = null,
-    };
-    if (!executeHooks(io, allocator, task.hooks, .before, before_ctx)) {
-        // Before hook failed with abort_task strategy
-        const failed_result = TaskResult{
-            .task_name = try allocator.dupe(u8, task.name),
-            .success = false,
-            .exit_code = 255,
-            .duration_ms = 0,
-            .retry_count = 0,
-        };
-        results_mutex.lockUncancelable(io);
-        defer results_mutex.unlock(io);
-        try results.append(allocator, failed_result);
-        return false;
-    }
-
-    // Build combined extra_env: ZR_OUTPUT_* captured task outputs from prior
-    // deps_serial (or deps) tasks with share_output=true (mirrors the async
-    // scheduler path so deps_serial gets the same env injection).
-    var combined_extra_env_list: std.ArrayList([2][]u8) = .empty;
-    var combined_extra_env_used = false;
-    defer if (combined_extra_env_used) {
-        for (combined_extra_env_list.items) |pair| {
-            allocator.free(pair[0]);
-            allocator.free(pair[1]);
-        }
-        combined_extra_env_list.deinit(allocator);
-    };
-    const effective_extra_env: ?[]const [2][]const u8 = blk: {
-        if (task_outputs) |outputs| {
-            if (outputs.count() > 0) {
-                if (extra_env) |extra| {
-                    for (extra) |pair| {
-                        const k = allocator.dupe(u8, pair[0]) catch break :blk extra_env;
-                        const v = allocator.dupe(u8, pair[1]) catch {
-                            allocator.free(k);
-                            break :blk extra_env;
-                        };
-                        combined_extra_env_list.append(allocator, .{ k, v }) catch {
-                            allocator.free(k);
-                            allocator.free(v);
-                            break :blk extra_env;
-                        };
-                    }
-                }
-                var it = outputs.iterator();
-                while (it.next()) |entry| {
-                    const sanitized = sanitizeTaskNameForEnv(allocator, entry.key_ptr.*) catch continue;
-                    const key = std.fmt.allocPrint(allocator, "ZR_OUTPUT_{s}", .{sanitized}) catch {
-                        allocator.free(sanitized);
-                        continue;
-                    };
-                    allocator.free(sanitized);
-                    const val = allocator.dupe(u8, entry.value_ptr.*) catch {
-                        allocator.free(key);
-                        continue;
-                    };
-                    combined_extra_env_list.append(allocator, .{ key, val }) catch {
-                        allocator.free(key);
-                        allocator.free(val);
-                        continue;
-                    };
-                }
-                combined_extra_env_used = true;
-                break :blk @as(?[]const [2][]const u8, combined_extra_env_list.items);
-            }
-        }
-        break :blk extra_env;
-    };
-
-    // The variables of the task and extra_env
-    const merged_env = joinEnv(allocator, env, effective_extra_env);
-    defer if (merged_env) |e| freeEnv(allocator, e);
-
-    const proc_env: ?[]const [2][]const u8 = if (merged_env) |e| e else null;
-
-    // Interpolate runtime parameters in command and cwd (v1.75.0 + vars), falling back to config vars
-    const interpolated_cmd = try interpolateParams(allocator, task.cmd, runtime_params, config_vars, task_outputs);
-    defer allocator.free(interpolated_cmd);
-
-    const interpolated_cwd = if (task.cwd) |cwd|
-        if (cwd.len > 0)
-            try interpolateParams(allocator, cwd, runtime_params, config_vars, task_outputs)
-        else
-            null
-    else
-        null;
-    defer if (interpolated_cwd) |cwd| allocator.free(cwd);
-
-    // Interpolate env values (not keys)
-    var interpolated_env_pairs = std.ArrayList([2][]const u8).empty;
-    defer {
-        for (interpolated_env_pairs.items) |pair| {
-            allocator.free(pair[0]);
-            allocator.free(pair[1]);
-        }
-        interpolated_env_pairs.deinit(allocator);
-    }
-    if (proc_env) |env_pairs| {
-        for (env_pairs) |pair| {
-            const key = try allocator.dupe(u8, pair[0]);
-            errdefer allocator.free(key);
-            const val = try interpolateParams(allocator, pair[1], runtime_params, config_vars, task_outputs);
-            errdefer allocator.free(val);
-            try interpolated_env_pairs.append(allocator, .{ key, val });
-        }
-    }
-    const final_env: ?[]const [2][]const u8 = if (interpolated_env_pairs.items.len > 0)
-        interpolated_env_pairs.items
-    else
-        null;
-
-    // Capture output when share_output is enabled, so downstream deps_serial/deps
-    // tasks can read it via ZR_OUTPUT_* env vars or {{output.task-name}} templates.
-    var output_cap: ?output_capture.OutputCapture = null;
-    defer if (output_cap) |*oc| oc.deinit();
-    if (task.share_output) {
-        output_cap = output_capture.OutputCapture.init(io, allocator, .{
-            .mode = .buffer,
-            .max_buffer_size = 1024 * 1024,
-        }) catch null;
-    }
-    const capture_inherit_stdio = if (output_cap != null) false else inherit_stdio;
-
-    const task_start = std.Io.Timestamp.now(io, .real).toMilliseconds();
-    const effective_timeout_ms: ?u64 = task.timeout_ms orelse default_timeout_ms;
-    var proc_result = process.run(io, allocator, .{
-        .cmd = interpolated_cmd,
-        .cwd = interpolated_cwd orelse task.cwd,
-        .env = final_env,
-        .output_callback = if (output_cap != null) captureLine else null,
-        .output_ctx = if (output_cap) |*oc| @ptrCast(oc) else null,
-        .inherit_stdio = capture_inherit_stdio,
-        .timeout_ms = effective_timeout_ms,
-    }) catch process.ProcessResult{
-        .exit_code = 1,
-        .duration_ms = 0,
-        .success = false,
-    };
-    const task_duration: u64 = @intCast(std.Io.Timestamp.now(
-        io,
-        .real,
-    ).toMilliseconds() - task_start);
-
-    // Retry on failure up to retry_max times
-    var retry_count: u32 = 0;
-    var was_timeout = false;
-    if (!proc_result.success and task.retry_max > 0) {
-        var delay_ms: u64 = task.retry_delay_ms;
-        var attempt: u32 = 0;
-        while (!proc_result.success and attempt < task.retry_max) : (attempt += 1) {
-            retry_count += 1;
-            if (delay_ms > 0) {
-                try io.sleep(.fromNanoseconds(delay_ms * std.time.ns_per_ms), .awake);
-            }
-            if (output_cap) |*oc| oc.clearBuffer();
-            proc_result = process.run(io, allocator, .{
-                .cmd = interpolated_cmd,
-                .cwd = interpolated_cwd orelse task.cwd,
-                .env = final_env,
-                .output_callback = if (output_cap != null) captureLine else null,
-                .output_ctx = if (output_cap) |*oc| @ptrCast(oc) else null,
-                .inherit_stdio = capture_inherit_stdio,
-                .timeout_ms = effective_timeout_ms,
-            }) catch process.ProcessResult{
-                .exit_code = 1,
-                .duration_ms = 0,
-                .success = false,
-            };
-            if (task.retry_backoff and delay_ms > 0) {
-                delay_ms *= 2;
-            }
-        }
-    }
-
-    // Check if task timed out (exit code 124 is timeout from process.run)
-    if (proc_result.exit_code == 124 and task.timeout_ms != null) {
-        was_timeout = true;
-    }
-
-    // If share_output, relay captured output to stdout and store trimmed output for
-    // downstream tasks (mirrors the async scheduler path, extended to deps_serial).
-    if (output_cap) |*oc| {
-        if (oc.getBuffer()) |buffered_output| {
-            defer allocator.free(buffered_output);
-            if (buffered_output.len > 0) {
-                const stdout_f = std.Io.File.stdout();
-                if (fs_util.isTty(io, stdout_f)) stdout_f.writeStreamingAll(
-                    io,
-                    "\r\x1b[K",
-                ) catch {};
-                stdout_f.writeStreamingAll(io, buffered_output) catch {};
-            }
-            if (proc_result.success) {
-                if (task_outputs) |outputs| {
-                    const trimmed = std.mem.trimEnd(u8, buffered_output, " \t\r\n");
-                    const name_dupe = allocator.dupe(u8, task.name) catch null;
-                    const val_dupe = allocator.dupe(u8, trimmed) catch null;
-                    if (name_dupe != null and val_dupe != null) {
-                        results_mutex.lockUncancelable(io);
-                        if (outputs.fetchRemove(name_dupe.?)) |old| {
-                            allocator.free(old.key);
-                            allocator.free(old.value);
-                        }
-                        outputs.put(name_dupe.?, val_dupe.?) catch {
-                            allocator.free(name_dupe.?);
-                            allocator.free(val_dupe.?);
-                        };
-                        results_mutex.unlock(io);
-                    } else {
-                        if (name_dupe) |n| allocator.free(n);
-                        if (val_dupe) |v| allocator.free(v);
-                    }
-                }
-            }
-        } else |_| {}
-    }
-
-    // Execute post-task hooks
-    const after_ctx = hooks.HookContext{
-        .task_name = task.name,
-        .exit_code = proc_result.exit_code,
-        .duration_ms = task_duration,
-        .error_message = if (!proc_result.success) "Task failed" else null,
-    };
-
-    // Execute "after" hooks (always run)
-    _ = executeHooks(io, allocator, task.hooks, .after, after_ctx);
-
-    // Execute specific hooks based on result
-    if (was_timeout) {
-        _ = executeHooks(io, allocator, task.hooks, .timeout, after_ctx);
-    } else if (proc_result.success) {
-        _ = executeHooks(io, allocator, task.hooks, .success, after_ctx);
-
-        // Store execution result in cache (Phase 2 - Cache Key Generation)
-        const task_env_slice: ?[]const [2][]const u8 = if (task.env.len > 0) task.env else null;
-        const cache_key = cache_store.CacheStore.computeKey(allocator, task.cmd, task_env_slice) catch null;
-        if (cache_key) |key| {
-            defer allocator.free(key);
-            var store = cache_storage.CacheStore.init(allocator);
-            defer store.deinit();
-            // Store with empty stdout/stderr for now (Phase 2) — will capture actual output in Phase 3
-            store.store(io, key, task.name, proc_result.exit_code, proc_result.duration_ms, "", "") catch |err| {
-                // Log error but don't fail the task
-                std.debug.print("Warning: Failed to store cache for task '{s}': {}\n", .{ task.name, err });
-            };
-        }
-    } else {
-        _ = executeHooks(io, allocator, task.hooks, .failure, after_ctx);
-    }
-
-    const owned_name = try allocator.dupe(u8, task.name);
-    results_mutex.lockUncancelable(io);
-    defer results_mutex.unlock(io);
-    results.append(allocator, .{
-        .task_name = owned_name,
-        .success = proc_result.success,
-        .exit_code = proc_result.exit_code,
-        .duration_ms = proc_result.duration_ms,
-        .retry_count = retry_count,
-    }) catch {
-        allocator.free(owned_name);
-        return error.OutOfMemory;
-    };
-
-    return proc_result.success or task.allow_failure;
-}
-
-/// Run deps_serial tasks in array order, stopping on first failure (unless allow_failure).
-/// Already-completed tasks (tracked in `completed`) are skipped.
-/// `completed` uses a false sentinel to detect dep_serial cycles and prevent infinite recursion.
-/// Returns true if all serial deps passed.
-fn runSerialChain(
-    io: std.Io,
-    allocator: std.mem.Allocator,
-    config: *const loader.Config,
-    serial_deps: []const []const u8,
-    extra_env: ?[]const [2][]const u8,
-    inherit_stdio: bool,
-    results: *std.ArrayList(TaskResult),
-    results_mutex: *std.Io.Mutex,
-    completed: *std.StringHashMap(bool),
-    runtime_params: ?*const std.StringHashMap([]const u8),
-    default_timeout_ms: ?u64,
-    task_outputs: ?*std.StringHashMap([]const u8),
-) !bool {
-    // Convenient reference to config.vars for interpolation
-    const config_vars: ?*const std.StringHashMap([]const u8) = if (config.vars.count() > 0) &config.vars else null;
-    for (serial_deps) |dep_name| {
-        if (completed.contains(dep_name)) {
-            // Already ran (or is currently being visited as a cycle sentinel).
-            const prev_ok = completed.get(dep_name).?;
-            if (!prev_ok) return false;
-            continue;
-        }
-
-        const dep_task = config.tasks.get(dep_name) orelse return error.TaskNotFound;
-
-        // Insert visiting sentinel to prevent infinite recursion on dep_serial cycles.
-        try completed.put(dep_name, false);
-
-        // Recursively run this dep's own serial chain first
-        if (dep_task.deps_serial.len > 0) {
-            const chain_ok = try runSerialChain(
-                io,
-                allocator,
-                config,
-                dep_task.deps_serial,
-                extra_env,
-                inherit_stdio,
-                results,
-                results_mutex,
-                completed,
-                runtime_params,
-                default_timeout_ms,
-                task_outputs,
-            );
-            if (!chain_ok) return false;
-        }
-
-        const task_env: ?[]const [2][]const u8 = if (dep_task.env.len > 0) dep_task.env else null;
-        const ok = try runTaskSync(io, allocator, dep_task, task_env, extra_env, inherit_stdio, results, results_mutex, runtime_params, config_vars, default_timeout_ms, task_outputs);
-        // Update sentinel to real result
-        try completed.put(dep_name, ok);
-        if (!ok) return false;
-    }
-    return true;
-}
-
 /// Run tasks with their dependencies respected, executing independent tasks in parallel.
 /// Tasks within the same execution level have no inter-dependencies and are run concurrently
 /// up to `sched_config.max_jobs` threads. Levels are executed sequentially.
@@ -2212,24 +1719,11 @@ pub fn run(
         results.deinit(allocator);
     }
 
-    // Collect transitive deps (or just the requested tasks in only_mode)
-    var needed = if (sched_config.only_mode) blk: {
-        var n = std.StringHashMap(void).init(allocator);
-        errdefer n.deinit();
-        for (task_names) |name| {
-            if (config.tasks.get(name) == null) return error.TaskNotFound;
-            try n.put(name, {});
-        }
-        break :blk n;
-    } else try collectDeps(io, allocator, config, task_names);
-    defer needed.deinit();
-
-    // Build subgraph
-    var subdag = try buildSubgraph(io, allocator, config, &needed);
-    defer subdag.deinit();
+    var graph = try task_graph.graphOf(io, allocator, config, task_names, sched_config.only_mode);
+    defer graph.deinit();
 
     // Get execution levels (each level can run in parallel)
-    var levels = topo_sort.getExecutionLevels(allocator, &subdag) catch {
+    var levels = topo_sort.getExecutionLevels(allocator, &graph) catch {
         return error.CycleDetected;
     };
     defer levels.deinit(allocator);
@@ -2264,11 +1758,6 @@ pub fn run(
         }
         group_semaphores.deinit();
     }
-
-    // Tracks tasks that have been run and whether they succeeded.
-    // Used for deps_serial deduplication across levels.
-    var completed = std.StringHashMap(bool).init(allocator);
-    defer completed.deinit();
 
     // Tracks tasks that actually executed (not skipped due to up-to-date or cache).
     // Used for dependency propagation: if a dependency ran, dependent tasks must run too.
@@ -2404,32 +1893,6 @@ pub fn run(
                 }
             }
 
-            // Run deps_serial chain synchronously before this task (if any).
-            // Skipped entirely in --only mode, matching how regular deps are excluded
-            // from the subgraph above.
-            if (task.deps_serial.len > 0 and !sched_config.only_mode) {
-                const serial_ok = try runSerialChain(
-                    io,
-                    allocator,
-                    config,
-                    task.deps_serial,
-                    sched_config.extra_env,
-                    sched_config.inherit_stdio,
-                    &results,
-                    &results_mutex,
-                    &completed,
-                    sched_config.runtime_params,
-                    sched_config.default_timeout_ms,
-                    sched_config.task_outputs,
-                );
-                if (!serial_ok) {
-                    if (!task.allow_failure) failed.store(true, .release);
-                    break;
-                }
-            }
-
-            if (failed.load(.acquire)) break;
-
             // Determine which concurrency semaphore to use (v1.62.0).
             // If task has concurrency_group, use that group's semaphore; otherwise use global.
             var concurrency_sem: *std.Io.Semaphore = &semaphore;
@@ -2515,20 +1978,13 @@ pub fn run(
                 }
             }
 
-            // Collect all dependencies for dependency propagation (v1.74.0)
-            // Includes deps, deps_serial, deps_if (conditional), deps_optional
-            // Owned by the spawned worker (freed in workerFn's defer) since the worker
-            // thread outlives this loop iteration — a stack-scoped ArrayList would be
-            // deinit'd before the thread reads it, causing a use-after-free.
-            var all_deps = std.ArrayList([]const u8).empty;
-            defer all_deps.deinit(allocator);
-            try all_deps.appendSlice(allocator, task.deps);
-            try all_deps.appendSlice(allocator, task.deps_serial);
-            for (task.deps_if) |cond_dep| {
-                try all_deps.append(allocator, cond_dep.task);
-            }
-            try all_deps.appendSlice(allocator, task.deps_optional);
-            const owned_task_deps = try allocator.dupe([]const u8, all_deps.items);
+            // The worker frees the list, because it outlives this pass of the loop.
+            const owned_task_deps = blk: {
+                var arena: std.heap.ArenaAllocator = .init(allocator);
+                defer arena.deinit();
+                const deps = try task_graph.dependencies(io, arena.allocator(), config, &task);
+                break :blk try allocator.dupe([]const u8, deps);
+            };
 
             const ctx = WorkerCtx{
                 .allocator = allocator,
@@ -2606,10 +2062,7 @@ pub fn run(
     }
 
     const total_success = !failed.load(.acquire);
-    // Serial-dependency chains (deps_serial) contribute extra results beyond `needed`'s
-    // top-level node count, so the only sound bound here is non-negativity (always true of
-    // usize); document that explicitly rather than asserting a false upper bound.
-    stdx.maybe(results.items.len > needed.count());
+    assert(results.items.len <= graph.nodeCount()); // Each task runs once at most.
 
     return ScheduleResult{
         .results = results,
@@ -2655,7 +2108,7 @@ test "TaskResult: struct fields are correct" {
     try std.testing.expectEqual(@as(u64, 100), result.duration_ms);
 }
 
-test "collectDeps: returns task not found for missing task" {
+test "graphOf: a task that is not there" {
     const io = std.testing.io;
     const allocator = std.testing.allocator;
 
@@ -2663,7 +2116,7 @@ test "collectDeps: returns task not found for missing task" {
     defer config.deinit();
 
     const names = [_][]const u8{"nonexistent"};
-    const result = collectDeps(io, allocator, &config, &names);
+    const result = task_graph.graphOf(io, allocator, &config, &names, false);
     try std.testing.expectError(error.TaskNotFound, result);
 }
 
