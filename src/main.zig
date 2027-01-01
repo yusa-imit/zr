@@ -352,5 +352,6 @@ test {
     _ = @import("util/platform.zig");
     _ = @import("util/process_tree.zig");
     _ = @import("util/shell_words.zig");
+    _ = @import("watch/ignored.zig");
     _ = @import("watch/watcher.zig");
 }

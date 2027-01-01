@@ -48,14 +48,16 @@ pub fn findDirs(
 /// Paths, each of them once.
 pub const Found = std.StringHashMapUnmanaged(void);
 
-/// Adds the files to `found` that `pattern` names and no pattern of `without`. What can't be read
-/// is left out too. All that it takes is from `arena`.
+/// Adds the files to `found` that `pattern` names, but no pattern of `without`, and that are not in
+/// `ignored` and in no folder of it. What can't be read is left out too. All that it takes is from
+/// `arena`.
 pub fn findWithout(
     io: std.Io,
     arena: Allocator,
     base_dir: std.Io.Dir,
     pattern: []const u8,
     without: []const []const u8,
+    ignored: *const Found,
     found: *Found,
 ) Error!void {
     var finder: Finder = .{
@@ -63,6 +65,7 @@ pub fn findWithout(
         .arena = arena,
         .kind = .files,
         .without = without,
+        .ignored = ignored,
         .is_lenient = true,
         .found = found.*,
     };
@@ -73,6 +76,31 @@ pub fn findWithout(
 /// Whether `find` gives a file with this path for `pattern`, if there is one.
 pub fn fits(pattern: []const u8, path: []const u8) bool {
     return isNamed(pattern, path, .files);
+}
+
+pub fn anyPointsTo(patterns: []const []const u8, path: []const u8) bool {
+    for (patterns) |pattern| if (pointsTo(pattern, path)) return true;
+    return false;
+}
+
+/// Whether `pattern` names the file or folder `path`, or one that `path` is above, and has no
+/// wildcards in the name of `path` itself.
+fn pointsTo(pattern: []const u8, path: []const u8) bool {
+    if (std.fs.path.isAbsolute(pattern) != std.fs.path.isAbsolute(path)) return false;
+    const names = std.mem.tokenizeAny(u8, pattern, SEPARATORS);
+    return pointsFrom(names, std.mem.tokenizeAny(u8, path, SEPARATORS));
+}
+
+fn pointsFrom(pattern: Parts, path: Parts) bool {
+    var names = pattern;
+    var parts = path;
+    const name = names.next() orelse return false;
+    if (std.mem.eql(u8, name, ".")) return pointsFrom(names, parts);
+    if (isAnyDepth(name) and pointsFrom(names, parts)) return true;
+    const part = parts.next() orelse return false;
+    if (isAnyDepth(name)) return pointsFrom(pattern, parts);
+    if (!match(name, part)) return false;
+    return if (parts.peek() == null) !hasWildcards(name) else pointsFrom(names, parts);
 }
 
 /// For `.folders`: whether `pattern` names all files in the folder `path`.
@@ -135,6 +163,8 @@ const Finder = struct {
     kind: Kind,
     /// Patterns. What they name is left out.
     without: []const []const u8 = &.{},
+    /// Files and folders that are left out as well.
+    ignored: *const Found = &.empty,
     /// Whether what can't be read is left out too.
     is_lenient: bool = false,
     /// Two ways can lead to one path: `**/a/**` names `a/a/b` twice.
@@ -275,6 +305,7 @@ const Finder = struct {
     }
 
     fn isLeftOut(self: *const Finder, path: []const u8, kind: Kind) bool {
+        if (self.ignored.contains(path)) return true;
         for (self.without) |pattern| if (isNamed(pattern, path, kind)) return true;
         return false;
     }
@@ -439,10 +470,30 @@ test "findWithout" {
         var found: Found = .empty;
         const patterns = [_][]const u8{ "**", "a.txt" };
         for (patterns) |pattern| {
-            try findWithout(io, arena.allocator(), tmp.dir, pattern, case[0], &found);
+            try findWithout(io, arena.allocator(), tmp.dir, pattern, case[0], &.empty, &found);
         }
         try std.testing.expectEqual(case[1].len, found.count());
         for (case[1]) |path| try std.testing.expect(found.contains(path));
+    }
+}
+
+test "pointsTo" {
+    const Case = struct { []const u8, []const u8, bool };
+    const cases = [_]Case{
+        .{ "out", "out", true },
+        .{ "./out/**/*.js", "out", true },
+        .{ "**/out/*.js", "a/b/out", true },
+        .{ "a/*/out", "a/b/out", true },
+        .{ "a/b.txt", "a/b.txt", true },
+        .{ "**", "out", false },
+        .{ "**/*.js", "out", false },
+        .{ "*.js", "a.js", false },
+        .{ "a/*", "a/b", false },
+        .{ "a", "a/b", false },
+        .{ "/a/out", "a/out", false },
+    };
+    for (cases) |case| {
+        try std.testing.expectEqualDeep(case, Case{ case[0], case[1], pointsTo(case[0], case[1]) });
     }
 }
 

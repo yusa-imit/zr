@@ -330,8 +330,9 @@ exclude_patterns = ["zig-out/**"]
 
 `debounce` is how long nothing may change before the task runs, 300 ms if there is none. `patterns` names
 the files that count, and `exclude_patterns` those that do not. Both work as in `sources`, from the folder of
-the task. Hidden folders, `node_modules` and `zig-out` never count, except for a hidden folder that a pattern
-names, and `zr.toml` always does.
+the task. Hidden folders, `node_modules`, `zig-out` and what git ignores never count, except for a folder or
+file that a pattern names: with `patterns = ["dist/*.js"]` the files in `dist` count although git ignores
+them. `zr.toml` always counts.
 
 What the task writes is no reason to run it again: the files in `generates`, new ones, and those with the
 same content as after the run before. One that is there before zr starts and is another one after each run is

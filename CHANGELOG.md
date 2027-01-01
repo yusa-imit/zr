@@ -125,6 +125,8 @@ has all that is gone.
 - A name that no variable can have, such as an empty one or `A=B`, is an error in `env`.
 - A folder in `PATH` that has no whole path, such as `node_modules/.bin`, counts from the folder in which the
   task starts. The command found nothing there after a `cd`.
+- `zr watch` leaves out what git ignores, unless a pattern names that file or folder. A build that writes to
+  `target` or `dist` ran twice after each change, and it took longer to see a change beside many such files.
 
 ### Fixed
 - **zr left its tasks running when someone ended it.** With `kill`, or as the first process of a container,
