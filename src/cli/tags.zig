@@ -50,11 +50,10 @@ pub fn run(
     var given: options.Args(SYNTAX) = .init(gpa);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
-    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
-    defer config.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
+    var config = try common.loadConfig(io, arena, settings, ew) orelse return 1;
 
     const as_json = settings.as_json or given.has("json");
     const tags = try collect(arena, &config, given.choice(Order, "sort") orelse .name);

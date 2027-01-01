@@ -68,13 +68,12 @@ test "sort" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    var config: Config = .init(a);
-    config.repos = &.{
+    var config: Config = .{ .dependencies = .init(a), .repos = &.{
         .{ .name = "app", .url = "", .path = "" },
         .{ .name = "alone", .url = "", .path = "" },
         .{ .name = "lib", .url = "", .path = "" },
         .{ .name = "base", .url = "", .path = "" },
-    };
+    } };
     try config.dependencies.put("app", try a.dupe([]const u8, &.{ "lib", "base" }));
     try config.dependencies.put("lib", try a.dupe([]const u8, &.{"base"}));
     var circle: []const []const u8 = &.{};

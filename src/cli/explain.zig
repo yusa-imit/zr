@@ -60,8 +60,7 @@ pub fn run(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
-    defer config.deinit();
+    var config = try common.loadConfig(io, arena, settings, ew) orelse return 1;
     const words = given.parser.positional.items;
     const names = try arena.alloc(Text, words.len);
     for (names, words) |*name, word| {

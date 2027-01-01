@@ -63,8 +63,7 @@ pub fn run(
         return 1;
     }
 
-    var config = try common.loadConfig(io, gpa, &options, ew) orelse return 1;
-    defer config.deinit();
+    var config = try common.loadConfig(io, arena, &options, ew) orelse return 1;
     const groups = try choose(arena, &config, names, &options, ew) orelse return 1;
     options.skip = try namesToSkip(arena, &config, &options, ew) orelse return 1;
     if (options.explain) {
@@ -392,8 +391,7 @@ fn printHelp(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
     const use_color = options.use_color;
-    var config = try common.loadConfig(io, gpa, options, ew) orelse return 1;
-    defer config.deinit();
+    var config = try common.loadConfig(io, arena, options, ew) orelse return 1;
     const name = try findOne(arena, &config, word, "run", use_color, ew) orelse return 1;
     const page: Page = try .of(arena, config.tasks.getPtr(name).?);
     try page.write(w, use_color);

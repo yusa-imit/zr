@@ -28,10 +28,6 @@ pub const Workspace = struct {
     /// In the order of their names.
     folders: Texts,
 
-    pub fn deinit(self: *Workspace) void {
-        if (self.config) |*config| config.deinit();
-    }
-
     /// What its zr.toml says about it, if it has one.
     pub fn settings(self: *const Workspace) ?*const loader.Workspace {
         const config = if (self.config) |*config| config else return null;
@@ -61,28 +57,20 @@ pub const Project = union(enum) {
     workspace: Workspace,
     /// The settings of a project that is no workspace.
     alone: loader.Config,
-
-    pub fn deinit(self: *Project) void {
-        switch (self.*) {
-            inline else => |*one| one.deinit(),
-        }
-    }
 };
 
 /// What is in this folder. If there are no settings, or if they are wrong, says so and returns
-/// null. The folders of the members live as long as `arena`.
+/// null. All of it is in `arena`.
 pub fn open(
     io: Io,
-    gpa: Allocator,
     arena: Allocator,
     settings: *const RunOptions,
     ew: *Io.Writer,
 ) !?Project {
-    if (try synthetic.loadSyntheticWorkspace(io, arena)) |made| {
+    if (try synthetic.load(io, arena)) |made| {
         return .{ .workspace = .{ .config = null, .folders = made.members } };
     }
-    var config = try common.loadConfig(io, gpa, settings, ew) orelse return null;
-    errdefer config.deinit();
+    const config = try common.loadConfig(io, arena, settings, ew) orelse return null;
     const own = config.workspace orelse return .{ .alone = config };
     const folders = try foldersOf(io, arena, own);
     return .{ .workspace = .{ .config = config, .folders = folders } };
@@ -91,17 +79,13 @@ pub fn open(
 /// The workspace in this folder. If there is none, says so and returns null.
 pub fn load(
     io: Io,
-    gpa: Allocator,
     arena: Allocator,
     command: Text,
     settings: *const RunOptions,
     ew: *Io.Writer,
 ) !?Workspace {
-    var project = try open(io, gpa, arena, settings, ew) orelse return null;
-    switch (project) {
-        .workspace => |workspace| return workspace,
-        .alone => |*config| config.deinit(),
-    }
+    const project = try open(io, arena, settings, ew) orelse return null;
+    if (project == .workspace) return project.workspace;
     const text = "{s}: no [workspace] section in {s}\n\n" ++
         "  Hint: Add [workspace] members = [\"packages/*\"] to your zr.toml\n";
     try color.printError(ew, settings.use_color, text, .{ command, settings.config_path });

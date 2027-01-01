@@ -60,10 +60,9 @@ pub fn run(
     var given: options.Args(SYNTAX) = .init(allocator);
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
-    var config = try common.loadConfig(io, allocator, settings, ew) orelse return 1;
-    defer config.deinit();
     var arena: std.heap.ArenaAllocator = .init(allocator);
     defer arena.deinit();
+    const config = try common.loadConfig(io, arena.allocator(), settings, ew) orelse return 1;
     const word = given.word(0).?;
     const names = arena.allocator();
     const name = try run_command.findOne(names, &config, word, "show", use_color, ew) orelse

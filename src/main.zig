@@ -181,8 +181,9 @@ fn runDefault(
         try overview.print(w, use_color);
         return 0;
     }
-    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
-    defer config.deinit();
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
+    var config = try common.loadConfig(io, arena.allocator(), settings, ew) orelse return 1;
     const tasks = &config.tasks;
     var names = tasks.keyIterator();
     const name = if (tasks.count() == 1) names.next().?.* else "default";

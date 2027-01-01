@@ -6,8 +6,9 @@ const types = @import("types.zig");
 const parseToml = parser.parseToml;
 
 test "retry: of the task, its mixins and its template" {
-    const gpa = std.testing.allocator;
-    var config = try parseToml(std.testing.io, gpa,
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const config = try parseToml(std.testing.io, arena.allocator(),
         \\[tasks.inline]
         \\cmd = "x"
         \\retry = { max = 3, delay = "5s", backoff = "exponential" }
@@ -40,7 +41,6 @@ test "retry: of the task, its mixins and its template" {
         \\mixins = ["m"]
         \\retry = { max = 0, jitter = false }
     );
-    defer config.deinit();
     const Case = struct { []const u8, types.Retry };
     const patterns = [_][]const u8{ "timeout", "connection refused" };
     for ([_]Case{
@@ -71,7 +71,9 @@ test "retry: of the task, its mixins and its template" {
 }
 
 test "a comment after a value is not part of it" {
-    var config = try parseToml(std.testing.io, std.testing.allocator,
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const config = try parseToml(std.testing.io, arena.allocator(),
         \\[tasks.a] # the first
         \\cmd = "echo '#1'" # says so
         \\deps = ["b"] # needs b
@@ -79,14 +81,15 @@ test "a comment after a value is not part of it" {
         \\[tasks.b]
         \\cmd = "true"
     );
-    defer config.deinit();
     const task = config.tasks.get("a").?;
     try std.testing.expectEqualStrings("echo '#1'", task.cmd);
     try std.testing.expectEqual(1, task.deps.len);
 }
 
 test "the lines of a command stay lines" {
-    var config = try parseToml(std.testing.io, std.testing.allocator,
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const config = try parseToml(std.testing.io, arena.allocator(),
         \\[tasks.a]
         \\cmd = """
         \\cd web
@@ -96,13 +99,14 @@ test "the lines of a command stay lines" {
         \\echo "a\b" \
         \\  c'''
     );
-    defer config.deinit();
     try std.testing.expectEqualStrings("cd web\nnpm test", config.tasks.get("a").?.cmd);
     try std.testing.expectEqualStrings("echo \"a\\b\" \\\n  c", config.tasks.get("b").?.cmd);
 }
 
 test "a template may stand after the task that uses it" {
-    var config = try parseToml(std.testing.io, std.testing.allocator,
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const config = try parseToml(std.testing.io, arena.allocator(),
         \\[tasks.greet]
         \\template = "say"
         \\params = { word = "hi" }
@@ -111,12 +115,13 @@ test "a template may stand after the task that uses it" {
         \\cmd = "echo {{word}}"
         \\params = ["word"]
     );
-    defer config.deinit();
     try std.testing.expectEqualStrings("echo hi", config.tasks.get("greet").?.cmd);
 }
 
 test "a task that has its command from a template may set its own env" {
-    var config = try parseToml(std.testing.io, std.testing.allocator,
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const config = try parseToml(std.testing.io, arena.allocator(),
         \\[templates.say]
         \\cmd = "echo $WORD"
         \\
@@ -125,7 +130,6 @@ test "a task that has its command from a template may set its own env" {
         \\env = { WORD = "hi" }
         \\timeout = "5s"
     );
-    defer config.deinit();
     const task = config.tasks.get("greet").?;
     try std.testing.expectEqualStrings("echo $WORD", task.cmd);
     try std.testing.expectEqualStrings("hi", task.env[0][1]);
@@ -134,7 +138,9 @@ test "a task that has its command from a template may set its own env" {
 }
 
 test "the tables of a task may stand before and after it" {
-    var config = try parseToml(std.testing.io, std.testing.allocator,
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const config = try parseToml(std.testing.io, arena.allocator(),
         \\[tasks.a.env]
         \\WHERE = "before"
         \\
@@ -147,13 +153,14 @@ test "the tables of a task may stand before and after it" {
         \\[tasks.b.env]
         \\WHERE = "after"
     );
-    defer config.deinit();
     try std.testing.expectEqualStrings("before", config.tasks.get("a").?.env[0][1]);
     try std.testing.expectEqualStrings("after", config.tasks.get("b").?.env[0][1]);
 }
 
 test "a dot in the name of a task" {
-    var config = try parseToml(std.testing.io, std.testing.allocator,
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const config = try parseToml(std.testing.io, arena.allocator(),
         \\[tasks.build]
         \\cwd = "src"
         \\env = { MODE = "all" }
@@ -165,7 +172,6 @@ test "a dot in the name of a task" {
         \\cmd = "make mac"
         \\env = { MODE = "own" }
     );
-    defer config.deinit();
     // `[tasks.build]` does nothing by itself, so it is what the tasks below it start from.
     try std.testing.expectEqual(2, config.tasks.count());
     const linux = config.tasks.get("build.linux").?;
@@ -176,14 +182,15 @@ test "a dot in the name of a task" {
 }
 
 test "a matrix task keeps its other settings" {
-    var config = try parseToml(std.testing.io, std.testing.allocator,
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    const config = try parseToml(std.testing.io, arena.allocator(),
         \\[tasks.test]
         \\cmd = "make test-${matrix.os}"
         \\skip_if = "env.CI == 'true'"
         \\secrets = ["TOKEN"]
         \\matrix = { os = ["linux", "mac"] }
     );
-    defer config.deinit();
     const task = config.tasks.get("test:os=mac").?;
     try std.testing.expectEqualStrings("make test-mac", task.cmd);
     try std.testing.expectEqualStrings("env.CI == 'true'", task.skip_if.?);
@@ -193,9 +200,9 @@ test "a matrix task keeps its other settings" {
 /// Expects that `text` is refused, with `words` about the place `line`:`col`. 0 stands for none.
 fn expectProblem(text: []const u8, line: u32, col: u32, words: []const u8) !void {
     var problem: parser.Diagnostics = undefined;
-    if (parser.parse(std.testing.io, std.testing.allocator, text, &problem)) |parsed| {
-        var config = parsed;
-        config.deinit();
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    if (parser.parse(std.testing.io, arena.allocator(), text, &problem)) |_| {
         return error.TestExpectedError;
     } else |_| {}
     try std.testing.expectEqualStrings(words, problem.message());
@@ -334,9 +341,10 @@ const everything =
 ;
 
 fn parseEverything(gpa: std.mem.Allocator) !void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
     var problem: parser.Diagnostics = .init(0, 0, "", null);
-    var config = try parser.parse(std.testing.io, gpa, everything, &problem);
-    config.deinit();
+    _ = try parser.parse(std.testing.io, arena.allocator(), everything, &problem);
 }
 
 test "a file with something of everything, also when memory runs out" {

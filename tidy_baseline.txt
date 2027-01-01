@@ -16,12 +16,9 @@ src/cli/common.zig:doc-header:1
 src/cli/common.zig:line-length:1
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:8
-src/cli/workspace.zig:line-length:5
 src/config/expr.zig:ban-list:2
 src/config/expr.zig:line-length:6
-src/config/loader.zig:line-length:4
-src/config/types.zig:doc-header:1
-src/config/types.zig:line-length:10
+src/config/loader.zig:line-length:1
 src/exec/process.zig:doc-header:1
 src/exec/scheduler.zig:ban-list:1
 src/exec/scheduler.zig:doc-header:1

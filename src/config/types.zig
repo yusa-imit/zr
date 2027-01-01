@@ -1,214 +1,141 @@
+//! The configuration that the commands work with. `parser.zig` makes it from the files, and
+//! `docs/guides/configuration.md` says what each setting does.
+
 const std = @import("std");
 const owned = @import("owned.zig");
 const placeholders = @import("placeholders.zig");
 pub const Retry = @import("retry.zig");
-const stdx = @import("../stdx.zig");
-const assert = stdx.assert;
 
-/// Workspace (monorepo) configuration from [workspace] section.
+const Allocator = std.mem.Allocator;
+const Text = []const u8;
+const Texts = []const Text;
+/// A name and its value.
+const Pair = [2]Text;
+
+/// `[workspace]`. Only the one above its members has any.
 pub const Workspace = struct {
-    /// Glob patterns for member directories (e.g. "packages/*", "apps/*").
-    /// Only present in root workspace config.
-    members: []const []const u8,
-    /// Patterns to ignore when discovering members.
-    /// Only present in root workspace config.
-    ignore: []const []const u8,
-    /// Shared tasks defined at workspace level (v1.63.0).
-    /// Only present in root workspace config. Members inherit these unless overridden.
+    /// Patterns for the folders of the members, and for those that are none.
+    members: Texts,
+    ignore: Texts,
+    /// The tasks that each member has, unless it has one with the same name.
     shared_tasks: std.StringHashMap(Task),
-
-    pub fn deinit(self: *Workspace, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.members);
-        owned.free(allocator, self.ignore);
-        // The key is the name in the task.
-        var tasks = self.shared_tasks.valueIterator();
-        while (tasks.next()) |task| task.deinit(allocator);
-        self.shared_tasks.deinit();
-    }
 };
 
-/// Project-level settings from [settings] section (v1.92.0+).
+/// `[settings]`: what counts where no option says anything else.
 pub const ProjectSettings = struct {
-    /// Default profile to activate when no --profile flag or ZR_PROFILE env var is set.
-    default_profile: ?[]const u8 = null,
-    /// Default max parallel jobs. Overridden by --jobs CLI flag. 0 = auto (CPU count).
+    default_profile: ?Text = null,
+    /// How many tasks run at once. As many as there are processors if null.
     jobs: ?u32 = null,
-    /// Default task timeout in seconds. Applied when a task has no explicit `timeout` field.
+    /// In seconds, for the tasks that have no `timeout`.
     default_timeout: ?u64 = null,
-    /// Tasks to run before any other task. If any fail, abort the run. (v2.0.0)
-    before_all: ?[]const []const u8 = null,
-    /// Tasks always run after everything else, even if main tasks failed. (v2.0.0)
-    after_all: ?[]const []const u8 = null,
-    /// Tasks run only when the main run had failures. (v2.0.0)
-    on_error: ?[]const []const u8 = null,
-    /// Tasks run only when all main tasks succeeded. (v2.0.0)
-    on_success: ?[]const []const u8 = null,
-
-    pub fn deinit(self: *ProjectSettings, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    /// The tasks that run before all others, and after them: always, or only if one of them has
+    /// failed, or none.
+    before_all: ?Texts = null,
+    after_all: ?Texts = null,
+    on_error: ?Texts = null,
+    on_success: ?Texts = null,
 };
 
-/// Named concurrency group with worker limit (v1.62.0).
-/// Allows fine-grained control over parallel execution for heterogeneous workloads.
-/// Example: GPU tasks limited to 2, network tasks limited to 10, rest use default pool.
+/// `[concurrency_groups.NAME]`: how many of its tasks run at once.
 pub const ConcurrencyGroup = struct {
-    /// Group name (e.g., "gpu", "memory_intensive", "network").
-    name: []const u8,
-    /// Maximum concurrent tasks in this group (null = use default max_workers).
+    name: Text,
     max_workers: ?u32 = null,
-
-    pub fn deinit(self: *ConcurrencyGroup, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
 };
 
-/// Group config from [tasks.NAME] sections with no cmd and no deps (v1.95.0).
-/// Provides default env/cwd/timeout inherited by all NAME.* tasks.
+/// A `[tasks.NAME]` that does nothing itself: what the tasks called `NAME.…` start from.
 pub const GroupConfig = struct {
-    name: []const u8,
-    env: []const [2][]const u8,
-    cwd: ?[]const u8,
+    name: Text,
+    env: []const Pair,
+    cwd: ?Text,
     timeout_ms: ?u64,
-
-    pub fn deinit(self: *GroupConfig, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
 };
 
-/// Cache configuration from [cache] section.
 pub const CacheConfig = struct {
-    /// Whether tasks with `cache = true` use the cache.
+    /// Whether `cache = true` in a task has an effect.
     enabled: bool = true,
 };
 
-/// Repository configuration from [repos.NAME] section.
+/// A repository in a zr-repos.toml.
 pub const RepoConfig = struct {
-    /// Repository name (section key).
-    name: []const u8,
-    /// Git URL for cloning.
-    url: []const u8,
-    /// Local checkout path (relative or absolute).
-    path: []const u8,
-    /// Target branch for operations.
-    branch: []const u8 = "main",
-    /// Repository tags for filtering.
-    tags: []const []const u8 = &.{},
-
-    pub fn deinit(self: *RepoConfig, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    name: Text,
+    url: Text,
+    /// Its folder, from the one of the zr-repos.toml.
+    path: Text,
+    branch: Text = "main",
+    tags: Texts = &.{},
 };
 
-/// Multi-repo workspace configuration.
+/// A zr-repos.toml.
 pub const RepoWorkspaceConfig = struct {
-    /// Workspace name from [workspace] section.
-    name: ?[]const u8 = null,
-    /// Repository configurations from [repos.NAME] sections.
+    name: ?Text = null,
     repos: []const RepoConfig = &.{},
-    /// Cross-repo dependencies from [deps] section (repo_name -> [dependencies]).
-    dependencies: std.StringHashMap([][]const u8),
+    /// What each repository needs, by its name.
+    dependencies: std.StringHashMap([]Text),
 
-    pub fn init(allocator: std.mem.Allocator) RepoWorkspaceConfig {
-        return .{
-            .name = null,
-            .repos = &.{},
-            .dependencies = std.StringHashMap([][]const u8).init(allocator),
-        };
-    }
-
-    pub fn deinit(self: *RepoWorkspaceConfig, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
-
-    pub fn find(self: *const RepoWorkspaceConfig, name: []const u8) ?*const RepoConfig {
+    pub fn find(self: *const RepoWorkspaceConfig, name: Text) ?*const RepoConfig {
         for (self.repos) |*repo| if (std.mem.eql(u8, repo.name, name)) return repo;
         return null;
     }
 };
 
-/// Task mixin for composition and reusability (v1.67.0).
-/// Defines a set of task fields that can be applied to multiple tasks via the `mixins` field.
-/// Mixin sections are defined as [mixins.NAME] in TOML and applied left-to-right to tasks.
+/// `[mixins.NAME]`: what a task takes over if its `mixins` name it. The lists are added to those of
+/// the task, and the rest counts where the task says nothing.
 pub const Mixin = struct {
-    /// Mixin name (from [mixins.NAME] section).
-    name: []const u8,
-    /// Environment variable overrides inherited by tasks (owned, duped).
-    env: []const [2][]const u8 = &.{},
-    /// Task dependencies inherited by tasks (owned, duped).
-    deps: []const []const u8 = &.{},
-    /// Sequential dependencies inherited by tasks (owned, duped).
-    deps_serial: []const []const u8 = &.{},
-    /// Conditional dependencies inherited by tasks (owned).
+    name: Text,
+    env: []const Pair = &.{},
+    deps: Texts = &.{},
+    deps_serial: Texts = &.{},
     deps_if: []const ConditionalDep = &.{},
-    /// Optional dependencies inherited by tasks (owned, duped).
-    deps_optional: []const []const u8 = &.{},
-    /// Tags inherited by tasks (owned, duped).
-    tags: []const []const u8 = &.{},
-    /// Command inherited by tasks if task doesn't define one (owned).
-    cmd: ?[]const u8 = null,
-    /// Working directory inherited by tasks (owned).
-    cwd: ?[]const u8 = null,
-    /// Description inherited by tasks (owned).
-    description: ?[]const u8 = null,
-    /// Timeout inherited by tasks (milliseconds).
+    deps_optional: Texts = &.{},
+    tags: Texts = &.{},
+    cmd: ?Text = null,
+    cwd: ?Text = null,
+    description: ?Text = null,
     timeout_ms: ?u64 = null,
     retry: Retry = .{},
-    /// Hooks inherited by tasks (owned).
     hooks: []const TaskHook = &.{},
-    /// Template inherited by tasks (owned).
-    template: ?[]const u8 = null,
-    /// Nested mixins: list of other mixin names to apply before this mixin's fields (owned, duped).
-    mixins: []const []const u8 = &.{},
-
-    pub fn deinit(self: *Mixin, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    template: ?Text = null,
+    /// Those that come before this one.
+    mixins: Texts = &.{},
 };
 
+/// The keys of the maps are the names in their values.
 pub const Config = struct {
     tasks: std.StringHashMap(Task),
     workflows: std.StringHashMap(Workflow),
     profiles: std.StringHashMap(Profile),
-    /// Task templates from [templates.NAME] sections.
     templates: std.StringHashMap(TaskTemplate),
-    /// Task mixins from [mixins.NAME] sections (v1.67.0).
-    mixins: std.StringHashMap(Mixin) = undefined,
-    /// Task variables from [vars] section for substitution in task fields.
-    vars: std.StringHashMap([]const u8) = undefined,
-    /// Workspace config from [workspace] section, or null if not present.
+    mixins: std.StringHashMap(Mixin),
+    concurrency_groups: std.StringHashMap(ConcurrencyGroup),
+    group_configs: std.StringHashMap(GroupConfig),
+    /// For `{{name}}`.
+    vars: std.StringHashMap(Text),
     workspace: ?Workspace = null,
-    /// Concurrency groups from [concurrency_groups.NAME] sections (v1.62.0).
-    concurrency_groups: std.StringHashMap(ConcurrencyGroup) = undefined,
-    /// Cache configuration from [cache] section.
     cache: CacheConfig = .{},
-    /// Auto-load .env file from project root (default: true, v1.55.0).
+    /// Whether the tasks get what is in `.env`.
     load_dotenv: bool = true,
-    /// Import files from [imports] section (v1.55.0).
-    imports: []const []const u8 = &.{},
-    /// Project-level settings from [settings] section (v1.92.0).
+    /// The files that this one includes.
+    imports: Texts = &.{},
     settings: ProjectSettings = .{},
-    /// Group configs from [tasks.NAME] sections with no cmd/deps (v1.95.0).
-    group_configs: std.StringHashMap(GroupConfig) = undefined,
-    allocator: std.mem.Allocator,
+    /// All that is in the configuration.
+    arena: Allocator,
 
-    pub fn init(allocator: std.mem.Allocator) Config {
+    pub fn init(arena: Allocator) Config {
         return .{
-            .tasks = std.StringHashMap(Task).init(allocator),
-            .workflows = std.StringHashMap(Workflow).init(allocator),
-            .profiles = std.StringHashMap(Profile).init(allocator),
-            .templates = std.StringHashMap(TaskTemplate).init(allocator),
-            .mixins = std.StringHashMap(Mixin).init(allocator),
-            .vars = std.StringHashMap([]const u8).init(allocator),
-            .concurrency_groups = std.StringHashMap(ConcurrencyGroup).init(allocator),
-            .group_configs = std.StringHashMap(GroupConfig).init(allocator),
-            .workspace = null,
-            .allocator = allocator,
+            .tasks = .init(arena),
+            .workflows = .init(arena),
+            .profiles = .init(arena),
+            .templates = .init(arena),
+            .mixins = .init(arena),
+            .concurrency_groups = .init(arena),
+            .group_configs = .init(arena),
+            .vars = .init(arena),
+            .arena = arena,
         };
     }
 
     /// Whether `name` is the one of a secret question. All tasks of a run see its answer.
-    pub fn isSecretInput(self: *const Config, name: []const u8) bool {
+    pub fn isSecretInput(self: *const Config, name: Text) bool {
         var tasks = self.tasks.valueIterator();
         while (tasks.next()) |task| {
             for (task.input_prompts) |input| {
@@ -218,75 +145,37 @@ pub const Config = struct {
         return false;
     }
 
-    pub fn deinit(self: *Config) void {
-        const gpa = self.allocator;
-        // The key of each of these is the name in its value.
-        inline for (.{
-            &self.tasks,  &self.workflows,     &self.profiles,           &self.templates,
-            &self.mixins, &self.group_configs, &self.concurrency_groups,
-        }) |map| {
-            var values = map.valueIterator();
-            while (values.next()) |value| value.deinit(gpa);
-            map.deinit();
-        }
-        owned.free(gpa, self.vars);
-        if (self.workspace) |*workspace| workspace.deinit(gpa);
-        self.settings.deinit(gpa);
-        owned.free(gpa, self.imports);
-    }
-
     /// Lets the profile called `name` change variables and tasks.
     pub fn applyProfile(
         self: *Config,
-        name: []const u8,
+        name: Text,
     ) error{ OutOfMemory, ProfileNotFound }!void {
-        const gpa = self.allocator;
         const profile = self.profiles.getPtr(name) orelse return error.ProfileNotFound;
-        for (profile.vars) |pair| {
-            if (self.vars.getPtr(pair[0])) |value| {
-                try replace(gpa, value, pair[1]);
-                continue;
-            }
-            const both = try owned.copy(gpa, pair);
-            errdefer owned.free(gpa, both);
-            try self.vars.putNoClobber(both[0], both[1]);
-        }
+        for (profile.vars) |pair| try self.vars.put(pair[0], pair[1]);
         var tasks = self.tasks.valueIterator();
         while (tasks.next()) |task| {
             const own: ProfileTaskOverride =
                 profile.task_overrides.get(task.name) orelse .{ .env = &.{} };
             // Of one name, the last value counts, which can name the one before.
-            const all = [_][]const [2][]const u8{ task.env, profile.env, own.env };
-            const env = try std.mem.concat(gpa, [2][]const u8, &all);
-            defer gpa.free(env);
-            try replace(gpa, &task.env, env);
-            if (own.cmd) |cmd| try replace(gpa, &task.cmd, cmd);
-            if (own.cwd) |cwd| try replace(gpa, &task.cwd, cwd);
+            const all = [_][]const Pair{ task.env, profile.env, own.env };
+            task.env = try std.mem.concat(self.arena, Pair, &all);
+            task.cmd = own.cmd orelse task.cmd;
+            task.cwd = own.cwd orelse task.cwd;
         }
     }
 
-    /// Puts a copy of `value` where another one was.
-    fn replace(gpa: std.mem.Allocator, place: anytype, value: @TypeOf(place.*)) !void {
-        const own = try owned.copy(gpa, value);
-        owned.free(gpa, place.*);
-        place.* = own;
-    }
-
-    /// Adds a copy of `task`.
     pub fn putTask(self: *Config, task: Task) error{ OutOfMemory, DuplicateTask }!void {
         if (self.tasks.contains(task.name)) return error.DuplicateTask;
         try self.put("tasks", task);
     }
 
-    /// Adds a copy of `value` to a map whose keys are the names of its values.
-    pub fn put(self: *Config, comptime field: []const u8, value: anytype) error{OutOfMemory}!void {
-        const own = try owned.copy(self.allocator, value);
-        errdefer owned.free(self.allocator, own);
-        try @field(self, field).putNoClobber(own.name, own);
+    /// Adds `value` to a map whose keys are the names of its values.
+    pub fn put(self: *Config, comptime field: Text, value: anytype) error{OutOfMemory}!void {
+        try @field(self, field).putNoClobber(value.name, value);
     }
 
     /// The name in `params` of its template that `task` has no value for, or null.
-    pub fn findGap(self: *const Config, task: *const Task) error{TemplateNotFound}!?[]const u8 {
+    pub fn findGap(self: *const Config, task: *const Task) error{TemplateNotFound}!?Text {
         const found = self.templates.get(task.template orelse return null) orelse
             return error.TemplateNotFound;
         for (found.params) |name| if (!hasKey(task.params, name)) return name;
@@ -296,7 +185,7 @@ pub const Config = struct {
     /// `task`, with what its template has and it has not. What is new in it is in `arena`.
     pub fn withTemplate(
         self: *const Config,
-        arena: std.mem.Allocator,
+        arena: Allocator,
         task: Task,
     ) error{OutOfMemory}!Task {
         const found = self.templates.get(task.template orelse return task).?;
@@ -313,22 +202,22 @@ pub const Config = struct {
         if (task.max_concurrent == 0) result.max_concurrent = template.max_concurrent;
         result.cache = task.cache or template.cache;
         result.retry.fill(&template.retry);
-        result.deps = try std.mem.concat(arena, []const u8, &.{ task.deps, template.deps });
-        const serial = [_][]const []const u8{ task.deps_serial, template.deps_serial };
-        result.deps_serial = try std.mem.concat(arena, []const u8, &serial);
-        const env = [_][]const [2][]const u8{ template.env, task.env };
-        result.env = try std.mem.concat(arena, [2][]const u8, &env);
+        result.deps = try std.mem.concat(arena, Text, &.{ task.deps, template.deps });
+        const serial = [_]Texts{ task.deps_serial, template.deps_serial };
+        result.deps_serial = try std.mem.concat(arena, Text, &serial);
+        const env = [_][]const Pair{ template.env, task.env };
+        result.env = try std.mem.concat(arena, Pair, &env);
         return result;
     }
 
     /// Add a task directly (useful for tests and programmatic construction).
     pub fn addTask(
         self: *Config,
-        name: []const u8,
-        cmd: []const u8,
-        cwd: ?[]const u8,
-        description: ?[]const u8,
-        deps: []const []const u8,
+        name: Text,
+        cmd: Text,
+        cwd: ?Text,
+        description: ?Text,
+        deps: Texts,
     ) !void {
         return self.putTask(.{
             .name = name,
@@ -340,7 +229,7 @@ pub const Config = struct {
     }
 };
 
-fn hasKey(pairs: []const [2][]const u8, key: []const u8) bool {
+fn hasKey(pairs: []const Pair, key: Text) bool {
     for (pairs) |pair| {
         if (std.mem.eql(u8, pair[0], key)) return true;
     }
@@ -350,14 +239,14 @@ fn hasKey(pairs: []const [2][]const u8, key: []const u8) bool {
 /// For `owned.copyWith`: the texts of a template with the values of its parameters, for `{{name}}`
 /// and `${name}`.
 const Parameters = struct {
-    values: []const [2][]const u8,
+    values: []const Pair,
 
     pub fn copyText(
         self: Parameters,
-        arena: std.mem.Allocator,
-        text: []const u8,
-    ) error{OutOfMemory}![]const u8 {
-        var result: []const u8 = try arena.dupe(u8, text);
+        arena: Allocator,
+        text: Text,
+    ) error{OutOfMemory}!Text {
+        var result: Text = try arena.dupe(u8, text);
         for (self.values) |pair| {
             result = try placeholders.replace(arena, result, "", pair[0], pair[1]);
         }
@@ -365,107 +254,69 @@ const Parameters = struct {
     }
 };
 
-/// Settings for tasks that are alike, but for the values of its parameters.
+/// `[templates.NAME]`: what a task takes over if its `template` names it. In its texts, `{{name}}`
+/// and `${name}` stand for the values that the task has for `params`.
 pub const TaskTemplate = struct {
-    /// Template name (unique identifier).
-    name: []const u8,
-    /// Command template with parameter placeholders.
-    cmd: []const u8,
-    /// Optional working directory template.
-    cwd: ?[]const u8 = null,
-    /// Optional description template.
-    description: ?[]const u8 = null,
-    /// Default dependencies (can be overridden).
-    deps: []const []const u8 = &.{},
-    /// Default sequential dependencies.
-    deps_serial: []const []const u8 = &.{},
-    /// Default environment variables.
-    env: []const [2][]const u8 = &.{},
-    /// Default timeout.
+    name: Text,
+    cmd: Text,
+    cwd: ?Text = null,
+    description: ?Text = null,
+    deps: Texts = &.{},
+    deps_serial: Texts = &.{},
+    env: []const Pair = &.{},
     timeout_ms: ?u64 = null,
-    /// Default allow_failure flag.
     allow_failure: bool = false,
     retry: Retry = .{},
-    /// Default condition expression.
-    condition: ?[]const u8 = null,
-    /// Default max_concurrent.
+    condition: ?Text = null,
     max_concurrent: u32 = 0,
-    /// Default cache flag.
     cache: bool = false,
-    /// Required template parameters (parameter names to be substituted).
-    params: []const []const u8 = &.{},
-
-    pub fn deinit(self: *TaskTemplate, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    params: Texts = &.{},
 };
 
-/// Conditional dependency: a dependency that only runs if a condition is met.
+/// A task that another one needs if `condition` is true.
 pub const ConditionalDep = struct {
-    /// Task name to depend on.
-    task: []const u8,
-    /// Condition expression (evaluates to boolean).
-    condition: []const u8,
-
-    pub fn deinit(self: *ConditionalDep, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    task: Text,
+    condition: Text,
 };
 
-/// Interactive input prompt for runtime user input (v1.88.0).
-/// When a task has input_prompts, each prompt is collected before execution.
-/// Values are fed into the template system as {{name}} variables.
 /// What the value of a parameter or of a question may be.
 pub const ValueType = enum {
     string,
     number,
     bool,
 
-    pub fn fits(self: ValueType, value: []const u8) bool {
+    pub fn fits(self: ValueType, value: Text) bool {
         return switch (self) {
             .string => true,
             .number => if (std.fmt.parseFloat(f64, value)) |_| true else |_| false,
-            .bool => for ([_][]const u8{ "true", "false", "1", "0", "yes", "no" }) |word| {
+            .bool => for ([_]Text{ "true", "false", "1", "0", "yes", "no" }) |word| {
                 if (std.mem.eql(u8, value, word)) break true;
             } else false,
         };
     }
 };
 
+/// A question that zr asks before the task runs. `{{name}}` stands for the answer.
 pub const InputPrompt = struct {
-    /// Template variable name (e.g., "ENV", "TAG").
-    name: []const u8,
-    /// User-facing prompt message.
-    prompt: []const u8,
-    /// Optional default value (null = required input).
-    default: ?[]const u8 = null,
+    name: Text,
+    prompt: Text,
+    /// There has to be an answer if null.
+    default: ?Text = null,
     type: ValueType = .string,
-    /// Constrained choices (empty = no constraint).
-    choices: []const []const u8 = &.{},
-    /// Optional description.
-    description: ?[]const u8 = null,
-    /// If true, value is treated as sensitive: [HIDDEN] in explain/dry-run, default cannot be used in --non-interactive mode (v1.89.0).
+    /// Any answer fits if there are none.
+    choices: Texts = &.{},
+    description: ?Text = null,
+    /// Whether nobody may see the answer.
     secret: bool = false,
-
-    pub fn deinit(self: *InputPrompt, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
 };
 
-/// Task parameter definition for runtime parameterized tasks.
-/// v1.75.0 feature for task parameters & dynamic task generation.
+/// A parameter of a task, as in `zr run deploy env=prod`. `{{name}}` stands for its value.
 pub const TaskParam = struct {
-    /// Parameter name (e.g., "env", "region", "port").
-    name: []const u8,
+    name: Text,
     type: ValueType = .string,
-    /// Default value (null = required parameter).
-    default: ?[]const u8 = null,
-    /// Human-readable description shown in --help output.
-    description: ?[]const u8 = null,
-
-    pub fn deinit(self: *TaskParam, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    /// It has to be given if null.
+    default: ?Text = null,
+    description: ?Text = null,
 };
 
 /// The section `[tasks.NAME.watch]`.
@@ -473,13 +324,9 @@ pub const WatchConfig = struct {
     /// How long nothing may change before the task runs again.
     debounce_ms: u64 = 300,
     /// Which files count, from the folder of the task. All files of the project if there are none.
-    patterns: []const []const u8 = &.{},
+    patterns: Texts = &.{},
     /// Which of them do not count.
-    exclude_patterns: []const []const u8 = &.{},
-
-    pub fn deinit(self: *WatchConfig, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    exclude_patterns: Texts = &.{},
 };
 
 /// When a hook of a task runs. `after` is for every end of the task, and comes first.
@@ -490,52 +337,32 @@ pub const HookFailureStrategy = enum { continue_task, abort_task };
 
 /// A command for a certain moment of a task.
 pub const TaskHook = struct {
-    cmd: []const u8,
+    cmd: Text,
     point: HookPoint,
     failure_strategy: HookFailureStrategy = .continue_task,
     /// The folder of the project if null.
-    working_dir: ?[]const u8 = null,
+    working_dir: ?Text = null,
     /// Added to the variables of the task.
-    env: []const [2][]const u8 = &.{},
-
-    pub fn deinit(self: *TaskHook, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    env: []const Pair = &.{},
 };
 
-/// Task description supporting both simple string and rich format (v1.79.0).
-/// Can be either:
-/// - `description = "Simple string"` → TaskDescription{ .string = ... }
-/// - `[tasks.NAME.description]` with `short` and optional `long` fields → TaskDescription{ .rich = ... }
+/// One text, or a short and a long one.
 pub const TaskDescription = union(enum) {
-    /// Simple string description (backward compatible)
-    string: []const u8,
-    /// Rich description with short and optional long form
+    string: Text,
     rich: struct {
-        /// Short one-line description (displayed in list, help summary)
-        short: []const u8,
-        /// Optional long description (displayed in full help)
-        long: ?[]const u8 = null,
+        short: Text,
+        long: ?Text = null,
     },
 
-    pub fn deinit(self: *TaskDescription, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
-
-    /// Get the short description regardless of format
-    pub fn getShort(self: TaskDescription) []const u8 {
+    pub fn getShort(self: TaskDescription) Text {
         return switch (self) {
-            .string => |s| s,
-            .rich => |r| r.short,
+            .string => |text| text,
+            .rich => |both| both.short,
         };
     }
 
-    /// Get the long description if available
-    pub fn getLong(self: TaskDescription) ?[]const u8 {
-        return switch (self) {
-            .string => null,
-            .rich => |r| r.long,
-        };
+    pub fn getLong(self: TaskDescription) ?Text {
+        return if (self == .rich) self.rich.long else null;
     }
 };
 
@@ -550,159 +377,84 @@ pub const OutputMode = enum {
 
 pub const NotifyOn = enum { always, success, failure };
 
+/// `zr show` prints the fields in this order.
+/// `zr show` prints the fields in this order.
 pub const Task = struct {
-    name: []const u8,
-    cmd: []const u8 = "",
-    cwd: ?[]const u8 = null,
-    /// Rich or simple description (v1.79.0)
+    name: Text,
+    cmd: Text = "",
+    cwd: ?Text = null,
     description: ?TaskDescription = null,
-    /// Example usage commands for this task (v1.79.0)
-    examples: ?[]const []const u8 = null,
-    /// Documentation of outputs generated by this task (v1.79.0)
-    outputs: ?std.StringHashMap([]const u8) = null,
-    /// Related task names to suggest to users (v1.79.0)
-    see_also: ?[]const []const u8 = null,
-    deps: []const []const u8 = &.{},
-    /// Sequential dependencies: run in array order before this task, one at a time.
-    deps_serial: []const []const u8 = &.{},
-    /// Conditional dependencies: run only if condition evaluates to true.
+    /// Commands that call it.
+    examples: ?Texts = null,
+    /// The files that it makes, and what each is.
+    outputs: ?std.StringHashMap(Text) = null,
+    see_also: ?Texts = null,
+    deps: Texts = &.{},
+    deps_serial: Texts = &.{},
     deps_if: []const ConditionalDep = &.{},
-    /// Optional dependencies: ignore if task doesn't exist, but respect if it does.
-    deps_optional: []const []const u8 = &.{},
-    /// Environment variable overrides. Each entry is [key, value] (owned, duped).
-    env: []const [2][]const u8 = &.{},
-    /// .env file(s) to load environment variables from (v1.78.0).
-    /// Can be a single file path or array of paths. Later files override earlier ones.
-    /// Examples: env_file = ".env" or env_file = [".env", ".env.local"]
-    /// Supports relative paths (resolved from task cwd or config directory).
-    env_file: ?[]const []const u8 = null,
-    /// Required environment variable names (v1.84.0).
-    /// Task fails before execution if any listed var is not set.
-    /// Checks task env, env_file vars, and system env.
-    required_env: ?[]const []const u8 = null,
-    /// Secret environment variable names (v1.98.0).
-    /// Task fails before execution if any listed var is not set.
-    /// Secret values are automatically masked (***) in task output.
-    secrets: ?[]const []const u8 = null,
-    /// When true, stdout is captured after successful execution and stored in
-    /// shared_task_outputs map for downstream tasks to use via ZR_OUTPUT_<NAME>
-    /// env var or {{output.task-name}} template syntax (v1.87.0).
+    deps_optional: Texts = &.{},
+    env: []const Pair = &.{},
+    env_file: ?Texts = null,
+    /// Variables without which it does not start.
+    required_env: ?Texts = null,
+    /// The same, and nobody may see their values.
+    secrets: ?Texts = null,
+    /// Whether the tasks after it get what it prints, in `ZR_OUTPUT_NAME`.
     share_output: bool = false,
-    /// Timeout in milliseconds. null means no timeout.
     timeout_ms: ?u64 = null,
-    /// If true, a non-zero exit code is treated as success for dependency purposes.
     allow_failure: bool = false,
     retry: Retry = .{},
-    /// Optional condition expression. If null, task always runs.
-    /// If set, evaluated before the task runs; task is skipped if false.
-    condition: ?[]const u8 = null,
-    /// Optional skip condition expression (inverse of condition).
-    /// If set, task is skipped if the expression evaluates to true.
-    /// More intuitive than negating a condition (e.g., skip_if = "git.dirty" vs condition = "!git.dirty").
-    /// v1.18.0 feature.
-    skip_if: ?[]const u8 = null,
-    /// Optional output condition expression.
-    /// If set, task output is only shown if the expression evaluates to true.
-    /// Useful for hiding verbose output in certain conditions (e.g., output_if = "env.DEBUG == 'true'").
-    /// v1.18.0 feature.
-    output_if: ?[]const u8 = null,
-    /// Maximum number of concurrent instances of this task (0 = unlimited).
+    condition: ?Text = null,
+    skip_if: ?Text = null,
+    output_if: ?Text = null,
+    /// How many of it may run at once, or 0 for any number.
     max_concurrent: u32 = 0,
     /// The task with a matrix that this one is a variant of.
-    variant_of: ?[]const u8 = null,
-    /// If true, cache successful runs and skip on subsequent runs with same cmd+env.
+    variant_of: ?Text = null,
     cache: bool = false,
-    /// Task categorization tags (e.g., ["build", "test", "ci"]).
-    /// Used for filtering and grouping tasks.
-    tags: []const []const u8 = &.{},
-    /// Watch mode configuration for this task (null = use default watch behavior).
-    /// v1.17.0 feature for advanced watch mode.
+    tags: Texts = &.{},
     watch: ?WatchConfig = null,
-    /// Hooks for task lifecycle events (before, after, success, failure, timeout).
-    /// v1.24.0 feature for execution hooks.
     hooks: []const TaskHook = &.{},
-    /// Template to use for this task (references a [templates.NAME] section).
-    /// If set, the task inherits all fields from the template, with task-specific
-    /// fields overriding template defaults.
-    /// v1.29.0 feature for task templates.
-    template: ?[]const u8 = null,
-    /// Parameters to substitute in the template command and fields.
-    /// Each entry is [param_name, param_value] (e.g., [["port", "3000"], ["host", "localhost"]]).
-    /// Template placeholders use ${param_name} syntax.
-    /// v1.29.0 feature for task templates.
-    params: []const [2][]const u8 = &.{},
-    /// Where all that the task prints goes. It is not shown then.
-    output_file: ?[]const u8 = null,
+    template: ?Text = null,
+    /// The values for the parameters of its template.
+    params: []const Pair = &.{},
+    /// Where all that it prints goes. It is not shown then.
+    output_file: ?Text = null,
     output_mode: ?OutputMode = null,
-    /// Concurrency group name for this task (null = use default worker pool).
-    /// If specified, the task will use the worker limit from [concurrency_groups.NAME].
-    /// v1.62.0 feature for heterogeneous workload management.
-    concurrency_group: ?[]const u8 = null,
-    /// True if this task was inherited from workspace.shared_tasks (v1.63.0).
-    /// Used by `zr list` to display "(inherited)" marker.
+    concurrency_group: ?Text = null,
+    /// Whether its workspace has it, and not the member.
     inherited: bool = false,
-    /// Mixin names to apply to this task (v1.67.0).
-    /// Each mixin is a reference to a [mixins.NAME] section.
-    /// Fields are merged left-to-right, with task fields overriding mixin fields.
-    mixins: []const []const u8 = &.{},
-    /// Alternative names for this task (v1.73.0).
-    /// All aliases resolve to the same task. Aliases must be unique across all tasks and aliases.
-    /// Example: aliases = ["b", "compile"] allows `zr run b` or `zr run compile` to invoke this task.
-    aliases: []const []const u8 = &.{},
-    /// If true, suppress stdout/stderr unless task fails (exit code != 0) (v1.73.0).
-    /// Silent tasks show full output on failure for debugging.
-    /// Automatically disabled for interactive tasks.
+    mixins: Texts = &.{},
+    /// Other names. Each stands for one task only.
+    aliases: Texts = &.{},
+    /// Whether what it prints is shown only if it fails.
     silent: bool = false,
-    /// Source file patterns for up-to-date detection (v1.74.0).
-    /// Supports glob patterns (e.g., "src/**/*.ts"). Task runs if any source is newer than generates.
-    sources: []const []const u8 = &.{},
-    /// Generated file patterns for up-to-date detection (v1.74.0).
-    /// Supports glob patterns. Task is up-to-date if all generates exist and are newer than all sources.
-    generates: []const []const u8 = &.{},
-    /// Runtime task parameters (v1.75.0).
-    /// Defines parameters that can be passed at CLI invocation (e.g., `zr run deploy env=prod`).
-    /// Use {{param_name}} syntax in cmd/env fields for interpolation.
+    /// What its command reads, and what it makes. If that is newer, the task need not run.
+    sources: Texts = &.{},
+    generates: Texts = &.{},
+    /// The parameters that a run gives it.
     task_params: []const TaskParam = &.{},
-    /// Enable desktop notification after task completion (v1.83.1).
     notify: bool = false,
-    /// Condition for notification: "always", "success", "failure" (v1.83.1).
     notify_on: NotifyOn = .always,
-    /// Custom notification title (v1.83.1). Defaults to "zr" if not set.
-    notify_title: ?[]const u8 = null,
-    /// Interactive input prompts for runtime user input (v1.88.0).
-    /// Values collected via --input KEY=VAL flags or interactive terminal prompt.
+    notify_title: ?Text = null,
     input_prompts: []const InputPrompt = &.{},
-    /// List of env var names whose resolved values should be masked (***) in task output (v1.89.0).
-    redact: []const []const u8 = &.{},
-    /// Confirmation requirement for this task (v1.90.0).
-    /// null = no confirmation required; "" = use default message "Run task '<name>'?"; "msg" = custom message.
-    confirm: ?[]const u8 = null,
-    /// Conditional confirmation: only require confirmation if this expression evaluates to true (v1.90.0).
-    /// If null, confirmation is always required (when confirm is set).
-    /// Expression can reference {{env}}, {{param}}, etc. via template engine.
-    confirm_if: ?[]const u8 = null,
-    /// If true, this task is hidden from `zr list` by default (v1.91.0).
-    /// Internal tasks are typically helper tasks not meant for direct invocation.
-    /// Use `zr list --all` to show internal tasks. `zr run <internal-task>` still works.
+    /// Variables whose values nobody may see.
+    redact: Texts = &.{},
+    /// The question before it runs. An empty one stands for zr's own.
+    confirm: ?Text = null,
+    confirm_if: ?Text = null,
+    /// Whether lists leave it out.
     internal: bool = false,
-    /// Source file this task was loaded from (null = root config file) (v1.99.0).
-    /// Set to the include path when the task came from an included file.
-    source_file: ?[]const u8 = null,
-    /// Scheduling priority for this task (v1.105.0).
-    /// Higher values run sooner when multiple tasks are ready at the same topological level.
-    /// Default 0. Positive = higher priority (runs first), negative = lower priority (runs last).
-    /// With --jobs 1, determines strict execution order within a level.
+    /// The file that has it, if that is an included one.
+    source_file: ?Text = null,
+    /// Among the tasks that could start, the one with the highest starts first.
     priority: i32 = 0,
     /// What the `.env` beside the settings says, and before that the one of the workspace.
-    dotenv: []const [2][]const u8 = &.{},
-
-    pub fn deinit(self: *Task, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    dotenv: []const Pair = &.{},
 
     /// Whether nobody may see the value of the variable called `name`.
-    pub fn hides(self: *const Task, name: []const u8) bool {
-        for ([_][]const []const u8{ self.secrets orelse &.{}, self.redact }) |names| {
+    pub fn hides(self: *const Task, name: Text) bool {
+        for ([_]Texts{ self.secrets orelse &.{}, self.redact }) |names| {
             for (names) |secret| if (std.mem.eql(u8, secret, name)) return true;
         }
         return false;
@@ -710,89 +462,61 @@ pub const Task = struct {
 };
 
 pub const Stage = struct {
-    name: []const u8,
-    tasks: []const []const u8,
+    name: Text,
+    tasks: Texts,
     parallel: bool = true,
     fail_fast: bool = false,
-    condition: ?[]const u8 = null,
-    /// Require manual approval before executing this stage (interactive mode).
+    condition: ?Text = null,
+    /// Whether zr asks before it starts.
     approval: bool = false,
-    /// Task to run on stage failure (e.g., "notify-slack").
-    on_failure: ?[]const u8 = null,
+    /// The task that runs if it fails.
+    on_failure: ?Text = null,
     /// The parameters that the stage gives each of `tasks`, in the same order.
-    params: []const []const [2][]const u8 = &.{},
-
-    pub fn deinit(self: *Stage, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    params: []const []const Pair = &.{},
 };
 
 pub const Workflow = struct {
-    name: []const u8,
-    description: ?[]const u8,
+    name: Text,
+    description: ?Text,
     stages: []const Stage,
-    /// Maximum total retry attempts allowed across all tasks in this workflow (null = unlimited).
-    /// This prevents retry storms where many tasks fail and retry simultaneously.
-    /// v1.30.0 feature for enhanced error recovery.
+    /// How often its tasks may run again, all together.
     retry_budget: ?u32 = null,
     /// The workflow runs once with the variables of each. Without a matrix there is one without
     /// any, and with one that leaves everything out there is none.
-    combinations: []const []const [2][]const u8 = &.{&.{}},
-
-    pub fn deinit(self: *Workflow, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    combinations: []const []const Pair = &.{&.{}},
 };
 
-/// Per-task overrides within a profile.
+/// What a profile changes in one task.
 pub const ProfileTaskOverride = struct {
-    /// Optional command override (replaces task cmd).
-    cmd: ?[]const u8 = null,
-    /// Optional working directory override.
-    cwd: ?[]const u8 = null,
-    /// Additional env vars merged into task env (profile wins over task defaults).
-    env: []const [2][]const u8,
-
-    pub fn deinit(self: *ProfileTaskOverride, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    cmd: ?Text = null,
+    cwd: ?Text = null,
+    env: []const Pair,
 };
 
-/// A named profile that overrides config at runtime.
+/// `[profiles.NAME]`.
 pub const Profile = struct {
-    name: []const u8,
-    /// Global env vars added to all tasks when this profile is active.
-    env: []const [2][]const u8,
-    /// Per-task overrides keyed by task name.
+    name: Text,
+    description: ?Text = null,
+    /// For all tasks.
+    env: []const Pair,
+    vars: []const Pair = &.{},
+    /// By the name of the task.
     task_overrides: std.StringHashMap(ProfileTaskOverride),
-    /// Optional human-readable description of the profile (v1.86.0).
-    description: ?[]const u8 = null,
-    /// Variables that override [vars] when this profile is active (v1.86.0).
-    vars: []const [2][]const u8 = &.{},
-
-    pub fn deinit(self: *Profile, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
 };
 
-/// One dimension of a matrix definition: a named variable and its possible values.
+/// A variable of a matrix, and the values that it takes.
 pub const MatrixDim = struct {
-    key: []const u8,
-    values: []const []const u8,
-
-    pub fn deinit(self: *MatrixDim, allocator: std.mem.Allocator) void {
-        owned.free(allocator, self.*);
-    }
+    key: Text,
+    values: Texts,
 };
 
-/// Parse a duration string like "5m", "30s", "1h", "500ms" into milliseconds.
-/// Returns null if the format is unrecognized.
-pub fn parseDurationMs(s: []const u8) ?u64 {
-    const units = [_]struct { []const u8, u64 }{
+/// "500ms", "30s", "5m" or "2h" in milliseconds, or null if it is none of these.
+pub fn parseDurationMs(text: Text) ?u64 {
+    const units = [_]struct { Text, u64 }{
         .{ "ms", 1 }, .{ "h", 3_600_000 }, .{ "m", 60_000 }, .{ "s", 1_000 },
     };
     for (units) |unit| {
-        const digits = std.mem.cutSuffix(u8, s, unit[0]) orelse continue;
+        const digits = std.mem.cutSuffix(u8, text, unit[0]) orelse continue;
         const count = std.fmt.parseInt(u64, digits, 10) catch return null;
         return std.math.mul(u64, count, unit[1]) catch null;
     }
@@ -802,9 +526,8 @@ pub fn parseDurationMs(s: []const u8) ?u64 {
 const testing = std.testing;
 
 /// `task` from a configuration that has only `template`.
-fn expectTemplate(arena: std.mem.Allocator, template: TaskTemplate, task: Task) !Task {
-    var config: Config = .init(testing.allocator);
-    defer config.deinit();
+fn expectTemplate(arena: Allocator, template: TaskTemplate, task: Task) !Task {
+    var config: Config = .init(arena);
     try config.put("templates", template);
     return config.withTemplate(arena, task);
 }

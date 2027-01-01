@@ -5,7 +5,6 @@ const std = @import("std");
 const expr = @import("expr.zig");
 const file = @import("file.zig");
 const matrix = @import("matrix.zig");
-const owned = @import("owned.zig");
 const sigil = @import("sigil");
 const stdx = @import("../stdx.zig");
 const subprocess = @import("../util/subprocess.zig");
@@ -38,77 +37,61 @@ pub const Error = sigil.toml.ParseError || error{
 /// What stands in one file.
 pub const Source = struct {
     tree: sigil.core.ValueTree,
-    /// Its memory is in `tree`.
     file: *const file.File,
     /// The path to show beside the tasks of an included file.
     name: ?Text = null,
 
-    /// Reads `text`. `problem` is set on an error, but for `OutOfMemory`.
+    /// Reads `text`. All that it makes of it is in `arena`. `problem` is set on an error, but for
+    /// `OutOfMemory`.
     pub fn init(
         self: *Source,
-        gpa: Allocator,
+        arena: Allocator,
         text: Text,
         problem: *Diagnostics,
     ) sigil.toml.ParseError!void {
         self.* = .{ .tree = undefined, .file = undefined }; // Both are set below.
-        self.tree.init(gpa);
-        errdefer self.tree.deinit();
+        self.tree.init(arena);
         const document =
-            try sigil.toml.parse(file.Document, gpa, &self.tree, text, options, problem);
-        const table = try self.tree.arena.allocator().create(file.File);
+            try sigil.toml.parse(file.Document, arena, &self.tree, text, options, problem);
+        const table = try arena.create(file.File);
         table.* = document.table;
         self.file = table;
-    }
-
-    pub fn deinit(self: *Source) void {
-        self.tree.deinit();
     }
 };
 
 /// The configuration in `own`: a file and those that it includes. Where several say something of
 /// the same name, the first counts. `workspace` are the files of the workspace that the first is
-/// in. Its shared tasks, mixins and templates are there too. `problem` is set on an error, but for
-/// `OutOfMemory`.
+/// in. Its shared tasks, mixins and templates are there too. What is new in it is in `arena`, and
+/// the rest stays that of the files. `problem` is set on an error, but for `OutOfMemory`.
 pub fn build(
     io: std.Io,
-    gpa: Allocator,
+    arena: Allocator,
     own: []const *Source,
     workspace: []const *Source,
     problem: *Diagnostics,
 ) Error!Config {
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-    var config: Config = .init(gpa);
-    errdefer config.deinit();
-    const builder: Builder = .{
-        .io = io,
-        .gpa = gpa,
-        .arena = arena.allocator(),
-        .config = &config,
-        .problem = problem,
-    };
+    var config: Config = .init(arena);
+    const builder: Builder =
+        .{ .io = io, .arena = arena, .config = &config, .problem = problem };
     try builder.build(own, workspace);
     return config;
 }
 
-/// The configuration in `text`. `problem` is set on an error, but for `OutOfMemory`.
-pub fn parse(io: std.Io, gpa: Allocator, text: Text, problem: *Diagnostics) Error!Config {
-    var source: Source = undefined; // `init` sets it.
-    try source.init(gpa, text, problem);
-    defer source.deinit();
-    return build(io, gpa, &.{&source}, &.{}, problem);
+/// The configuration in `text`, for `build`.
+pub fn parse(io: std.Io, arena: Allocator, text: Text, problem: *Diagnostics) Error!Config {
+    const source = try arena.create(Source);
+    try source.init(arena, text, problem);
+    return build(io, arena, &.{source}, &.{}, problem);
 }
 
 /// `parse`, where the error is enough.
-pub fn parseToml(io: std.Io, gpa: Allocator, text: Text) Error!Config {
+pub fn parseToml(io: std.Io, arena: Allocator, text: Text) Error!Config {
     var problem: Diagnostics = undefined;
-    return parse(io, gpa, text, &problem);
+    return parse(io, arena, text, &problem);
 }
 
 const Builder = struct {
     io: std.Io,
-    gpa: Allocator,
-    /// For what is copied into the configuration.
     arena: Allocator,
     config: *Config,
     problem: *Diagnostics,
@@ -119,7 +102,7 @@ const Builder = struct {
         config.load_dotenv = first.load_dotenv;
         config.cache = first.cache.table;
         const imports = [_][]const Text{ first.include, first.imports.files };
-        config.imports = try owned.copy(self.gpa, try std.mem.concat(self.arena, Text, &imports));
+        config.imports = try std.mem.concat(self.arena, Text, &imports);
         try self.addSettings(own);
         for (own) |source| try self.addShared(source.file);
         for (own) |source| try self.addParts(source.file);
@@ -173,7 +156,7 @@ const Builder = struct {
         // 0 stands for no choice.
         if (settings.jobs == 0) settings.jobs = null;
         if (settings.default_timeout == 0) settings.default_timeout = null;
-        self.config.settings = try owned.copy(self.gpa, settings);
+        self.config.settings = settings;
     }
 
     /// What a file says beside its tasks, where no file before it has said it.
@@ -232,11 +215,7 @@ const Builder = struct {
                 ),
             },
         };
-        const vars = &self.config.vars;
-        try vars.ensureUnusedCapacity(1);
-        const key = try self.gpa.dupe(u8, name);
-        errdefer self.gpa.free(key);
-        vars.putAssumeCapacityNoClobber(key, try self.gpa.dupe(u8, text));
+        try self.config.vars.putNoClobber(name, text);
     }
 
     /// What a command prints, without the space around it.
@@ -388,21 +367,17 @@ const Builder = struct {
     }
 
     fn addWorkspace(self: Builder, source: *const file.Workspace) Error!void {
-        self.config.workspace = .{
-            .members = &.{},
-            .ignore = &.{},
-            .shared_tasks = .init(self.gpa),
-        };
-        const workspace = &self.config.workspace.?;
-        workspace.members = try owned.copy(self.gpa, @as([]const Text, source.members));
-        workspace.ignore = try owned.copy(self.gpa, @as([]const Text, source.ignore));
+        var shared: std.StringHashMap(types.Task) = .init(self.arena);
         for (source.shared_tasks.items) |*item| {
             for (try self.tasksOf(item.name, &item.table)) |task| {
-                try workspace.shared_tasks.ensureUnusedCapacity(1);
-                const own = try owned.copy(self.gpa, task);
-                workspace.shared_tasks.putAssumeCapacityNoClobber(own.name, own);
+                try shared.putNoClobber(task.name, task);
             }
         }
+        self.config.workspace = .{
+            .members = source.members,
+            .ignore = source.ignore,
+            .shared_tasks = shared,
+        };
     }
 
     /// The tasks that one in the file stands for. What it does not say itself, its mixins say, or

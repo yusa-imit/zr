@@ -118,8 +118,7 @@ fn list(
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    var workspace = try members.load(io, gpa, arena, "workspace", settings, ew) orelse return 1;
-    defer workspace.deinit();
+    const workspace = try members.load(io, arena, "workspace", settings, ew) orelse return 1;
     const folders = workspace.folders;
     if (settings.as_json) {
         const paths = try arena.alloc(struct { path: []const u8 }, folders.len);
@@ -150,8 +149,7 @@ fn runTask(
         const wanted: affected.Wanted = .{ .base = commit, .has_dependents = true };
         return affected.runTask(io, gpa, arena, command, task, wanted, settings, w, ew);
     }
-    var workspace = try members.load(io, gpa, arena, command, settings, ew) orelse return 1;
-    defer workspace.deinit();
+    var workspace = try members.load(io, arena, command, settings, ew) orelse return 1;
     if (workspace.folders.len == 0) {
         const text = "workspace: no member directories found\n\n" ++
             "  Hint: Check your [workspace] members patterns\n";
@@ -169,49 +167,47 @@ fn runTask(
     }, w, ew);
 }
 
+/// `zr workspace sync`: makes a workspace of the repositories in a zr-repos.toml.
 fn cmdWorkspaceSync(
     io: std.Io,
-    allocator: std.mem.Allocator,
-    repo_config_path: ?[]const u8,
+    gpa: std.mem.Allocator,
+    given: ?[]const u8,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
     use_color: bool,
 ) !u8 {
-    const config_path = try project.enter(io, allocator, repo_config_path, "zr-repos.toml");
-    defer allocator.free(config_path);
-
-    // Check if file exists
-    std.Io.Dir.cwd().access(io, config_path, .{}) catch {
-        try color.printError(ew, use_color, "workspace sync: {s} not found\n\n  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n", .{config_path});
+    var arena_state: std.heap.ArenaAllocator = .init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    const path = try project.enter(io, arena, given, "zr-repos.toml");
+    std.Io.Dir.cwd().access(io, path, .{}) catch {
+        const text = "workspace sync: {s} not found\n\n" ++
+            "  Hint: Create a zr-repos.toml file with a section [repos.NAME] for each\n";
+        try color.printError(ew, use_color, text, .{path});
         return 1;
     };
-
-    var arena: std.heap.ArenaAllocator = .init(allocator);
-    defer arena.deinit();
-    const home = try environ.home(arena.allocator()) orelse {
+    const home = try environ.home(arena) orelse {
         try color.printError(ew, use_color, "workspace sync: " ++ environ.no_home ++ "\n", .{});
         return 1;
     };
-    try color.printBold(w, use_color, "Building synthetic workspace from {s}...\n", .{config_path});
+    const first = "Building synthetic workspace from {s}...\n";
+    try color.printBold(w, use_color, first, .{path});
 
-    // Build synthetic workspace (this also syncs all repos)
-    var workspace = synthetic.buildSyntheticWorkspace(io, allocator, config_path) catch |err| {
-        try color.printError(ew, use_color, "workspace sync: failed to build synthetic workspace: {s}\n", .{@errorName(err)});
+    const workspace = synthetic.make(io, arena, path) catch |err| {
+        const text = "workspace sync: failed to build synthetic workspace: {t}\n";
+        try color.printError(ew, use_color, text, .{err});
         return 1;
     };
-    defer workspace.deinit(allocator);
-
-    // Save to cache
-    synthetic.saveSyntheticWorkspace(io, allocator, home, &workspace) catch |err| {
-        try color.printError(ew, use_color, "workspace sync: failed to save workspace metadata: {s}\n", .{@errorName(err)});
+    synthetic.save(io, arena, home, &workspace) catch |err| {
+        const text = "workspace sync: failed to save workspace metadata: {t}\n";
+        try color.printError(ew, use_color, text, .{err});
         return 1;
     };
-
-    try color.printSuccess(w, use_color, "\nSynthetic workspace '{s}' created successfully\n", .{workspace.name});
+    const done = "\nSynthetic workspace '{s}' created successfully\n";
+    try color.printSuccess(w, use_color, done, .{workspace.name});
     try w.print("  Root: {s}\n", .{workspace.root_path});
     try w.print("  Members: {d}\n", .{workspace.members.len});
-
-    try color.printDim(w, use_color, "\nYou can now use 'zr graph', 'zr affected', etc. across all repos.\n", .{});
-
+    const last = "\nYou can now use 'zr graph', 'zr affected', etc. across all repos.\n";
+    try color.printDim(w, use_color, last, .{});
     return 0;
 }

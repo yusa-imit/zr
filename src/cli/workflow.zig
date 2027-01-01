@@ -60,11 +60,10 @@ pub fn run(
     defer given.deinit();
     if (try given.read(args, w, ew, use_color)) |code| return code;
     const path = settings.config_path;
-    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
-    defer config.deinit();
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
+    var config = try common.loadConfig(io, arena, settings, ew) orelse return 1;
 
     const name = given.word(0).?;
     const workflow = config.workflows.getPtr(name) orelse {

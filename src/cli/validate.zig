@@ -56,10 +56,9 @@ pub fn run(
         try schema.write(w);
         return 0;
     }
-    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
-    defer config.deinit();
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
+    const config = try common.loadConfig(io, arena.allocator(), settings, ew) orelse return 1;
     if (given.has("show-includes")) {
         try printFiles(arena.allocator(), &config, std.fs.path.basename(config_path), w);
         return 0;

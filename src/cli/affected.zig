@@ -100,8 +100,7 @@ pub fn runTask(
     ew: *Io.Writer,
 ) !u8 {
     const use_color = settings.use_color;
-    var workspace = try members.load(io, gpa, arena, command, settings, ew) orelse return 1;
-    defer workspace.deinit();
+    var workspace = try members.load(io, arena, command, settings, ew) orelse return 1;
     const all = try workspace.members(io, arena);
     const base = wanted.base;
     const marks = try members.markChanged(io, arena, all, base, command, use_color, ew) orelse

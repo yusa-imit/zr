@@ -100,18 +100,15 @@ pub fn run(
     }
     if (given.choice(Type, "type")) |wanted| switch (wanted) {
         .workspace => {
-            var workspace = try members.load(io, gpa, arena, "graph", settings, ew) orelse return 1;
-            defer workspace.deinit();
+            var workspace = try members.load(io, arena, "graph", settings, ew) orelse return 1;
             return command.drawMembers(&workspace);
         },
         .tasks => {
-            var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
-            defer config.deinit();
+            var config = try common.loadConfig(io, arena, settings, ew) orelse return 1;
             return command.drawTasks(&config);
         },
     };
-    var project = try members.open(io, gpa, arena, settings, ew) orelse return 1;
-    defer project.deinit();
+    var project = try members.open(io, arena, settings, ew) orelse return 1;
     return switch (project) {
         .workspace => |*workspace| command.drawMembers(workspace),
         .alone => |*config| command.drawTasks(config),

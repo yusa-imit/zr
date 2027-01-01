@@ -156,7 +156,6 @@ const Group = struct {
         settings.config_path =
             try std.fs.path.join(self.arena, &.{ member.folder, common.CONFIG_FILE });
         var config = try self.load(settings.config_path);
-        defer config.deinit();
         if (self.options.workspace) |above| try loader.takeSharedTasks(&config, above);
         if (!config.tasks.contains(task)) return .absent;
 
@@ -199,9 +198,9 @@ const Group = struct {
     /// The settings of a member. The profile of this run counts in those that have it.
     fn load(self: *const Group, path: []const u8) !loader.Config {
         const name = common.profileOf(self.arena, self.settings.profile) orelse
-            return loader.load(self.io, self.gpa, path, .default);
-        return loader.load(self.io, self.gpa, path, .{ .name = name }) catch |err| switch (err) {
-            error.ProfileNotFound => loader.loadFromFile(self.io, self.gpa, path),
+            return loader.load(self.io, self.arena, path, .default);
+        return loader.load(self.io, self.arena, path, .{ .name = name }) catch |err| switch (err) {
+            error.ProfileNotFound => loader.loadFromFile(self.io, self.arena, path),
             else => err,
         };
     }
