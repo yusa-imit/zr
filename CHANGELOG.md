@@ -123,6 +123,8 @@ has all that is gone.
 - `zr show` prints the retries as one table, `retry = { max = 3 }`.
 - `--show-outputs` has the tasks in the order of their names.
 - A name that no variable can have, such as an empty one or `A=B`, is an error in `env`.
+- A folder in `PATH` that has no whole path, such as `node_modules/.bin`, counts from the folder in which the
+  task starts. The command found nothing there after a `cd`.
 
 ### Fixed
 - On a Mac `zr init --from-make` and `--from-just` call the file as it is called, and not `makefile` if it

@@ -11,8 +11,15 @@ const Scripts = std.array_hash_map.String(Text);
 
 pub const FILES = [_]Text{"package.json"};
 
-/// What `text` becomes.
-pub fn read(arena: Allocator, text: Text) (Plan.Error || error{InvalidFile})!Plan {
+const Error = Plan.Error || error{InvalidFile};
+
+/// What `text` in `folder` becomes.
+pub fn read(io: std.Io, arena: Allocator, folder: std.Io.Dir, text: Text) Error!Plan {
+    return fromText(arena, text, try pathOf(io, arena, folder));
+}
+
+/// `path` is the value of `PATH` for the scripts.
+fn fromText(arena: Allocator, text: Text, path: Text) Error!Plan {
     const Value = std.json.Value;
     const root = std.json.parseFromSliceLeaky(Value, arena, text, .{}) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
@@ -30,9 +37,46 @@ pub fn read(arena: Allocator, text: Text) (Plan.Error || error{InvalidFile})!Pla
     for (scripts.keys(), scripts.values()) |name, script| {
         // It is a part of the script that it follows.
         if (baseOf(&scripts, name, "post") != null) continue;
-        try plan.tasks.append(arena, try taskOf(arena, &scripts, name, script));
+        const task = try taskOf(arena, &scripts, name, path);
+        const own = npmVariable(script) orelse npmVariable(task.cmd) orelse {
+            try plan.tasks.append(arena, task);
+            continue;
+        };
+        const reason = try std.fmt.allocPrint(arena, "It uses {s}, which npm sets.", .{own});
+        try plan.addCall(task, reason, "");
     }
     return plan;
+}
+
+/// The value of `PATH` for the scripts in `folder`: where npm finds the programs of its packages.
+/// The packages of a workspace can have theirs in a folder above.
+fn pathOf(io: std.Io, arena: Allocator, folder: std.Io.Dir) Plan.Error!Text {
+    var path: std.ArrayList(u8) = .empty;
+    try path.appendSlice(arena, "node_modules/.bin:");
+    const whole = folder.realPathFileAlloc(io, ".", arena) catch |err| switch (err) {
+        error.OutOfMemory => |e| return e,
+        else => "",
+    };
+    var above: Text = "";
+    for (0..std.mem.countScalar(u8, whole, std.fs.path.sep)) |_| {
+        above = try std.mem.concat(arena, u8, &.{ "../", above });
+        const file = try std.mem.concat(arena, u8, &.{ above, "package.json" });
+        folder.access(io, file, .{}) catch continue;
+        try path.print(arena, "{s}node_modules/.bin:", .{above});
+    }
+    try path.appendSlice(arena, "${PATH}");
+    return path.items;
+}
+
+/// The first variable in `script` that only a script of npm has.
+fn npmVariable(script: Text) ?Text {
+    const start = for ([_]Text{ "npm_", "INIT_CWD" }) |name| {
+        if (std.mem.find(u8, script, name)) |start| break start;
+    } else return null;
+    const length = for (script[start..], 0..) |byte, index| {
+        if (!std.ascii.isAlphanumeric(byte) and byte != '_') break index;
+    } else script.len - start;
+    return script[start..][0..length];
 }
 
 /// The script that `name` runs before or after, if it starts with `prefix`.
@@ -45,7 +89,7 @@ fn taskOf(
     arena: Allocator,
     scripts: *const Scripts,
     name: Text,
-    script: Text,
+    path: Text,
 ) Plan.Error!toml.Task {
     var task: toml.Task = .{ .name = name };
     var first: std.ArrayList(Text) = .empty;
@@ -53,7 +97,7 @@ fn taskOf(
     if (scripts.contains(before)) try first.append(arena, before);
 
     // What a script calls at its start can run as tasks.
-    var rest = script;
+    var rest = scripts.get(name).?;
     while (rest.len > 0) {
         const end = std.mem.find(u8, rest, "&&") orelse rest.len;
         const call = try callOf(arena, scripts, std.mem.trim(u8, rest[0..end], " \t")) orelse break;
@@ -74,8 +118,7 @@ fn taskOf(
     if (scripts.get(after)) |command| try commands.append(arena, command);
     if (commands.items.len == 0) return task;
     task.cmd = try Plan.join(arena, commands.items);
-    // npm finds the programs of the packages there.
-    task.env = &.{.{ "PATH", "node_modules/.bin:${PATH}" }};
+    task.env = try arena.dupe(toml.Pair, &.{.{ "PATH", path }});
     return task;
 }
 
@@ -109,10 +152,10 @@ fn callOf(arena: Allocator, scripts: *const Scripts, command: Text) Plan.Error!?
     return .{ .names = names.items, .is_parallel = is_parallel };
 }
 
-test read {
+test fromText {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    const plan = try read(arena.allocator(),
+    const plan = try fromText(arena.allocator(),
         \\{ "name": "x", "scripts": {
         \\  "prebuild": "rm -rf dist",
         \\  "build": "tsc && node 'a b.js'",
@@ -125,9 +168,12 @@ test read {
         \\  "one": "npm-run-all lint build",
         \\  "watch": "run-p watch:*",
         \\  "fix": "npm run lint -- --fix",
-        \\  "late": "tsc && npm run lint"
+        \\  "late": "tsc && npm run lint",
+        \\  "tag": "git tag v$npm_package_version && git push",
+        \\  "prewhere": "echo \"$INIT_CWD\"",
+        \\  "where": "echo done"
         \\} }
-    );
+    , "bin:${PATH}");
     var output: std.Io.Writer.Allocating = .init(arena.allocator());
     try plan.write("package.json", &output.writer);
     try std.testing.expectEqualStrings(
@@ -135,28 +181,28 @@ test read {
         \\# Docs: https://github.com/yusa-imit/zr
         \\
         \\[tasks.prebuild]
-        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\env = { PATH = "bin:${PATH}" }
         \\cmd = "rm -rf dist"
         \\
         \\[tasks.build]
         \\deps_serial = ["prebuild"]
-        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\env = { PATH = "bin:${PATH}" }
         \\cmd = '''
         \\(tsc && node 'a b.js') &&
         \\cp README.md dist
         \\'''
         \\
         \\[tasks.prettier]
-        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\env = { PATH = "bin:${PATH}" }
         \\cmd = "prettier --check ."
         \\
         \\[tasks.ci]
         \\deps_serial = ["lint", "build"]
-        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\env = { PATH = "bin:${PATH}" }
         \\cmd = "echo \"done\""
         \\
         \\[tasks.lint]
-        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\env = { PATH = "bin:${PATH}" }
         \\cmd = "eslint . --ext .ts"
         \\
         \\[tasks.all]
@@ -169,27 +215,41 @@ test read {
         \\deps_serial = ["lint", "build"]
         \\
         \\[tasks.watch]
-        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\env = { PATH = "bin:${PATH}" }
         \\cmd = "run-p watch:*"
         \\
         \\[tasks.fix]
-        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\env = { PATH = "bin:${PATH}" }
         \\cmd = "npm run lint -- --fix"
         \\
         \\[tasks.late]
-        \\env = { PATH = "node_modules/.bin:${PATH}" }
+        \\env = { PATH = "bin:${PATH}" }
         \\cmd = "tsc && npm run lint"
+        \\
+        \\# It uses npm_package_version, which npm sets.
+        \\[tasks.tag]
+        \\cmd = "npm run tag"
+        \\
+        \\# It uses INIT_CWD, which npm sets.
+        \\[tasks.prewhere]
+        \\cmd = "npm run prewhere"
+        \\
+        \\[tasks.where]
+        \\deps_serial = ["prewhere"]
+        \\env = { PATH = "bin:${PATH}" }
+        \\cmd = "echo done"
         \\
         \\
     , output.written());
 }
 
-test "read: files without scripts, and wrong ones" {
+test "fromText: files without scripts, and wrong ones" {
     var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
     defer arena.deinit();
-    const plan = try read(arena.allocator(), "{}");
+    const plan = try fromText(arena.allocator(), "{}", "");
     try std.testing.expectEqual(0, plan.tasks.items.len);
     for ([_]Text{ "{", "[]", "{ \"scripts\": 1 }" }) |text| {
-        try std.testing.expectError(error.InvalidFile, read(arena.allocator(), text));
+        const result = fromText(arena.allocator(), text, "");
+        try std.testing.expectError(error.InvalidFile, result);
     }
 }

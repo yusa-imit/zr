@@ -1270,3 +1270,49 @@ test "[settings]" {
         },
     });
 }
+
+// The shell would look for them in the folder that it is in at the moment.
+test "a folder in PATH counts from the one where the task runs" {
+    var folder: Folder = try .init(&.{
+        .{
+            "zr.toml",
+            \\[tasks.here]
+            \\cmd = "cd sub && echo \"$PATH\""
+            \\env = { PATH = "tools:/x:../y/./z::${PATH}" }
+            \\
+            \\[tasks.there]
+            \\cmd = "echo \"$PATH\""
+            \\cwd = "sub"
+            \\env = { PATH = "${PATH}:tools" }
+            \\
+            \\[tasks.other]
+            \\cmd = "echo $MY_PATH"
+            \\env = { MY_PATH = "tools" }
+            \\
+        },
+        .{ "sub/file", "" },
+    });
+    defer folder.deinit();
+    try folder.expectAll(&.{
+        .{ .args = &.{ "run", "here" }, .env = &.{}, .stdout =
+        \\FOLDER/tools:/x:FOLDER/../y/./z::/usr/bin:/bin
+        \\✓ here (Nms)
+        \\
+        },
+        .{ .args = &.{ "run", "there" }, .env = &.{}, .stdout =
+        \\/usr/bin:/bin:FOLDER/sub/tools
+        \\✓ there (Nms)
+        \\
+        },
+        .{ .args = &.{ "run", "other" }, .env = &.{}, .stdout =
+        \\tools
+        \\✓ other (Nms)
+        \\
+        },
+        .{ .args = &.{ "run", "--env", "PATH=tools:/bin", "there" }, .env = &.{}, .stdout =
+        \\tools:/bin
+        \\✓ there (Nms)
+        \\
+        },
+    });
+}

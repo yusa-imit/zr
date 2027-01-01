@@ -207,7 +207,7 @@ const Maker = struct {
 
         var line: usize = 0;
         const plan: Plan = switch (source) {
-            .npm => npm.read(self.arena, text),
+            .npm => npm.read(self.io, self.arena, self.folder, text),
             .make => make.read(self.io, self.arena, self.folder, text),
             .just => just.read(self.arena, text),
             else => task_file.read(self.arena, text, &line),
