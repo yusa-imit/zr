@@ -51,6 +51,37 @@ jobs:
         if: always()
         run: rm -rf .zr/ examples/*/.zr/ .zig-cache/tmp/
 
+  other-systems:
+    name: Test on ${{ matrix.system }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - system: macOS
+            runner: macos-15
+          - system: Linux on ARM
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Zig
+        uses: mlugg/setup-zig@v2
+
+      - name: Build
+        run: zig build
+
+      # A test that hangs is named then
+      - name: Unit Test
+        run: zig build test --test-timeout 90s
+
+      - name: Integration Test
+        if: always()
+        run: |
+          mkdir -p .zig-cache/tmp
+          zig build integration-test --test-timeout 90s
+
   cross-compile:
     name: Cross-compile (${{ matrix.target }})
     runs-on: ubuntu-latest
