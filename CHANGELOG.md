@@ -125,6 +125,8 @@ has all that is gone.
 - A name that no variable can have, such as an empty one or `A=B`, is an error in `env`.
 
 ### Fixed
+- On a Mac `zr init --from-make` and `--from-just` call the file as it is called, and not `makefile` if it
+  is a `Makefile`. All tests run on macOS and on ARM processors now, for each change.
 - `NO_COLOR` and a `TERM` without colors, such as `dumb`, turn the colors off. zr never looked at them.
   `zr upgrade` and `zr upgrade --check` wrote colors into files too.
 - **A task with `confirm` ran without a question if it is in `before_all`, `on_success`, `on_error` or

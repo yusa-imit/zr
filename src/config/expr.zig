@@ -521,7 +521,8 @@ test "holds: values and signs" {
         "has_tag('ci') && has_tag( \"docker\" ) && !has_tag('c')",
         "semver.gte('1.4.0', '1.2.0') && semver.gte('1.2.0','1.2.0')",
         "!semver.gte('1.2.0', '1.4.0') && !semver.gte('x', '1.4.0')",
-        "platform != 'plan9' && arch != vax && platform.is_linux == true",
+        "platform != 'plan9' && arch != vax",
+        "platform.is_" ++ @tagName(builtin.os.tag) ++ " == true",
         "shell('exit 0') && !shell('exit 1') && !shell('kill $$')",
     });
 }

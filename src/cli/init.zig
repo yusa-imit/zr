@@ -197,7 +197,7 @@ const Maker = struct {
         const name, const text = for (names) |name| {
             const limit: Io.Limit = .limited(file_bytes_max);
             if (self.folder.readFileAlloc(self.io, name, self.arena, limit)) |text| {
-                break .{ name, text };
+                break .{ try nameInFolder(self.io, self.arena, self.folder, name), text };
             } else |err| switch (err) {
                 error.FileNotFound => continue,
                 error.OutOfMemory => |e| return e,
@@ -290,3 +290,40 @@ const Maker = struct {
         return error.Refused;
     }
 };
+
+/// The name of a file as it stands in its folder. On a Mac `makefile` opens `Makefile` too.
+fn nameInFolder(
+    io: Io,
+    arena: Allocator,
+    folder: Io.Dir,
+    name: Text,
+) error{OutOfMemory}!Text {
+    var listed = folder.openDir(io, ".", .{ .iterate = true }) catch return name;
+    defer listed.close(io);
+    var other = name;
+    var entries = listed.iterate();
+    while (entries.next(io) catch null) |entry| {
+        if (std.mem.eql(u8, entry.name, name)) return name;
+        if (!std.ascii.eqlIgnoreCase(entry.name, name)) continue;
+        other = try arena.dupe(u8, entry.name);
+    }
+    return other;
+}
+
+test "nameInFolder" {
+    const io = std.testing.io;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+    var folder = std.testing.tmpDir(.{});
+    defer folder.cleanup();
+    try folder.dir.writeFile(io, .{ .sub_path = "Makefile", .data = "" });
+    try folder.dir.writeFile(io, .{ .sub_path = "justfile", .data = "" });
+    for ([_][2]Text{
+        .{ "makefile", "Makefile" }, .{ "Makefile", "Makefile" },
+        .{ "justfile", "justfile" }, .{ "package.json", "package.json" },
+    }) |case| {
+        const name = try nameInFolder(io, arena, folder.dir, case[0]);
+        try std.testing.expectEqualStrings(case[1], name);
+    }
+}
