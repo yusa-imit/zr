@@ -275,6 +275,53 @@ test "watch: files that were there before and that the task writes" {
     try project.expectRuns(5);
 }
 
+test "watch: what git ignores" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    var project: Project = try .init();
+    defer project.tmp.cleanup();
+    try project.write("zr.toml",
+        \\[tasks.build]
+        \\cmd = "echo ran-$(cat src/a.txt).; echo $$ | tee made/all > main.log; echo x >> runs.txt"
+        \\
+        \\[tasks.look]
+        \\cmd = "echo ran-$(cat made/all)."
+        \\watch = { patterns = ["made/*", "**/*.log"] }
+        \\
+    );
+    try project.write(".gitignore", "made/\n*.log\n");
+    try project.tmp.dir.createDir(io, "made", .default_dir);
+    for ([_][]const u8{ "made/all", "main.log" }) |path| try project.write(path, "old");
+    const path = try project.tmp.dir.realPathFileAlloc(io, ".", gpa);
+    defer gpa.free(path);
+    const argv = &.{ "git", "init", "-q" };
+    const git = try std.process.run(gpa, io, .{ .argv = argv, .cwd = .{ .path = path } });
+    defer gpa.free(git.stdout);
+    defer gpa.free(git.stderr);
+    try std.testing.expectEqual(0, git.term.exited);
+    {
+        var watch = try Session.start(project.tmp.dir, &.{ "watch", "build" });
+        defer watch.deinit();
+        try watch.expect("ran-one.");
+        try project.expectRuns(1);
+        for ([_][]const u8{ "made/new", "src/new.log" }) |new| try project.write(new, "1");
+        try project.expectRuns(1);
+        try project.write("src/a.txt", "two");
+        try watch.expect("Change detected: src/a.txt");
+        try watch.expect("ran-two.");
+        try project.expectRuns(2);
+    }
+    // Who names it wants it.
+    try project.write("made/all", "three");
+    var watch = try Session.start(project.tmp.dir, &.{ "watch", "look" });
+    defer watch.deinit();
+    try watch.expect("ran-three.");
+    try project.write("main.log", "1");
+    try project.write("made/all", "four");
+    try watch.expect("Change detected: made/all");
+    try watch.expect("ran-four.");
+}
+
 test "watch: settings that can't be read, and then can" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     var project: Project = try .init();

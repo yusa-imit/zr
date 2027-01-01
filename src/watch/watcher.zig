@@ -4,6 +4,7 @@
 
 const std = @import("std");
 const glob = @import("../util/glob.zig");
+const Ignored = @import("ignored.zig");
 const Allocator = std.mem.Allocator;
 const Names = []const []const u8;
 
@@ -13,6 +14,8 @@ io: std.Io,
 gpa: Allocator,
 dir: std.Io.Dir,
 what: What,
+/// None of these counts.
+ignored: Ignored,
 files: Files = .empty,
 /// Holds `files`, and the other one those of the next look.
 arenas: [2]std.heap.ArenaAllocator,
@@ -63,6 +66,7 @@ pub fn init(io: std.Io, gpa: Allocator, dir: std.Io.Dir) Watcher {
         .gpa = gpa,
         .dir = dir,
         .what = .{ .any_of = &.{} },
+        .ignored = .init(gpa),
         .arenas = .{ .init(gpa), .init(gpa) },
         .made = .init(gpa),
         .names = .init(gpa),
@@ -71,6 +75,7 @@ pub fn init(io: std.Io, gpa: Allocator, dir: std.Io.Dir) Watcher {
 
 pub fn deinit(self: *Watcher) void {
     for (&self.arenas) |*arena| arena.deinit();
+    self.ignored.deinit();
     self.made.deinit();
     self.suspects.deinit(self.gpa);
     self.names.deinit();
@@ -79,7 +84,14 @@ pub fn deinit(self: *Watcher) void {
 /// To call before the task runs. `what` has to live until the next call.
 pub fn start(self: *Watcher, what: What) !void {
     self.what = what;
+    self.ignored.clear();
+    try self.askGit();
     self.keep(try self.look());
+}
+
+fn askGit(self: *Watcher) !void {
+    const wanted = .{ self.what.any_of, self.what.also_of };
+    try self.ignored.add(self.io, self.arenas[1].allocator(), self.dir, &wanted);
 }
 
 /// Files that have changed while the task ran. The paths are valid until the next call.
@@ -98,14 +110,17 @@ pub fn end(self: *Watcher) !End {
     var suspects: Suspects = .empty;
     errdefer suspects.deinit(self.gpa);
     var result: End = .{};
-    var each = now.iterator();
-    while (each.next()) |file| {
-        const path = file.key_ptr.*;
-        const before = self.files.get(path) orelse {
-            try self.made.insert(path);
-            continue;
-        };
-        if (std.meta.eql(before, file.value_ptr.*) or self.made.contains(path)) continue;
+    const changes = try self.changesTo(now);
+    for (changes) |change| {
+        const path = change.path;
+        switch (change.kind) {
+            .new => {
+                try self.made.insert(path);
+                continue;
+            },
+            .gone => continue,
+            .other => if (self.made.contains(path)) continue,
+        }
         var suspect: Suspect = .{ .digest = self.digestOf(path), .count = 1 };
         if (self.suspects.get(path)) |last| {
             suspect.count += last.count;
@@ -173,22 +188,49 @@ pub fn waitForQuiet(self: *Watcher, quiet: std.Io.Duration) !void {
 fn findChange(self: *Watcher) !?[]const u8 {
     const now = try self.look();
     var first: ?[]const u8 = null;
-    var each = now.iterator();
-    while (each.next()) |file| {
-        const path = file.key_ptr.*;
-        if (self.files.get(path)) |before| if (std.meta.eql(before, file.value_ptr.*)) continue;
+    const changes = try self.changesTo(now);
+    for (changes) |change| {
         // The task does not run, so it was somebody else.
-        self.made.remove(path);
-        first = firstOf(first, path);
-    }
-    var gone = self.files.keyIterator();
-    while (gone.next()) |path| {
-        if (!now.contains(path.*)) first = firstOf(first, path.*);
+        if (change.kind != .gone) self.made.remove(change.path);
+        first = firstOf(first, change.path);
     }
     // It may be from the arena of the last look.
     const result = if (first) |path| try self.arenas[1].allocator().dupe(u8, path) else null;
     self.keep(now);
     return result;
+}
+
+const Change = struct {
+    path: []const u8,
+    kind: enum { new, other, gone },
+};
+
+/// What is not as in the last look. `now` is from `look`.
+fn changesTo(self: *Watcher, now: Files) ![]const Change {
+    const arena = self.arenas[1].allocator();
+    var changes: std.ArrayList(Change) = .empty;
+    var each = now.iterator();
+    while (each.next()) |file| {
+        const path = file.key_ptr.*;
+        if (self.files.get(path)) |before| {
+            if (std.meta.eql(before, file.value_ptr.*)) continue;
+            try changes.append(arena, .{ .path = path, .kind = .other });
+        } else try changes.append(arena, .{ .path = path, .kind = .new });
+    }
+    var before = self.files.keyIterator();
+    while (before.next()) |path| {
+        if (!now.contains(path.*)) try changes.append(arena, .{ .path = path.*, .kind = .gone });
+    }
+    if (changes.items.len == 0) return &.{};
+    // What is new since git was asked can be something that it ignores.
+    try self.askGit();
+    var count: usize = 0;
+    for (changes.items) |change| {
+        if (self.ignored.has(change.path)) continue;
+        changes.items[count] = change;
+        count += 1;
+    }
+    return changes.items[0..count];
 }
 
 /// So that what is shown does not depend on the order in the map.
@@ -203,7 +245,9 @@ fn look(self: *Watcher) !Files {
     const arena = self.arenas[1].allocator();
     var found: glob.Found = .empty;
     for (self.what.any_of) |pattern| {
-        try glob.findWithout(self.io, arena, self.dir, pattern, self.what.without, &found);
+        const without = self.what.without;
+        const ignored = &self.ignored.paths;
+        try glob.findWithout(self.io, arena, self.dir, pattern, without, ignored, &found);
     }
     var files: Files = .empty;
     try files.ensureTotalCapacity(arena, found.count());
