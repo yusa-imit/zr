@@ -3,6 +3,7 @@
 const std = @import("std");
 const cache = @import("cache.zig");
 const expr = @import("../config/expr.zig");
+const interrupt = @import("interrupt.zig");
 const notification = @import("notification.zig");
 const owned = @import("../config/owned.zig");
 const placeholders = @import("../config/placeholders.zig");
@@ -199,8 +200,12 @@ fn work(self: *Worker) Error!void {
             }, hit.has_changed_files);
         }
     };
+    // A hook may have run for a while.
+    if (interrupt.isAsked()) return error.Refused;
     const result = try self.runWithRetries(out);
     try self.runHooksAfter(&result);
+    // Half of its work may be missing, even if it says that it has succeeded.
+    if (interrupt.isAsked()) return self.finish(result, true);
     self.notify(&result);
     if (out) |one| try self.keepOutput(one, &result, if (slot) |*place| place else null);
     self.finish(result, true);
@@ -418,7 +423,8 @@ fn runWithRetries(self: *Worker, output: ?*TaskOutput) error{OutOfMemory}!TaskRe
         if (shared.retry_budget) |*budget| if (!budget.take()) return result;
         const wait_ms = retry.waitMs(result.retry_count, generator.random());
         const wait: std.Io.Duration = .fromMilliseconds(std.math.lossyCast(i64, wait_ms));
-        shared.io.sleep(wait, .awake) catch return result;
+        interrupt.sleep(shared.io, wait);
+        if (interrupt.isAsked()) return result;
         if (output) |one| one.restart();
     }
 }

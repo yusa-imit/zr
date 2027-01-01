@@ -64,7 +64,11 @@ fn addTestRun(b: *std.Build, name: []const u8, tests: *std.Build.Step.Compile) *
 }
 
 /// The tests in `tests/`, which run the installed `zr`.
-fn addIntegrationTests(b: *std.Build, options: TestOptions) *std.Build.Step.Run {
+fn addIntegrationTests(
+    b: *std.Build,
+    options: TestOptions,
+    zr: *std.Build.Module,
+) *std.Build.Step.Run {
     const paths = versionOptions(b);
     paths.addOption([]const u8, "zr_bin_path", "zig-out/bin/zr");
 
@@ -73,6 +77,7 @@ fn addIntegrationTests(b: *std.Build, options: TestOptions) *std.Build.Step.Run 
             .root_source_file = b.path("tests/integration.zig"),
             .target = options.target,
             .optimize = options.optimize,
+            .link_libc = zr.link_libc,
         }),
         .filters = options.filters,
     });
@@ -138,7 +143,7 @@ pub fn build(b: *std.Build) void {
     test_step.dependOn(&addTidyStep(b).step);
     test_step.dependOn(&run_unit_tests.step);
 
-    const run_integration_tests = addIntegrationTests(b, options);
+    const run_integration_tests = addIntegrationTests(b, options, root);
     const test_all_step = b.step("test-all", "Run all tests (unit + integration)");
     test_all_step.dependOn(&run_unit_tests.step);
     test_all_step.dependOn(&run_integration_tests.step);

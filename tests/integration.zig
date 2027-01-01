@@ -38,6 +38,7 @@ comptime {
     _ = @import("run_again_test.zig");
     _ = @import("run_options_test.zig");
     _ = @import("install_test.zig");
+    _ = @import("interrupt_test.zig");
     _ = @import("shell_hook_test.zig");
     _ = @import("short_test.zig");
     _ = @import("serial_deps_test.zig");
