@@ -438,8 +438,7 @@ const List = struct {
             try self.w.writeAll("  ");
             try color.printInfo(self.w, self.use_color, "{f}", .{columns.pad(name, 20)});
             if (workflow.description) |text| try self.dim(" {s}", .{text});
-            const count = workflow.stages.len;
-            try self.dim(" ({d} stage{s})\n", .{ count, if (count == 1) "" else "s" });
+            try self.dim(" ({f})\n", .{columns.counted(workflow.stages.len, "stage")});
         }
     }
 
@@ -475,7 +474,8 @@ const List = struct {
         try self.dim(" (group)", .{});
         if (group.cwd) |cwd| try self.dim("  cwd: {s}", .{cwd});
         if (group.timeout_ms) |ms| try self.dim("  timeout: {d}s", .{ms / 1000});
-        if (group.env.len > 0) try self.dim("  env: {d} var(s)", .{group.env.len});
+        const variables = columns.counted(group.env.len, "variable");
+        if (variables.count > 0) try self.dim("  env: {f}", .{variables});
         try self.w.writeByte('\n');
     }
 

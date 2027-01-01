@@ -50,7 +50,7 @@ test "zr status" {
             .args = &.{ "run", "good,bad,other" },
             .code = 1,
             .stdout =
-            \\Running 3 task(s):
+            \\Running 3 tasks:
             \\  - good
             \\  - bad
             \\  - other
@@ -268,7 +268,7 @@ test "columns with names that are not in Latin letters" {
             .args = &.{ "run", "빌드,test" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - 빌드
             \\  - test
             \\
@@ -311,7 +311,7 @@ test "columns with names that are not in Latin letters" {
         .{ .args = &.{"history"}, .stdout =
         \\Recent Runs:
         \\
-        \\✗  → 빌드,test             Nms  (2 task(s))  just now
+        \\✗  → 빌드,test             Nms  (2 tasks)  just now
         \\
         },
     });

@@ -138,7 +138,7 @@ test "the parameters of a task" {
             .args = &.{ "run", "deploy,plain", "test" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - deploy
             \\  - plain
             \\
@@ -152,7 +152,7 @@ test "the parameters of a task" {
             ,
         },
         .{ .args = &.{ "run", "deploy,plain", "stage=test" }, .stdout =
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - deploy
         \\  - plain
         \\
@@ -166,7 +166,7 @@ test "the parameters of a task" {
         .{ .args = &.{ "history", "--limit", "1" }, .stdout =
         \\Recent Runs:
         \\
-        \\✓  → deploy,plain          Nms  (2 task(s))  just now  (stage=test)
+        \\✓  → deploy,plain          Nms  (2 tasks)  just now  (stage=test)
         \\
         },
     });
@@ -677,7 +677,7 @@ test "a task that needs a yes" {
             .args = &.{ "run", "sometimes,never,build", "--param", "stage=live" },
             .input = "y\nn\n",
             .stdout =
-            \\Running 3 task(s):
+            \\Running 3 tasks:
             \\  - sometimes
             \\  - never
             \\  - build

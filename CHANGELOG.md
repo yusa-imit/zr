@@ -56,6 +56,7 @@ has all that is gone.
   `tries` in JSON.
 
 ### Changed
+- What zr counts reads like a sentence: `3 tasks` and `1 member` in place of `3 task(s)` and `1 member(s)`.
 - `zr init --dry-run` prints the new file and nothing else on stdout. What there is to say about it goes to
   stderr.
 - `zr.toml` and `zr-repos.toml` are read by [sigil](https://github.com/yusa-imit/sigil), a complete reader
@@ -510,6 +511,10 @@ has all that is gone.
   time had tasks in it that don't run.
 - `zr list --json --status` ignored `--status`. The tasks have `is_done` then.
 - With thousands of tasks that need each other in a long row, zr took seconds to find their order.
+- `zr workspace run --dry-run`, `zr affected --dry-run` and `zr repo run --dry-run` said that all members
+  succeeded, though nothing had run.
+- `zr repo sync` and `zr repo status` with a file that names no repository printed an empty list. That is an
+  error now, and it says what such a file looks like.
 
 ## [1.114.0] - 2026-09-05
 

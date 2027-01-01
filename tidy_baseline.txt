@@ -37,7 +37,6 @@ tests/fuzz_toml.zig:ban-list:1
 tests/fuzz_toml.zig:generateFuzzInput:72
 tests/graph_test.zig:line-length:1
 tests/helpers.zig:line-length:2
-tests/repo_test.zig:line-length:3
 tests/shell_hook_test.zig:line-length:2
 tests/upgrade_test.zig:line-length:1
 tests/watch_test.zig:line-length:1

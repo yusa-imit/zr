@@ -382,7 +382,7 @@ test "the members of a workspace" {
         \\
         },
         .{ .args = &.{ "graph", "--affected=none" }, .code = 1, .stderr =
-        \\✗ graph: can't tell what has changed since none: GitDiffFailed
+        \\✗ graph: can't tell what has changed since none
         \\
         \\  Hint: Is this a repository of git, and is none a commit or a branch in it?
         \\
@@ -476,9 +476,9 @@ test "the repositories of a project" {
             .stderr = "✗ Repositories depend on each other: A → B → A\n",
         },
         .{ .args = &.{ "repo", "graph", "--config=none.toml" }, .code = 1, .stderr =
-        \\✗ Failed to load none.toml: FileNotFound
+        \\✗ repo: none.toml not found
         \\
-        \\  Hint: zr-repos.toml has a section [repos.NAME] for each repository
+        \\  Hint: It has a section [repos.NAME] for each repository
         \\
         },
     });

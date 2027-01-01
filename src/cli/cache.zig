@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const color = @import("../output/color.zig");
 const cache = @import("../exec/cache.zig");
+const columns = @import("../output/columns.zig");
 const common = @import("common.zig");
 const options = @import("options.zig");
 const project = @import("project.zig");
@@ -119,7 +120,8 @@ fn clear(
     if (count == 0) {
         try color.printDim(w, use_color, "No cached entries found.\n", .{});
     } else {
-        try color.printSuccess(w, use_color, "Cleared {d} cached task result(s)\n", .{count});
+        const results = columns.counted(count, "cached result");
+        try color.printSuccess(w, use_color, "Cleared {f}\n", .{results});
     }
     return 0;
 }

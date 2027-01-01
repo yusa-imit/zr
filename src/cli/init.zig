@@ -230,10 +230,9 @@ const Maker = struct {
     fn summaryOf(self: *Maker, plan: *const Plan, name: Text, is_dry: bool) Error!Text {
         var summary: Io.Writer.Allocating = .init(self.arena);
         const w = &summary.writer;
-        const count = plan.tasks.items.len;
-        const plural = if (count == 1) "" else "s";
+        const count = columns.counted(plan.tasks.items.len, "task");
         if (!is_dry) try w.writeAll("with ");
-        try w.print("{d} task{s} from {s}.\n", .{ count, plural, name });
+        try w.print("{f} from {s}.\n", .{ count, name });
         var width: usize = 0;
         for (plan.tasks.items) |task| {
             if (task.comment.len > 0) width = @max(width, columns.widthOf(task.name));

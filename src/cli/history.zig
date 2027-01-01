@@ -129,8 +129,8 @@ const About = struct {
             }
             try color.printInfo(w, self.use_color, "{f}", .{columns.pad(record.task_name, 20)});
             const age: Age = .{ .seconds = now - record.timestamp };
-            const text = "  {d}ms  ({d} task(s))  {f}";
-            const values = .{ record.duration_ms, record.task_count, age };
+            const text = "  {d}ms  ({f})  {f}";
+            const values = .{ record.duration_ms, columns.counted(record.task_count, "task"), age };
             try color.printDim(w, self.use_color, text, values);
             const tags = record.runtime_tags;
             if (tags.len > 0) try color.printDim(w, self.use_color, "  [{s}]", .{tags});

@@ -180,9 +180,7 @@ pub fn markChanged(
     const files = affected.changedFiles(io, arena, base, ".") catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => {
-            const text = "{s}: can't tell what has changed since {s}: {t}\n\n" ++
-                "  Hint: Is this a repository of git, and is {s} a commit or a branch in it?\n";
-            try color.printError(ew, use_color, text, .{ command, base, err, base });
+            try explainBase(command, base, err, use_color, ew);
             return null;
         },
     };
@@ -190,6 +188,19 @@ pub fn markChanged(
         marks[index] = true;
     };
     return marks;
+}
+
+/// Says why `place`, a command or a repository, can't tell what has changed since `base`.
+pub fn explainBase(place: Text, base: Text, err: anytype, use_color: bool, ew: *Io.Writer) !void {
+    const text = "{s}: can't tell what has changed since {s}";
+    try color.printError(ew, use_color, text, .{ place, base });
+    switch (err) {
+        error.GitDiffFailed => {
+            const hint = "Is this a repository of git, and is {s} a commit or a branch in it?";
+            try ew.print("\n\n  Hint: " ++ hint ++ "\n", .{base});
+        },
+        else => try ew.print(": {t}\n", .{err}),
+    }
 }
 
 /// The member with this file in its folder. If one is in the folder of another, the inner one.

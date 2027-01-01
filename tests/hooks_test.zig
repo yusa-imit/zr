@@ -475,7 +475,7 @@ test "the hooks of a run" {
             .args = &.{ "run", "good,bad", "-j1" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - good
             \\  - bad
             \\
@@ -598,13 +598,13 @@ test "the hooks of a run" {
         .{ .args = &.{"history"}, .stdout =
         \\Recent Runs:
         \\
-        \\✓  → good                  Nms  (1 task(s))  just now
-        \\✗  → bad                   Nms  (1 task(s))  just now
-        \\✗  → good,bad              Nms  (2 task(s))  just now
-        \\✓  → allowed               Nms  (1 task(s))  just now
-        \\✓  → good                  Nms  (1 task(s))  just now
-        \\✓  → good                  Nms  (1 task(s))  just now
-        \\✓  → good                  Nms  (1 task(s))  just now
+        \\✓  → good                  Nms  (1 task)  just now
+        \\✗  → bad                   Nms  (1 task)  just now
+        \\✗  → good,bad              Nms  (2 tasks)  just now
+        \\✓  → allowed               Nms  (1 task)  just now
+        \\✓  → good                  Nms  (1 task)  just now
+        \\✓  → good                  Nms  (1 task)  just now
+        \\✓  → good                  Nms  (1 task)  just now
         \\
         },
     });

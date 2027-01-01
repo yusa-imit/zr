@@ -54,7 +54,7 @@ test "what the members of a workspace ask" {
         \\dropped
         \\  ✓ lib
         \\
-        \\✓ All 1 member(s) succeeded
+        \\✓ 1 member succeeded
         \\
         },
         .{ .args = &.{ "drop", "--yes" }, .stdout =
@@ -67,7 +67,7 @@ test "what the members of a workspace ask" {
         \\dropped
         \\  ✓ lib
         \\
-        \\✓ All 2 member(s) succeeded
+        \\✓ 2 members succeeded
         \\
         },
         .{ .args = &.{ "drop", "--non-interactive" }, .stdout =
@@ -100,7 +100,7 @@ test "what the members of a workspace ask" {
         \\version 1.2
         \\  ✓ lib
         \\
-        \\✓ All 2 member(s) succeeded
+        \\✓ 2 members succeeded
         \\
         },
         .{ .args = &.{"deploy"}, .stdout =
@@ -113,7 +113,7 @@ test "what the members of a workspace ask" {
         \\deploy to test
         \\  ✓ lib
         \\
-        \\✓ All 2 member(s) succeeded
+        \\✓ 2 members succeeded
         \\
         },
         .{ .args = &.{ "deploy", "--param", "to=shop" }, .stdout =
@@ -126,7 +126,7 @@ test "what the members of a workspace ask" {
         \\deploy to shop
         \\  ✓ lib
         \\
-        \\✓ All 2 member(s) succeeded
+        \\✓ 2 members succeeded
         \\
         },
         .{ .args = &.{ "deploy", "--param=shop" }, .code = 1, .stderr =
@@ -150,7 +150,7 @@ test "what the repositories ask" {
         .{ "web/zr.toml", TASKS },
     });
     defer folder.deinit();
-    const dropped = "dropped\n  ✓ web\n\n✓ All 1 repositories succeeded\n";
+    const dropped = "dropped\n  ✓ web\n\n✓ 1 repository succeeded\n";
     try expectAll(&folder, "repo", &.{
         .{
             .args = &.{"drop"},

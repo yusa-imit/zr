@@ -129,14 +129,14 @@ test "another try" {
         .{ .args = &.{"history"}, .stdout =
         \\Recent Runs:
         \\
-        \\✗  → always                Nms  (1 task(s))  just now
-        \\✓  → once                  Nms  (1 task(s))  just now
-        \\✓  → never                 Nms  (1 task(s))  just now
-        \\✗  → none                  Nms  (1 task(s))  just now
-        \\✗  → next                  Nms  (2 task(s))  just now
-        \\✗  → slow                  Nms  (1 task(s))  just now
-        \\✓  → after                 Nms  (2 task(s))  just now
-        \\✗  → always,once           Nms  (2 task(s))  just now
+        \\✗  → always                Nms  (1 task)  just now
+        \\✓  → once                  Nms  (1 task)  just now
+        \\✓  → never                 Nms  (1 task)  just now
+        \\✗  → none                  Nms  (1 task)  just now
+        \\✗  → next                  Nms  (2 tasks)  just now
+        \\✗  → slow                  Nms  (1 task)  just now
+        \\✓  → after                 Nms  (2 tasks)  just now
+        \\✗  → always,once           Nms  (2 tasks)  just now
         \\
         },
     });
@@ -352,7 +352,7 @@ test "how to write it" {
             .args = &.{ "run", "inline,section,old,linear,mixed,never", "-j1" },
             .code = 1,
             .stdout =
-            \\Running 6 task(s):
+            \\Running 6 tasks:
             \\  - inline
             \\  - section
             \\  - old
@@ -636,7 +636,7 @@ test "after a failure" {
             .args = &.{ "run", "a-bad,b", "-j1" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - a-bad
             \\  - b
             \\
@@ -652,7 +652,7 @@ test "after a failure" {
             .args = &.{ "run", "a-bad,b", "-j1", "--fail-fast" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - a-bad
             \\  - b
             \\
@@ -669,7 +669,7 @@ test "after a failure" {
             .args = &.{ "run", "--tag=t", "-j1" },
             .code = 1,
             .stdout =
-            \\Selected 3 task(s):
+            \\Selected 3 tasks:
             \\  - a-bad
             \\  - b
             \\  - c
@@ -690,7 +690,7 @@ test "after a failure" {
             .args = &.{ "run", "--tag=t", "-j1", "--fail-fast" },
             .code = 1,
             .stdout =
-            \\Selected 3 task(s):
+            \\Selected 3 tasks:
             \\  - a-bad
             \\  - b
             \\  - c
@@ -708,7 +708,7 @@ test "after a failure" {
             .args = &.{ "run", "--tag=t", "--tag=u", "-j1", "--fail-fast" },
             .code = 1,
             .stdout =
-            \\Selected 1 task(s):
+            \\Selected 1 task:
             \\  - c
             \\
             \\a
@@ -723,7 +723,7 @@ test "after a failure" {
         .{
             .args = &.{ "run", "allowed,b", "-j1", "--fail-fast" },
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - allowed
             \\  - b
             \\
@@ -748,7 +748,7 @@ test "after a failure" {
             ,
         },
         .{ .args = &.{ "run", "a-bad,b", "-j1", "--fail-fast", "-n" }, .stdout =
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - a-bad
         \\  - b
         \\
@@ -763,7 +763,7 @@ test "after a failure" {
             .args = &.{ "run", "b,a-bad", "-j1", "--fail-fast" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - b
             \\  - a-bad
             \\
@@ -799,7 +799,7 @@ test "after a failure" {
             .args = &.{ "run", "c,b", "-j1", "--summary" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - c
             \\  - b
             \\
@@ -849,7 +849,7 @@ test "the last failures again" {
             .args = &.{ "run", "good,b,c,allowed", "-j1" },
             .code = 1,
             .stdout =
-            \\Running 4 task(s):
+            \\Running 4 tasks:
             \\  - good
             \\  - b
             \\  - c
@@ -869,7 +869,7 @@ test "the last failures again" {
             ,
         },
         .{ .args = &.{ "run", "--retry-failed", "-n" }, .stdout =
-        \\Retrying 3 failed task(s):
+        \\Retrying 3 failed tasks:
         \\  - b
         \\  - a
         \\  - c
@@ -888,7 +888,7 @@ test "the last failures again" {
             .stderr = "✗ run: --retry-failed takes the tasks of the last run, not 'a'\n",
         },
         .{ .args = &.{ "run", "--retry-failed", "-j1" }, .stdout =
-        \\Retrying 3 failed task(s):
+        \\Retrying 3 failed tasks:
         \\  - b
         \\  - a
         \\  - c
@@ -926,7 +926,7 @@ test "what did not get its turn" {
     try folder.expectAll(&.{
         .{ .args = &.{ "run", "c" }, .code = 1, .stderr = "✗ bad (exit: 1)\n" },
         .{ .args = &.{ "run", "--retry-failed", "-n" }, .stdout =
-        \\Retrying 2 failed task(s):
+        \\Retrying 2 failed tasks:
         \\  - bad
         \\  - c
         \\
@@ -944,7 +944,7 @@ test "what did not get its turn" {
             .args = &.{ "run", "bad,b,c", "-j1", "--fail-fast" },
             .code = 1,
             .stdout =
-            \\Running 3 task(s):
+            \\Running 3 tasks:
             \\  - bad
             \\  - b
             \\  - c
@@ -961,7 +961,7 @@ test "what did not get its turn" {
     try folder.write("fine", "\n");
     try folder.expectAll(&.{
         .{ .args = &.{ "run", "--retry-failed", "-j1" }, .stdout =
-        \\Retrying 3 failed task(s):
+        \\Retrying 3 failed tasks:
         \\  - bad
         \\  - b
         \\  - c

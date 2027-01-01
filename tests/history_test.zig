@@ -33,13 +33,13 @@ test "the last runs, how long ago they were, and what was given to them" {
     const file: std.Io.Dir.WriteFileOptions = .{ .sub_path = ".zr_history", .data = history.items };
     try folder.tmp.dir.writeFile(io, file);
 
-    const first = "✓  → build                 1000ms  (1 task(s))  2w ago\n";
-    const failed = "✗  → test                  250ms  (2 task(s))  3d ago  [live,eu]\n";
-    const nightly = "✓  → test                  750ms  (2 task(s))  5h ago" ++
+    const first = "✓  → build                 1000ms  (1 task)  2w ago\n";
+    const failed = "✗  → test                  250ms  (2 tasks)  3d ago  [live,eu]\n";
+    const nightly = "✓  → test                  750ms  (2 tasks)  5h ago" ++
         "  [nightly]  (stage=live,note=a%2Cb)\n";
-    const both = "✓  → build,test            3000ms  (3 task(s))  5m ago\n";
-    const old = "✓  → build                 2000ms  (1 task(s))  just now\n";
-    const last = "✓  → build                 3000ms  (1 task(s))  just now  [eu]\n";
+    const both = "✓  → build,test            3000ms  (3 tasks)  5m ago\n";
+    const old = "✓  → build                 2000ms  (1 task)  just now\n";
+    const last = "✓  → build                 3000ms  (1 task)  just now  [eu]\n";
     const cases = [_]struct { Texts, Text }{
         .{ &.{"history"}, first ++ failed ++ nightly ++ both ++ old ++ last },
         .{ &.{ "history", "--limit=2" }, old ++ last },

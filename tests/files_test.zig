@@ -673,7 +673,7 @@ test "in a workspace" {
         \\── b ──
         \\  ✓ b
         \\
-        \\✓ All 2 member(s) succeeded
+        \\✓ 2 members succeeded
         \\
         },
         .{
@@ -687,8 +687,6 @@ test "in a workspace" {
             \\
             \\── b (dry-run) ──
             \\  Level 0: build
-            \\
-            \\✓ All 2 member(s) succeeded
             \\
             ,
         },

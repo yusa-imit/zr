@@ -4,6 +4,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const color = @import("../output/color.zig");
+const columns = @import("../output/columns.zig");
 const loader = @import("../config/loader.zig");
 const stdx = @import("../stdx.zig");
 const types = @import("../config/types.zig");
@@ -74,11 +75,11 @@ pub fn run(
     if (!options.as_json) {
         const chosen = try namesOf(arena, groups);
         if (options.retry_failed) {
-            try printNames("Retrying {d} failed task(s):\n", chosen, use_color, w);
+            try printNames("Retrying {f}:\n", "failed task", chosen, use_color, w);
         } else if (options.hasFilter() or hasPattern(names)) {
-            try printNames("Selected {d} task(s):\n", chosen, use_color, w);
+            try printNames("Selected {f}:\n", "task", chosen, use_color, w);
         } else if (groups.len > 1) {
-            try printNames("Running {d} task(s):\n", chosen, use_color, w);
+            try printNames("Running {f}:\n", "task", chosen, use_color, w);
         }
     }
     return run_tasks.run(io, gpa, &config, groups, &options, w, ew);
@@ -364,8 +365,14 @@ pub fn findOne(
     return null;
 }
 
-fn printNames(comptime title: []const u8, names: Names, use_color: bool, w: *Io.Writer) !void {
-    try color.printBold(w, use_color, title, .{names.len});
+fn printNames(
+    comptime title: []const u8,
+    noun: []const u8,
+    names: Names,
+    use_color: bool,
+    w: *Io.Writer,
+) !void {
+    try color.printBold(w, use_color, title, .{columns.counted(names.len, noun)});
     for (names) |name| try w.print("  - {s}\n", .{name});
     try w.writeByte('\n');
 }

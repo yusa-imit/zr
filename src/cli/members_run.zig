@@ -5,6 +5,7 @@ const std = @import("std");
 const Allocator = std.mem.Allocator;
 const Io = std.Io;
 const color = @import("../output/color.zig");
+const columns = @import("../output/columns.zig");
 const command_options = @import("options.zig");
 const loader = @import("../config/loader.zig");
 const run_answers = @import("run_answers.zig");
@@ -25,7 +26,7 @@ pub const Options = struct {
     /// Their names, if these are not their folders.
     names: ?[]const []const u8 = null,
     /// What the texts call the members.
-    noun: []const u8 = "member(s)",
+    noun: []const u8 = "member",
     /// What to say about a member that has no settings.
     hint: []const u8 = "",
     /// Whose members they are, for the tasks that these share.
@@ -113,23 +114,24 @@ fn printSummary(
     ew: *Io.Writer,
 ) !void {
     if (skipped == options.members.len) {
-        const nobody = "no {s} define task '{s}'\n";
+        const nobody = "no {s} has the task '{s}'\n";
         const words = .{ options.noun, options.task };
         return color.printError(ew, options.settings.use_color, nobody, words);
     }
-    try w.writeByte('\n');
+    const is_plan = options.settings.is_dry;
+    if (skipped > 0 or !is_plan) try w.writeByte('\n');
     if (skipped > 0) {
-        const left_out = "  ({d} {s} skipped — task '{s}' not defined)\n";
-        const words = .{ skipped, options.noun, options.task };
+        const left_out = "  ({f} without the task '{s}')\n";
+        const words = .{ columns.counted(skipped, options.noun), options.task };
         try color.printDim(w, options.settings.use_color, left_out, words);
     }
     if (success) {
-        if (passed == 0) return;
-        const all = "All {d} {s} succeeded\n";
-        try color.printSuccess(w, options.settings.use_color, all, .{ passed, options.noun });
+        if (passed == 0 or is_plan) return;
+        const all = columns.counted(passed, options.noun);
+        try color.printSuccess(w, options.settings.use_color, "{f} succeeded\n", .{all});
     } else {
-        const some = "one or more {s} failed\n";
-        try color.printError(ew, options.settings.use_color, some, .{options.noun});
+        const some = "one or more {f} failed\n";
+        try color.printError(ew, options.settings.use_color, some, .{columns.plural(options.noun)});
     }
 }
 

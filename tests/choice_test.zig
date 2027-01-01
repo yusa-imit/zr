@@ -244,7 +244,7 @@ test "a pattern" {
     ;
     try expectAll(settings, &.{
         .{ .args = &.{ "run", "test:*" }, .stdout =
-        \\Selected 3 task(s):
+        \\Selected 3 tasks:
         \\  - test:e2e
         \\  - test:e2e:smoke
         \\  - test:unit
@@ -259,7 +259,7 @@ test "a pattern" {
         \\
         },
         .{ .args = &.{ "run", "test:**" }, .stdout =
-        \\Selected 3 task(s):
+        \\Selected 3 tasks:
         \\  - test:e2e
         \\  - test:e2e:smoke
         \\  - test:unit
@@ -274,7 +274,7 @@ test "a pattern" {
         \\
         },
         .{ .args = &.{ "run", "test:*:*" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - test:e2e:smoke
         \\
         \\smoke
@@ -282,7 +282,7 @@ test "a pattern" {
         \\
         },
         .{ .args = &.{ "run", "**:smoke" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - test:e2e:smoke
         \\
         \\smoke
@@ -290,7 +290,7 @@ test "a pattern" {
         \\
         },
         .{ .args = &.{ "run", "build*" }, .stdout =
-        \\Selected 2 task(s):
+        \\Selected 2 tasks:
         \\  - build
         \\  - build-docker
         \\
@@ -302,7 +302,7 @@ test "a pattern" {
         \\
         },
         .{ .args = &.{ "run", "build?docker" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - build-docker
         \\
         \\build
@@ -313,7 +313,7 @@ test "a pattern" {
         \\
         },
         .{ .args = &.{ "run", "buil?" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - build
         \\
         \\build
@@ -321,7 +321,7 @@ test "a pattern" {
         \\
         },
         .{ .args = &.{ "run", "*" }, .stdout =
-        \\Selected 7 task(s):
+        \\Selected 7 tasks:
         \\  - build
         \\  - build-docker
         \\  - lint.toml
@@ -394,7 +394,7 @@ test "a pattern" {
         \\
         },
         .{ .args = &.{ "run", "test:*,build" }, .stdout =
-        \\Selected 4 task(s):
+        \\Selected 4 tasks:
         \\  - test:e2e
         \\  - test:e2e:smoke
         \\  - test:unit
@@ -451,7 +451,7 @@ test "tags and folders" {
     defer folder.deinit();
     try folder.expectAll(&.{
         .{ .args = &.{ "run", "--tag=ci" }, .stdout =
-        \\Selected 2 task(s):
+        \\Selected 2 tasks:
         \\  - a
         \\  - b
         \\
@@ -463,7 +463,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "--tag", "ci", "--tag", "fast" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - a
         \\
         \\a
@@ -471,7 +471,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "--exclude-tag=slow" }, .stdout =
-        \\Selected 3 task(s):
+        \\Selected 3 tasks:
         \\  - a
         \\  - c
         \\  - d
@@ -488,7 +488,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "--exclude-tag=slow", "--exclude-tag=fast" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - d
         \\
         \\b
@@ -499,7 +499,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "--tag=ci", "--exclude-tag=slow" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - a
         \\
         \\a
@@ -507,7 +507,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "?", "--tag=fast" }, .stdout =
-        \\Selected 2 task(s):
+        \\Selected 2 tasks:
         \\  - a
         \\  - c
         \\
@@ -519,7 +519,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "b", "--tag=slow" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - b
         \\
         \\b
@@ -533,7 +533,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "a,b", "--exclude-tag=slow" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - a
         \\
         \\a
@@ -541,7 +541,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "--dir=web" }, .stdout =
-        \\Selected 2 task(s):
+        \\Selected 2 tasks:
         \\  - b
         \\  - c
         \\
@@ -553,7 +553,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "--dir=web/app/" }, .stdout =
-        \\Selected 1 task(s):
+        \\Selected 1 task:
         \\  - c
         \\
         \\c
@@ -579,7 +579,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "--tag=ci", "-n" }, .stdout =
-        \\Selected 2 task(s):
+        \\Selected 2 tasks:
         \\  - a
         \\  - b
         \\
@@ -768,7 +768,7 @@ test "without some of them" {
         \\
         },
         .{ .args = &.{ "run", "b,c", "--only" }, .stdout =
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - b
         \\  - c
         \\
@@ -838,21 +838,21 @@ test "tags for a run" {
         .{ .args = &.{"history"}, .stdout =
         \\Recent Runs:
         \\
-        \\✓  → build                 Nms  (1 task(s))  just now  [ci,pr-1]
-        \\✓  → build                 Nms  (1 task(s))  just now
+        \\✓  → build                 Nms  (1 task)  just now  [ci,pr-1]
+        \\✓  → build                 Nms  (1 task)  just now
         \\
         },
         .{ .args = &.{ "history", "--tag=ci" }, .stdout =
         \\Recent Runs:
         \\
-        \\✓  → build                 Nms  (1 task(s))  just now  [ci,pr-1]
+        \\✓  → build                 Nms  (1 task)  just now  [ci,pr-1]
         \\
         },
         .{ .args = &.{ "history", "--tag=own" }, .stdout = "No such runs.\n" },
         .{ .args = &.{ "history", "--limit=1" }, .stdout =
         \\Recent Runs:
         \\
-        \\✓  → build                 Nms  (1 task(s))  just now
+        \\✓  → build                 Nms  (1 task)  just now
         \\
         },
         .{ .args = &.{ "list", "--last-run-tags" }, .stdout =
@@ -894,7 +894,7 @@ test "several tasks" {
     ;
     try expectAll(settings, &.{
         .{ .args = &.{ "run", "b,a" }, .stdout =
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - b
         \\  - a
         \\
@@ -908,7 +908,7 @@ test "several tasks" {
         \\
         },
         .{ .args = &.{ "run", "a,lib,b,a" }, .stdout =
-        \\Running 3 task(s):
+        \\Running 3 tasks:
         \\  - a
         \\  - lib
         \\  - b
@@ -923,7 +923,7 @@ test "several tasks" {
         \\
         },
         .{ .args = &.{ "run", "a,b", "--only" }, .stdout =
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - a
         \\  - b
         \\
@@ -935,7 +935,7 @@ test "several tasks" {
         \\
         },
         .{ .args = &.{ "run", "a,b", "--junit=out.xml" }, .stdout =
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - a
         \\  - b
         \\
@@ -958,7 +958,7 @@ test "several tasks" {
             .args = &.{ "run", "a,greet" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - a
             \\  - greet
             \\
@@ -975,7 +975,7 @@ test "several tasks" {
             .args = &.{ "run", "a,greet", "what=x" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - a
             \\  - greet
             \\
@@ -987,7 +987,7 @@ test "several tasks" {
             .args = &.{ "run", "a,greet", "you" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - a
             \\  - greet
             \\
@@ -1001,7 +1001,7 @@ test "several tasks" {
             ,
         },
         .{ .args = &.{ "run", "a,greet", "who=you" }, .stdout =
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - a
         \\  - greet
         \\
@@ -1018,7 +1018,7 @@ test "several tasks" {
             .args = &.{ "run", "a,ask", "--input=size=x" },
             .code = 1,
             .stdout =
-            \\Running 2 task(s):
+            \\Running 2 tasks:
             \\  - a
             \\  - ask
             \\
@@ -1040,16 +1040,16 @@ test "several tasks" {
         .{ .args = &.{"history"}, .stdout =
         \\Recent Runs:
         \\
-        \\✓  → b,a                   Nms  (3 task(s))  just now
-        \\✓  → a,lib,b               Nms  (3 task(s))  just now
-        \\✓  → a,b                   Nms  (2 task(s))  just now
-        \\✓  → a,b                   Nms  (3 task(s))  just now
-        \\✓  → a,greet               Nms  (3 task(s))  just now  (who=you)
+        \\✓  → b,a                   Nms  (3 tasks)  just now
+        \\✓  → a,lib,b               Nms  (3 tasks)  just now
+        \\✓  → a,b                   Nms  (2 tasks)  just now
+        \\✓  → a,b                   Nms  (3 tasks)  just now
+        \\✓  → a,greet               Nms  (3 tasks)  just now  (who=you)
         \\
         },
         .{ .args = &.{"!!"}, .stdout =
         \\→ Re-running: a,greet who=you
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - a
         \\  - greet
         \\
@@ -1089,7 +1089,7 @@ test "a task that several need with other values" {
     ;
     try expectAll(settings, &.{
         .{ .args = &.{ "run", "fast,small" }, .stdout =
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - fast
         \\  - small
         \\
@@ -1105,7 +1105,7 @@ test "a task that several need with other values" {
         \\
         },
         .{ .args = &.{ "run", "fast,small", "mode=release" }, .stdout =
-        \\Running 2 task(s):
+        \\Running 2 tasks:
         \\  - fast
         \\  - small
         \\
@@ -1226,7 +1226,7 @@ test "the tasks of a group" {
         .{ .args = &.{ "history", "--limit=1" }, .stdout =
         \\Recent Runs:
         \\
-        \\✓  → up.*                  Nms  (3 task(s))  just now  (size=5)
+        \\✓  → up.*                  Nms  (3 tasks)  just now  (size=5)
         \\
         },
     });
