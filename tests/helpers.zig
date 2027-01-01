@@ -96,7 +96,7 @@ pub fn testEnviron(allocator: std.mem.Allocator) !std.process.Environ.Map {
 }
 
 /// Reads both pipes to their end, then waits. In this order, because `wait` closes the pipes.
-fn collectAndWait(allocator: std.mem.Allocator, child: *std.process.Child) !ZrResult {
+pub fn collectAndWait(allocator: std.mem.Allocator, child: *std.process.Child) !ZrResult {
     var stdout_list = std.ArrayList(u8).empty;
     errdefer stdout_list.deinit(allocator);
     var stderr_list = std.ArrayList(u8).empty;

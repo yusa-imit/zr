@@ -344,16 +344,12 @@ test {
     _ = @import("output/columns.zig");
     _ = @import("output/filter.zig");
     _ = @import("output/progress.zig");
-    _ = @import("upgrade/checker.zig");
-    _ = @import("upgrade/installer.zig");
-    _ = @import("upgrade/types.zig");
     _ = @import("util/environ.zig");
     _ = @import("util/fs_util.zig");
     _ = @import("util/glob.zig");
     _ = @import("util/similar_names.zig");
     _ = @import("util/platform.zig");
     _ = @import("util/process_tree.zig");
-    _ = @import("util/semver.zig");
     _ = @import("util/shell_words.zig");
     _ = @import("watch/watcher.zig");
 }
