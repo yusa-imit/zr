@@ -339,6 +339,20 @@ same content as after the run before. One that is there before zr starts and is 
 better in `generates` or `exclude_patterns`. Without that, zr runs the task three times and then says that it
 looks at the file no more. Whatever else changes during a run starts the next one.
 
+A server does not end by itself, so a change has to end it: `restart = true`, or `zr watch --restart dev`.
+
+```toml
+[tasks.dev]
+cmd = "node src/server.js"
+watch = { patterns = ["src/**"], restart = true }
+```
+
+zr ends the task with all that it has started, by the signal `TERM`, kills what is still there after five
+seconds, and starts it again. The tasks that it needs run again too, or are up to date. The run that has ended
+is no failure: it is not in `zr history`, and of the tasks in `[settings]` only those of `after_all` run. While
+such a task runs zr does not know who writes a file, so each one that counts starts it again. What the task
+writes itself belongs in `generates` or `exclude_patterns`, unless git ignores it.
+
 ## Values that change
 
 `{{name}}` in `cmd`, `cwd` and `env` stands for a value. It comes from the parameters of the task, or

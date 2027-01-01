@@ -114,6 +114,12 @@ const Run = struct {
         var result = started catch |err|
             return self.explain("run", self.names, err);
         defer result.deinit(self.gpa);
+        const settings = &self.config.settings;
+        if (result.was_ended) {
+            // That is no failure, but what the run leaves behind has to go.
+            _ = try self.runHook("after_all", settings.after_all);
+            return 1;
+        }
         const elapsed: u64 =
             @intCast(@max(0, start.durationTo(.now(self.io, .real)).toMilliseconds()));
 
@@ -123,7 +129,6 @@ const Run = struct {
             const text = "run: this run can't be noted: {t}\n";
             try color.printWarning(self.ew, options.use_color, text, .{err});
         };
-        const settings = &self.config.settings;
         if (result.total_success) {
             _ = try self.runHook("on_success", settings.on_success);
         } else {
@@ -162,6 +167,7 @@ const Run = struct {
             return false;
         };
         defer result.deinit(self.gpa);
+        if (result.was_ended) return false;
         const problem = if (!result.total_success)
             "a task of " ++ moment ++ " has failed"
         else if (is_first and answers.refused.len > 0)

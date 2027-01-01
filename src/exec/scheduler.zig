@@ -135,6 +135,8 @@ pub fn sortLevel(
 pub const ScheduleResult = struct {
     results: std.ArrayList(TaskResult),
     total_success: bool,
+    /// Whether zr has ended the run before its time, so half of it may be missing.
+    was_ended: bool = false,
 
     pub fn deinit(self: *ScheduleResult, allocator: std.mem.Allocator) void {
         const result_count = self.results.items.len;
@@ -199,12 +201,13 @@ pub fn runSteps(
     };
     defer all.shared.news.deinit();
     interrupt.start(io, gpa);
-    defer interrupt.stop();
+    defer interrupt.stop(io);
     for (0..steps.len) |step| {
         if (all.mustStop()) break;
         try all.runStep(step);
     }
-    result.total_success = !all.shared.has_failed.load(.acquire);
+    result.was_ended = interrupt.isOver();
+    result.total_success = !result.was_ended and !all.shared.has_failed.load(.acquire);
     return result;
 }
 

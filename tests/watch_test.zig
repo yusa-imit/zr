@@ -322,6 +322,119 @@ test "watch: what git ignores" {
     try watch.expect("ran-four.");
 }
 
+/// A server that says when it starts and ends, and has started a process of its own.
+const SERVER =
+    \\[tasks.serve]
+    \\cmd = """
+    \\  trap 'echo end-$x.; exit' TERM
+    \\  x=$(cat src/a.txt); sleep 1000 & echo $! > made/pid; echo start-$x.; wait
+    \\"""
+    \\deps = ["before"]
+    \\
+    \\[tasks.before]
+    \\cmd = "mkdir -p made; echo before >> made/all"
+    \\generates = ["made"]
+    \\
+    \\[tasks.stubborn]
+    \\cmd = "x=$(cat src/a.txt); [ $x = two ] || trap '' TERM; echo start-$x.; sleep 1000"
+    \\watch = { restart = true }
+    \\
+    \\[tasks.slow]
+    \\cmd = """
+    \\  sh -c 'trap "sleep 0.7; rmdir port; exit" TERM
+    \\    mkdir port && echo start-$(cat src/a.txt).; sleep 1000 & wait'
+    \\  true
+    \\"""
+    \\watch = { restart = true, patterns = ["src/*"] }
+    \\
+    \\[tasks.short]
+    \\cmd = "echo ran-$(cat src/a.txt).; echo x >> runs.txt"
+    \\watch = { restart = true }
+    \\
+    \\[tasks.writes]
+    \\cmd = "echo $$ > own.txt; sleep 1000"
+    \\
+    \\[tasks.after]
+    \\cmd = "echo after-all"
+    \\
+;
+
+test "watch --restart: a change ends the task that still runs" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    const gpa = std.testing.allocator;
+    var project: Project = try .init();
+    defer project.tmp.cleanup();
+    try project.write("zr.toml", SERVER ++ "[settings]\nafter_all = [\"after\"]\n" ++
+        "on_error = [\"short\"]\n");
+    var watch = try Session.start(project.tmp.dir, &.{ "watch", "-r", "serve" });
+    defer watch.deinit();
+    try watch.expect("start-one.");
+    const first = try project.tmp.dir.readFileAlloc(io, "made/pid", gpa, .limited(64));
+    defer gpa.free(first);
+    for ([_][]const u8{ "two", "three", "four", "five" }) |text| {
+        try project.write("src/a.txt", text);
+        try watch.expect("Change detected: src/a.txt");
+        const shown = try std.fmt.allocPrint(gpa, "start-{s}.", .{text});
+        defer gpa.free(shown);
+        try watch.expect(shown);
+    }
+    try watch.expect("end-one.");
+    // All that it has started has ended too.
+    const pid = try std.fmt.parseInt(std.posix.pid_t, std.mem.trim(u8, first, "\n"), 10);
+    try std.testing.expectError(error.ProcessNotFound, std.posix.kill(pid, @fromBackingInt(0)));
+    try watch.expect("after-all");
+    // Nothing has failed.
+    for ([_][]const u8{ "\u{2717}", "ran-", "hooks failed" }) |text| {
+        try std.testing.expect(std.mem.find(u8, watch.shown.items, text) == null);
+    }
+    try std.testing.expectError(
+        error.FileNotFound,
+        project.tmp.dir.access(io, ".zr_history", .{}),
+    );
+}
+
+test "watch --restart: a task that does not want to end, and one that has ended" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var project: Project = try .init();
+    defer project.tmp.cleanup();
+    try project.write("zr.toml", SERVER);
+    {
+        var watch = try Session.start(project.tmp.dir, &.{ "watch", "stubborn" });
+        defer watch.deinit();
+        try watch.expect("start-one.");
+        try project.write("src/a.txt", "two");
+        try watch.expect("start-two.");
+    }
+    {
+        // Its shell has ended long before the process that has the port.
+        try project.write("src/a.txt", "one");
+        var watch = try Session.start(project.tmp.dir, &.{ "watch", "slow" });
+        defer watch.deinit();
+        try watch.expect("start-one.");
+        try project.write("src/a.txt", "two");
+        try watch.expect("start-two.");
+    }
+    try project.write("runs.txt", "");
+    var watch = try Session.start(project.tmp.dir, &.{ "watch", "short" });
+    defer watch.deinit();
+    try watch.expect("ran-two.");
+    try project.write("src/a.txt", "three");
+    try watch.expect("ran-three.");
+}
+
+test "watch --restart: a task that changes a file each time says why it starts again" {
+    if (builtin.os.tag == .windows) return error.SkipZigTest;
+    var project: Project = try .init();
+    defer project.tmp.cleanup();
+    try project.write("zr.toml", SERVER);
+    var watch = try Session.start(project.tmp.dir, &.{ "watch", "--restart", "writes" });
+    defer watch.deinit();
+    for (0..4) |_| {
+        try watch.expect("Change detected: own.txt");
+        watch.shown.clearRetainingCapacity();
+    }
+}
+
 test "watch: settings that can't be read, and then can" {
     if (builtin.os.tag == .windows) return error.SkipZigTest;
     var project: Project = try .init();

@@ -5,6 +5,7 @@ const Allocator = std.mem.Allocator;
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const history = @import("../history/store.zig");
+const interrupt = @import("../exec/interrupt.zig");
 const options = @import("options.zig");
 const project = @import("project.zig");
 const run_command = @import("run_command.zig");
@@ -25,6 +26,7 @@ pub const SYNTAX: options.Syntax = .{
     \\  path                   What to watch (default: the folder of the project)
     \\
     \\Options:
+    \\  -r, --restart          End a task that still runs when a file changes, such as a server
     \\  -j, --jobs <n>         Run at most n tasks at once
     \\  -p, --profile <name>   Use a profile
     \\  -h, --help             Show this help
@@ -32,8 +34,10 @@ pub const SYNTAX: options.Syntax = .{
     \\Examples:
     \\  zr watch build
     \\  zr watch test src tests
+    \\  zr watch --restart dev
     \\
     ,
+    .flags = &.{.{ .name = "restart", .short = 'r', .type = .bool }},
     .words = &.{ "task name", "path" },
     .optional = 1,
     .takes_more = true,
@@ -71,6 +75,7 @@ pub fn run(
         .options = settings,
         .task = given.word(0).?,
         .paths = paths.items,
+        .restarts = given.has("restart"),
         .watcher = .init(io, gpa, .cwd()),
         .w = w,
         .ew = ew,
@@ -86,7 +91,11 @@ const Watch = struct {
     task: []const u8,
     /// Those that the user has given. If there are none, the settings of the task say what counts.
     paths: Names,
+    /// Whether a change ends the task that still runs, whatever its settings say.
+    restarts: bool,
     watcher: Watcher,
+    /// What has ended the last runs as soon as they had started, or null.
+    hasty: ?struct { path: u64, count: u32 } = null,
     w: *std.Io.Writer,
     ew: *std.Io.Writer,
 
@@ -112,16 +121,21 @@ const Watch = struct {
                 if (is_first) return 1;
                 break :not_run Rest{};
             };
-            const text = "Watching for changes (Ctrl+C to stop)...\n";
-            try color.printDim(self.w, use_color, text, .{});
-            try common.showSoFar(self.w, self.ew);
             const path = if (rest.changed) |path| changed: {
                 try self.watcher.waitForQuiet(rest.quiet);
                 break :changed path;
-            } else try self.watcher.wait(arena.allocator(), rest.quiet);
+            } else try self.waitForChange(arena.allocator(), rest.quiet);
             try color.printInfo(self.w, use_color, "\nChange detected", .{});
             try color.printDim(self.w, use_color, ": {s}\n", .{path});
         }
+    }
+
+    fn waitForChange(self: *Watch, arena: Allocator, quiet: std.Io.Duration) ![]const u8 {
+        const text = "Watching for changes (Ctrl+C to stop)...\n";
+        try color.printDim(self.w, self.options.use_color, text, .{});
+        try common.showSoFar(self.w, self.ew);
+        var never: std.Io.Event = .unset;
+        return (try self.watcher.wait(arena, quiet, &never)).?;
     }
 
     /// Null if the settings can't be read or have no such task. Has said so then.
@@ -136,16 +150,20 @@ const Watch = struct {
             try run_command.findOne(arena, &config, self.task, "watch", use_color, self.ew);
         const name = found orelse return null;
 
-        var rest: Rest = .{};
-        if (config.tasks.getPtr(name).?.watch) |watch| {
-            rest.quiet = .fromMilliseconds(std.math.lossyCast(i64, watch.debounce_ms));
-        }
+        const settings: types.WatchConfig = config.tasks.getPtr(name).?.watch orelse .{};
+        const debounce_ms = std.math.lossyCast(i64, settings.debounce_ms);
+        var rest: Rest = .{ .quiet = .fromMilliseconds(debounce_ms) };
         try self.watcher.start(try self.whatCounts(arena, &config, name, config_file));
         if (is_first) {
             try color.printInfo(self.w, use_color, "Watching", .{});
             try self.w.writeAll(" for changes (Ctrl+C to stop)...\n");
         }
-        _ = try run_command.runTask(io, gpa, &config, name, self.options, self.w, self.ew);
+        if (self.restarts or settings.restart) {
+            if (try self.runUntilChange(arena, &config, name, rest.quiet)) |changed|
+                return .{ .quiet = .zero, .changed = changed };
+        } else {
+            _ = try run_command.runTask(io, gpa, &config, name, self.options, self.w, self.ew);
+        }
         const end = try self.watcher.end();
         if (end.changed) |changed| rest.changed = try arena.dupe(u8, changed);
         if (end.given_up) |file| {
@@ -154,6 +172,46 @@ const Watch = struct {
             try color.printWarning(self.ew, use_color, text, .{file});
         }
         return rest;
+    }
+
+    /// Runs the task until a file changes. Returns that, or null if the task has ended before.
+    fn runUntilChange(
+        self: *Watch,
+        arena: Allocator,
+        config: *types.Config,
+        name: []const u8,
+        quiet: std.Io.Duration,
+    ) !?[]const u8 {
+        const io, const gpa = .{ self.io, self.gpa };
+        // The run has its own memory from `arena`.
+        var own_arena: std.heap.ArenaAllocator = .init(gpa);
+        defer own_arena.deinit();
+        var is_over: std.Io.Event = .unset;
+        const start: std.Io.Timestamp = .now(io, .awake);
+        const guard_args = .{ io, &own_arena, &self.watcher, quiet, &is_over };
+        var guard = try io.concurrent(endAtChange, guard_args);
+        const code = run_command.runTask(io, gpa, config, name, self.options, self.w, self.ew);
+        is_over.set(io);
+        const changed = try guard.await(io);
+        _ = try code;
+        const path = changed orelse return null;
+        const time = start.durationTo(.now(io, .awake));
+        try self.warnIfHasty(path, time.nanoseconds < hasty_time.nanoseconds);
+        return try arena.dupe(u8, path);
+    }
+
+    /// Nobody changes the same file each time at once, so that is the task.
+    fn warnIfHasty(self: *Watch, path: []const u8, is_hasty: bool) !void {
+        const hash = std.hash.Wyhash.hash(0, path);
+        const last = self.hasty;
+        self.hasty = if (is_hasty) .{ .path = hash, .count = 1 } else null;
+        const before = last orelse return;
+        if (!is_hasty or before.path != hash) return;
+        self.hasty.?.count += before.count;
+        if (self.hasty.?.count != hasty_count) return;
+        const text = "watch: the task changes {s} each time it starts, and so runs again\n\n" ++
+            "  Hint: Name it in `generates` or in `exclude_patterns`\n";
+        try color.printWarning(self.ew, self.options.use_color, text, .{path});
     }
 
     fn whatCounts(
@@ -194,6 +252,38 @@ const Watch = struct {
         };
     }
 };
+
+const hasty_time: std.Io.Duration = .fromMilliseconds(2000);
+const hasty_count = 3;
+
+/// How long a task may take to end.
+const patience: std.Io.Duration = .fromMilliseconds(5000);
+
+/// Ends the run of a task when a file changes, and returns that file. Null if `is_over`, which says
+/// that the run has ended, comes first.
+fn endAtChange(
+    io: std.Io,
+    arena: *std.heap.ArenaAllocator,
+    watcher: *Watcher,
+    quiet: std.Io.Duration,
+    is_over: *std.Io.Event,
+) !?[]const u8 {
+    const path = try watcher.wait(arena.allocator(), quiet, is_over) orelse return null;
+    const pause: std.Io.Duration = .fromMilliseconds(10);
+    // The run has several parts, and there may be a question before the first one.
+    const ended = while (true) {
+        if (interrupt.endRun(io, arena.allocator())) |ended| break ended;
+        if (try Watcher.sleep(io, pause, is_over)) return path;
+    };
+    const start: std.Io.Timestamp = .now(io, .awake);
+    while (!is_over.isSet() or !ended.isGone(io)) {
+        try io.sleep(pause, .awake);
+        if (start.durationTo(.now(io, .awake)).nanoseconds < patience.nanoseconds) continue;
+        ended.kill(io, arena.child_allocator);
+        break;
+    }
+    return path;
+}
 
 /// `patterns`, which count from `folder`, as ones that count from the project, which is in `here`.
 fn fromProject(

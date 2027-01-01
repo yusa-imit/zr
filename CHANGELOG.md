@@ -54,6 +54,8 @@ has all that is gone.
   options can share a dash, as in `-nv`.
 - The result of a task that was tried again says how often it ran, as in `✗ fetch (exit: 1, 3 tries)`, and has
   `tries` in JSON.
+- `zr watch --restart dev`, or `watch = { restart = true }` in the task, ends a task that still runs when a file
+  changes and starts it again. Without it a server never saw a change, because zr waited for its end.
 
 ### Changed
 - What zr counts reads like a sentence: `3 tasks` and `1 member` in place of `3 task(s)` and `1 member(s)`.

@@ -161,17 +161,31 @@ fn digestOf(self: *const Watcher, path: []const u8) ?u64 {
     }
 }
 
-/// Waits until a file changes and then none for the time of `quiet`. Returns the first one. The
-/// path belongs to `arena`.
-pub fn wait(self: *Watcher, arena: Allocator, quiet: std.Io.Duration) ![]const u8 {
-    // top-level loop: ends with the first change.
-    while (true) {
-        try self.io.sleep(self.pause, .awake);
+/// Waits until a file changes and then none for the time of `quiet`. Returns the first one, or null
+/// if `is_over` comes before that. The path belongs to `arena`.
+pub fn wait(
+    self: *Watcher,
+    arena: Allocator,
+    quiet: std.Io.Duration,
+    is_over: *std.Io.Event,
+) !?[]const u8 {
+    while (!try sleep(self.io, self.pause, is_over)) {
         const path = try self.findChange() orelse continue;
         const result = try arena.dupe(u8, path);
         try self.waitForQuiet(quiet);
         return result;
     }
+    return null;
+}
+
+/// Whether `is_over` came before the end of `duration`.
+pub fn sleep(io: std.Io, duration: std.Io.Duration, is_over: *std.Io.Event) !bool {
+    const timeout: std.Io.Timeout = .{ .duration = .{ .raw = duration, .clock = .awake } };
+    is_over.waitTimeout(io, timeout) catch |err| switch (err) {
+        error.Timeout => return false,
+        error.Canceled => |e| return e,
+    };
+    return true;
 }
 
 /// Waits until no file has changed for the time of `quiet`.
