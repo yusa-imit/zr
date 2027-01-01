@@ -14,7 +14,6 @@ const std = @import("std");
 const builtin = @import("builtin");
 const environ = @import("../util/environ.zig");
 const placeholders = @import("placeholders.zig");
-const semver = @import("../util/semver.zig");
 const subprocess = @import("../util/subprocess.zig");
 const Allocator = std.mem.Allocator;
 const Text = []const u8;
@@ -455,8 +454,8 @@ fn isSuccess(term: std.process.Child.Term) bool {
 }
 
 fn isAtLeast(version: Text, least: Text) bool {
-    const left = semver.Version.parse(version) catch return false;
-    return left.gte(semver.Version.parse(least) catch return false);
+    const left = std.SemanticVersion.parse(version) catch return false;
+    return left.order(std.SemanticVersion.parse(least) catch return false) != .lt;
 }
 
 /// Whether `name` is `pattern`, in which `*` stands for anything.

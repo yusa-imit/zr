@@ -127,6 +127,9 @@ has all that is gone.
   task starts. The command found nothing there after a `cd`.
 
 ### Fixed
+- **`zr upgrade` said that zr is the latest version, always.** It asked GitHub without encryption and took
+  the refusal for an answer, so no version has ever found a newer one: get the next one by hand. It now uses
+  `curl`, says what is wrong if that fails, and compares the checksum before it replaces zr.
 - On a Mac `zr init --from-make` and `--from-just` call the file as it is called, and not `makefile` if it
   is a `Makefile`. All tests run on macOS and on ARM processors now, for each change.
 - `NO_COLOR` and a `TERM` without colors, such as `dumb`, turn the colors off. zr never looked at them.

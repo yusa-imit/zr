@@ -23,14 +23,11 @@ src/exec/process.zig:doc-header:1
 src/exec/scheduler.zig:ban-list:1
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:line-length:17
-src/upgrade/installer.zig:ban-list:8
-src/upgrade/installer.zig:doc-header:1
 src/util/glob.zig:line-length:5
 tests/fuzz_toml.zig:ban-list:1
 tests/fuzz_toml.zig:generateFuzzInput:72
 tests/graph_test.zig:line-length:1
 tests/helpers.zig:line-length:2
 tests/shell_hook_test.zig:line-length:2
-tests/upgrade_test.zig:line-length:1
 tests/watch_test.zig:line-length:1
 tests/workflow_test.zig:line-length:1

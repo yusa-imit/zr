@@ -536,7 +536,7 @@ Examples:
 ```text
 Usage: zr upgrade [options]
 
-Replaces zr by its latest version, after a question.
+Replaces zr by its latest version, after a question. Needs the program curl.
 
 Options:
   --check            Only say whether there is a newer version

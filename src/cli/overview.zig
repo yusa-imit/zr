@@ -4,7 +4,7 @@ const std = @import("std");
 const color = @import("../output/color.zig");
 const commands = @import("commands.zig");
 const options = @import("options.zig");
-const CURRENT_VERSION = @import("../upgrade/checker.zig").CURRENT_VERSION;
+const own_version = @import("build_options").version;
 
 const Writer = std.Io.Writer;
 
@@ -12,7 +12,7 @@ const Writer = std.Io.Writer;
 const column = 30;
 
 pub fn printVersion(w: *Writer, use_color: bool) Writer.Error!void {
-    try color.printBold(w, use_color, "zr v" ++ CURRENT_VERSION ++ "\n", .{});
+    try color.printBold(w, use_color, "zr v" ++ own_version ++ "\n", .{});
 }
 
 pub fn print(w: *Writer, use_color: bool) !void {
