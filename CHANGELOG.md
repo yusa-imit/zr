@@ -127,6 +127,10 @@ has all that is gone.
   task starts. The command found nothing there after a `cd`.
 
 ### Fixed
+- **zr left its tasks running when someone ended it.** With `kill`, or as the first process of a container,
+  a server of `zr run dev` went on without zr. With Ctrl+C the prompt came back while a task was still
+  cleaning up. Now each task gets the signal with all that it has started, zr waits for it and then ends by
+  the same signal. Once more after half a second kills the tasks.
 - **`zr upgrade` said that zr is the latest version, always.** It asked GitHub without encryption and took
   the refusal for an answer, so no version has ever found a newer one: get the next one by hand. It now uses
   `curl`, says what is wrong if that fails, and compares the checksum before it replaces zr.

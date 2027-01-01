@@ -10,6 +10,7 @@ const types = @import("../config/types.zig");
 const filter = @import("../output/filter.zig");
 const TaskContext = @import("task_context.zig");
 const Worker = @import("worker.zig");
+const interrupt = @import("interrupt.zig");
 
 pub const TaskResult = Worker.TaskResult;
 
@@ -197,6 +198,8 @@ pub fn runSteps(
         },
     };
     defer all.shared.news.deinit();
+    interrupt.start(io, gpa);
+    defer interrupt.stop();
     for (0..steps.len) |step| {
         if (all.mustStop()) break;
         try all.runStep(step);
@@ -253,6 +256,7 @@ const Run = struct {
     slots_of_task: std.StringHashMapUnmanaged(*std.Io.Semaphore) = .empty,
 
     fn mustStop(self: *const Run) bool {
+        if (interrupt.isAsked()) return true;
         return self.shared.has_failed.load(.acquire) and !self.shared.options.keep_going;
     }
 

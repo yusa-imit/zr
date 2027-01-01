@@ -4,9 +4,11 @@ const environ = @import("../util/environ.zig");
 const fs_util = @import("../util/fs_util.zig");
 const builtin = @import("builtin");
 const process_tree = @import("../util/process_tree.zig");
+const interrupt = @import("interrupt.zig");
 const stdx = @import("../stdx.zig");
 
 const assert = stdx.assert;
+const Variables = std.process.Environ.Map;
 
 pub const ProcessError = error{
     SpawnFailed,
@@ -168,6 +170,18 @@ const Reader = struct {
     }
 };
 
+/// The variables of zr, and `own` before them.
+fn environment(gpa: std.mem.Allocator, own: []const [2][]const u8) ProcessError!Variables {
+    var all = environ.createMap(gpa) catch return error.EnvSetupFailed;
+    errdefer all.deinit();
+    for (own) |pair| {
+        // The matrix of a workflow can have a name that no variable can have.
+        if (!Variables.validateKeyForPut(pair[0])) continue;
+        try all.put(pair[0], pair[1]);
+    }
+    return all;
+}
+
 /// Run a shell command and wait for it to complete.
 /// Inherits stdin/stdout/stderr from parent (user sees output in real-time).
 /// Uses `sh -c <cmd>` to support pipes, redirects, and shell builtins.
@@ -182,19 +196,15 @@ pub fn run(
 
     const argv = [_][]const u8{ "sh", "-c", config.cmd };
 
-    var env_map = environ.createMap(allocator) catch return error.EnvSetupFailed;
+    var env_map = try environment(allocator, config.env orelse &.{});
     defer env_map.deinit();
-    for (config.env orelse &.{}) |pair| {
-        // The matrix of a workflow can have a name that no variable can have.
-        if (!std.process.Environ.Map.validateKeyForPut(pair[0])) continue;
-        try env_map.put(pair[0], pair[1]);
-    }
 
     // A pipe that nobody reads would hold up the command once it is full.
     const output: std.process.SpawnOptions.StdIo = if (config.inherit_stdio)
         .inherit
     else if (config.output_callback != null) .pipe else .ignore;
     const has_other_stdout = config.inherit_stdio and config.keeps_stdout_clean;
+    const was_asked = interrupt.isAsked();
     var child = subprocess.spawn(io, allocator, .{
         .argv = &argv,
         .stdin = if (config.inherit_stdio) .inherit else .ignore,
@@ -204,6 +214,9 @@ pub fn run(
         .env_map = &env_map,
     }) catch return error.SpawnFailed;
     const pid = child.id.?;
+    var command: interrupt.Command = .{ .id = pid };
+    interrupt.add(io, allocator, &command, was_asked);
+    defer interrupt.remove(io, &command);
 
     const limit_ms = std.math.lossyCast(i64, config.timeout_ms orelse 0);
     var watcher: Watcher = .{

@@ -464,6 +464,11 @@ Examples:
   zr run test --only -- --verbose
 ```
 
+Ctrl+C, `kill` and closing the terminal end zr together with its tasks. Each task gets the signal, with all
+that it has started, and has the time to clean up. Its hooks run too, and nothing else starts. Then zr ends by
+the same signal. To kill the tasks without waiting for them, do it once more after half a second. On Windows zr
+ends at once.
+
 ## zr shell-hook
 
 ```text

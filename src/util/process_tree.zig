@@ -1,4 +1,4 @@
-//! Ends a process with all that it has started.
+//! Ends a process, or sends it a signal, with all that it has started.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -18,19 +18,30 @@ const rounds_max = 8;
 /// A child of `root` that has left it, as a daemon does, goes on. On Windows only `root` ends.
 pub fn kill(io: std.Io, gpa: Allocator, root: Id) void {
     if (comptime builtin.os.tag == .windows) return platform.killProcess(root);
-    killAll(io, gpa, root) catch {
-        // Without memory, or if nobody can say which processes there are. `root` has ended.
-    };
+    send(io, gpa, root, .KILL);
 }
 
-fn killAll(io: std.Io, gpa: Allocator, root: posix.pid_t) !void {
-    defer platform.killProcess(root);
-    var arena_state: std.heap.ArenaAllocator = .init(gpa);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
+/// Sends `signal` to `root` and to all that it has started.
+pub fn send(io: std.Io, gpa: Allocator, root: posix.pid_t, signal: posix.SIG) void {
+    var arena: std.heap.ArenaAllocator = .init(gpa);
+    defer arena.deinit();
     var family: std.ArrayList(posix.pid_t) = .empty;
+    stopAll(io, arena.allocator(), &family, root) catch {
+        // Without memory, or if nobody can say which processes there are. Those it knows get it.
+    };
+    const all = if (family.items.len == 0) &.{root} else family.items;
+    for (all) |process| posix.kill(process, signal) catch {};
+    // None of them goes on before all have it, so a shell starts no other command meanwhile.
+    for (all) |process| posix.kill(process, .CONT) catch {};
+}
+
+fn stopAll(
+    io: std.Io,
+    arena: Allocator,
+    family: *std.ArrayList(posix.pid_t),
+    root: posix.pid_t,
+) !void {
     try family.append(arena, root);
-    defer for (family.items[1..]) |process| platform.killProcess(process);
     // A process that is stopped starts no other one, so this finds all of them.
     posix.kill(root, .STOP) catch return;
     for (0..rounds_max) |_| {
@@ -39,7 +50,7 @@ fn killAll(io: std.Io, gpa: Allocator, root: posix.pid_t) !void {
             try readProc(io, arena)
         else
             try askPs(io, arena);
-        try addChildren(arena, &family, links);
+        try addChildren(arena, family, links);
         if (family.items.len == known) return;
         for (family.items[known..]) |process| posix.kill(process, .STOP) catch {};
     }
