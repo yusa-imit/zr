@@ -2,7 +2,6 @@
 
 const std = @import("std");
 const fs_util = @import("../util/fs_util.zig");
-const owned = @import("owned.zig");
 const sigil = @import("sigil");
 const types = @import("types.zig");
 
@@ -26,21 +25,24 @@ const File = struct {
     };
 };
 
-/// Loads a zr-repos.toml. Logs what is wrong with it, and where.
-pub fn loadRepoConfig(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !RepoWorkspaceConfig {
+/// Reads a zr-repos.toml. All that it makes of it is in `arena`. Logs what is wrong with the file,
+/// and where.
+pub fn loadRepoConfig(
+    io: std.Io,
+    arena: std.mem.Allocator,
+    path: []const u8,
+) !RepoWorkspaceConfig {
     const file = try std.Io.Dir.cwd().openFile(io, path, .{});
     defer file.close(io);
-    const text = try fs_util.readToEndAlloc(io, file, gpa, file_size_max);
-    defer gpa.free(text);
+    const text = try fs_util.readToEndAlloc(io, file, arena, file_size_max);
     var problem: sigil.core.Diagnostics = undefined;
-    var config = parse(gpa, text, &problem) catch |err| switch (err) {
+    const config = parse(arena, text, &problem) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => {
             std.log.err("{s}:{f}", .{ path, problem });
             return err;
         },
     };
-    errdefer config.deinit(gpa);
     var dependencies = config.dependencies.iterator();
     while (dependencies.next()) |entry| {
         for (entry.value_ptr.*) |wanted| {
@@ -53,23 +55,15 @@ pub fn loadRepoConfig(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !Rep
     return config;
 }
 
-pub fn parseRepoConfig(gpa: std.mem.Allocator, text: []const u8) !RepoWorkspaceConfig {
-    var problem: sigil.core.Diagnostics = undefined;
-    return parse(gpa, text, &problem);
-}
-
 fn parse(
-    gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
     text: []const u8,
     problem: *sigil.core.Diagnostics,
 ) !RepoWorkspaceConfig {
     var tree: sigil.core.ValueTree = undefined; // `init` sets it.
-    tree.init(gpa);
-    defer tree.deinit();
+    tree.init(arena);
     const limits: sigil.toml.ParseOptions = .{ .depth_max = 8, .bytes_max = file_size_max };
-    const file = try sigil.toml.parse(File, gpa, &tree, text, limits, problem);
-
-    const arena = tree.arena.allocator();
+    const file = try sigil.toml.parse(File, arena, &tree, text, limits, problem);
     const repos = try arena.alloc(RepoConfig, file.repos.count());
     for (repos, file.repos.keys(), file.repos.values()) |*repo, name, source| repo.* = .{
         .name = name,
@@ -78,49 +72,32 @@ fn parse(
         .branch = source.branch,
         .tags = source.tags,
     };
-    var dependencies: @FieldType(RepoWorkspaceConfig, "dependencies") = .init(gpa);
-    defer dependencies.deinit();
+    var dependencies: @FieldType(RepoWorkspaceConfig, "dependencies") = .init(arena);
     for (file.deps.keys(), file.deps.values()) |name, wanted| {
         if (wanted.len > 0) try dependencies.put(name, wanted);
     }
-    return owned.copy(gpa, RepoWorkspaceConfig{
-        .name = file.workspace.name,
-        .repos = repos,
-        .dependencies = dependencies,
-    });
+    return .{ .name = file.workspace.name, .repos = repos, .dependencies = dependencies };
 }
 
-test "parseRepoConfig: minimal config" {
-    const allocator = std.testing.allocator;
-
-    const content =
+test parse {
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var problem: sigil.core.Diagnostics = undefined;
+    const start =
         \\[repos.myrepo]
         \\url = "git@github.com:user/repo.git"
-        \\path = "./repo"
+        \\
     ;
+    const config = try parse(arena.allocator(), start ++ "path = \"./repo\"", &problem);
+    try std.testing.expectEqual(null, config.name);
+    try std.testing.expectEqual(0, config.dependencies.count());
+    try std.testing.expectEqualDeep(&[_]RepoConfig{.{
+        .name = "myrepo",
+        .url = "git@github.com:user/repo.git",
+        .path = "./repo",
+        .branch = "main",
+    }}, config.repos);
 
-    var config = try parseRepoConfig(allocator, content);
-    defer config.deinit(allocator);
-
-    try std.testing.expect(config.name == null);
-    try std.testing.expectEqual(@as(usize, 1), config.repos.len);
-    try std.testing.expectEqual(@as(usize, 0), config.dependencies.count());
-
-    const repo = config.repos[0];
-    try std.testing.expectEqualStrings("myrepo", repo.name);
-    try std.testing.expectEqualStrings("git@github.com:user/repo.git", repo.url);
-    try std.testing.expectEqualStrings("./repo", repo.path);
-    try std.testing.expectEqualStrings("main", repo.branch); // default
-}
-
-test "parseRepoConfig: missing required field" {
-    const allocator = std.testing.allocator;
-
-    const content =
-        \\[repos.myrepo]
-        \\url = "git@github.com:user/repo.git"
-    ;
-
-    const result = parseRepoConfig(allocator, content);
+    const result = parse(arena.allocator(), start, &problem);
     try std.testing.expectError(error.MissingField, result);
 }

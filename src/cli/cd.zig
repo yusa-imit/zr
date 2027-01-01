@@ -44,8 +44,7 @@ pub fn run(
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
-    defer config.deinit();
+    const config = try common.loadConfig(io, arena, settings, ew) orelse return 1;
     const members = if (config.workspace) |own|
         try workspace_members.foldersOf(io, arena, own)
     else

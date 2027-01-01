@@ -53,8 +53,7 @@ fn print(command: env.Command, args: []const []const u8) !u8 {
 
     var all = try environ.createMap(arena);
     if (given.text("task")) |name| {
-        var config = try command.loadConfig() orelse return 1;
-        defer config.deinit();
+        var config = try command.loadConfig(arena) orelse return 1;
         const context = try env.contextOf(command, arena, &config, name) orelse return 1;
         const variables = try env.variablesOf(command, arena, &context) orelse return 1;
         for (try task_env.pairsOf(arena, &variables)) |pair| try all.put(pair[0], pair[1]);

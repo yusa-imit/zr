@@ -42,8 +42,7 @@ pub fn run(
     const arena = arena_state.allocator();
 
     const path = settings.config_path;
-    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
-    defer config.deinit();
+    var config = try common.loadConfig(io, arena, settings, ew) orelse return 1;
     const word = given.word(0).?;
     const name = try run_command.findOne(arena, &config, word, "which", use_color, ew) orelse
         return 1;

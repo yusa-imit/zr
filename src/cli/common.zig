@@ -48,26 +48,23 @@ pub fn profileOf(arena: std.mem.Allocator, given: ?[]const u8) ?[]const u8 {
     return if (from_shell.len > 0) from_shell else null;
 }
 
-/// Reads the settings of the project, with those of the profile. If that fails, says why and
-/// returns null.
+/// Reads the settings of the project, with those of the profile. They are in `arena`. If that
+/// fails, says why and returns null.
 pub fn loadConfig(
     io: std.Io,
-    gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
     options: *const RunOptions,
     ew: *std.Io.Writer,
 ) !?loader.Config {
-    var arena_state: std.heap.ArenaAllocator = .init(gpa);
-    defer arena_state.deinit();
     const path = options.config_path;
     const use_color = options.use_color;
-    const given = profileOf(arena_state.allocator(), options.profile);
+    const given = profileOf(arena, options.profile);
     const choice: loader.ProfileChoice = if (given) |name| .{ .name = name } else .default;
-    return loader.load(io, gpa, path, choice) catch |err| {
+    return loader.load(io, arena, path, choice) catch |err| {
         switch (err) {
             error.ProfileNotFound => {
                 // `load` has read the file, so it can be read.
-                var config = try loader.loadFromFile(io, gpa, path);
-                defer config.deinit();
+                const config = try loader.loadFromFile(io, arena, path);
                 const name = given orelse config.settings.default_profile.?;
                 const text = "profile: '{s}' not found in {s}\n\n" ++
                     "  Hint: Add [profiles.{s}] to your zr.toml\n";

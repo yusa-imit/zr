@@ -65,8 +65,7 @@ fn document(
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
-    var config = try common.loadConfig(io, gpa, settings, ew) orelse return 1;
-    defer config.deinit();
+    var config = try common.loadConfig(io, arena, settings, ew) orelse return 1;
     const word = given.word(0).?;
     const as = @tagName(command);
     const name = try run_command.findOne(arena, &config, word, as, use_color, ew) orelse

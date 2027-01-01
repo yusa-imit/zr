@@ -3,7 +3,6 @@
 
 const std = @import("std");
 const env_file = @import("env_file.zig");
-const owned = @import("owned.zig");
 const fs_util = @import("../util/fs_util.zig");
 const task_env = @import("task_env.zig");
 pub const types = @import("types.zig");
@@ -33,35 +32,29 @@ pub const ProfileChoice = union(enum) {
 };
 
 /// `load` without a profile.
-pub fn loadFromFile(io: std.Io, gpa: std.mem.Allocator, path: []const u8) !Config {
-    return load(io, gpa, path, .none);
+pub fn loadFromFile(io: std.Io, arena: std.mem.Allocator, path: []const u8) !Config {
+    return load(io, arena, path, .none);
 }
 
 /// The configuration in the file at `path` and in those that it includes, with what the workspace
-/// above it shares. Logs what is wrong with a file, and where.
+/// above it shares. All that it holds is in `arena`. Logs what is wrong with a file, and where.
 pub fn load(
     io: std.Io,
-    gpa: std.mem.Allocator,
+    arena: std.mem.Allocator,
     path: []const u8,
     profile: ProfileChoice,
 ) !Config {
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
-
-    var own: Reader = .{ .io = io, .gpa = gpa, .arena = arena.allocator() };
-    defer own.deinit();
-    const place = try fs_util.realpathAlloc(io, std.Io.Dir.cwd(), arena.allocator(), path);
+    var own: Reader = .{ .io = io, .arena = arena };
+    const place = try fs_util.realpathAlloc(io, std.Io.Dir.cwd(), arena, path);
     try own.read(path, place, null, null);
 
-    var above: Reader = .{ .io = io, .gpa = gpa, .arena = arena.allocator() };
-    defer above.deinit();
+    var above: Reader = .{ .io = io, .arena = arena };
     if (!own.hasMembers()) try above.readWorkspaceAbove(place);
 
     var problem: parser.Diagnostics = undefined;
     const files = own.sources.items;
-    var config = parser.build(io, gpa, files, above.sources.items, &problem) catch |err|
+    var config = parser.build(io, arena, files, above.sources.items, &problem) catch |err|
         return logged(err, path, &problem);
-    errdefer config.deinit();
 
     // Its variables belong to the tasks as their own ones do.
     switch (profile) {
@@ -74,9 +67,9 @@ pub fn load(
         const has_workspace = above.sources.items.len > 0;
         const own_folder = std.fs.path.dirname(path) orelse ".";
         const all = [_]?[]const u8{ if (has_workspace) above.folder else null, own_folder };
-        try takeDotenv(io, gpa, &config, &all);
+        try takeDotenv(io, &config, &all);
     }
-    try settleFolders(gpa, &config, path);
+    try settleFolders(&config, path);
     return config;
 }
 
@@ -87,7 +80,7 @@ pub fn dependenciesIn(
     arena: std.mem.Allocator,
     path: []const u8,
 ) error{OutOfMemory}![]const []const u8 {
-    var own: Reader = .{ .io = io, .gpa = arena, .arena = arena, .is_quiet = true };
+    var own: Reader = .{ .io = io, .arena = arena, .is_quiet = true };
     own.read(path, path, null, null) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
         else => return &.{},
@@ -112,8 +105,6 @@ fn logged(err: parser.Error, path: []const u8, problem: *const parser.Diagnostic
 /// Reads a file and those that it includes.
 const Reader = struct {
     io: std.Io,
-    gpa: std.mem.Allocator,
-    /// For the sources and the paths.
     arena: std.mem.Allocator,
     /// Each file once, and before all that it includes. The one that counts more is first.
     sources: std.ArrayList(*parser.Source) = .empty,
@@ -134,10 +125,6 @@ const Reader = struct {
             return step.name orelse std.fs.path.basename(step.place);
         }
     };
-
-    fn deinit(self: *Reader) void {
-        for (self.sources.items) |source| source.deinit();
-    }
 
     /// Reads the file at `path`. `place` is its absolute path, and `name` what to call it beside
     /// its tasks.
@@ -163,9 +150,8 @@ const Reader = struct {
         const text = try fs_util.readToEndAlloc(self.io, file, self.arena, file_size_max);
         const source = try self.arena.create(parser.Source);
         var problem: parser.Diagnostics = undefined;
-        source.init(self.gpa, text, &problem) catch |err|
+        source.init(self.arena, text, &problem) catch |err|
             return if (self.is_quiet) err else logged(err, path, &problem);
-        errdefer source.deinit();
         source.name = name;
 
         // Those that it includes come after it, and the first of them before the others. The last
@@ -244,7 +230,6 @@ const Reader = struct {
                 self.folder = folder;
                 return;
             }
-            self.deinit();
             self.sources.clearRetainingCapacity();
             self.places.clearRetainingCapacity();
         }
@@ -264,15 +249,8 @@ pub fn takeSharedTasks(member: *Config, workspace: *const types.Workspace) !void
 }
 
 /// Gives each task the variables in the `.env` of each of `folders` that has one.
-fn takeDotenv(
-    io: std.Io,
-    gpa: std.mem.Allocator,
-    config: *Config,
-    folders: []const ?[]const u8,
-) !void {
-    var arena_state: std.heap.ArenaAllocator = .init(gpa);
-    defer arena_state.deinit();
-    const arena = arena_state.allocator();
+fn takeDotenv(io: std.Io, config: *Config, folders: []const ?[]const u8) !void {
+    const arena = config.arena;
     var all: std.ArrayList([2][]const u8) = .empty;
     for (folders) |given| {
         const path = try std.fs.path.join(arena, &.{ given orelse continue, ".env" });
@@ -288,23 +266,17 @@ fn takeDotenv(
         try all.appendSlice(arena, pairs);
     }
     var tasks = config.tasks.valueIterator();
-    while (tasks.next()) |task| {
-        const own = try owned.copy(gpa, @as([]const [2][]const u8, all.items));
-        owned.free(gpa, task.dotenv);
-        task.dotenv = own;
-    }
+    while (tasks.next()) |task| task.dotenv = all.items;
 }
 
 /// Puts the values of variables in place of `${NAME}` in the `cwd` of each task. In `env` that has
 /// to wait for the run, which can add some. The shell does it in `cmd`, where a variable can be one
 /// of the command itself.
-fn settleFolders(gpa: std.mem.Allocator, config: *Config, path: []const u8) !void {
-    var arena: std.heap.ArenaAllocator = .init(gpa);
-    defer arena.deinit();
+fn settleFolders(config: *Config, path: []const u8) !void {
     var tasks = config.tasks.valueIterator();
     while (tasks.next()) |task| {
         var problem: task_env.Problem = .{};
-        const settled = task_env.settleFolder(arena.allocator(), task, &problem) catch |err| {
+        task.cwd = task_env.settleFolder(config.arena, task, &problem) catch |err| {
             const text = "{s}: tasks.{s}: the value of {s} needs itself";
             switch (err) {
                 error.OutOfMemory => {},
@@ -314,9 +286,6 @@ fn settleFolders(gpa: std.mem.Allocator, config: *Config, path: []const u8) !voi
             }
             return err;
         };
-        const cwd = try owned.copy(gpa, settled);
-        owned.free(gpa, task.cwd);
-        task.cwd = cwd;
     }
 }
 
@@ -331,7 +300,9 @@ test "parseDurationMs: various units" {
 
 test "resolveMixins: mixin env parsed from array-of-pairs syntax is applied to task" {
     const io = std.testing.io;
-    const allocator = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
 
@@ -345,11 +316,8 @@ test "resolveMixins: mixin env parsed from array-of-pairs syntax is applied to t
         \\
     ;
     try tmp.dir.writeFile(io, .{ .sub_path = "zr.toml", .data = toml });
-    const path = try tmp.dir.realPathFileAlloc(io, "zr.toml", allocator);
-    defer allocator.free(path);
-
-    var config = try loadFromFile(io, allocator, path);
-    defer config.deinit();
+    const path = try tmp.dir.realPathFileAlloc(io, "zr.toml", arena);
+    const config = try loadFromFile(io, arena, path);
 
     const mixin = config.mixins.get("parent_env").?;
     try std.testing.expectEqual(@as(usize, 1), mixin.env.len);

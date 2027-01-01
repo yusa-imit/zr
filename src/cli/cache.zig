@@ -96,8 +96,7 @@ fn clear(
         };
         folders = try a.dupe([]const u8, &.{folder});
     } else if (given.has("workspace")) {
-        var config = try common.loadConfig(io, gpa, globals, ew) orelse return 1;
-        defer config.deinit();
+        const config = try common.loadConfig(io, a, globals, ew) orelse return 1;
         const settings = config.workspace orelse {
             try color.printError(ew, use_color, "cache: no workspace in {s}\n", .{config_path});
             return 1;

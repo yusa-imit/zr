@@ -156,18 +156,18 @@ pub fn run(
     return 1;
 }
 
-/// Goes to the folder of the zr-repos.toml and loads it. Says what is wrong if it cannot.
+/// Goes to the folder of the zr-repos.toml and reads it into `arena`. Says what is wrong if it
+/// cannot.
 fn load(
     io: Io,
-    gpa: Allocator,
+    arena: Allocator,
     given: ?[]const u8,
     ew: *Io.Writer,
     use_color: bool,
 ) !?types.RepoWorkspaceConfig {
-    const path = try project.enter(io, gpa, given, REPOS_FILE);
-    defer gpa.free(path);
+    const path = try project.enter(io, arena, given, REPOS_FILE);
     const hint = "\n  Hint: It has a section [repos.NAME] for each repository\n";
-    var config = repos_parser.loadRepoConfig(io, gpa, path) catch |err| {
+    const config = repos_parser.loadRepoConfig(io, arena, path) catch |err| {
         switch (err) {
             error.FileNotFound => {
                 try color.printError(ew, use_color, "repo: {s} not found\n" ++ hint, .{path});
@@ -180,7 +180,6 @@ fn load(
         return null;
     };
     if (config.repos.len > 0) return config;
-    config.deinit(gpa);
     try color.printError(ew, use_color, "repo: {s} names no repository\n" ++ hint, .{path});
     return null;
 }
@@ -202,11 +201,9 @@ fn cmdRepoSync(
         .should_pull = !given.has("no-pull"),
     };
     const path = given.text("config") orelse settings.given_config;
-    var config = try load(io, gpa, path, ew, settings.use_color) orelse return 1;
-    defer config.deinit(gpa);
-
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
+    const config = try load(io, arena.allocator(), path, ew, settings.use_color) orelse return 1;
     const use_color = settings.use_color;
     try color.printBold(w, use_color, "\nRepository Sync Results:\n\n", .{});
     const State = @FieldType(sync.Result, "state");
@@ -259,11 +256,9 @@ fn cmdRepoStatus(
     defer given.deinit();
     if (try given.read(args, w, ew, settings.use_color)) |code| return code;
     const path = given.text("config") orelse settings.given_config;
-    var config = try load(io, gpa, path, ew, settings.use_color) orelse return 1;
-    defer config.deinit(gpa);
-
     var arena: std.heap.ArenaAllocator = .init(gpa);
     defer arena.deinit();
+    const config = try load(io, arena.allocator(), path, ew, settings.use_color) orelse return 1;
     const statuses = try arena.allocator().alloc(status.Status, config.repos.len);
     var is_all_clean = true;
     for (statuses, config.repos) |*one, *repo| {
@@ -323,12 +318,10 @@ fn cmdRepoGraph(
     const default: drawing.Format = if (settings.as_json) .json else .text;
     const format = given.choice(drawing.Format, "format") orelse default;
     const path = given.text("config") orelse settings.given_config;
-    var config = try load(io, gpa, path, ew, settings.use_color) orelse return 1;
-    defer config.deinit(gpa);
-
     var arena_state: std.heap.ArenaAllocator = .init(gpa);
     defer arena_state.deinit();
     const arena = arena_state.allocator();
+    const config = try load(io, arena, path, ew, settings.use_color) orelse return 1;
     const filter: Filter = .{ .tags = given.text("tags") orelse "" };
     const use_color = settings.use_color;
     const repos = try choose(arena, &config, filter, ew, use_color) orelse return 1;
@@ -370,9 +363,7 @@ fn cmdRepoRun(
         return 1;
     }
     const path = given.text("config") orelse settings.given_config;
-    var config = try load(io, gpa, path, ew, settings.use_color) orelse return 1;
-    defer config.deinit(gpa);
-
+    const config = try load(io, arena.allocator(), path, ew, settings.use_color) orelse return 1;
     const filter: Filter = .{
         .repos = given.text("repos") orelse "",
         .tags = given.text("tags") orelse "",

@@ -106,20 +106,20 @@ const Schema = struct {
 };
 
 test "zr can read the schema, with each of the examples" {
-    const gpa = std.testing.allocator;
+    var arena_state: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
     const parser = @import("parser.zig");
     for (0..4) |choice| {
-        var text: std.Io.Writer.Allocating = .init(gpa);
-        defer text.deinit();
+        var text: std.Io.Writer.Allocating = .init(arena);
         const schema: Schema = .{ .w = &text.writer, .choice = choice };
         try schema.writeTable(file.File, "");
         var problem: parser.Diagnostics = undefined;
         var source: parser.Source = undefined;
-        source.init(gpa, text.written(), &problem) catch |err| {
+        source.init(arena, text.written(), &problem) catch |err| {
             try std.testing.expectFmt("", "{f}", .{problem});
             return err;
         };
-        defer source.deinit();
         try std.testing.expectEqualStrings("NAME", source.file.tasks.items[0].name);
     }
 }

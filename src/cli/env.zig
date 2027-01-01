@@ -70,8 +70,8 @@ pub const Command = struct {
         return .{ .io = io, .gpa = gpa, .settings = settings, .w = w, .ew = ew };
     }
 
-    pub fn loadConfig(command: Command) !?loader.Config {
-        return common.loadConfig(command.io, command.gpa, command.settings, command.ew);
+    pub fn loadConfig(command: Command, arena: Allocator) !?loader.Config {
+        return common.loadConfig(command.io, arena, command.settings, command.ew);
     }
 };
 
@@ -126,8 +126,7 @@ fn print(command: Command, args: []const []const u8) !u8 {
         return printShell(command, arena, given.text("resolve"));
     };
 
-    var config = try command.loadConfig() orelse return 1;
-    defer config.deinit();
+    var config = try command.loadConfig(arena) orelse return 1;
     const context = try contextOf(command, arena, &config, name) orelse return 1;
     if (given.text("resolve")) |wanted| {
         return printOne(command, arena, &context, wanted, given.has("layers"));
@@ -269,8 +268,7 @@ fn printShell(command: Command, arena: Allocator, wanted: ?[]const u8) !u8 {
 
 /// Prints a function `zr_NAME` for each task whose name can be in one.
 fn printFunctions(command: Command, arena: Allocator, shell: shell_text.Shell) !u8 {
-    var config = try command.loadConfig() orelse return 1;
-    defer config.deinit();
+    const config = try command.loadConfig(arena) orelse return 1;
     for (try stdx.sortedKeys(arena, config.tasks)) |name| {
         if (!isWord(name)) {
             const text = "env: a function can't have the name of the task '{s}'\n";
