@@ -34,6 +34,9 @@ The variable `ZR_PROFILE` stands for `--profile`. A command that cannot show wha
 `--dry-run`, and one that prints no JSON refuses `--format=json`. With it, only the JSON is on stdout, and
 what the tasks print is on stderr.
 
+zr prints colors when stdout is a terminal that has some. The variable
+[`NO_COLOR`](https://no-color.org) stands for `--no-color`.
+
 ## zr without a command
 
 `zr` alone runs the task `default`, or the only task that there is. With several tasks and no `default` it

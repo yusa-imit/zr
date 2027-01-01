@@ -57,7 +57,7 @@ const Project = struct {
     }
 };
 
-test "an unknown option, or a word too many, is refused by every command" {
+test "an there is no option, or a word too many, is refused by every command" {
     var project: Project = try .init();
     defer project.deinit();
     // Each would do something if the last word were not there.
@@ -94,7 +94,7 @@ test "an unknown option, or a word too many, is refused by every command" {
     };
     for (commands) |command| {
         inline for (.{
-            .{ "--wrong", "{s}: unknown option --wrong\n" },
+            .{ "--wrong", "{s}: there is no option --wrong\n" },
             .{ "extra", "{s}: unexpected argument 'extra'\n" },
         }) |case| {
             const last, const format = case;
@@ -113,18 +113,18 @@ test "an unknown option, or a word too many, is refused by every command" {
             break :words &.{ command[0..space], command[space + 1 ..], "--wrong" };
         };
         const hint = "\n  Hint: zr " ++ name ++ " --help\n";
-        try project.expectRefused(args, name ++ ": unknown option --wrong\n" ++ hint);
+        try project.expectRefused(args, name ++ ": there is no option --wrong\n" ++ hint);
     }
 }
 
 test "a typing error in an option gets a hint" {
     var project: Project = try .init();
     defer project.deinit();
-    const hint = "list: unknown option --tag=ci\n\n  Hint: did you mean --tags?\n";
+    const hint = "list: there is no option --tag=ci. Did you mean --tags?\n";
     try project.expectRefused(&.{ "list", "--tag=ci" }, hint);
     try project.tmp.dir.deleteFile(io, "zr.toml");
     // It made a file with an example before.
-    const from_npm = "init: unknown option --form-npm\n\n  Hint: did you mean --from-npm?\n";
+    const from_npm = "init: there is no option --form-npm. Did you mean --from-npm?\n";
     try project.expectRefused(&.{ "init", "--form-npm" }, from_npm);
     const file = project.tmp.dir.access(io, "zr.toml", .{});
     try std.testing.expectError(error.FileNotFound, file);
@@ -143,21 +143,24 @@ test "a missing word or a wrong value is named" {
         .{ &.{"shell-hook"}, "shell-hook: missing shell\n" },
         .{ &.{ "completion", "--install" }, "completion: missing shell\n" },
         .{ &.{ "workspace", "run" }, "workspace run: missing task name\n" },
-        .{ &.{ "history", "--limit=many" }, "history: wrong value --limit=many\n" },
-        .{ &.{ "history", "--limit=-1" }, "history: wrong value --limit=-1\n" },
+        .{ &.{ "history", "--limit=x" }, "history: --limit needs a whole number, not \"x\"\n" },
+        .{ &.{ "history", "--limit=-1" }, "history: --limit needs 0 or more, not -1\n" },
         .{ &.{ "history", "claer" }, "history: unexpected argument 'claer'\n" },
-        .{ &.{ "show", "build", "--output", "--head", "x" }, "show: wrong value x\n" },
-        .{ &.{ "list", "--tags" }, "list: missing value after --tags\n" },
-        .{ &.{ "list", "--recent=x" }, "list: wrong value --recent=x\n" },
+        .{
+            &.{ "show", "build", "--output", "--head", "x" },
+            "show: --head needs a whole number, not \"x\"\n",
+        },
+        .{ &.{ "list", "--tags" }, "list: --tags needs a value\n" },
+        .{ &.{ "list", "--recent=x" }, "list: --recent needs a whole number, not \"x\"\n" },
         .{
             &.{ "list", "--sort=size" },
-            "list: wrong value --sort=size\n\n  Hint: name, freq, time, recent or priority\n",
+            "list: --sort needs name, freq, time, recent or priority, not \"size\"\n",
         },
         .{
             &.{ "graph", "--type", "x" },
-            "graph: wrong value --type=x\n\n  Hint: workspace or tasks\n",
+            "graph: --type needs workspace or tasks, not \"x\"\n",
         },
-        .{ &.{ "graph", "--format=x" }, "graph: wrong value --format=x\n" },
+        .{ &.{ "graph", "--format=x" }, "graph: --format needs " },
         .{ &.{ "history", "--format=csv" }, "--format: unknown format 'csv'\n" },
     };
     for (cases) |case| try project.expectRefused(case[0], case[1]);

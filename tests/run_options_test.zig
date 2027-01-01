@@ -62,21 +62,22 @@ fn expectRefused(args: []const []const u8, stderr: []const u8) !void {
 }
 
 test "run: an unknown option runs nothing" {
-    const dry = "run: unknown option --dryrun\n\n  Hint: did you mean --dry-run?";
+    const hint = "\n\n  Hint: zr run --help";
+    const dry = "run: there is no option --dryrun. Did you mean --dry-run?" ++ hint;
     try expectRefused(&.{ "build", "--dryrun" }, dry);
     try expectRefused(&.{ "--dryrun", "build" }, dry);
-    try expectRefused(&.{ "build", "--skipp=lint" }, "run: unknown option --skipp=lint");
-    try expectRefused(&.{ "build", "-x" }, "run: unknown option -x");
-    try expectRefused(&.{ "--explain", "build", "--wrong" }, "run: unknown option --wrong");
+    try expectRefused(&.{ "build", "--skipp=lint" }, "run: there is no option --skipp=lint");
+    try expectRefused(&.{ "build", "-x" }, "run: there is no option -x");
+    try expectRefused(&.{ "--explain", "build", "--wrong" }, "run: there is no option --wrong");
 }
 
 test "run: an option without its value, or with a wrong one, runs nothing" {
-    try expectRefused(&.{ "build", "--skip" }, "run: missing value after --skip");
-    try expectRefused(&.{ "build", "--tag" }, "run: missing value after --tag");
+    try expectRefused(&.{ "build", "--skip" }, "run: --skip needs a value");
+    try expectRefused(&.{ "build", "--tag" }, "run: --tag needs a value");
     const text = "run: --param needs name=value, not 'count'";
     try expectRefused(&.{ "add", "--param", "count" }, text);
     try expectRefused(&.{ "build", "--env=X" }, "run: --env needs name=value, not 'X'");
-    try expectRefused(&.{ "build", "--only=yes" }, "run: wrong value --only=yes");
+    try expectRefused(&.{ "build", "--only=yes" }, "run: --only needs true or false, not \"yes\"");
 }
 
 test "run: a value that no parameter takes runs nothing" {

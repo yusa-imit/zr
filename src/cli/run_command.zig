@@ -9,7 +9,7 @@ const loader = @import("../config/loader.zig");
 const stdx = @import("../stdx.zig");
 const types = @import("../config/types.zig");
 const glob = @import("../util/glob.zig");
-const levenshtein = @import("../util/levenshtein.zig");
+const similar_names = @import("../util/similar_names.zig");
 const history = @import("../history/store.zig");
 const common = @import("common.zig");
 const explain = @import("explain.zig");
@@ -360,7 +360,7 @@ pub fn findOne(
     }
     try color.printError(ew, use_color, "{s}: Task '{s}' not found\n", .{ command, word });
     const all = try findAll(arena, config, "**");
-    const has_any = try levenshtein.suggest(arena, ew, word, all, "");
+    const has_any = try similar_names.suggest(arena, ew, word, all, "");
     if (!has_any) try ew.writeAll("\n  Hint: Run 'zr list' to see available tasks\n");
     return null;
 }

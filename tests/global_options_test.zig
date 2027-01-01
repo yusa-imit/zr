@@ -444,7 +444,7 @@ test "a wrong value, or none" {
         \\
         },
         .{ .args = &.{ "list", "--quiet=yes" }, .code = 1, .stderr =
-        \\✗ list: unknown option --quiet=yes
+        \\✗ list: there is no option --quiet=yes
         \\
         \\  Hint: zr list --help
         \\

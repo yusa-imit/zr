@@ -5,7 +5,7 @@ const std = @import("std");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
 const expr = @import("../config/expr.zig");
-const levenshtein = @import("../util/levenshtein.zig");
+const similar_names = @import("../util/similar_names.zig");
 const options = @import("options.zig");
 const placeholders = @import("../config/placeholders.zig");
 const run_answers = @import("run_answers.zig");
@@ -104,7 +104,7 @@ fn explainMissing(
 ) !void {
     try color.printError(ew, use_color, "workflow: '{s}' not found\n", .{name});
     const names = try stdx.sortedKeys(arena, &config.workflows);
-    const has_any = try levenshtein.suggest(arena, ew, name, names, "");
+    const has_any = try similar_names.suggest(arena, ew, name, names, "");
     if (!has_any) try ew.writeAll("\n  Hint: Run 'zr list' to see available workflows\n");
 }
 

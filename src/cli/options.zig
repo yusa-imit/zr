@@ -3,7 +3,6 @@
 const std = @import("std");
 const sailor = @import("sailor");
 const color = @import("../output/color.zig");
-const levenshtein = @import("../util/levenshtein.zig");
 
 pub const Flag = sailor.arg.FlagDef;
 
@@ -62,48 +61,15 @@ pub fn read(
     ew: *std.Io.Writer,
     use_color: bool,
 ) !bool {
-    const err = if (parser.parse(args)) return true else |err| err;
-    const text = switch (err) {
+    parser.parse(args) catch |err| switch (err) {
         error.OutOfMemory => |e| return e,
-        error.UnknownFlag => "unknown option",
-        error.MissingValue => "missing value after",
-        else => "wrong value",
+        error.InvalidArgument => {
+            const text = "{s}: {f}\n\n  Hint: zr {s} --help\n";
+            try color.printError(ew, use_color, text, .{ command, parser.problem, command });
+            return false;
+        },
     };
-    const wrong = try findWrong(@TypeOf(parser.*), parser.allocator, args);
-    try color.printError(ew, use_color, "{s}: {s} {s}\n", .{ command, text, wrong });
-    if (parser.suggestion) |name| if (try isTypingError(parser.allocator, wrong, name)) {
-        try ew.print("\n  Hint: did you mean --{s}?\n", .{name});
-        return false;
-    };
-    try ew.print("\n  Hint: zr {s} --help\n", .{command});
-    return false;
-}
-
-/// Whether at least half of `option` is as in `name`. The parser suggests `json` for `--wrong`.
-fn isTypingError(gpa: std.mem.Allocator, option: []const u8, name: []const u8) !bool {
-    const end = std.mem.findScalar(u8, option, '=') orelse option.len;
-    const given = std.mem.trimStart(u8, option[0..end], "-");
-    const distance = try levenshtein.distance(gpa, given, name);
-    return distance * 2 <= @max(given.len, name.len);
-}
-
-/// The argument that the parser stumbles over.
-fn findWrong(
-    comptime Parser: type,
-    gpa: std.mem.Allocator,
-    args: []const []const u8,
-) error{OutOfMemory}![]const u8 {
-    for (1..args.len) |count| {
-        var parser: Parser = .init(gpa);
-        defer parser.deinit();
-        parser.parse(args[0..count]) catch |err| switch (err) {
-            error.OutOfMemory => |e| return e,
-            // The value is the next one.
-            error.MissingValue => {},
-            else => return args[count - 1],
-        };
-    }
-    return args[args.len - 1];
+    return true;
 }
 
 /// What a command takes after its name.
@@ -160,15 +126,15 @@ pub fn Args(comptime syntax: Syntax) type {
         }
 
         pub fn has(given: *const Given, comptime flag: []const u8) bool {
-            return given.parser.getBool(flag, false);
+            return given.parser.get(flag);
         }
 
         pub fn text(given: *const Given, comptime flag: []const u8) ?[]const u8 {
-            return if (given.parser.get(flag)) |value| value.string else null;
+            return given.parser.get(flag);
         }
 
         pub fn number(given: *const Given, comptime flag: []const u8) ?usize {
-            return if (given.parser.get(flag)) |value| @intCast(value.int) else null;
+            return @intCast(@as(?i64, given.parser.get(flag)) orelse return null);
         }
 
         pub fn choice(given: *const Given, comptime T: type, comptime flag: []const u8) ?T {
@@ -190,7 +156,7 @@ fn readChecked(
     ew: *std.Io.Writer,
     use_color: bool,
 ) !bool {
-    const gpa = parser.allocator;
+    const gpa = parser.gpa;
     const all = try gpa.dupe([]const u8, args);
     defer gpa.free(all);
     for (all) |*arg| for (syntax.short) |pair| {
@@ -198,27 +164,27 @@ fn readChecked(
     };
     if (!try read(parser, all, syntax.command, ew, use_color)) return false;
 
-    const wrong = syntax.command ++ ": wrong value --";
+    const hint = "\n\n  Hint: zr " ++ syntax.command ++ " --help\n";
     inline for (syntax.flags) |flag| if (flag.type == .int) {
-        const number = if (parser.get(flag.name)) |value| value.int else 0;
+        const number: i64 = @as(?i64, parser.get(flag.name)) orelse 0;
         if (number < 0) {
-            try color.printError(ew, use_color, wrong ++ flag.name ++ "={d}\n", .{number});
+            const text = syntax.command ++ ": --" ++ flag.name ++ " needs 0 or more, not {d}";
+            try color.printError(ew, use_color, text ++ hint, .{number});
             return false;
         }
     };
-    inline for (syntax.choices) |choice| if (parser.get(choice.flag)) |value| {
+    inline for (syntax.choices) |choice| if (@as(?[]const u8, parser.get(choice.flag))) |value| {
         const is_known = for (choice.names) |name| {
-            if (std.mem.eql(u8, name, value.string)) break true;
+            if (std.mem.eql(u8, name, value)) break true;
         } else false;
         if (!is_known) {
             const names = comptime listNames(choice.names);
-            const text = wrong ++ choice.flag ++ "={s}\n\n  Hint: " ++ names ++ "\n";
-            try color.printError(ew, use_color, text, .{value.string});
+            const text = syntax.command ++ ": --" ++ choice.flag ++ " needs " ++ names;
+            try color.printError(ew, use_color, text ++ ", not \"{s}\"" ++ hint, .{value});
             return false;
         }
     };
 
-    const hint = "\n\n  Hint: zr " ++ syntax.command ++ " --help\n";
     const words = parser.positional.items;
     if (words.len + syntax.optional < syntax.words.len) {
         const text = syntax.command ++ ": missing {s}" ++ hint;
@@ -243,32 +209,6 @@ fn listNames(comptime names: []const [:0]const u8) []const u8 {
     return text;
 }
 
-test "read: names what is wrong" {
-    const Parser = sailor.arg.Parser(&.{
-        .{ .name = "tags", .type = .string },
-        .{ .name = "jobs", .short = 'j', .type = .int },
-    });
-    const cases = [_]struct { []const []const u8, []const u8 }{
-        .{ &.{ "build", "--tags=a", "-j", "2" }, "" },
-        .{ &.{ "build", "--tag=a" }, "run: unknown option --tag=a\n\n  Hint: did you mean --tags" },
-        .{ &.{ "build", "--bags", "a" }, "--bags\n\n  Hint: did you mean --tags?" },
-        .{ &.{ "build", "--bugs", "a" }, "--bugs\n\n  Hint: did you mean --tags?" },
-        .{ &.{ "build", "--burn", "a" }, "--burn\n\n  Hint: zr run --help" },
-        .{ &.{ "--tags", "a", "-x", "build" }, "run: unknown option -x" },
-        .{ &.{ "--tags", "a", "--jobs", "many", "b" }, "run: wrong value many" },
-        .{ &.{ "--tags", "a", "--jobs" }, "run: missing value after --jobs" },
-    };
-    for (cases) |case| {
-        const args, const expected = case;
-        var parser: Parser = .init(std.testing.allocator);
-        defer parser.deinit();
-        var buffer: [256]u8 = undefined;
-        var ew: std.Io.Writer = .fixed(&buffer);
-        try std.testing.expectEqual(expected.len == 0, try read(&parser, args, "run", &ew, false));
-        try std.testing.expect(std.mem.find(u8, ew.buffered(), expected) != null);
-    }
-}
-
 test "Args: options, words and what is wrong with them" {
     const Order = enum { name, size, age };
     const syntax: Syntax = comptime .{
@@ -290,9 +230,9 @@ test "Args: options, words and what is wrong with them" {
         .{ &.{ "a", "--wrong", "-h" }, 0, "Usage: zr find" },
         .{ &.{"--all"}, 1, "find: missing text\n\n  Hint: zr find --help\n" },
         .{ &.{ "a", "b", "c" }, 1, "find: unexpected argument 'c'\n\n  Hint: zr find --help\n" },
-        .{ &.{ "a", "--al" }, 1, "find: unknown option --al\n\n  Hint: did you mean --all?\n" },
-        .{ &.{ "a", "--limit=-2" }, 1, "find: wrong value --limit=-2\n" },
-        .{ &.{ "a", "--sort=x" }, 1, "find: wrong value --sort=x\n\n  Hint: name, size or age\n" },
+        .{ &.{ "a", "--al" }, 1, "option --al. Did you mean --all?\n\n  Hint: zr find --help\n" },
+        .{ &.{ "a", "--limit=-2" }, 1, "find: --limit needs 0 or more, not -2\n" },
+        .{ &.{ "a", "--sort=x" }, 1, "find: --sort needs name, size or age, not \"x\"\n" },
     };
     for (cases) |case| {
         const args, const code, const text = case;

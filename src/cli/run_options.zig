@@ -111,43 +111,15 @@ pub fn read(
     result: *RunOptions,
     ew: *std.Io.Writer,
 ) !bool {
-    var index: usize = 0;
-    while (index < args.len) {
-        const word = args[index];
-        if (std.mem.eql(u8, word, "--")) {
-            try result.env.put(arena, "ZR_ARGS", try shell_words.join(arena, args[index + 1 ..]));
-            return true;
-        }
-        if (!isOption(word)) {
-            try keepWord(arena, word, result);
-            index += 1;
-            continue;
-        }
-        // One option at a time, because most of them can be repeated.
-        const option = args[index..][0..try countWords(arena, args[index..])];
-        var parser: Parser = .init(arena);
-        if (!try options.read(&parser, option, "run", ew, result.use_color)) return false;
-        if (!try keep(arena, &parser, result, ew)) return false;
-        index += option.len;
-    }
-    return true;
-}
-
-/// A negative number is a value, and so is a dash alone.
-fn isOption(word: []const u8) bool {
-    if (word.len < 2 or word[0] != '-') return false;
-    return !std.ascii.isDigit(word[1]) and word[1] != '.';
-}
-
-/// How many words belong to the option at the start of `args`: 2 if its value stands apart.
-fn countWords(arena: Allocator, args: []const []const u8) error{OutOfMemory}!usize {
     var parser: Parser = .init(arena);
-    parser.parse(args[0..1]) catch |err| switch (err) {
-        error.OutOfMemory => |e| return e,
-        error.MissingValue => return @min(2, args.len),
-        else => {},
-    };
-    return 1;
+    if (!try options.read(&parser, args, "run", ew, result.use_color)) return false;
+    const words = parser.positional.items;
+    const own = parser.dashes orelse words.len;
+    for (words[0..own]) |word| try keepWord(arena, word, result);
+    if (parser.dashes != null) {
+        try result.env.put(arena, "ZR_ARGS", try shell_words.join(arena, words[own..]));
+    }
+    return keep(arena, &parser, result, ew);
 }
 
 fn keepWord(arena: Allocator, word: []const u8, result: *RunOptions) error{OutOfMemory}!void {
@@ -181,7 +153,7 @@ fn keep(
         .{ "help", &result.help },
     };
     inline for (switches) |entry| {
-        if (parser.getBool(entry[0], false)) entry[1].* = true;
+        if (parser.get(entry[0])) entry[1].* = true;
     }
 
     const lists = .{
@@ -189,31 +161,33 @@ fn keep(
         .{ "add-tag", &result.tags_added },
     };
     inline for (lists) |entry| {
-        if (parser.get(entry[0])) |value| try entry[1].append(arena, value.string);
+        var values = parser.all(entry[0]);
+        while (values.next()) |value| try entry[1].append(arena, value);
     }
-    if (parser.get("skip")) |value| {
-        try result.skip.appendSlice(arena, try split(arena, value.string));
+    var skips = parser.all("skip");
+    while (skips.next()) |list| try result.skip.appendSlice(arena, try split(arena, list));
+    var env_files = parser.all("env-file");
+    while (env_files.next()) |path| {
+        try result.env_files.append(arena, try project.pathOfArgument(arena, path));
     }
-    if (parser.get("dir")) |value| result.folder = value.string;
-    if (parser.get("env-file")) |value| {
-        try result.env_files.append(arena, try project.pathOfArgument(arena, value.string));
-    }
-    if (parser.get("junit")) |value| {
-        result.junit = try project.pathOfArgument(arena, value.string);
-    }
+    if (parser.get("dir")) |folder| result.folder = folder;
+    if (parser.get("junit")) |path| result.junit = try project.pathOfArgument(arena, path);
 
     const pairs = .{
         .{ "param", &result.params }, .{ "input", &result.inputs }, .{ "env", &result.env },
     };
-    inline for (pairs) |entry| if (parser.get(entry[0])) |value| {
-        const at = std.mem.findScalar(u8, value.string, '=') orelse 0;
-        if (at == 0) {
-            const text = "run: --" ++ entry[0] ++ " needs name=value, not '{s}'\n";
-            try color.printError(ew, result.use_color, text, .{value.string});
-            return false;
+    inline for (pairs) |entry| {
+        var values = parser.all(entry[0]);
+        while (values.next()) |value| {
+            const at = std.mem.findScalar(u8, value, '=') orelse 0;
+            if (at == 0) {
+                const text = "run: --" ++ entry[0] ++ " needs name=value, not '{s}'\n";
+                try color.printError(ew, result.use_color, text, .{value});
+                return false;
+            }
+            try entry[1].put(arena, value[0..at], value[at + 1 ..]);
         }
-        try entry[1].put(arena, value.string[0..at], value.string[at + 1 ..]);
-    };
+    }
     return true;
 }
 

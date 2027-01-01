@@ -198,7 +198,7 @@ test "a task in all repositories, in the order in which they need each other" {
             .stderr = "✗ No repository has the tags \"typo\"\n",
         },
         .{ .args = &.{ "repo", "run", "build", "--nonsense" }, .code = 1, .stderr =
-        \\✗ repo run: unknown option --nonsense
+        \\✗ repo run: there is no option --nonsense
         \\
         \\  Hint: zr repo run --help
         \\
@@ -441,7 +441,7 @@ test "only where something has changed" {
         \\
         },
         .{ .args = &.{ "repo", "status", "--repos", "a" }, .code = 1, .stderr =
-        \\✗ repo status: unknown option --repos
+        \\✗ repo status: there is no option --repos
         \\
         \\  Hint: zr repo status --help
         \\

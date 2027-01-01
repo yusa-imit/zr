@@ -3,7 +3,7 @@
 const std = @import("std");
 const color = @import("../output/color.zig");
 const common = @import("common.zig");
-const levenshtein = @import("../util/levenshtein.zig");
+const similar_names = @import("../util/similar_names.zig");
 const options = @import("options.zig");
 const workspace_members = @import("members.zig");
 const RunOptions = @import("run_options.zig").RunOptions;
@@ -82,7 +82,7 @@ pub fn run(
     try color.printError(ew, use_color, "cd: no member '{s}'\n", .{wanted});
     const names = try arena.alloc([]const u8, members.len);
     for (names, members) |*name, member| name.* = std.fs.path.basename(member);
-    _ = try levenshtein.suggest(arena, ew, wanted, names, "");
+    _ = try similar_names.suggest(arena, ew, wanted, names, "");
     try ew.writeAll("\n  Members:\n");
     for (members) |member| try ew.print("    {s}\n", .{member});
     return 1;

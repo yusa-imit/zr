@@ -402,9 +402,9 @@ test "zr env and zr export" {
         \\
         },
         .{ .args = &.{ "export", "--shell", "csh" }, .env = &.{}, .code = 1, .stderr =
-        \\✗ export: wrong value --shell=csh
+        \\✗ export: --shell needs bash, zsh, fish or powershell, not "csh"
         \\
-        \\  Hint: bash, zsh, fish or powershell
+        \\  Hint: zr export --help
         \\
         },
         .{ .args = &.{ "export", "--task", "none" }, .env = &.{}, .code = 1, .stderr =
@@ -414,7 +414,7 @@ test "zr env and zr export" {
         \\
         },
         .{ .args = &.{ "export", "--task" }, .env = &.{}, .code = 1, .stderr =
-        \\✗ export: missing value after --task
+        \\✗ export: --task needs a value
         \\
         \\  Hint: zr export --help
         \\

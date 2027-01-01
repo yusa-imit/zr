@@ -5,8 +5,8 @@
     .minimum_zig_version = "0.17.1",
     .dependencies = .{
         .sailor = .{
-            .url = "https://github.com/yusa-imit/sailor/archive/refs/tags/v4.0.0.tar.gz",
-            .hash = "sailor-4.0.0-53_z3GIUVwAna274L31SiGJnj8YNOWcVw3liLHimKpSr",
+            .url = "https://github.com/yusa-imit/sailor/archive/f9d2fe015e54d9c4f1b0d197fbc0e0a8bdb2ebf4.tar.gz",
+            .hash = "sailor-4.0.0-53_z3HKmBgAkkJriiiOyjjpstiWEqxKPXodEAP5AG9nY",
         },
         .sigil = .{
             .url = "https://github.com/yusa-imit/sigil/archive/refs/tags/v0.7.0.tar.gz",

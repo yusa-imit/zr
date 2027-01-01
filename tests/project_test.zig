@@ -210,9 +210,9 @@ test "zr tags" {
         \\
         },
         .{ .args = &.{ "tags", "--sort=size" }, .code = 1, .stderr =
-        \\✗ tags: wrong value --sort=size
+        \\✗ tags: --sort needs name or count, not "size"
         \\
-        \\  Hint: name or count
+        \\  Hint: zr tags --help
         \\
         },
         .{ .args = &.{ "tags", "ci", "release" }, .code = 1, .stderr =

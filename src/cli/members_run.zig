@@ -243,13 +243,10 @@ fn printState(
     ew: *Io.Writer,
 ) !void {
     if (has_passed) {
-        if (use_color) try w.writeAll(color.Code.bright_green);
-        try w.print("  ✓ {s}\n", .{member.name});
-        if (use_color) try w.writeAll(color.Code.reset);
+        try color.print(w, use_color, .{ .fg = .bright_green }, "  ✓ {s}\n", .{member.name});
     } else {
-        if (use_color) try ew.writeAll(color.Code.bright_red);
-        try ew.print("  ✗ {s}: task failed\n", .{member.name});
-        if (use_color) try ew.writeAll(color.Code.reset);
+        const text = "  ✗ {s}: task failed\n";
+        try color.print(ew, use_color, .{ .fg = .bright_red }, text, .{member.name});
     }
 }
 
