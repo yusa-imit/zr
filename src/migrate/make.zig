@@ -51,8 +51,25 @@ const Known = union(enum) {
 };
 
 /// What make knows without a definition.
-const built_in = [_][2]Text{
-    .{ "AR", "ar" }, .{ "CC", "cc" }, .{ "CXX", "g++" }, .{ "MAKE", "make" }, .{ "RM", "rm -f" },
+const built_in = [_]struct { Text, Known }{
+    .{ "AR", .{ .text = "ar" } },
+    .{ "AS", .{ .text = "as" } },
+    .{ "CC", .{ .text = "cc" } },
+    .{ "CURDIR", .{ .command = "pwd" } },
+    .{ "CXX", .{ .text = "g++" } },
+    .{ "LD", .{ .text = "ld" } },
+    .{ "MAKE", .{ .text = "make" } },
+    .{ "PWD", .{ .command = "pwd" } },
+    .{ "RM", .{ .text = "rm -f" } },
+    .{ "SHELL", .{ .text = "/bin/sh" } },
+};
+
+/// What only make knows, as it is about make itself.
+const of_make = [_]Text{
+    ".DEFAULT_GOAL", ".FEATURES",     ".INCLUDE_DIRS", ".RECIPEPREFIX", ".SHELLFLAGS",
+    ".VARIABLES",    "MAKECMDGOALS",  "MAKEFILES",     "MAKEFILE_LIST", "MAKEFLAGS",
+    "MAKELEVEL",     "MAKEOVERRIDES", "MAKE_HOST",     "MAKE_RESTARTS", "MAKE_TERMOUT",
+    "MAKE_VERSION",  "MFLAGS",
 };
 
 const TranslateError = error{ OutOfMemory, Untranslatable };
@@ -77,6 +94,8 @@ const Reader = struct {
     problem: Text = "",
     /// How many variables stand in each other at the moment.
     depth: usize = 0,
+    /// Whether the outermost of them stands between single quotes, where the shell leaves a `$`.
+    is_quoted: bool = false,
 
     fn readLines(self: *Reader, text: Text) Plan.Error!void {
         var lines = std.mem.splitScalar(u8, text, '\n');
@@ -171,7 +190,8 @@ const Reader = struct {
             if (word[0] == 'e') try self.exported.append(self.arena, name);
         }
         const comment = std.mem.find(u8, line, " #") orelse line.len;
-        const value = std.mem.trim(u8, line[equals + 1 .. @max(comment, equals + 1)], " \t");
+        const written = std.mem.trim(u8, line[equals + 1 .. @max(comment, equals + 1)], " \t");
+        const value = try std.mem.replaceOwned(u8, self.arena, written, "\\#", "#");
         const place = try self.definitions.getOrPut(self.arena, name);
         const old: Definition = if (place.found_existing) place.value_ptr.* else null;
         place.value_ptr.* = if (self.condition_count > 0) null else switch (kind) {
@@ -194,7 +214,7 @@ const Reader = struct {
     }
 
     fn readRule(self: *Reader, line: Text, colon: usize) Plan.Error!void {
-        const names = self.expand(line[0..colon], null) catch |err| switch (err) {
+        const names = self.expand(line[0..colon], .rule) catch |err| switch (err) {
             error.OutOfMemory => |e| return e,
             error.Untranslatable => {
                 return self.plan.addMissing("the rule \"{s}\": {s}", .{ line, self.problem });
@@ -225,7 +245,7 @@ const Reader = struct {
             if (self.condition_count > 0) rule.problem = "It stands in a condition.";
             if (std.mem.findScalar(u8, own_needs, '=') != null) {
                 rule.problem = "It has a variable of its own.";
-            } else if (self.expand(own_needs, null)) |needs| {
+            } else if (self.expand(own_needs, .rule)) |needs| {
                 const bar = std.mem.findScalar(u8, needs, '|') orelse needs.len;
                 var words = std.mem.tokenizeAny(u8, needs[0..bar], " \t");
                 while (words.next()) |word| try rule.needs.append(self.arena, word);
@@ -242,7 +262,7 @@ const Reader = struct {
     }
 
     fn addPhony(self: *Reader, names: Text) Plan.Error!void {
-        const text = self.expand(names, null) catch |err| switch (err) {
+        const text = self.expand(names, .rule) catch |err| switch (err) {
             error.OutOfMemory => |e| return e,
             error.Untranslatable => return,
         };
@@ -273,11 +293,11 @@ const Reader = struct {
                 const start = "$(shell ";
                 const is_command = std.mem.startsWith(u8, text, start) and
                     endOf(text, 1) == text.len - 1;
-                if (!is_command) return .{ .text = try self.expand(text, null) };
+                if (!is_command) return .{ .text = try self.expand(text, .value) };
                 break :command text[start.len .. text.len - 1];
             },
         };
-        return .{ .command = try self.expand(command, null) };
+        return .{ .command = try self.expand(command, .shell) };
     }
 
     fn addTask(self: *Reader, name: Text, rule: *const Rule) Plan.Error!void {
@@ -322,8 +342,10 @@ const Reader = struct {
         for (rule.commands.items) |text| {
             const command = std.mem.trimStart(u8, text, "@-+ \t");
             const may_fail = std.mem.findScalar(u8, text[0 .. text.len - command.len], '-') != null;
-            const own = try self.expand(command, .{ .name = name, .needs = rule.needs.items });
-            const line = if (may_fail) try Plan.ignoreFailure(self.arena, own) else own;
+            try self.checkBraces(command);
+            const own: Target = .{ .name = name, .needs = rule.needs.items };
+            const new = try self.expand(command, .{ .command = own });
+            const line = if (may_fail) try Plan.ignoreFailure(self.arena, new) else new;
             try lines.append(self.arena, line);
         }
         if (lines.items.len == 0) return task;
@@ -337,10 +359,21 @@ const Reader = struct {
         return task;
     }
 
+    /// A command may have a `{{NAME}}` that is not for zr.
+    fn checkBraces(self: *Reader, command: Text) TranslateError!void {
+        for (self.definitions.keys()) |name| {
+            const braces = try std.mem.concat(self.arena, u8, &.{ "{{", name, "}}" });
+            if (std.mem.find(u8, command, braces) == null) continue;
+            return self.fail("It has a {s}, where zr would put in a value.", .{braces});
+        }
+    }
+
     fn exportedPairs(self: *Reader) TranslateError![]const toml.Pair {
         const pairs = try self.arena.alloc(toml.Pair, self.exported.items.len);
+        self.is_quoted = false;
         for (pairs, self.exported.items) |*pair, name| {
-            pair.* = .{ name, try self.valueInCommand(name, .{ .name = "", .needs = &.{} }) };
+            const place: Place = .{ .command = .{ .name = "", .needs = &.{} } };
+            pair.* = .{ name, try self.expandName(name, place) };
         }
         return pairs;
     }
@@ -352,9 +385,20 @@ const Reader = struct {
 
     const Target = struct { name: Text, needs: Texts };
 
-    /// `text` without the `$` of make. In a command of `target`, zr or the shell puts in the values
-    /// of the variables, and elsewhere they are put in here.
-    fn expand(self: *Reader, text: Text, target: ?Target) TranslateError!Text {
+    /// Where a variable stands.
+    const Place = union(enum) {
+        /// In the names of a rule or in what it needs.
+        rule,
+        /// In the value of another variable.
+        value,
+        /// In a command whose output is such a value.
+        shell,
+        /// In a command of this target. zr puts in the values of the variables then.
+        command: Target,
+    };
+
+    /// `text` without the `$` of make.
+    fn expand(self: *Reader, text: Text, place: Place) TranslateError!Text {
         var result: std.ArrayList(u8) = .empty;
         var rest = text;
         while (std.mem.findScalar(u8, rest, '$')) |start| {
@@ -364,20 +408,25 @@ const Reader = struct {
             const end = if (has_sign) endOf(rest, start + 1) orelse
                 return self.fail("It has a parenthesis without an end.", .{}) else start + 1;
             const name = if (has_sign) rest[start + 2 .. end] else rest[start + 1 .. end + 1];
-            try result.appendSlice(self.arena, try self.expandName(name, target));
+            if (self.depth == 0) {
+                self.is_quoted = endsInSingleQuotes(text[0 .. text.len - rest.len + start]);
+            }
+            try result.appendSlice(self.arena, try self.expandName(name, place));
             rest = rest[end + 1 ..];
         }
         try result.appendSlice(self.arena, rest);
         return result.items;
     }
 
-    fn expandName(self: *Reader, name: Text, target: ?Target) TranslateError!Text {
+    fn expandName(self: *Reader, name: Text, place: Place) TranslateError!Text {
         if (std.mem.eql(u8, name, "$")) return "$";
-        if (std.mem.cutPrefix(u8, name, "shell ")) |command| if (target != null) {
-            const parts = [_]Text{ "$(", try self.expand(command, target), ")" };
+        if (std.mem.cutPrefix(u8, name, "shell ")) |command| if (place == .command) {
+            if (self.is_quoted) return self.failQuoted("shell …");
+            const parts = [_]Text{ "$(", try self.expand(command, place), ")" };
             return std.mem.concat(self.arena, u8, &parts);
         };
-        if (target) |own| {
+        if (place == .command) {
+            const own = place.command;
             const Automatic = enum { @"@", @"<", @"^", @"@D", @"@F" };
             if (std.meta.stringToEnum(Automatic, name)) |automatic| return switch (automatic) {
                 .@"@" => own.name,
@@ -395,37 +444,68 @@ const Reader = struct {
                 return self.fail("It uses $({s}{s}).", .{ name[0..end], dots });
             },
         };
-        if (target) |own| return self.valueInCommand(name, own);
-        // One that is nowhere is empty.
-        const definition = self.definitions.get(name) orelse return builtIn(name) orelse "";
-        if (definition == null) return self.failUnknown(name);
-        return switch (definition.?) {
-            .text, .mixed => |text| self.expandValue(name, text, null),
-            .shell, .command => self.failUnknown(name),
-        };
+        const definition = self.definitions.get(name) orelse
+            builtIn(name) orelse return self.expandUndefined(name, place);
+        const known = definition orelse return self.failUnknown(name);
+        switch (known) {
+            .mixed => |text| return self.expandValue(name, text, place),
+            .text => |text| if (place != .command) return self.expandValue(name, text, place),
+            .shell, .command => |command| switch (place) {
+                .rule, .value => return self.failUnknown(name),
+                .shell => {
+                    const is_raw = known == .shell;
+                    const new = if (is_raw) try self.expandValue(name, command, place) else command;
+                    return std.mem.concat(self.arena, u8, &.{ "$(", new, ")" });
+                },
+                .command => {},
+            },
+        }
+        const is_short = known == .text and !self.definitions.contains(name);
+        if (is_short) return known.text;
+        try self.plan.vars.put(self.arena, name, switch (known) {
+            .text => |text| .{ .text = text },
+            .shell, .command, .mixed => |command| .{ .command = command },
+        });
+        return std.fmt.allocPrint(self.arena, "{{{{{s}}}}}", .{name});
     }
 
-    fn expandValue(self: *Reader, name: Text, value: Text, target: ?Target) TranslateError!Text {
+    /// The environment may have `name`, or it is given to make. If not, it is empty.
+    fn expandUndefined(self: *Reader, name: Text, place: Place) TranslateError!Text {
+        for (of_make) |own| if (std.mem.eql(u8, own, name)) {
+            return self.fail("It uses $({s}), which only make knows.", .{name});
+        };
+        for (name, 0..) |char, index| switch (char) {
+            '-', '.' => return "",
+            '0'...'9' => if (index == 0) return "",
+            else => {},
+        };
+        switch (place) {
+            .rule => {
+                const always = [_]Text{ "HOME", "LOGNAME", "PATH", "TMPDIR", "USER" };
+                const problem = "It uses $({s}), which is not known before it runs.";
+                for (always) |one| {
+                    if (std.mem.eql(u8, one, name)) return self.fail(problem, .{name});
+                }
+                return "";
+            },
+            .value => return self.failUnknown(name),
+            .shell, .command => {
+                if (self.is_quoted) return self.failQuoted(name);
+                return std.fmt.allocPrint(self.arena, "${{{s}}}", .{name});
+            },
+        }
+    }
+
+    fn expandValue(self: *Reader, name: Text, value: Text, place: Place) TranslateError!Text {
         self.depth += 1;
         defer self.depth -= 1;
         // A variable may stand in its own value.
         if (self.depth > 20) return self.failUnknown(name);
-        return self.expand(value, target);
+        return self.expand(value, place);
     }
 
-    fn valueInCommand(self: *Reader, name: Text, target: Target) TranslateError!Text {
-        const definition = self.definitions.get(name) orelse {
-            // The shell knows it if it is in the environment.
-            return builtIn(name) orelse std.fmt.allocPrint(self.arena, "${{{s}}}", .{name});
-        };
-        if (definition == null) return self.failUnknown(name);
-        const value: toml.Var = switch (definition.?) {
-            .mixed => |text| return self.expandValue(name, text, target),
-            .text => |text| .{ .text = text },
-            .shell, .command => |command| .{ .command = command },
-        };
-        try self.plan.vars.put(self.arena, name, value);
-        return std.fmt.allocPrint(self.arena, "{{{{{s}}}}}", .{name});
+    fn failQuoted(self: *Reader, name: Text) TranslateError {
+        return self.fail("It has $({s}) in single quotes.", .{name});
     }
 
     fn failUnknown(self: *Reader, name: Text) TranslateError {
@@ -433,9 +513,25 @@ const Reader = struct {
     }
 };
 
-fn builtIn(name: Text) ?Text {
+fn builtIn(name: Text) ?Definition {
     for (built_in) |pair| if (std.mem.eql(u8, pair[0], name)) return pair[1];
     return null;
+}
+
+/// Whether the shell takes what follows `text` for a part of '...'.
+fn endsInSingleQuotes(text: Text) bool {
+    var quote: ?u8 = null;
+    var index: usize = 0;
+    while (index < text.len) : (index += 1) switch (text[index]) {
+        '\\' => if (quote != '\'') {
+            index += 1;
+        },
+        '\'', '"' => |char| {
+            if (quote == null) quote = char else if (quote == char) quote = null;
+        },
+        else => {},
+    };
+    return quote == '\'';
 }
 
 /// Where the parenthesis at `start` ends.
@@ -581,4 +677,80 @@ test read {
         "SHELL: the commands ran in /bin/bash, and zr has sh",
     };
     try std.testing.expectEqualDeep(&missing, plan.missing.items);
+}
+
+test "variables that the Makefile does not define" {
+    const io = std.testing.io;
+    var arena: std.heap.ArenaAllocator = .init(std.testing.allocator);
+    defer arena.deinit();
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const text = try std.mem.replaceOwned(u8, arena.allocator(),
+        \\BIN = $(HOME)/bin
+        \\PREFIX = $(DESTDIR)/usr
+        \\OUT := $(CURDIR)/out
+        \\FILES = $(shell ls $(HOME) $(CURDIR) $(NOW))
+        \\NOW != date $(MORE)
+        \\install: $(MORE)
+        \\> cp app $(BIN) $(PREFIX)/bin "$(OUT)"
+        \\list:
+        \\> echo $(FILES) $(PWD) $(SHELL) $(LD) x$(my-var)y
+        \\double:
+        \\> echo "it's $(HOME)" '$(OUT)' \' $(HOME)
+        \\single:
+        \\> echo 'in $(BIN)'
+        \\ISSUE = a\#1 # a comment
+        \\template:
+        \\> sed 's/{{ISSUE}}/$(ISSUE)/' in
+        \\other:
+        \\> docker ps --format '{{.ID}} {{x}}' # $(ISSUE)
+        \\help:
+        \\> grep '##' $(MAKEFILE_LIST)
+        \\profile: $(HOME)/.profile
+        \\> cat $<
+        \\
+    , "\n> ", "\n\t");
+    const plan = try read(io, arena.allocator(), tmp.dir, text);
+    var output: std.Io.Writer.Allocating = .init(arena.allocator());
+    try plan.write("Makefile", &output.writer);
+    try std.testing.expectEqualStrings(
+        \\# Made from Makefile by `zr init`
+        \\# Docs: https://github.com/yusa-imit/zr
+        \\
+        \\[vars]
+        \\CURDIR = { cmd = "pwd" }
+        \\FILES = { cmd = "ls ${HOME} $(pwd) $(date ${MORE})" }
+        \\PWD = { cmd = "pwd" }
+        \\ISSUE = "a#1"
+        \\
+        \\[tasks.install]
+        \\cmd = "cp app ${HOME}/bin ${DESTDIR}/usr/bin \"{{CURDIR}}/out\""
+        \\
+        \\[tasks.list]
+        \\cmd = "echo {{FILES}} {{PWD}} /bin/sh ld xy"
+        \\
+        \\[tasks.double]
+        \\cmd = "echo \"it's ${HOME}\" '{{CURDIR}}/out' \\' ${HOME}"
+        \\
+        \\# It has $(HOME) in single quotes.
+        \\[tasks.single]
+        \\cmd = "make single"
+        \\
+        \\# It has a {{ISSUE}}, where zr would put in a value.
+        \\[tasks.template]
+        \\cmd = "make template"
+        \\
+        \\[tasks.other]
+        \\cmd = "docker ps --format '{{.ID}} {{x}}' # {{ISSUE}}"
+        \\
+        \\# It uses $(MAKEFILE_LIST), which only make knows.
+        \\[tasks.help]
+        \\cmd = "make help"
+        \\
+        \\# It uses $(HOME), which is not known before it runs.
+        \\[tasks.profile]
+        \\cmd = "make profile"
+        \\
+        \\
+    , output.written());
 }

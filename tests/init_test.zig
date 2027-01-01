@@ -76,6 +76,7 @@ test "from make" {
     const makefile =
         \\CFLAGS := -O2
         \\OUT = out/$(MODE)
+        \\WORK = $(CURDIR)/work
         \\MODE ?= debug
         \\.PHONY: all test clean lint
         \\
@@ -88,7 +89,7 @@ test "from make" {
         \\test: all_files
         \\> @echo "test $(CFLAGS) $(OUT)"
         \\> @cd / && true
-        \\> @pwd | sed 's|.*/||'
+        \\> @cd / && basename $(CURDIR) && basename $(WORK)
         \\
         \\all_files:
         \\> -@false
@@ -116,7 +117,7 @@ test "from make" {
         \\
     , "");
     try folder.expect(&(args ++ .{"validate"}), 0, "✓ Configuration valid: 5 tasks\n", "");
-    try folder.expectOutput(&(args ++ .{ "run", "all" }), "test -O2 out/debug\np\n");
+    try folder.expectOutput(&(args ++ .{ "run", "all" }), "test -O2 out/debug\np\nwork\n");
     try folder.expectFile("p/out/app", "hi\n");
     try folder.expectOutput(&(args ++ .{ "run", "lint" }), "3\n");
 }
