@@ -327,6 +327,8 @@ pub const WatchConfig = struct {
     patterns: Texts = &.{},
     /// Which of them do not count.
     exclude_patterns: Texts = &.{},
+    /// Whether a change ends the task that still runs.
+    restart: bool = false,
 };
 
 /// When a hook of a task runs. `after` is for every end of the task, and comes first.

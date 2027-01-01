@@ -206,6 +206,7 @@ pub const Watch = struct {
     debounce_ms: ?u64 = null,
     patterns: Texts = &.{},
     exclude_patterns: Texts = &.{},
+    restart: bool = false,
 };
 
 pub const Hook = struct {

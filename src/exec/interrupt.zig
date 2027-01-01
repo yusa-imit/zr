@@ -3,6 +3,8 @@
 //!
 //! Each task gets the signal and the time that it needs. Then zr ends by the same signal. Whoever
 //! asks again does not want to wait, so the tasks are killed.
+//!
+//! `zr watch --restart` ends the tasks too, and goes on itself.
 
 const std = @import("std");
 const builtin = @import("builtin");
@@ -16,6 +18,9 @@ const posix = std.posix;
 
 const is_windows = builtin.os.tag == .windows;
 const signals = if (is_windows) [0]SIG{} else [_]SIG{ .HUP, .INT, .TERM };
+
+const signal_to_end: u8 = if (is_windows) 0 else @backingInt(SIG.TERM);
+const signal_to_kill: u8 = if (is_windows) 0 else @backingInt(SIG.KILL);
 
 /// `timeout` and others send a signal to zr and to its group. That is one question, not two.
 const same_question: Io.Duration = .fromMilliseconds(500);
@@ -32,10 +37,15 @@ var state: struct {
     listener: std.Thread = undefined,
     /// The signal that came first, or 0.
     asked: std.atomic.Value(u8) = .init(0),
-    /// `asked` is not 0 any more.
+    /// Whether the run is to end, but not zr.
+    is_over: std.atomic.Value(bool) = .init(false),
+    /// `isAsked` has become true.
     came: Io.Event = .unset,
-    /// For `running`.
+    /// For all below.
     mutex: Io.Mutex = .init,
+    /// How many runs there have been.
+    runs_count: u32 = 0,
+    is_running: bool = false,
     running: std.DoublyLinkedList = .{},
 } = .{};
 
@@ -47,6 +57,7 @@ pub const Command = struct {
 
 /// From here to `stop` zr does not leave its tasks behind. Where that fails, a signal ends only zr.
 pub fn start(io: Io, gpa: Allocator) void {
+    setRunning(io, true);
     if (comptime is_windows) return;
     assert(!state.is_on); // zr has one run at a time.
     state.io = io;
@@ -68,6 +79,15 @@ pub fn start(io: Io, gpa: Allocator) void {
     }
 }
 
+fn setRunning(io: Io, is_running: bool) void {
+    state.mutex.lockUncancelable(io);
+    defer state.mutex.unlock(io);
+    assert(state.is_running != is_running); // zr has one run at a time.
+    state.is_running = is_running;
+    if (is_running) state.runs_count += 1;
+    if (state.is_over.swap(false, .acq_rel)) state.came.reset();
+}
+
 fn listenTo(pipe: *[2]posix.fd_t) bool {
     if (std.c.pipe(pipe) != 0) return false;
     // No task may have them.
@@ -80,7 +100,8 @@ fn listenTo(pipe: *[2]posix.fd_t) bool {
 }
 
 /// Ends zr if someone has asked for it. The tasks have ended.
-pub fn stop() void {
+pub fn stop(io: Io) void {
+    setRunning(io, false);
     if (comptime is_windows) return;
     if (!state.is_on) return;
     for (signals, state.actions) |signal, action| {
@@ -94,12 +115,59 @@ pub fn stop() void {
     state.is_on = false;
 }
 
-/// Whether nothing else may start, because someone ends zr.
+/// Whether nothing else may start, because someone ends zr or the run.
 pub fn isAsked() bool {
-    return state.asked.load(.acquire) != 0;
+    return state.asked.load(.acquire) != 0 or isOver();
 }
 
-/// Less than `duration` if someone ends zr meanwhile.
+/// Whether someone has ended this run with `endRun`.
+pub fn isOver() bool {
+    return state.is_over.load(.acquire);
+}
+
+/// A run that someone has ended.
+pub const Ended = struct {
+    number: u32,
+    /// All processes of its tasks. One that a task has started may end later than the task.
+    family: std.ArrayList(process_tree.Id) = .empty,
+
+    /// Whether none of them is there any more.
+    pub fn isGone(self: *const Ended, io: Io) bool {
+        for (self.family.items) |process| if (process_tree.isThere(io, process)) return false;
+        return true;
+    }
+
+    /// Ends the tasks that still run, and what they have started.
+    pub fn kill(self: *const Ended, io: Io, gpa: Allocator) void {
+        for (self.family.items) |process| {
+            if (process_tree.isThere(io, process)) process_tree.kill(io, gpa, process);
+        }
+        state.mutex.lockUncancelable(io);
+        defer state.mutex.unlock(io);
+        const is_same = state.is_running and state.runs_count == self.number;
+        if (is_same) sendToEach(io, gpa, signal_to_kill);
+    }
+};
+
+/// Lets each task of the run end, and no other one start. Null if there is no run now.
+pub fn endRun(io: Io, arena: Allocator) ?Ended {
+    state.mutex.lockUncancelable(io);
+    defer state.mutex.unlock(io);
+    if (!state.is_running) return null;
+    state.is_over.store(true, .release);
+    state.came.set(io);
+    var ended: Ended = .{ .number = state.runs_count };
+    var next = state.running.first;
+    while (next) |node| : (next = node.next) {
+        const command: *const Command = @fieldParentPtr("node", node);
+        if (comptime is_windows) {
+            process_tree.kill(io, arena, command.id);
+        } else process_tree.sendTo(io, arena, &ended.family, command.id, .TERM);
+    }
+    return ended;
+}
+
+/// Less than `duration` if someone ends zr or the run meanwhile.
 pub fn sleep(io: Io, duration: Io.Duration) void {
     state.came.waitTimeout(io, .{ .duration = .{ .raw = duration, .clock = .awake } }) catch {
         // It took all the time.
@@ -112,8 +180,9 @@ pub fn add(io: Io, gpa: Allocator, command: *Command, was_asked: bool) void {
     state.mutex.lockUncancelable(io);
     defer state.mutex.unlock(io);
     state.running.append(&command.node);
-    const signal = state.asked.load(.acquire);
-    if (signal != 0 and !was_asked) send(io, gpa, command, signal);
+    if (was_asked or !isAsked()) return;
+    const asked = state.asked.load(.acquire);
+    send(io, gpa, command, if (asked != 0) asked else signal_to_end);
 }
 
 pub fn remove(io: Io, command: *Command) void {
@@ -146,7 +215,7 @@ fn listen() void {
         const now: Io.Timestamp = .now(io, .awake);
         if (first) |time| {
             if (time.durationTo(now).nanoseconds < same_question.nanoseconds) continue;
-            sendAll(@backingInt(SIG.KILL));
+            sendAll(signal_to_kill);
             endBy(state.asked.load(.acquire));
         }
         first = now;
@@ -159,14 +228,20 @@ fn listen() void {
 fn sendAll(signal: u8) void {
     state.mutex.lockUncancelable(state.io);
     defer state.mutex.unlock(state.io);
+    sendToEach(state.io, state.gpa, signal);
+}
+
+/// The caller has the mutex.
+fn sendToEach(io: Io, gpa: Allocator, signal: u8) void {
     var next = state.running.first;
     while (next) |node| : (next = node.next) {
-        send(state.io, state.gpa, @fieldParentPtr("node", node), signal);
+        send(io, gpa, @fieldParentPtr("node", node), signal);
     }
 }
 
 fn send(io: Io, gpa: Allocator, command: *const Command, signal: u8) void {
-    if (comptime is_windows) return;
+    // Windows has no signals.
+    if (comptime is_windows) return process_tree.kill(io, gpa, command.id);
     process_tree.send(io, gpa, command.id, @fromBackingInt(signal));
 }
 

@@ -581,6 +581,7 @@ Runs a task, and again each time a file changes.
   path                   What to watch (default: the folder of the project)
 
 Options:
+  -r, --restart          End a task that still runs when a file changes, such as a server
   -j, --jobs <n>         Run at most n tasks at once
   -p, --profile <name>   Use a profile
   -h, --help             Show this help
@@ -588,6 +589,7 @@ Options:
 Examples:
   zr watch build
   zr watch test src tests
+  zr watch --restart dev
 ```
 
 ## zr which

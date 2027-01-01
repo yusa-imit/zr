@@ -576,6 +576,7 @@ const Builder = struct {
             .debounce_ms = msOf(watch.table.debounce, watch.table.debounce_ms) orelse 300,
             .patterns = watch.table.patterns,
             .exclude_patterns = watch.table.exclude_patterns,
+            .restart = watch.table.restart,
         };
 
         const own = [_][]const values.Params.Param{ task.params.own, task.task_params };
