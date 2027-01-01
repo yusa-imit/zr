@@ -212,6 +212,59 @@ test "from npm" {
     try folder.expectOutput(&.{ "run", "tool" }, "own tool\n");
 }
 
+// npm has the packages of a workspace in the folder above, and runs their programs from anywhere.
+test "from npm: where programs are found" {
+    var folder: Folder = try .init(&.{
+        .{ "package.json", "{ \"workspaces\": [\"packages/*\"] }" },
+        .{
+            "packages/app/package.json",
+            \\{ "version": "1.2.3", "scripts": {
+            \\  "shared": "shared-tool",
+            \\  "below": "cd src && own-tool && shared-tool",
+            \\  "version": "echo $npm_package_version",
+            \\  "braces": "echo '{{name}}'"
+            \\} }
+        },
+        .{ "packages/app/src/file", "" },
+    });
+    defer folder.deinit();
+    const tools = [_][]const u8{
+        "node_modules/.bin/shared-tool", "packages/app/node_modules/.bin/own-tool",
+    };
+    for (tools) |path| {
+        try folder.tmp.dir.createDirPath(io, std.fs.path.dirname(path).?);
+        const tool = try folder.tmp.dir.createFile(io, path, .{ .permissions = .executable_file });
+        defer tool.close(io);
+        try tool.writeStreamingAll(io, "#!/bin/sh\necho \"${0##*/}\"\n");
+    }
+    const place = "packages/app";
+    try folder.expectAll(&.{
+        .{ .folder = place, .args = &.{ "init", "--from-npm" }, .stdout =
+        \\✓ Made zr.toml with 4 tasks from package.json.
+        \\
+        \\These call npm, because zr can't do them itself:
+        \\  version    It uses npm_package_version, which npm sets.
+        \\
+        },
+        .{ .folder = place, .args = &.{ "run", "shared" }, .stdout =
+        \\shared-tool
+        \\✓ shared (Nms)
+        \\
+        },
+        .{ .folder = place, .args = &.{ "run", "below" }, .stdout =
+        \\own-tool
+        \\shared-tool
+        \\✓ below (Nms)
+        \\
+        },
+        .{ .folder = place, .args = &.{ "run", "braces" }, .stdout =
+        \\{{name}}
+        \\✓ braces (Nms)
+        \\
+        },
+    });
+}
+
 test "--dry-run prints the file and makes none" {
     var folder: Folder = try .init(&.{.{ "justfile", "a:\n    echo {{b()}}\n" }});
     defer folder.deinit();

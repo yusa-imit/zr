@@ -132,12 +132,48 @@ pub fn variables(
     arena: Allocator,
     problem: *task_env.Problem,
 ) task_env.Error!task_env.Variables {
-    return task_env.of(io, arena, .{
+    const all = try task_env.of(io, arena, .{
         .task = self.task,
         .root = self.root,
         .values = self.values,
         .run = self.run_env,
     }, problem);
+    if (all.getPtr("PATH")) |variable| if (variable.source != .run) {
+        variable.value = try self.fullPaths(io, arena, variable.value);
+    };
+    return all;
+}
+
+/// `list`, the value of `PATH`, with the whole path of each folder in it. So the task also finds
+/// its programs after a `cd`, and these find others.
+fn fullPaths(
+    self: *const TaskContext,
+    io: std.Io,
+    arena: Allocator,
+    list: []const u8,
+) error{OutOfMemory}![]const u8 {
+    var place: ?[]const u8 = null;
+    var result: std.ArrayList(u8) = .empty;
+    var folders = std.mem.splitScalar(u8, list, std.fs.path.delimiter);
+    while (folders.next()) |one| {
+        if (one.len > 0 and !std.fs.path.isAbsolute(one)) {
+            if (place == null) place = try absolute(io, arena, try self.folder(arena));
+            // The shell tells the problem with a folder that is not there.
+            try result.print(arena, "{s}{c}", .{ place orelse return list, std.fs.path.sep });
+        }
+        try result.appendSlice(arena, one);
+        if (folders.peek() != null) try result.append(arena, std.fs.path.delimiter);
+    }
+    return result.items;
+}
+
+/// `given` from the root of the file system, or null if it is not there.
+fn absolute(io: std.Io, arena: Allocator, given: []const u8) error{OutOfMemory}!?[]const u8 {
+    if (std.fs.path.isAbsolute(given)) return given;
+    return std.Io.Dir.cwd().realPathFileAlloc(io, given, arena) catch |err| switch (err) {
+        error.OutOfMemory => |e| e,
+        else => null,
+    };
 }
 
 /// The texts to hide: the values that `secrets` and `redact` name, in the task and in the shell,

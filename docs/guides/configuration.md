@@ -110,6 +110,9 @@ same variable it is the one that the task would get otherwise, so `PATH` keeps w
 mixin puts in front. A backslash before the `$` keeps the text. In `cwd` it can name what is in `env`, in
 `.env` and in the environment of zr.
 
+In `PATH`, a folder such as `node_modules/.bin` counts from the one in which the task starts, also after a
+`cd` in the command.
+
 In a file of `env_file` or `--env-file`, `$NAME` does the same, `$$` is a `$`, and the text stays if there
 is no such variable. What `--env-file` gives is the same for all tasks, so its values can only name others
 of this file, those of `--env` and the environment of zr.

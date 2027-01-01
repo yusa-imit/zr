@@ -268,7 +268,8 @@ pub const Finder = struct {
         switch (language.own) {
             .none => {},
             .package_json => if (try self.read("package.json")) |text| {
-                const plan = npm.read(self.arena, text) catch |err| switch (err) {
+                const read_it = npm.read(self.io, self.arena, self.folder, text);
+                const plan = read_it catch |err| switch (err) {
                     error.OutOfMemory => |e| return e,
                     error.InvalidFile => {
                         return self.refuse("package.json is no JSON with scripts", .{});
