@@ -215,9 +215,9 @@ fn cmdRepoSync(
         const result = try sync.sync(io, arena.allocator(), repo, how);
         counts.getPtr(result.state).* += 1;
         const look = syncLook(result.state);
-        try printColored(w, use_color, look.code, "  {s} ", .{look.icon});
+        try color.print(w, use_color, look.style, "  {s} ", .{look.icon});
         try color.printBold(w, use_color, "{f}", .{columns.pad(result.name, 20)});
-        try printColored(w, use_color, look.code, " {s}", .{look.text});
+        try color.print(w, use_color, look.style, " {s}", .{look.text});
         try color.printDim(w, use_color, " ({s})\n", .{result.message});
         // The next one can take a while.
         try w.flush();
@@ -228,34 +228,22 @@ fn cmdRepoSync(
     while (states.next()) |entry| {
         if (entry.value.* == 0) continue;
         const words = .{ entry.value.*, @tagName(entry.key) };
-        try printColored(w, use_color, syncLook(entry.key).code, "{d} {s}  ", words);
+        try color.print(w, use_color, syncLook(entry.key).style, "{d} {s}  ", words);
     }
     try w.writeByte('\n');
     return if (counts.get(.failed) > 0) 1 else 0;
 }
 
-const Look = struct { icon: []const u8, text: []const u8, code: []const u8 };
+const Look = struct { icon: []const u8, text: []const u8, style: color.Style };
 
 fn syncLook(state: @FieldType(sync.Result, "state")) Look {
     return switch (state) {
-        .cloned => .{ .icon = "✓", .text = "cloned", .code = color.Code.green },
-        .pulled => .{ .icon = "↑", .text = "pulled", .code = color.Code.cyan },
-        .unchanged => .{ .icon = "=", .text = "up-to-date", .code = color.Code.dim },
-        .skipped => .{ .icon = "-", .text = "skipped", .code = color.Code.yellow },
-        .failed => .{ .icon = "✗", .text = "failed", .code = color.Code.red },
+        .cloned => .{ .icon = "✓", .text = "cloned", .style = .{ .fg = .green } },
+        .pulled => .{ .icon = "↑", .text = "pulled", .style = .{ .fg = .cyan } },
+        .unchanged => .{ .icon = "=", .text = "up-to-date", .style = .{ .dim = true } },
+        .skipped => .{ .icon = "-", .text = "skipped", .style = .{ .fg = .yellow } },
+        .failed => .{ .icon = "✗", .text = "failed", .style = .{ .fg = .red } },
     };
-}
-
-fn printColored(
-    w: *Io.Writer,
-    use_color: bool,
-    code: []const u8,
-    comptime format: []const u8,
-    args: anytype,
-) !void {
-    if (use_color) try w.writeAll(code);
-    try w.print(format, args);
-    if (use_color) try w.writeAll(color.Code.reset);
 }
 
 /// `zr repo status`: what git says of each repository.
@@ -294,25 +282,27 @@ fn cmdRepoStatus(
 }
 
 fn printStatus(w: *Io.Writer, one: *const status.Status, use_color: bool) !void {
-    const code = color.Code;
-    const icon, const icon_code = switch (one.state) {
-        .unknown => .{ "✗", code.red },
-        .clean => .{ "✓", code.green },
-        .changed => .{ "⚠", code.yellow },
+    const red: color.Style = .{ .fg = .red };
+    const green: color.Style = .{ .fg = .green };
+    const yellow: color.Style = .{ .fg = .yellow };
+    const icon, const style = switch (one.state) {
+        .unknown => .{ "✗", red },
+        .clean => .{ "✓", green },
+        .changed => .{ "⚠", yellow },
     };
-    try printColored(w, use_color, icon_code, "  {s} ", .{icon});
+    try color.print(w, use_color, style, "  {s} ", .{icon});
     try color.printBold(w, use_color, "{f}", .{columns.pad(one.name, 20)});
-    if (one.problem) |problem| try printColored(w, use_color, code.red, " {s}", .{problem});
-    if (one.branch) |branch| try printColored(w, use_color, code.cyan, " {s}", .{branch});
+    if (one.problem) |problem| try color.print(w, use_color, red, " {s}", .{problem});
+    if (one.branch) |branch| try color.print(w, use_color, .{ .fg = .cyan }, " {s}", .{branch});
     if (one.ahead > 0 or one.behind > 0) {
         try w.writeAll(" [");
-        if (one.ahead > 0) try printColored(w, use_color, code.green, "↑{d}", .{one.ahead});
+        if (one.ahead > 0) try color.print(w, use_color, green, "↑{d}", .{one.ahead});
         if (one.ahead > 0 and one.behind > 0) try w.writeByte(' ');
-        if (one.behind > 0) try printColored(w, use_color, code.red, "↓{d}", .{one.behind});
+        if (one.behind > 0) try color.print(w, use_color, red, "↓{d}", .{one.behind});
         try w.writeByte(']');
     }
     if (one.modified > 0) {
-        try printColored(w, use_color, code.yellow, " {d} modified", .{one.modified});
+        try color.print(w, use_color, yellow, " {d} modified", .{one.modified});
     }
     if (one.untracked > 0) try color.printDim(w, use_color, " {d} untracked", .{one.untracked});
     try w.writeByte('\n');

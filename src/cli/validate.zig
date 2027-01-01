@@ -5,7 +5,7 @@ const color = @import("../output/color.zig");
 const columns = @import("../output/columns.zig");
 const common = @import("common.zig");
 const expr = @import("../config/expr.zig");
-const levenshtein = @import("../util/levenshtein.zig");
+const similar_names = @import("../util/similar_names.zig");
 const loader = @import("../config/loader.zig");
 const schema = @import("../config/schema.zig");
 const stdx = @import("../stdx.zig");
@@ -209,7 +209,7 @@ const Check = struct {
         if (self.config.tasks.contains(name)) return;
         const text = format ++ ": there is no task \"{s}\"";
         const names = try stdx.sortedKeys(self.arena, &self.config.tasks);
-        const similar = try levenshtein.findSimilar(self.arena, name, names);
+        const similar = try similar_names.findSimilar(self.arena, name, names);
         if (similar.len == 0) return self.fail(text, place ++ .{name});
         const more = ". Did you mean \"{s}\"?";
         try self.fail(text ++ more, place ++ .{ name, similar[0] });

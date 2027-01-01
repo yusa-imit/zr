@@ -10,9 +10,14 @@ const native_os = builtin.os.tag;
 ///
 /// Zig hands descriptors 0 to 2 on to a child by number. Were one of them closed, spawning would
 /// fail on macOS, or the number would belong to a pipe another thread has just opened. No-op on
-/// Windows, and best effort: a stream that cannot be opened stays closed.
+/// Windows, where the console learns to read UTF-8 instead. Best effort: a stream that cannot be
+/// opened stays closed.
 pub fn openStandardStreams() void {
-    if (comptime native_os == .windows) return;
+    if (comptime native_os == .windows) {
+        const utf8 = 65001;
+        _ = win32.SetConsoleOutputCP(utf8);
+        return;
+    }
     const posix = std.posix;
     for ([_]posix.fd_t{ posix.STDIN_FILENO, posix.STDOUT_FILENO, posix.STDERR_FILENO }) |fd| {
         if (std.c.fcntl(fd, posix.F.GETFD) != -1) continue;

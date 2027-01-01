@@ -2,14 +2,9 @@
 
 const std = @import("std");
 const Allocator = std.mem.Allocator;
-const zuda = @import("zuda");
+const distance = @import("sailor").arg.distance;
 
 const Text = []const u8;
-
-/// How many letters have to be put in, taken out or changed to make `target` out of `source`.
-pub fn distance(gpa: Allocator, source: Text, target: Text) !usize {
-    return zuda.algorithms.dynamic_programming.editDistance(gpa, source, target);
-}
 
 /// The three of `names` that are most like `word`, or fewer, the best one first. Less than half of
 /// it may be another, and no more than three letters.
@@ -25,7 +20,7 @@ pub fn findSimilar(arena: Allocator, word: Text, names: []const Text) ![]const T
     const distance_max = @min(3, (word.len + 1) / 2);
     var similar: std.ArrayList(Name) = .empty;
     for (names) |name| {
-        const found = try distance(arena, word, name);
+        const found = distance(word, name);
         if (found == 0 or found > distance_max or found >= word.len) continue;
         try similar.append(arena, .{ .text = name, .distance = found });
     }
@@ -49,18 +44,6 @@ pub fn suggest(
     try w.writeAll("\n  Did you mean?\n");
     for (similar) |name| try w.print("    {s}{s}\n", .{ before, name });
     return true;
-}
-
-test distance {
-    const cases = [_]struct { Text, Text, usize }{
-        .{ "hello", "hello", 0 },    .{ "", "hello", 5 },          .{ "hello", "", 5 },
-        .{ "hello", "hallo", 1 },    .{ "hello", "helo", 1 },      .{ "hello", "helloo", 1 },
-        .{ "kitten", "sitting", 3 }, .{ "verison", "version", 2 },
-    };
-    for (cases) |case| {
-        const source, const target, const expected = case;
-        try std.testing.expectEqual(expected, try distance(std.testing.allocator, source, target));
-    }
 }
 
 test suggest {

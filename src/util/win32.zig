@@ -3,7 +3,6 @@
 
 const std = @import("std");
 const windows = std.os.windows;
-const DWORD = windows.DWORD;
 const HANDLE = windows.HANDLE;
 
 /// The C type of BOOL. std has an enum here, but these calls return any non-zero value for true.
@@ -14,6 +13,4 @@ pub extern "kernel32" fn TerminateProcess(
     exit_code: c_uint,
 ) callconv(.winapi) BOOL;
 
-pub extern "kernel32" fn GetConsoleMode(console: HANDLE, mode: *DWORD) callconv(.winapi) BOOL;
-pub extern "kernel32" fn SetConsoleMode(console: HANDLE, mode: DWORD) callconv(.winapi) BOOL;
 pub extern "kernel32" fn SetConsoleOutputCP(code_page: c_uint) callconv(.winapi) BOOL;

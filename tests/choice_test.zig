@@ -573,7 +573,7 @@ test "tags and folders" {
         \\
         },
         .{ .args = &.{ "run", "--tag" }, .code = 1, .stderr =
-        \\✗ run: missing value after --tag
+        \\✗ run: --tag needs a value
         \\
         \\  Hint: zr run --help
         \\

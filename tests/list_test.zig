@@ -316,9 +316,9 @@ test "other things than a list of tasks" {
         \\
     );
     try folder.expect(&.{ "list", "--sort=size" }, 1, "",
-        \\✗ list: wrong value --sort=size
+        \\✗ list: --sort needs name, freq, time, recent or priority, not "size"
         \\
-        \\  Hint: name, freq, time, recent or priority
+        \\  Hint: zr list --help
         \\
     );
 }

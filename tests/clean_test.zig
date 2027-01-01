@@ -159,7 +159,7 @@ test "clean: nothing to delete" {
 
 test "clean: with something wrong or no option, it deletes nothing" {
     const cases = [_]struct { []const []const u8, u8, []const u8, []const u8 }{
-        .{ &.{ "clean", "--cache", "--histroy" }, 1, "", "clean: unknown option --histroy" },
+        .{ &.{ "clean", "--cache", "--histroy" }, 1, "", "clean: there is no option --histroy" },
         .{ &.{ "clean", "--all", "cache" }, 1, "", "clean: unexpected argument 'cache'\n" },
         .{ &.{"clean"}, 0, "Usage: zr clean", "" },
         .{ &.{ "clean", "--help", "--all" }, 0, "Usage: zr clean", "" },

@@ -1,6 +1,7 @@
 //! `zr list`: the tasks and workflows of a project.
 
 const std = @import("std");
+const sailor = @import("sailor");
 const color = @import("../output/color.zig");
 const columns = @import("../output/columns.zig");
 const common = @import("common.zig");
@@ -10,7 +11,6 @@ const members = @import("members.zig");
 const graph_cmd = @import("graph.zig");
 const Times = @import("../history/stats.zig").Times;
 const history_store = @import("../history/store.zig");
-const levenshtein = @import("../util/levenshtein.zig");
 const options = @import("options.zig");
 const scheduler = @import("../exec/scheduler.zig");
 const stdx = @import("../stdx.zig");
@@ -248,7 +248,7 @@ const List = struct {
         while (tasks.next()) |entry| {
             const name = entry.key_ptr.*;
             if (!self.fits(name, entry.value_ptr)) continue;
-            const distance = try self.distanceTo(name) orelse continue;
+            const distance = self.distanceTo(name) orelse continue;
             try chosen.append(self.arena, .{ .name = name, .value = -distance });
         }
         std.mem.sort(Ranked, chosen.items, {}, Ranked.isFirst);
@@ -316,12 +316,12 @@ const List = struct {
     }
 
     /// How far a name is from the pattern, or null if it does not fit.
-    fn distanceTo(self: *const List, name: Text) !?i64 {
+    fn distanceTo(self: *const List, name: Text) ?i64 {
         const pattern = self.given.word(0) orelse return 0;
         if (!self.given.has("fuzzy")) {
             return if (std.mem.find(u8, name, pattern) == null) null else 0;
         }
-        const distance = try levenshtein.distance(self.arena, pattern, name);
+        const distance = sailor.arg.distance(pattern, name);
         return if (distance <= distance_max) @intCast(distance) else null;
     }
 

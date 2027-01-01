@@ -9,13 +9,13 @@ test "upgrade: show help" {
     try std.testing.expect(std.mem.startsWith(u8, result.stdout, "Usage: zr upgrade"));
 }
 
-test "upgrade: unknown option returns error" {
+test "upgrade: there is no option returns error" {
     const args = [_][]const u8{ "upgrade", "--invalid-option" };
     var result = try helpers.runZr(std.testing.allocator, &args, null);
     defer result.deinit();
 
     try std.testing.expect(result.exit_code != 0);
-    const text = "upgrade: unknown option --invalid-option";
+    const text = "upgrade: there is no option --invalid-option";
     try std.testing.expect(std.mem.find(u8, result.stderr, text) != null);
 }
 
@@ -24,7 +24,7 @@ test "upgrade: --version without value returns error" {
     defer result.deinit();
 
     try std.testing.expect(result.exit_code != 0);
-    const text = "upgrade: missing value after --version";
+    const text = "upgrade: --version needs a value";
     try std.testing.expect(std.mem.find(u8, result.stderr, text) != null);
 }
 

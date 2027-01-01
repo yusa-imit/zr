@@ -261,9 +261,9 @@ test "the last run again, or one before it" {
             .code = 1,
             .stdout = "→ Re-running: add count=3 unit=km\n",
             .stderr =
-            \\✗ run: unknown option --onyl
+            \\✗ run: there is no option --onyl. Did you mean --only?
             \\
-            \\  Hint: did you mean --only?
+            \\  Hint: zr run --help
             \\
             ,
         },

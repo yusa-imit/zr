@@ -72,7 +72,9 @@ has all that is gone.
     No version ever read them. Take them out.
   - a name with other characters than `A-Z`, `a-z`, `0-9`, `_` and `-` and without quotes. Write
     `[tasks."build:prod"]`. `[tasks.build.linux]` is still the task `build.linux`.
-- **Requires Zig 0.17.1** (was 0.15.2), sailor v4.0.0 and zuda v3.0.0, both pinned by tag. `main`
+- What is wrong with an option is said in one way: `run: --tag needs a value`,
+  `list: --sort needs name, freq, time, recent or priority, not "size"`.
+- **Requires Zig 0.17.1** (was 0.15.2), sailor of its main after v4.0.0, and zuda v3.0.0. `main`
   passes `std.Io` down as the first parameter of every function that touches files, processes,
   sockets, clocks or locks. History files, cache keys and entries, and `--format json` output are
   unchanged; files written by 1.114.0 are read by this version and the other way round.
@@ -123,6 +125,8 @@ has all that is gone.
 - A name that no variable can have, such as an empty one or `A=B`, is an error in `env`.
 
 ### Fixed
+- `NO_COLOR` and a `TERM` without colors, such as `dumb`, turn the colors off. zr never looked at them.
+  `zr upgrade` and `zr upgrade --check` wrote colors into files too.
 - **A task with `confirm` ran without a question if it is in `before_all`, `on_success`, `on_error` or
   `after_all` of `[settings]`.** Without a yes to one of `before_all`, nothing else runs. Parameters of
   these tasks have their defaults now, and `--silent`, `--env`, `--skip` and `--grep` count for them too.

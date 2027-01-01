@@ -16,7 +16,6 @@ src/cli/common.zig:doc-header:1
 src/cli/common.zig:line-length:1
 src/cli/shell_hook.zig:doc-header:1
 src/cli/shell_hook.zig:line-length:8
-src/cli/upgrade.zig:line-length:1
 src/cli/workspace.zig:line-length:5
 src/config/expr.zig:ban-list:2
 src/config/expr.zig:line-length:6
@@ -27,9 +26,6 @@ src/exec/process.zig:doc-header:1
 src/exec/scheduler.zig:ban-list:1
 src/exec/scheduler.zig:doc-header:1
 src/exec/scheduler.zig:line-length:17
-src/output/color.zig:doc-header:1
-src/output/color.zig:line-length:6
-src/output/progress.zig:doc-header:1
 src/upgrade/installer.zig:ban-list:8
 src/upgrade/installer.zig:doc-header:1
 src/util/glob.zig:line-length:5

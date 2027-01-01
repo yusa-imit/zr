@@ -1,197 +1,100 @@
-/// ANSI color/style codes for terminal output.
-/// Automatically disabled when stdout is not a TTY (e.g., pipes, CI).
-///
-/// Backend: sailor.color (https://github.com/yusa-imit/sailor)
-/// This module wraps sailor.color to maintain the existing public API.
+//! The styles of zr's messages. Nothing has one without `use_color`, which main.zig finds out.
+
 const std = @import("std");
-const win32 = @import("../util/win32.zig");
-const fs_util = @import("../util/fs_util.zig");
-const builtin = @import("builtin");
 const sailor = @import("sailor");
-const sailor_color = sailor.color;
+const Writer = std.Io.Writer;
 
-/// ANSI escape codes — kept as compile-time string constants for
-/// backward compatibility with inline concatenation patterns used
-/// throughout the codebase. These match the codes sailor.color would emit.
-pub const Code = struct {
-    pub const reset = "\x1b[0m";
-    pub const bold = "\x1b[1m";
-    pub const dim = "\x1b[2m";
+pub const Style = sailor.color.Style;
 
-    // Foreground colors
-    pub const red = "\x1b[31m";
-    pub const green = "\x1b[32m";
-    pub const yellow = "\x1b[33m";
-    pub const blue = "\x1b[34m";
-    pub const cyan = "\x1b[36m";
-    pub const bright_red = "\x1b[91m";
-    pub const bright_green = "\x1b[92m";
-    pub const bright_yellow = "\x1b[93m";
-    pub const bright_cyan = "\x1b[96m";
-    pub const bright_white = "\x1b[97m";
-};
-
-// Sailor-based style definitions for semantic print helpers.
-const styles = struct {
-    const success = sailor_color.Style{
-        .fg = .{ .basic = .bright_green },
-    };
-    const err = sailor_color.Style{
-        .fg = .{ .basic = .bright_red },
-    };
-    const info = sailor_color.Style{
-        .fg = .{ .basic = .bright_cyan },
-    };
-    const warn = sailor_color.Style{
-        .fg = .{ .basic = .bright_yellow },
-    };
-    const bold_style = sailor_color.Style{
-        .attrs = .{ .bold = true },
-    };
-    const dim_style = sailor_color.Style{
-        .attrs = .{ .dim = true },
-    };
-    const header = sailor_color.Style{
-        .fg = .{ .basic = .bright_white },
-        .attrs = .{ .bold = true },
-    };
-    const task = sailor_color.Style{
-        .fg = .{ .basic = .blue },
-        .attrs = .{ .bold = true },
-    };
-};
-
-/// Enables Windows Virtual Terminal Processing for ANSI color support.
-/// On Windows, this must be called before using ANSI codes.
-/// Returns true if ANSI codes are supported (always true on non-Windows).
-fn enableWindowsAnsiSupport(file: std.Io.File) bool {
-    if (comptime builtin.os.tag != .windows) {
-        return true;
-    }
-
-    // Windows-specific code to enable Virtual Terminal Processing
-    const windows = std.os.windows;
-    const handle = file.handle;
-
-    // Set console output codepage to UTF-8 (CP_UTF8 = 65001)
-    // This is required for proper ANSI escape sequence handling
-    const CP_UTF8 = 65001;
-    _ = win32.SetConsoleOutputCP(CP_UTF8);
-
-    // Get current console mode
-    var mode: windows.DWORD = 0;
-    if (win32.GetConsoleMode(handle, &mode) == 0) {
-        return false;
-    }
-
-    const ENABLE_VIRTUAL_TERMINAL_PROCESSING = 0x0004;
-
-    mode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
-    if (win32.SetConsoleMode(handle, mode) == 0) {
-        return false;
-    }
-
-    return true;
+pub fn print(
+    w: *Writer,
+    use_color: bool,
+    style: Style,
+    comptime format: []const u8,
+    args: anytype,
+) Writer.Error!void {
+    try sailor.color.printStyled(w, if (use_color) style else .{}, format, args);
 }
 
-/// Returns true if the given file descriptor appears to be a TTY
-/// and supports ANSI color codes.
-/// On Windows, this also enables Virtual Terminal Processing.
-pub fn isTty(io: std.Io, file: std.Io.File) bool {
-    if (!fs_util.isTty(io, file)) return false;
+pub fn printSuccess(
+    w: *Writer,
+    use_color: bool,
+    comptime format: []const u8,
+    args: anytype,
+) Writer.Error!void {
+    try print(w, use_color, .{ .fg = .bright_green }, "✓", .{});
+    try w.print(" " ++ format, args);
+}
 
-    // On Windows, enable VT processing for ANSI support
-    if (comptime builtin.os.tag == .windows) {
-        return enableWindowsAnsiSupport(file);
+pub fn printError(
+    w: *Writer,
+    use_color: bool,
+    comptime format: []const u8,
+    args: anytype,
+) Writer.Error!void {
+    try print(w, use_color, .{ .fg = .bright_red }, "✗", .{});
+    try w.print(" " ++ format, args);
+}
+
+pub fn printInfo(
+    w: *Writer,
+    use_color: bool,
+    comptime format: []const u8,
+    args: anytype,
+) Writer.Error!void {
+    try print(w, use_color, .{ .fg = .bright_cyan }, "→", .{});
+    try w.print(" " ++ format, args);
+}
+
+pub fn printWarning(
+    w: *Writer,
+    use_color: bool,
+    comptime format: []const u8,
+    args: anytype,
+) Writer.Error!void {
+    try print(w, use_color, .{ .fg = .bright_yellow }, "⚠", .{});
+    try w.print(" " ++ format, args);
+}
+
+pub fn printBold(
+    w: *Writer,
+    use_color: bool,
+    comptime format: []const u8,
+    args: anytype,
+) Writer.Error!void {
+    try print(w, use_color, .{ .bold = true }, format, args);
+}
+
+pub fn printDim(
+    w: *Writer,
+    use_color: bool,
+    comptime format: []const u8,
+    args: anytype,
+) Writer.Error!void {
+    try print(w, use_color, .{ .dim = true }, format, args);
+}
+
+/// A bold line of its own.
+pub fn printHeader(
+    w: *Writer,
+    use_color: bool,
+    comptime format: []const u8,
+    args: anytype,
+) Writer.Error!void {
+    try print(w, use_color, .{ .fg = .bright_white, .bold = true }, format, args);
+    try w.writeByte('\n');
+}
+
+test "a style ends behind its text, and without colors there is none" {
+    var buffer: [256]u8 = undefined;
+    for ([_]bool{ true, false }, [_][]const u8{
+        "\x1b[92m✓\x1b[0m a 1\n\x1b[1mb\x1b[0m\x1b[97m\x1b[1mc\x1b[0m\n",
+        "✓ a 1\nbc\n",
+    }) |use_color, expected| {
+        var w: Writer = .fixed(&buffer);
+        try printSuccess(&w, use_color, "a {d}\n", .{1});
+        try printBold(&w, use_color, "b", .{});
+        try printHeader(&w, use_color, "c", .{});
+        try std.testing.expectEqualStrings(expected, w.buffered());
     }
-
-    return true;
-}
-
-/// Semantic print helpers. Pass `use_color = isTty(stdout)` from caller.
-
-pub fn printSuccess(w: *std.Io.Writer, use_color: bool, comptime fmt: []const u8, args: anytype) !void {
-    if (use_color) {
-        try sailor_color.printStyled(w, styles.success, "\xe2\x9c\x93", .{});
-        try w.writeAll(Code.reset); // Reset after styled symbol
-        try w.print(" " ++ fmt, args);
-    } else {
-        try w.print("\xe2\x9c\x93 " ++ fmt, args);
-    }
-}
-
-pub fn printError(w: *std.Io.Writer, use_color: bool, comptime fmt: []const u8, args: anytype) !void {
-    if (use_color) {
-        try sailor_color.printStyled(w, styles.err, "\xe2\x9c\x97", .{});
-        try w.writeAll(Code.reset); // Reset after styled symbol
-        try w.print(" " ++ fmt, args);
-    } else {
-        try w.print("\xe2\x9c\x97 " ++ fmt, args);
-    }
-}
-
-pub fn printInfo(w: *std.Io.Writer, use_color: bool, comptime fmt: []const u8, args: anytype) !void {
-    if (use_color) {
-        try sailor_color.printStyled(w, styles.info, "\xe2\x86\x92", .{});
-        try w.writeAll(Code.reset); // Reset after styled symbol
-        try w.print(" " ++ fmt, args);
-    } else {
-        try w.print("\xe2\x86\x92 " ++ fmt, args);
-    }
-}
-
-pub fn printWarning(w: *std.Io.Writer, use_color: bool, comptime fmt: []const u8, args: anytype) !void {
-    if (use_color) {
-        try sailor_color.printStyled(w, styles.warn, "\xe2\x9a\xa0", .{});
-        try w.writeAll(Code.reset); // Reset after styled symbol
-        try w.print(" " ++ fmt, args);
-    } else {
-        try w.print("\xe2\x9a\xa0 " ++ fmt, args);
-    }
-}
-
-pub fn printBold(w: *std.Io.Writer, use_color: bool, comptime fmt: []const u8, args: anytype) !void {
-    if (use_color) {
-        try sailor_color.printStyled(w, styles.bold_style, fmt, args);
-        try w.writeAll(Code.reset); // Reset after styled text
-    } else {
-        try w.print(fmt, args);
-    }
-}
-
-pub fn printDim(w: *std.Io.Writer, use_color: bool, comptime fmt: []const u8, args: anytype) !void {
-    if (use_color) {
-        try sailor_color.printStyled(w, styles.dim_style, fmt, args);
-        try w.writeAll(Code.reset); // Reset after styled text
-    } else {
-        try w.print(fmt, args);
-    }
-}
-
-pub fn printHeader(w: *std.Io.Writer, use_color: bool, comptime fmt: []const u8, args: anytype) !void {
-    if (use_color) {
-        try sailor_color.printStyled(w, styles.header, fmt, args);
-        try w.writeAll(Code.reset); // Reset after styled text
-        try w.writeAll("\n");
-    } else {
-        try w.print(fmt ++ "\n", args);
-    }
-}
-
-test "color codes are non-empty" {
-    try std.testing.expect(Code.reset.len > 0);
-    try std.testing.expect(Code.green.len > 0);
-    try std.testing.expect(Code.red.len > 0);
-}
-
-test "sailor style definitions are valid" {
-    // Verify sailor-based styles have expected properties
-    try std.testing.expect(styles.success.fg == .basic);
-    try std.testing.expect(styles.err.fg == .basic);
-    try std.testing.expect(styles.info.fg == .basic);
-    try std.testing.expect(styles.warn.fg == .basic);
-    try std.testing.expect(styles.bold_style.attrs.bold);
-    try std.testing.expect(styles.dim_style.attrs.dim);
-    try std.testing.expect(styles.header.attrs.bold);
-    try std.testing.expect(styles.task.attrs.bold);
 }

@@ -1,12 +1,13 @@
 //! zr, a task runner. Finds out which command its arguments name, and starts it.
 
 const std = @import("std");
+const sailor = @import("sailor");
 const aliases = @import("config/aliases.zig");
 const color = @import("output/color.zig");
 const commands = @import("cli/commands.zig");
 const common = @import("cli/common.zig");
 const global_options = @import("cli/global_options.zig");
-const levenshtein = @import("util/levenshtein.zig");
+const similar_names = @import("util/similar_names.zig");
 const options = @import("cli/options.zig");
 const overview = @import("cli/overview.zig");
 const platform = @import("util/platform.zig");
@@ -41,7 +42,8 @@ pub fn main(process_init: std.process.Init) !void {
     const w = &out.interface;
     const ew = &err.interface;
 
-    const use_color = color.isTty(io, stdout);
+    const level = try sailor.color.ColorLevel.detect(process_init.environ_map, io);
+    const use_color = level != .none;
     const result = run(io, gpa.allocator(), args[@min(1, args.len)..], null, w, ew, use_color);
     w.flush() catch {
         // The reason is in `out`.
@@ -259,7 +261,7 @@ fn printUnknown(arena: Allocator, name: []const u8, ew: *Io.Writer, use_color: b
     }
     try color.printError(ew, use_color, "Unknown command: {s}\n", .{name});
     if (removed.isOne(name)) return removed.writeHint(ew, name);
-    _ = try levenshtein.suggest(arena, ew, name, &commands.names, "zr ");
+    _ = try similar_names.suggest(arena, ew, name, &commands.names, "zr ");
     try ew.writeAll("\n  Hint: zr --help shows all commands\n");
 }
 
@@ -347,7 +349,7 @@ test {
     _ = @import("util/environ.zig");
     _ = @import("util/fs_util.zig");
     _ = @import("util/glob.zig");
-    _ = @import("util/levenshtein.zig");
+    _ = @import("util/similar_names.zig");
     _ = @import("util/platform.zig");
     _ = @import("util/process_tree.zig");
     _ = @import("util/semver.zig");
